@@ -63,6 +63,7 @@ class PythonWorkerService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        activeRun?.capabilities?.close()
         activeRun = null
         session = null
         executor.shutdownNow()
@@ -79,9 +80,17 @@ class PythonWorkerService : Service() {
         when (request.what) {
             PythonWorkerProofProtocol.HELLO -> handleHello(sessionId, request.replyTo)
             PythonWorkerProofProtocol.RUN -> handleRun(sessionId, request.data.getString(PythonWorkerProofProtocol.PROGRAM))
+            PythonWorkerProofProtocol.CAPABILITY_RESULT -> {
+                activeRun?.takeIf { it.session.id == sessionId }?.capabilities?.complete(
+                    id = request.data.getLong(PythonWorkerProofProtocol.REQUEST_ID),
+                    status = request.data.getString(PythonWorkerProofProtocol.STATUS).orEmpty(),
+                    message = request.data.getString(PythonWorkerProofProtocol.MESSAGE).orEmpty(),
+                )
+            }
             PythonWorkerProofProtocol.STOP -> {
                 if (session?.id == sessionId) {
                     // The host records intentional Stop before sending this request.
+                    activeRun?.capabilities?.close()
                     activeRun = null
                     session = null
                     executor.shutdownNow()
@@ -124,6 +133,14 @@ class PythonWorkerService : Service() {
         }
 
         val run = Run(runSession)
+        run.capabilities = PythonWorkerCapabilities(
+            submitRequest = { id, operation, payload ->
+                postCapability(run, PythonWorkerProofProtocol.CAPABILITY_REQUEST, id, operation, payload)
+            },
+            cancelRequest = { id ->
+                postCapability(run, PythonWorkerProofProtocol.CAPABILITY_CANCEL, id)
+            },
+        )
         activeRun = run
         executor.execute {
             try {
@@ -131,12 +148,17 @@ class PythonWorkerService : Service() {
                 val output = PythonWorkerProofOutput { text ->
                     postReply(run, PythonWorkerProofProtocol.OUTPUT, text)
                 }
-                val module = if (program in PythonWorkerProofProtocol.routinePrograms)
-                    PythonWorkerProofProtocol.ROUTINE_PYTHON_MODULE
-                else PythonWorkerProofProtocol.PYTHON_MODULE
-                Python.getInstance()
-                    .getModule(module)
-                    .callAttr("run_sample", program, output)
+                val module = when {
+                    program == PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP -> PythonWorkerProofProtocol.SCREEN_PYTHON_MODULE
+                    program in PythonWorkerProofProtocol.routinePrograms -> PythonWorkerProofProtocol.ROUTINE_PYTHON_MODULE
+                    else -> PythonWorkerProofProtocol.PYTHON_MODULE
+                }
+                val sample = Python.getInstance().getModule(module)
+                if (program == PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP) {
+                    sample.callAttr("run_sample", program, output, run.capabilities)
+                } else {
+                    sample.callAttr("run_sample", program, output)
+                }
                 postReply(run, PythonWorkerProofProtocol.COMPLETED, "Python sample completed", terminal = true)
             } catch (error: PyException) {
                 // A Python error is a run diagnostic, not an Android app crash.
@@ -152,14 +174,32 @@ class PythonWorkerService : Service() {
         mainHandler.post {
             // Object identity distinguishes runs even if a session is reused.
             if (destroyed || session !== run.session || activeRun !== run) return@post
-            if (terminal) activeRun = null
+            if (terminal) {
+                run.capabilities.close()
+                activeRun = null
+            }
             sendReply(run.session, what, text)
         }
     }
 
-    private fun sendReply(replySession: Session, what: Int, text: String) {
+    private fun postCapability(run: Run, what: Int, id: Long, operation: String? = null, payload: String? = null) {
+        mainHandler.post {
+            if (destroyed || session !== run.session || activeRun !== run) {
+                run.capabilities.complete(id, PythonWorkerProofProtocol.STATUS_CANCELLED, "The Python run ended")
+                return@post
+            }
+            sendReply(run.session, what, "", Bundle().apply {
+                putLong(PythonWorkerProofProtocol.REQUEST_ID, id)
+                if (operation != null) putString(PythonWorkerProofProtocol.OPERATION, operation)
+                if (payload != null) putString(PythonWorkerProofProtocol.PAYLOAD, payload)
+            })
+        }
+    }
+
+    private fun sendReply(replySession: Session, what: Int, text: String, fields: Bundle? = null) {
         val response = Message.obtain(null, what).apply {
             data = Bundle().apply {
+                if (fields != null) putAll(fields)
                 putLong(PythonWorkerProofProtocol.SESSION_ID, replySession.id)
                 putInt(PythonWorkerProofProtocol.PID, Process.myPid())
                 putString(PythonWorkerProofProtocol.MESSAGE, text.take(MAX_MESSAGE_LENGTH))
@@ -169,6 +209,7 @@ class PythonWorkerService : Service() {
             replySession.replyTo.send(response)
         } catch (error: RemoteException) {
             Log.i(TAG, "Proof host is no longer available", error)
+            activeRun?.capabilities?.close()
             activeRun = null
             session = null
             executor.shutdownNow()
@@ -192,7 +233,9 @@ class PythonWorkerService : Service() {
             ?.processName
 
     private class Session(val id: Long, val replyTo: Messenger)
-    private class Run(val session: Session)
+    private class Run(val session: Session) {
+        lateinit var capabilities: PythonWorkerCapabilities
+    }
 
     private companion object {
         const val TAG = "PythonWorkerProof"

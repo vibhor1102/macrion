@@ -90,6 +90,11 @@ internal class AndroidActionExecutorImpl @Inject constructor(
         }
     }
 
+    override suspend fun dispatchGestureResult(gestureDescription: GestureDescription): Boolean {
+        val service = accessibilityService ?: return false
+        return gestureExecutor.dispatchGesture(service, gestureDescription)
+    }
+
     override fun performGlobalAction(globalAction: Int) {
         val service = accessibilityService ?: return
 

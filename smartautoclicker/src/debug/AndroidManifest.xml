@@ -3,6 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity
+            android:name="io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity"
+            android:exported="false" />
+        <service
+            android:name="io.github.vibhor1102.macrion.advanced.proof.ScreenProofHostService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <activity
             android:name="io.github.vibhor1102.macrion.advanced.proof.RoutineProofActivity"
             android:exported="false" />
         <activity

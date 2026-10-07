@@ -62,6 +62,9 @@ interface AndroidActionExecutor: Dumpable {
      */
     suspend fun dispatchGesture(gestureDescription: GestureDescription)
 
+    /** Await the Android callback and report whether the gesture completed successfully. */
+    suspend fun dispatchGestureResult(gestureDescription: GestureDescription): Boolean
+
     /**
      * Performs a global action.
      *

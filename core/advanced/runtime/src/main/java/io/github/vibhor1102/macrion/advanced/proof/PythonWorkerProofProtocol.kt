@@ -21,16 +21,27 @@ object PythonWorkerProofProtocol {
     const val HELLO = 1
     const val RUN = 2
     const val STOP = 3
+    const val CAPABILITY_RESULT = 4
 
     const val READY = 101
     const val OUTPUT = 102
     const val COMPLETED = 103
     const val ERROR = 104
+    const val CAPABILITY_REQUEST = 105
+    const val CAPABILITY_CANCEL = 106
 
     const val SESSION_ID = "session_id"
     const val PROGRAM = "program"
     const val PID = "pid"
     const val MESSAGE = "message"
+    const val REQUEST_ID = "request_id"
+    const val OPERATION = "operation"
+    const val PAYLOAD = "payload"
+    const val STATUS = "status"
+
+    const val STATUS_OK = "ok"
+    const val STATUS_ERROR = "error"
+    const val STATUS_CANCELLED = "cancelled"
 
     const val PROGRAM_COMPLETED = "completed"
     const val PROGRAM_STUCK = "stuck"
@@ -39,13 +50,17 @@ object PythonWorkerProofProtocol {
     const val PROGRAM_GROUP_WAIT = "group_wait"
     const val PROGRAM_GROUP_CONCURRENT = "group_concurrent"
     const val PROGRAM_STALE_ACTIVATION = "stale_activation"
+    const val PROGRAM_SCREEN_ROUNDTRIP = "screen_roundtrip"
 
     const val WORKER_PROCESS_SUFFIX = ":python"
     const val PYTHON_MODULE = "macrion_worker_proof"
     const val ROUTINE_PYTHON_MODULE = "macrion_routine_proof"
+    const val SCREEN_PYTHON_MODULE = "macrion_screen_proof"
 
     val routinePrograms: Set<String> = setOf(
         PROGRAM_BATTLE_RECOVERY, PROGRAM_GROUP_WAIT, PROGRAM_GROUP_CONCURRENT, PROGRAM_STALE_ACTIVATION,
     )
-    val programs: Set<String> = setOf(PROGRAM_COMPLETED, PROGRAM_STUCK, PROGRAM_ERROR) + routinePrograms
+    val programs: Set<String> = setOf(
+        PROGRAM_COMPLETED, PROGRAM_STUCK, PROGRAM_ERROR, PROGRAM_SCREEN_ROUNDTRIP,
+    ) + routinePrograms
 }

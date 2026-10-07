@@ -1,0 +1,449 @@
+# Copyright (C) 2026 Vibhor Goel
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Trusted adapter contracts over a simulated asynchronous Android boundary.
+
+The production Python runtime and capability adapter are exercised directly.
+Only Android capture/gesture replies are simulated; no device is operated.
+"""
+
+import json
+from pathlib import Path
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
+from macrion_capabilities import Capabilities, CapabilityError
+from macrion_runtime import GroupCancelled, MacroStopped, Runtime
+import macrion_screen_proof
+
+
+def envelope(value=None, status="ok", message=None):
+    if message is None:
+        message = json.dumps(value)
+    return json.dumps({"status": status, "message": message})
+
+
+def match(x=12, y=34):
+    return {"x": x, "y": y, "frameWidth": 100, "frameHeight": 200}
+
+
+class Bridge:
+    """Host boundary which independently acknowledges work and cancellation."""
+
+    def __init__(self, reply=None):
+        self.reply = reply
+        self.requests = []
+        self.cancelled = []
+        self.forgotten = []
+        self.submitted = threading.Event()
+        self.cancel_received = threading.Event()
+        self._lock = threading.Lock()
+        self._pending = {}
+
+    def submit(self, operation, payload):
+        with self._lock:
+            request_id = len(self.requests) + 1
+            self.requests.append((request_id, operation, json.loads(payload)))
+            self._pending[request_id] = [threading.Event(), None]
+        if self.reply is not None:
+            self.complete(request_id, self.reply(operation, json.loads(payload)))
+        self.submitted.set()
+        return request_id
+
+    def poll(self, request_id, wait_ms):
+        with self._lock:
+            pending = self._pending[request_id]
+        pending[0].wait(wait_ms / 1000)
+        with self._lock:
+            return pending[1]
+
+    def complete(self, request_id, result):
+        with self._lock:
+            pending = self._pending[request_id]
+            if pending[1] is None:
+                pending[1] = result
+                pending[0].set()
+
+    def cancel(self, request_id):
+        with self._lock:
+            self.cancelled.append(request_id)
+        # Cancellation is acknowledged separately by complete(), just as a
+        # dispatched Android gesture must finish its callback before draining.
+        self.cancel_received.set()
+
+    def forget(self, request_id):
+        with self._lock:
+            self.forgotten.append(request_id)
+            del self._pending[request_id]
+
+
+class Output:
+    def __init__(self):
+        self.messages = []
+
+    def write(self, message):
+        self.messages.append(message)
+
+
+class FastProofRuntime(Runtime):
+    """Keep negative fixed-sample tests bounded without replacing its logic."""
+
+    def wait_for(self, predicate, timeout, poll_interval=0.02):
+        return super().wait_for(predicate, min(timeout, 0.04), poll_interval)
+
+
+class CapabilityTests(unittest.TestCase):
+    def runtime(self, on_event=None):
+        runtime = Runtime(on_event=on_event)
+        self.addCleanup(self.stop_and_join, runtime)
+        return runtime
+
+    @staticmethod
+    def stop_and_join(runtime):
+        runtime.stop_macro()
+        runtime.run(timeout=2)
+
+    def finish(self, runtime, expected="completed"):
+        result = runtime.run(timeout=3)
+        self.assertEqual(expected, result["status"], result)
+        return result
+
+    def test_absent_target_is_none_and_does_not_stop_a_routine(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": None}))
+        capabilities = Capabilities(runtime, bridge)
+        observed = []
+
+        def routine():
+            observed.append(capabilities.detect_image("ready"))
+            observed.append("continued")
+
+        runtime.start_routine("detect", routine)
+        self.finish(runtime)
+        self.assertEqual([None, "continued"], observed)
+        self.assertEqual([1], bridge.forgotten)
+        self.assertEqual([], bridge.cancelled)
+
+    def test_matches_are_independent_python_values_and_operations_stay_sequential(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": match()}))
+        capabilities = Capabilities(runtime, bridge)
+        first = capabilities.detect_image("ready")
+        second = capabilities.detect_image("done")
+        first["x"] = 99
+        self.assertEqual(12, second["x"])
+        self.assertEqual(["ready", "done"], [item[2]["target"] for item in bridge.requests])
+        self.assertEqual([1, 2], bridge.forgotten)
+
+    def test_host_failure_is_an_error_rather_than_absence(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope(status="error", message="Screen capture was revoked"))
+        capabilities = Capabilities(runtime, bridge)
+        with self.assertRaisesRegex(CapabilityError, "capture was revoked"):
+            runtime.wait_for(lambda: capabilities.detect_image("ready"), timeout=1)
+        self.assertEqual(1, len(bridge.requests), "A failed capture must not be polled as an absent target")
+        self.assertEqual([1], bridge.forgotten)
+
+    def test_authored_error_handler_can_continue_and_clear_unhandled_error_ends_run(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope(status="error", message="target asset missing"))
+        capabilities = Capabilities(runtime, bridge)
+        handled = []
+
+        def author():
+            try:
+                capabilities.detect_image("ready")
+            except CapabilityError as error:
+                handled.append(str(error))
+            handled.append("next step")
+
+        runtime.start_routine("handler", author)
+        self.finish(runtime)
+        self.assertEqual(["target asset missing", "next step"], handled)
+
+        failing_runtime = self.runtime()
+        failing = Capabilities(failing_runtime, Bridge(lambda *_: envelope(status="error", message="capture unavailable")))
+        failing_runtime.start_routine("unhandled", lambda: failing.detect_image("ready"))
+        self.assertIn("CapabilityError: capture unavailable", self.finish(failing_runtime, "error")["error"])
+
+    def test_unexpected_host_cancellation_does_not_become_an_absent_target(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope(status="cancelled", message="host no longer owns capture"))
+        with self.assertRaisesRegex(CapabilityError, "host no longer owns capture"):
+            Capabilities(runtime, bridge).detect_image("ready")
+        self.assertEqual([1], bridge.forgotten)
+
+    def test_invalid_envelopes_and_result_json_raise_capability_errors(self):
+        runtime = self.runtime()
+        invalid = (
+            "not JSON", "null", "[]", "{}",
+            json.dumps({"status": "ok", "message": 1}),
+            json.dumps({"status": "unknown", "message": "{}"}),
+            json.dumps({"status": "ok", "message": "not JSON"}),
+        )
+        for reply in invalid:
+            with self.subTest(reply=reply):
+                bridge = Bridge(lambda *_, reply=reply: reply)
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge).detect_image("ready")
+                self.assertEqual([1], bridge.forgotten)
+
+    def test_invalid_match_shapes_and_coordinates_are_errors(self):
+        runtime = self.runtime()
+        invalid = (
+            {}, [], None, {"match": "ready"}, {"match": {}},
+            {"match": match(x=True)}, {"match": match(x="12")},
+            {"match": match(x=float("nan"))}, {"match": match(y=float("inf"))},
+            {"match": match(x=-1)}, {"match": match(x=100)}, {"match": match(y=200)},
+            {"match": {**match(), "frameWidth": 0}},
+            {"match": {**match(), "frameHeight": -1}},
+        )
+        for result in invalid:
+            with self.subTest(result=result):
+                bridge = Bridge(lambda *_, result=result: envelope(result))
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge).detect_image("ready")
+                self.assertEqual([1], bridge.forgotten)
+
+    def test_tap_success_requires_explicit_completed_true(self):
+        runtime = self.runtime()
+        for result in (None, [], {}, {"completed": False}, {"completed": 1}, {"completed": "true"}):
+            with self.subTest(result=result):
+                bridge = Bridge(lambda *_, result=result: envelope(result))
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge).tap(12, 34)
+                self.assertEqual([1], bridge.forgotten)
+        valid_bridge = Bridge(lambda *_: envelope({"completed": True}))
+        self.assertIs(True, Capabilities(runtime, valid_bridge).tap(12, 34))
+        self.assertEqual({"x": 12.0, "y": 34.0}, valid_bridge.requests[0][2])
+
+    def test_invalid_tap_coordinates_and_target_never_reach_the_host(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"completed": True}))
+        capabilities = Capabilities(runtime, bridge)
+        for x, y in ((-1, 2), (1, -2), (True, 2), (1, False), ("1", 2), (float("nan"), 2), (1, float("inf"))):
+            with self.subTest(x=x, y=y), self.assertRaises(ValueError):
+                capabilities.tap(x, y)
+        with self.assertRaises(ValueError):
+            capabilities.detect_image("unknown")
+        self.assertEqual([], bridge.requests)
+
+    def test_stop_before_submission_does_not_create_host_work(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        runtime.stop_macro()
+        with self.assertRaises(MacroStopped):
+            Capabilities(runtime, bridge).detect_image("ready")
+        self.assertEqual([], bridge.requests)
+
+    def test_cancelled_gesture_drains_host_before_group_turn_and_action_lock_release(self):
+        recovery_entered = threading.Event()
+        original_group_exited = threading.Event()
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        outcomes = []
+
+        def nested_python_function():
+            return capabilities.tap(12, 34)
+
+        def original():
+            try:
+                with runtime.execution_group("original") as group:
+                    self.assertTrue(group.allowed)
+                    try:
+                        if runtime.action("old tap", fn=nested_python_function):
+                            outcomes.append("success")
+                        else:
+                            outcomes.append("false")
+                    except Exception:
+                        outcomes.append("ordinary exception")
+            except GroupCancelled:
+                outcomes.append("authored cancellation handler")
+            finally:
+                original_group_exited.set()
+
+        def recovery():
+            with runtime.execution_group("recovery", policy="cancel") as group:
+                self.assertTrue(group.allowed)
+                self.assertEqual([1], bridge.forgotten, "Recovery started before host request cleanup")
+                recovery_entered.set()
+                runtime.action("recovery can use the action lock")
+
+        runtime.start_routine("original", original)
+        self.assertTrue(bridge.submitted.wait(2))
+        runtime.start_routine("recovery", recovery)
+        try:
+            self.assertTrue(bridge.cancel_received.wait(2), "Python did not cancel host work")
+            self.assertFalse(recovery_entered.is_set(), "Recovery ran while Android work was still pending")
+            self.assertFalse(original_group_exited.is_set(), "Group released its execution turn before host drain")
+            self.assertEqual([], bridge.forgotten)
+        finally:
+            bridge.complete(1, envelope(status="cancelled", message="Android callback drained"))
+        self.finish(runtime)
+        self.assertTrue(recovery_entered.is_set())
+        self.assertEqual(["authored cancellation handler"], outcomes)
+
+    def test_cancelled_owned_child_drains_host_before_its_owner_releases_the_turn(self):
+        recovery_entered = threading.Event()
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        children = []
+
+        def owner():
+            with runtime.execution_group("owner") as group:
+                self.assertTrue(group.allowed)
+                children.append(runtime.parallel("owned request", lambda: runtime.action("tap", fn=lambda: capabilities.tap(12, 34))))
+                runtime.sleep(5)
+
+        def recovery():
+            with runtime.execution_group("recovery", policy="cancel") as group:
+                self.assertTrue(group.allowed)
+                self.assertEqual("cancelled", children[0].status)
+                self.assertEqual([1], bridge.forgotten)
+                recovery_entered.set()
+
+        owner_handle = runtime.start_routine("owner", owner)
+        self.assertTrue(bridge.submitted.wait(2))
+        runtime.start_routine("recovery", recovery)
+        try:
+            self.assertTrue(bridge.cancel_received.wait(2))
+            self.assertFalse(recovery_entered.is_set())
+            self.assertFalse(owner_handle.done.is_set(), "Owner finished before its request child drained")
+        finally:
+            bridge.complete(1, envelope(status="cancelled", message="Android callback drained"))
+        self.finish(runtime)
+        self.assertEqual("cancelled", owner_handle.status)
+        self.assertTrue(recovery_entered.is_set())
+
+    def test_cancellation_wins_over_success_returned_by_the_same_poll(self):
+        recovery_queued = threading.Event()
+
+        def events(event):
+            if event["type"] == "group_waiting" and event.get("group") == "recovery":
+                recovery_queued.set()
+
+        runtime = self.runtime(events)
+        outcomes = []
+
+        def recovery():
+            with runtime.execution_group("recovery", policy="cancel") as group:
+                self.assertTrue(group.allowed)
+
+        class RacingBridge(Bridge):
+            def __init__(self):
+                super().__init__(lambda *_: envelope({"match": match()}))
+                self.first_poll = True
+
+            def poll(inner_self, request_id, wait_ms):
+                result = super(RacingBridge, inner_self).poll(request_id, wait_ms)
+                if inner_self.first_poll:
+                    inner_self.first_poll = False
+                    runtime.start_routine("recovery", recovery)
+                    self.assertTrue(recovery_queued.wait(2), "Recovery did not cancel the observing group")
+                return result
+
+        bridge = RacingBridge()
+        capabilities = Capabilities(runtime, bridge)
+
+        def observer():
+            try:
+                with runtime.execution_group("observer") as group:
+                    self.assertTrue(group.allowed)
+                    if capabilities.detect_image("ready"):
+                        outcomes.append("stale success")
+                    else:
+                        outcomes.append("false")
+            except GroupCancelled:
+                outcomes.append("cancelled")
+
+        runtime.start_routine("observer", observer)
+        self.finish(runtime)
+        self.assertEqual(["cancelled"], outcomes)
+        self.assertEqual([1], bridge.cancelled)
+        self.assertEqual([1], bridge.forgotten)
+
+    def test_whole_macro_stop_drains_pending_host_operation_and_preserves_stop_control_flow(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        outcomes = []
+
+        def observer():
+            try:
+                capabilities.detect_image("ready")
+                outcomes.append("success")
+            except Exception:
+                outcomes.append("ordinary error")
+            finally:
+                outcomes.append("request unwound")
+
+        handle = runtime.start_routine("observer", observer)
+        self.assertTrue(bridge.submitted.wait(2))
+        runtime.stop_macro()
+        try:
+            self.assertTrue(bridge.cancel_received.wait(2))
+            self.assertFalse(handle.done.is_set(), "Cooperative Stop skipped the pending host drain")
+        finally:
+            bridge.complete(1, envelope(status="cancelled", message="Host work drained"))
+        self.finish(runtime, "stopped")
+        self.assertEqual("stopped", handle.status)
+        self.assertEqual(["request unwound"], outcomes)
+        self.assertEqual([1], bridge.forgotten)
+
+    def test_fixed_screen_proof_uses_fresh_match_and_confirms_changed_screen_before_pass(self):
+        output = Output()
+        state = {"ready_checks": 0, "done": False}
+
+        def reply(operation, payload):
+            if operation == "detect_image":
+                if payload["target"] == "ready":
+                    state["ready_checks"] += 1
+                    return envelope({"match": match(x=10 if state["ready_checks"] == 1 else 20)})
+                return envelope({"match": match(x=30) if state["done"] else None})
+            self.assertEqual({"x": 20.0, "y": 34.0}, payload, "Tap used the first observation instead of the entry recheck")
+            state["done"] = True
+            return envelope({"completed": True})
+
+        bridge = Bridge(reply)
+        macrion_screen_proof.run_sample("screen_roundtrip", output, bridge)
+        self.assertEqual(["detect_image", "detect_image", "tap", "detect_image"], [item[1] for item in bridge.requests])
+        self.assertEqual(2, state["ready_checks"])
+        self.assertEqual(1, sum(item.startswith("PROOF PASSED:") for item in output.messages))
+        self.assertTrue(output.messages[-1].startswith("PROOF PASSED:"))
+
+    def test_completed_gesture_without_changed_screen_cannot_report_proof_passed(self):
+        output = Output()
+
+        def reply(operation, payload):
+            if operation == "tap":
+                return envelope({"completed": True})
+            return envelope({"match": match() if payload["target"] == "ready" else None})
+
+        with patch.object(macrion_screen_proof, "Runtime", FastProofRuntime):
+            with self.assertRaisesRegex(RuntimeError, "did not reveal the Done image"):
+                macrion_screen_proof.run_sample("screen_roundtrip", output, Bridge(reply))
+        self.assertFalse(any(item.startswith("PROOF PASSED:") for item in output.messages))
+
+    def test_missing_ready_or_failed_capture_cannot_report_proof_passed_or_dispatch_tap(self):
+        for reply, reason in (
+            (lambda *_: envelope({"match": None}), "Ready image was not found"),
+            (lambda *_: envelope(status="error", message="capture failed"), "capture failed"),
+        ):
+            with self.subTest(reason=reason):
+                output = Output()
+                bridge = Bridge(reply)
+                with patch.object(macrion_screen_proof, "Runtime", FastProofRuntime):
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        macrion_screen_proof.run_sample("screen_roundtrip", output, bridge)
+                self.assertTrue(all(item[1] == "detect_image" for item in bridge.requests))
+                self.assertFalse(any(item.startswith("PROOF PASSED:") for item in output.messages))
+
+
+if __name__ == "__main__":
+    print(f"CPython {sys.version_info.major}.{sys.version_info.minor}", flush=True)
+    unittest.main(verbosity=2)

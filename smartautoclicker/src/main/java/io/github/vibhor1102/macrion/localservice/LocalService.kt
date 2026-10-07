@@ -18,6 +18,7 @@
 package io.github.vibhor1102.macrion.localservice
 
 import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
+import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 
 import android.app.Notification
 import android.content.Context
@@ -167,7 +168,7 @@ class LocalService(
     }
 
     override fun launchDumbScenario(dumbScenario: DumbScenario): Boolean {
-        if (!isCleanForFreshLaunch()) return false
+        if (ScreenProofReservation.isReserved() || !isCleanForFreshLaunch()) return false
         state = LocalServiceState(isStarted = true, isSmartLoaded = false, sessionId = ++nextServiceSessionId)
         loadedDumbScenarioId = dumbScenario.id.databaseId
         onStart(dumbScenario.id.databaseId, false, null)
@@ -209,7 +210,7 @@ class LocalService(
         scenario: Scenario,
         autoStart: Boolean,
     ): Boolean {
-        if (!isCleanForFreshLaunch()) return false
+        if (ScreenProofReservation.isReserved() || !isCleanForFreshLaunch()) return false
         state = LocalServiceState(isStarted = true, isSmartLoaded = true, sessionId = ++nextServiceSessionId)
 
         onStart(

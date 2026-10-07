@@ -64,6 +64,12 @@ class SettingsActivity : ComponentActivity() {
                             "io.github.vibhor1102.macrion.advanced.proof.RoutineProofActivity"))
                     }
                 },
+                onShowScreenProof = {
+                    if (BuildConfig.LOCAL_DIAGNOSTICS) {
+                        startActivity(Intent().setClassName(this,
+                            "io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity"))
+                    }
+                },
                 onOpenGithub = { openUrl(GITHUB_URL) },
                 onJoinDiscord = { openUrl(DISCORD_URL) },
                 onReportBug = { openUrl(createBugReportUrl()) },

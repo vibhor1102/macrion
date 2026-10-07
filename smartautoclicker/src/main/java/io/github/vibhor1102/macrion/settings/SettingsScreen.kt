@@ -98,6 +98,7 @@ internal fun SettingsRoute(
     onShowPythonWorkerProof: () -> Unit,
     onShowSourceEditorProof: () -> Unit,
     onShowRoutineProof: () -> Unit,
+    onShowScreenProof: () -> Unit,
     onOpenGithub: () -> Unit,
     onJoinDiscord: () -> Unit,
     onReportBug: () -> Unit,
@@ -250,6 +251,7 @@ internal fun SettingsRoute(
                             SettingsItem.Action(R.string.python_worker_proof_title, onShowPythonWorkerProof),
                             SettingsItem.Action(R.string.source_editor_proof_title, onShowSourceEditorProof),
                             SettingsItem.Action(R.string.routine_proof_title, onShowRoutineProof),
+                            SettingsItem.Action(R.string.screen_proof_title, onShowScreenProof),
                         ),
                     ))
                 }

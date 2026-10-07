@@ -60,7 +60,10 @@ internal data class PythonWorkerProofState(
 }
 
 /** Host-owned lifecycle for the isolated, fixed-program proof; never executes Python in the app process. */
-internal class PythonWorkerProofController(context: Context) {
+internal class PythonWorkerProofController(
+    context: Context,
+    private val capabilityExecutor: PythonWorkerCapabilityExecutor? = null,
+) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
@@ -120,6 +123,14 @@ internal class PythonWorkerProofController(context: Context) {
         }
     }
 
+    /** Used by a capture owner before releasing resources which cancelled host work may still use. */
+    @MainThread
+    suspend fun stopAndDrainCapabilities() {
+        val session = active ?: retiring
+        stop()
+        session?.capabilities?.awaitDrained()
+    }
+
     @MainThread
     fun close() {
         if (closed) return
@@ -160,6 +171,22 @@ internal class PythonWorkerProofController(context: Context) {
         if (active !== session) return
         val text = message.data.getString(PythonWorkerProofProtocol.MESSAGE).orEmpty()
         when (message.what) {
+            PythonWorkerProofProtocol.CAPABILITY_REQUEST, PythonWorkerProofProtocol.CAPABILITY_CANCEL -> {
+                // A session token alone is insufficient: no request can precede READY/RUN or arrive
+                // from a different process. Ownership is checked again when its result is delivered.
+                if (!session.runSent || message.data.getInt(PythonWorkerProofProtocol.PID) != session.pid) return
+                val requestId = message.data.getLong(PythonWorkerProofProtocol.REQUEST_ID)
+                if (requestId <= 0) return
+                if (message.what == PythonWorkerProofProtocol.CAPABILITY_CANCEL) {
+                    session.capabilities.cancel(requestId)
+                } else {
+                    session.capabilities.submit(
+                        requestId,
+                        message.data.getString(PythonWorkerProofProtocol.OPERATION).orEmpty(),
+                        message.data.getString(PythonWorkerProofProtocol.PAYLOAD).orEmpty(),
+                    )
+                }
+            }
             PythonWorkerProofProtocol.OUTPUT -> if (session.runSent) record(text)
             PythonWorkerProofProtocol.COMPLETED -> if (session.runSent) retire(
                 session,
@@ -190,12 +217,32 @@ internal class PythonWorkerProofController(context: Context) {
         }
     }
 
+    private fun sendCapabilityResult(session: Session, result: PythonWorkerCapabilityResult) {
+        if (active !== session || !session.runSent) return
+        try {
+            session.messenger?.send(Message.obtain(null, PythonWorkerProofProtocol.CAPABILITY_RESULT).apply {
+                replyTo = replies
+                data = Bundle().apply {
+                    putLong(PythonWorkerProofProtocol.SESSION_ID, session.id)
+                    putLong(PythonWorkerProofProtocol.REQUEST_ID, result.requestId)
+                    putString(PythonWorkerProofProtocol.STATUS, result.status)
+                    putString(PythonWorkerProofProtocol.MESSAGE, result.message)
+                }
+            })
+        } catch (error: RemoteException) {
+            retire(session, PythonWorkerProofStatus.ERROR, "Worker connection lost: ${error.message}")
+        }
+    }
+
     /** Invalidate the run before requesting any cleanup or invoking remote code. */
     private fun retire(session: Session, outcome: PythonWorkerProofStatus, event: String) {
         if (active !== session) return
         active = null
         retiring = session
         terminalStatus = outcome
+        // Invalidation comes first: queued work cannot begin and cancelled callbacks cannot deliver
+        // a result after Stop. NonCancellable physical cleanup still belongs to this retiring run.
+        session.capabilities.invalidate()
         mutableState.value = mutableState.value.copy(status = PythonWorkerProofStatus.STOPPING)
         record(event)
         if (!session.bound && session.binder == null) {
@@ -281,9 +328,11 @@ internal class PythonWorkerProofController(context: Context) {
 
     private fun finishCleanup(session: Session) {
         if (retiring !== session) return
-        retiring = null
+        session.workerExited = true
         cleanupJob?.cancel()
         cleanupJob = null
+        if (!session.capabilities.isDrained) return
+        retiring = null
         unbind(session)
         session.binder?.let { binder ->
             try {
@@ -325,6 +374,15 @@ internal class PythonWorkerProofController(context: Context) {
         var messenger: Messenger? = null
         var pid: Int? = null
         var runSent = false
+        var workerExited = false
+        val capabilities = PythonWorkerCapabilityRequests(
+            scope = scope,
+            executor = capabilityExecutor,
+            onResult = { result -> mainHandler.post { sendCapabilityResult(this, result) } },
+            onDrained = {
+                mainHandler.post { if (workerExited) finishCleanup(this) }
+            },
+        )
         val deathRecipient = IBinder.DeathRecipient {
             mainHandler.post { connectionLost(this, "Python worker exited unexpectedly.") }
         }

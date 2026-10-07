@@ -19,10 +19,14 @@ import android.os.Messenger
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -156,6 +160,105 @@ class PythonWorkerProofControllerTest {
         assertTrue(controller.state.value.events.any { it.contains("invalid process ID") })
     }
 
+    @Test
+    fun `host requests require READY RUN and matching PID and preserve out of order results`() {
+        val first = CompletableDeferred<String>()
+        val second = CompletableDeferred<String>()
+        val calls = mutableListOf<String>()
+        controller.close()
+        controller = PythonWorkerProofController(context, PythonWorkerCapabilityExecutor { _, payload ->
+            calls += payload
+            if (payload == "first") first.await() else second.await()
+        })
+        controller.run(PythonWorkerProofProtocol.PROGRAM_STUCK)
+        val worker = connectWorker()
+        worker.request(1, "premature")
+        drainMessages()
+        dispatcher.scheduler.runCurrent()
+        assertTrue(calls.isEmpty())
+
+        worker.reply(PythonWorkerProofProtocol.READY, pid = WORKER_PID)
+        drainMessages()
+        worker.request(1, "wrong PID", pid = NEXT_WORKER_PID)
+        worker.request(1, "first")
+        worker.request(2, "second")
+        drainMessages()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf("first", "second"), calls)
+
+        second.complete("second result")
+        dispatcher.scheduler.runCurrent()
+        drainMessages()
+        first.complete("first result")
+        dispatcher.scheduler.runCurrent()
+        drainMessages()
+        assertEquals(listOf(2L, 1L), worker.capabilityResults.map { it.getLong(PythonWorkerProofProtocol.REQUEST_ID) })
+        assertEquals(listOf("second result", "first result"), worker.capabilityResults.map {
+            it.getString(PythonWorkerProofProtocol.MESSAGE)
+        })
+    }
+
+    @Test
+    fun `queued host request cancellation does not execute its operation`() {
+        var called = false
+        controller.close()
+        controller = PythonWorkerProofController(context, PythonWorkerCapabilityExecutor { _, _ ->
+            called = true
+            "{}"
+        })
+        val worker = startRunning(PythonWorkerProofProtocol.PROGRAM_STUCK, WORKER_PID)
+        worker.request(1, "{}")
+        worker.cancelRequest(1)
+        drainMessages()
+        dispatcher.scheduler.runCurrent()
+        drainMessages()
+
+        assertFalse(called)
+        assertEquals("cancelled", worker.capabilityResults.single().getString(PythonWorkerProofProtocol.STATUS))
+    }
+
+    @Test
+    fun `fresh Play waits for physical cancellation drain even after the worker exits`() {
+        val physicalFinish = CompletableDeferred<Unit>()
+        var callCount = 0
+        controller.close()
+        controller = PythonWorkerProofController(context, PythonWorkerCapabilityExecutor { _, _ ->
+            callCount++
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { physicalFinish.await() }
+            }
+        })
+        val oldWorker = startRunning(PythonWorkerProofProtocol.PROGRAM_STUCK, WORKER_PID)
+        oldWorker.request(1, "{}")
+        drainMessages()
+        dispatcher.scheduler.runCurrent()
+        controller.stop()
+        finishCleanup()
+        assertEquals(PythonWorkerProofStatus.STOPPING, controller.state.value.status)
+        controller.run(PythonWorkerProofProtocol.PROGRAM_STUCK)
+        assertEquals(1, context.bindings.size)
+
+        oldWorker.request(2, "stopped session")
+        drainMessages()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, callCount)
+        assertTrue(oldWorker.capabilityResults.isEmpty())
+        physicalFinish.complete(Unit)
+        dispatcher.scheduler.runCurrent()
+        drainMessages()
+        assertEquals(PythonWorkerProofStatus.STOPPED, controller.state.value.status)
+
+        val newWorker = startRunning(PythonWorkerProofProtocol.PROGRAM_STUCK, NEXT_WORKER_PID)
+        oldWorker.request(3, "old session after replacement")
+        drainMessages()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, callCount)
+        assertTrue(newWorker.capabilityResults.isEmpty())
+        assertEquals(PythonWorkerProofStatus.RUNNING, controller.state.value.status)
+    }
+
     private fun assertTerminalReplyAllowsRestart(reply: Int, outcome: PythonWorkerProofStatus) {
         val worker = startRunning(PythonWorkerProofProtocol.PROGRAM_COMPLETED, WORKER_PID)
         worker.reply(PythonWorkerProofProtocol.OUTPUT, text = "ordinary Python output")
@@ -203,6 +306,7 @@ class PythonWorkerProofControllerTest {
 
     private inner class FakeWorker {
         val commands = mutableListOf<Int>()
+        val capabilityResults = mutableListOf<Bundle>()
         var sessionId: Long = Long.MIN_VALUE
             private set
         private lateinit var replyTo: Messenger
@@ -214,6 +318,7 @@ class PythonWorkerProofControllerTest {
             sessionId = message.data.getLong(PythonWorkerProofProtocol.SESSION_ID)
             replyTo = message.replyTo
             if (message.what == PythonWorkerProofProtocol.STOP) binder.alive = false
+            if (message.what == PythonWorkerProofProtocol.CAPABILITY_RESULT) capabilityResults += Bundle(message.data)
             return true
         }
 
@@ -223,6 +328,26 @@ class PythonWorkerProofControllerTest {
                     putLong(PythonWorkerProofProtocol.SESSION_ID, sessionId)
                     pid?.let { putInt(PythonWorkerProofProtocol.PID, it) }
                     text?.let { putString(PythonWorkerProofProtocol.MESSAGE, it) }
+                }
+            })
+        }
+
+        fun request(requestId: Long, payload: String, pid: Int = WORKER_PID) {
+            capabilityMessage(PythonWorkerProofProtocol.CAPABILITY_REQUEST, requestId, payload, pid)
+        }
+
+        fun cancelRequest(requestId: Long) {
+            capabilityMessage(PythonWorkerProofProtocol.CAPABILITY_CANCEL, requestId, "", WORKER_PID)
+        }
+
+        private fun capabilityMessage(command: Int, requestId: Long, payload: String, pid: Int) {
+            replyTo.send(Message.obtain(null, command).apply {
+                data = Bundle().apply {
+                    putLong(PythonWorkerProofProtocol.SESSION_ID, sessionId)
+                    putInt(PythonWorkerProofProtocol.PID, pid)
+                    putLong(PythonWorkerProofProtocol.REQUEST_ID, requestId)
+                    putString(PythonWorkerProofProtocol.OPERATION, "tap")
+                    putString(PythonWorkerProofProtocol.PAYLOAD, payload)
                 }
             })
         }
