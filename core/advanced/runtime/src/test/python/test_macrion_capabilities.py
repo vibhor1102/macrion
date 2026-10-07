@@ -171,6 +171,107 @@ class CapabilityTests(unittest.TestCase):
             capabilities.detect_image("ready", 8)
         self.assertEqual([], bridge.requests)
 
+    def test_image_batch_is_one_request_with_owned_defaults_and_alias_specific_overrides(self):
+        runtime = self.runtime()
+        host_matches = {"inherited": match(), "strict": dict(match(), threshold=1), "absent": None}
+        bridge = Bridge(lambda *_: envelope({"matches": host_matches}))
+        capabilities = Capabilities(runtime, bridge)
+        images = {
+            "inherited": {"target": "ready"},
+            "strict": {"target": "ready", "threshold": 1},
+            "absent": {"target": "done", "threshold": 20},
+        }
+        observed = capabilities.detect_images(images)
+        self.assertEqual(host_matches, observed)
+        self.assertEqual([(1, "detect_images", {"images": images})], bridge.requests)
+        self.assertEqual([1], bridge.forgotten)
+        self.assertEqual([], bridge.cancelled)
+        self.assertIsNone(observed["absent"])
+
+    def test_batch_observations_are_detached_between_aliases_and_later_captures(self):
+        runtime = self.runtime()
+        shared = dict(match(), detail={"samples": [1, 2]})
+        bridge = Bridge(lambda *_: envelope({"matches": {"first": shared, "second": shared}}))
+        capabilities = Capabilities(runtime, bridge)
+        images = {"first": {"target": "ready"}, "second": {"target": "ready"}}
+        earlier = capabilities.detect_images(images)
+        later = capabilities.detect_images(images)
+        earlier["first"]["x"] = 99
+        earlier["first"]["detail"]["samples"].append(3)
+        self.assertEqual(shared, earlier["second"])
+        self.assertEqual({"first": shared, "second": shared}, later)
+        self.assertEqual([1, 2], bridge.forgotten)
+
+    def test_invalid_batch_specification_never_submits_partial_host_work(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        invalid = (
+            None, [], "ready", {},
+            {"": {"target": "ready"}}, {1: {"target": "ready"}},
+            {"invalid": None}, {"invalid": "ready"}, {"invalid": {}},
+            {"invalid": {"threshold": 5}},
+            {"invalid": {"target": "foreign"}},
+            {"invalid": {"target": None}},
+            {"invalid": {"target": "ready", "extra": True}},
+            {f"image_{index}": {"target": "ready"} for index in range(65)},
+        )
+        for images in invalid:
+            with self.subTest(images=images), self.assertRaises(ValueError):
+                capabilities.detect_images(images)
+        for threshold in (None, 0, 21, -1, True, False, 8.0, "8", float("nan"), float("inf"), [], {}):
+            # The later invalid item must prevent the earlier valid one from
+            # being submitted, so detection never partially observes a group.
+            with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "integer from 1 to 20"):
+                capabilities.detect_images({
+                    "valid": {"target": "ready"},
+                    "invalid": {"target": "done", "threshold": threshold},
+                })
+        self.assertEqual([], bridge.requests)
+
+    def test_maximum_batch_can_report_all_aliases_absent(self):
+        runtime = self.runtime()
+        images = {f"image_{index}": {"target": "ready"} for index in range(64)}
+        expected = dict.fromkeys(images)
+        bridge = Bridge(lambda *_: envelope({"matches": expected}))
+        self.assertEqual(expected, Capabilities(runtime, bridge).detect_images(images))
+        self.assertEqual(1, len(bridge.requests))
+
+    def test_invalid_batch_result_shapes_aliases_and_matches_are_errors(self):
+        runtime = self.runtime()
+        images = {"ready": {"target": "ready"}, "done": {"target": "done"}}
+        invalid = (
+            None, [], {}, {"match": match()}, {"matches": None}, {"matches": []},
+            {"matches": {"ready": match()}},
+            {"matches": {"ready": None, "done": None, "extra": None}},
+            {"matches": {"ready": None, "wrong": None}},
+            {"matches": {"ready": match(), "done": None}, "extra": True},
+            {"matches": {"ready": "match", "done": None}},
+            {"matches": {"ready": {}, "done": None}},
+            {"matches": {"ready": match(x=True), "done": None}},
+            {"matches": {"ready": match(x=float("nan")), "done": None}},
+            {"matches": {"ready": match(x=10 ** 400), "done": None}},
+            {"matches": {"ready": match(x=100), "done": None}},
+            {"matches": {"ready": match(), "done": dict(match(), frameHeight=201)}},
+        )
+        for result in invalid:
+            with self.subTest(result=result):
+                bridge = Bridge(lambda *_, result=result: envelope(result))
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge).detect_images(images)
+                self.assertEqual([1], bridge.forgotten)
+
+    def test_batch_host_failure_does_not_become_a_false_condition_or_retry(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope(status="error", message="Second image asset unavailable"))
+        capabilities = Capabilities(runtime, bridge)
+        with self.assertRaisesRegex(CapabilityError, "Second image asset unavailable"):
+            runtime.wait_for(lambda: capabilities.detect_images({
+                "ready": {"target": "ready"}, "done": {"target": "done"},
+            }), timeout=1)
+        self.assertEqual(1, len(bridge.requests))
+        self.assertEqual([1], bridge.forgotten)
+
     def test_host_failure_is_an_error_rather_than_absence(self):
         runtime = self.runtime()
         bridge = Bridge(lambda *_: envelope(status="error", message="Screen capture was revoked"))
@@ -270,7 +371,49 @@ class CapabilityTests(unittest.TestCase):
         runtime.stop_macro()
         with self.assertRaises(MacroStopped):
             Capabilities(runtime, bridge).detect_image("ready")
+        with self.assertRaises(MacroStopped):
+            Capabilities(runtime, bridge).detect_images({"ready": {"target": "ready"}})
         self.assertEqual([], bridge.requests)
+
+    def test_cancelled_batch_entry_check_drains_host_before_recovery_gets_the_turn(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        recovery_entered = threading.Event()
+        original_exited = threading.Event()
+        outcomes = []
+        images = {"ready": {"target": "ready"}, "done": {"target": "done"}}
+
+        def original():
+            try:
+                with runtime.execution_group("original", entry_check=lambda: capabilities.detect_images(images)):
+                    outcomes.append("stale admission")
+            except GroupCancelled:
+                outcomes.append("cancelled")
+            finally:
+                original_exited.set()
+
+        def recovery():
+            with runtime.execution_group("recovery", policy="cancel") as group:
+                self.assertTrue(group.allowed)
+                self.assertEqual([1], bridge.forgotten)
+                recovery_entered.set()
+
+        runtime.start_routine("original", original)
+        self.assertTrue(bridge.submitted.wait(2))
+        runtime.start_routine("recovery", recovery)
+        try:
+            self.assertTrue(bridge.cancel_received.wait(2))
+            self.assertFalse(recovery_entered.is_set())
+            self.assertFalse(original_exited.is_set(), "Cancelled admission bypassed the batch drain")
+            self.assertEqual([], bridge.forgotten)
+        finally:
+            bridge.complete(1, envelope(status="cancelled", message="Captured frame released"))
+        self.finish(runtime)
+        self.assertEqual(["cancelled"], outcomes)
+        self.assertTrue(recovery_entered.is_set())
+        self.assertEqual([(1, "detect_images", {"images": images})], bridge.requests)
+        self.assertEqual([1], bridge.cancelled)
 
     def test_cancelled_gesture_drains_host_before_group_turn_and_action_lock_release(self):
         recovery_entered = threading.Event()

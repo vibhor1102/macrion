@@ -164,6 +164,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_target_defaults)) }
                                 Text(stringResource(R.string.saved_macro_proof_target_defaults_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createCombinedConditionProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_combined)) }
+                                Text(stringResource(R.string.saved_macro_proof_combined_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -607,6 +613,8 @@ internal class SavedMacroProofViewModel(
     fun createWaitResultProof() = createPreparedProof("Named wait result proof", "wait-results.py")
 
     fun createTargetDefaultsProof() = createPreparedProof("Target defaults proof", "target-defaults.py", settings = emptyList())
+
+    fun createCombinedConditionProof() = createPreparedProof("Combined conditions proof", "combined-conditions.py", settings = emptyList())
 
     fun createTypedSettingsProof() = createPreparedProof("Typed live settings proof", "live-settings.py", listOf(
         AdvancedSettingDeclaration("battle_count", "Battle count", AdvancedSettingValue.IntegerValue(1)),

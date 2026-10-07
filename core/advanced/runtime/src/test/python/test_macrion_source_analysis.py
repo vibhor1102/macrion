@@ -299,6 +299,94 @@ class SourceAnalysisTests(unittest.TestCase):
                 self.assert_structure_applied("", result)
                 self.assertEqual("observed = " + expression + "\n", result["analysis"]["source"])
 
+    def test_combined_conditions_generate_nested_python_with_one_group_timeout(self):
+        image = lambda alias, target: {"kind": "image", "alias": alias, "target_id": target}
+        condition = {"kind": "all", "children": [image("ready", "ready target"),
+                     {"kind": "any", "children": [image("start", "start target"),
+                      {"kind": "not", "child": {**image("done", "done target"), "threshold": 7}}]}]}
+        check = ("macro.check_images({'ready': {'target': 'ready target'}, 'start': {'target': 'start target'}, "
+                 "'done': {'target': 'done target', 'threshold': 7}}, "
+                 "lambda found: (found['ready'] and (found['start'] or (not found['done']))))")
+        cases = (
+            ({"kind": "assign", "name": "observed", "value": {"kind": "images_check", "condition": condition}},
+             "observed = " + check + "\n"),
+            ({"kind": "assign", "name": "observed", "value": {"kind": "images_wait", "condition": condition, "timeout_seconds": 5}},
+             "observed = macro.wait_for(lambda: " + check + ", timeout=5)\n"),
+            ({"kind": "images_if", "condition": condition, "timeout_seconds": 0.5, "include_else": True},
+             "if macro.wait_for(lambda: " + check + ", timeout=0.5):\n    pass\nelse:\n    pass\n"),
+        )
+        for template, expected in cases:
+            with self.subTest(template=template):
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                self.assertEqual(expected, result["analysis"]["source"])
+                self.assertLessEqual(result["analysis"]["source"].count("timeout="), 1)
+
+    def test_combined_insert_preserves_source_and_quotes_aliases_targets_and_labels(self):
+        alias, target = "'); evil(); #\n😀", 'quoted "target"\n🙂'
+        condition = {"kind": "image", "alias": alias, "target_id": target}
+        source = "# 😀 exact formatting\r\ndef battle():\r\n\tpass  # keep\r\n"
+        template = {"kind": "images_execution_group", "label": "'); evil(); #\n🙂", "policy": "cancel", "condition": condition}
+        result = self.insert(source, "statement/0/body", template)
+        self.assert_structure_applied(source, result)
+        generated = result["analysis"]["source"]
+        self.assertTrue(generated.startswith(source))
+        self.assertIn("macro.check_images(" + repr({alias: {"target": target}}), generated)
+        allowed = result["analysis"]["statements"][0]["blocks"][0]["statements"][1]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual(alias, allowed["image_results"][0]["alias"])
+        tapped = self.insert(generated, allowed["id"], {"kind": "tap_group_result", "binding": "_macrion_group_1", "alias": alias})
+        self.assert_structure_applied(generated, tapped)
+        self.assertIn("_macrion_group_1.entry_result[" + repr(alias) + "]['x']", tapped["analysis"]["source"])
+
+    def test_combined_condition_validation_rejects_unknown_empty_duplicate_and_oversized_trees(self):
+        image = {"kind": "image", "alias": "ready", "target_id": "ready"}
+        deep = image
+        for _ in range(8):
+            deep = {"kind": "not", "child": deep}
+        invalid = (
+            None, [], {}, {"kind": "code", "source": "evil()"},
+            {"kind": "all", "children": []}, {"kind": "any", "children": []},
+            {"kind": "all", "children": "ready"}, {"kind": "not"},
+            {"kind": "not", "child": image, "timeout_seconds": 5},
+            {"kind": "all", "children": [image, image]},
+            {**image, "alias": ""}, {**image, "alias": False}, {**image, "target_id": ""},
+            {**image, "threshold": True}, {**image, "threshold": 1.0}, {**image, "threshold": 0},
+            {**image, "threshold": 21}, {**image, "threshold": None}, {**image, "source": "evil()"},
+            deep, {"kind": "all", "children": [{**image, "alias": str(index)} for index in range(64)]},
+        )
+        source = "# preserve\nvalue  =  3\n"
+        for condition in invalid:
+            with self.subTest(condition=condition):
+                self.assert_rejected(source, self.insert(source, template={"kind": "images_if", "condition": condition,
+                                                                         "timeout_seconds": 5, "include_else": True}))
+
+    def test_combined_condition_limits_accept_exact_depth_and_node_boundaries(self):
+        image = {"kind": "image", "alias": "ready", "target_id": "ready"}
+        deep = image
+        for _ in range(7):
+            deep = {"kind": "not", "child": deep}
+        for condition in (deep, {"kind": "all", "children": [{**image, "alias": str(index)} for index in range(63)]}):
+            result = self.insert("", template={"kind": "assign", "name": "observed", "value": {
+                "kind": "images_check", "condition": condition}})
+            self.assert_structure_applied("", result)
+
+    def test_combined_forms_reject_unbounded_or_individual_timeout_and_invalid_policy_fields(self):
+        condition = {"kind": "image", "alias": "ready", "target_id": "ready"}
+        forms = (
+            {"kind": "images_if", "condition": condition, "timeout_seconds": 5, "include_else": False},
+            {"kind": "assign", "name": "observed", "value": {"kind": "images_wait", "condition": condition, "timeout_seconds": 5}},
+        )
+        for template in forms:
+            for timeout in (True, -1, float("inf"), "5; evil()", None):
+                updated = json.loads(json.dumps(template))
+                updated.get("value", updated)["timeout_seconds"] = timeout
+                self.assert_rejected("", self.insert("", template=updated))
+            updated = json.loads(json.dumps(template))
+            updated.get("value", updated)["threshold"] = 7
+            self.assert_rejected("", self.insert("", template=updated))
+        self.assert_rejected("", self.insert("", template={"kind": "images_execution_group", "condition": condition,
+                                                           "label": "Ready", "policy": "priority"}))
+
     def test_per_use_image_thresholds_preserve_existing_source_and_cover_all_four_forms(self):
         source = "# 😀 keep this comment\r\ndef routine():\r\n\tpass  # retained\r\n"
         forms = (
@@ -599,6 +687,81 @@ class SourceAnalysisTests(unittest.TestCase):
                 allowed = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
                 self.assertEqual([], allowed["image_results"])
                 self.assert_rejected(source, self.insert(source, allowed["id"], {"kind": "tap_group_result", "binding": "group"}))
+
+    def test_combined_fresh_matches_offer_only_images_guaranteed_by_the_boolean_condition(self):
+        checks = {
+            "found['a'] and not found['b']": ["a"],
+            "found['a'] and found['b']": ["a", "b"],
+            "found['a'] or found['b']": [],
+            "not found['a']": [],
+            "not not found['a']": ["a"],
+            "(found['a'] and found['b']) or (found['a'] and found['c'])": ["a"],
+            "not (not found['a'] or found['b'])": ["a"],
+        }
+        for expression, aliases in checks.items():
+            with self.subTest(expression=expression):
+                source = ("with macro.execution_group('Ready', entry_check=lambda: macro.check_images("
+                          "{'a': {'target': 'ready', 'threshold': 3}, 'b': {'target': 'done'}, 'c': {'target': 'other'}}, "
+                          "lambda found: " + expression + ")) as group:\n"
+                          "    if group.allowed:\n        pass\n    else:\n        pass\n")
+                group_body = self.analyze(source)["statements"][0]["blocks"][0]
+                allowed, denied = group_body["statements"][0]["blocks"]
+                self.assertEqual([], group_body["image_results"])
+                self.assertEqual([], denied["image_results"])
+                self.assertEqual(aliases, [result["alias"] for result in allowed["image_results"]])
+                # A compound result itself has no coordinates. A positive named
+                # observation may be tapped only under the group's allowed branch.
+                self.assert_rejected(source, self.insert(source, allowed["id"], {"kind": "tap_group_result", "binding": "group"}))
+                for alias in ("a", "b", "c"):
+                    template = {"kind": "tap_group_result", "binding": "group", "alias": alias}
+                    result = self.insert(source, allowed["id"], template)
+                    if alias in aliases:
+                        self.assert_structure_applied(source, result)
+                        self.assertIn("macro.tap(group.entry_result[" + repr(alias) + "]['x'], group.entry_result[" + repr(alias) + "]['y'])",
+                                      result["analysis"]["source"])
+                    else:
+                        self.assert_rejected(source, result)
+                    self.assert_rejected(source, self.insert(source, denied["id"], template))
+
+    def test_combined_fresh_match_recognition_preserves_unknown_handwritten_python_conservatively(self):
+        checks = (
+            "macro.check_images({'a': {'target': variable}}, lambda found: found['a'])",
+            "macro.check_images({'a': {'target': 'ready', 'threshold': limit}}, lambda found: found['a'])",
+            "macro.check_images({'a': {'target': 'ready', 'threshold': True}}, lambda found: found['a'])",
+            "macro.check_images({'a': {'target': 'ready', 'extra': True}}, lambda found: found['a'])",
+            "macro.check_images({'a': {'target': 'ready'}, 'a': {'target': 'done'}}, lambda found: found['a'])",
+            "macro.check_images({'a': {'target': 'ready'}}, lambda found: found['unknown'])",
+            "macro.check_images({'a': {'target': 'ready'}}, lambda found: helper(found))",
+            "macro.check_images({'a': {'target': 'ready'}}, lambda found: found['a'] is not None)",
+            "macro.check_images({'a': {'target': 'ready'}}, lambda found=None: found['a'])",
+            "macro.check_images({'a': {'target': 'ready'}}, lambda *found: found['a'])",
+            "macro.check_images({'a': {'target': 'ready'}}, lambda found: found['a'], **options)",
+            "macro.check_images(targets, lambda found: found['a'])",
+        )
+        for check in checks:
+            with self.subTest(check=check):
+                source = ("# retain\nwith macro.execution_group('Ready', entry_check=lambda: " + check + ") as group:\n"
+                          "    if group.allowed:\n        pass  # retained\n")
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"])
+                allowed = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                self.assertEqual([], allowed["image_results"])
+                self.assert_rejected(source, self.insert(source, allowed["id"], {"kind": "tap_group_result", "binding": "group", "alias": "a"}))
+
+    def test_combined_fresh_aliases_remain_scoped_and_group_mutation_invalidates_projection(self):
+        source = ("with macro.execution_group('Both', entry_check=lambda: macro.check_images("
+                  "{'a': {'target': 'ready'}, 'b': {'target': 'done'}}, lambda found: found['a'] and found['b'])) as group:\n"
+                  "    if group.allowed:\n        pass\n")
+        allowed = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual(["a", "b"], [result["alias"] for result in allowed["image_results"]])
+        template = {"kind": "tap_group_result", "binding": "group", "alias": "a"}
+        for block in ("statement", "statement/0/body"):
+            self.assert_rejected(source, self.insert(source, block, template))
+        for write in ("group = other", "group.entry_result['a'] = None", "del group.entry_result['b']"):
+            changed = source + "    " + write + "\n"
+            allowed = self.analyze(changed)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+            self.assertEqual([], allowed["image_results"])
+            self.assert_rejected(changed, self.insert(changed, allowed["id"], template))
 
     def test_group_and_tap_templates_preserve_unicode_and_reject_identifier_or_policy_injection(self):
         template = {"kind": "image_execution_group", "label": "'); evil(); # 😀", "policy": "wait",

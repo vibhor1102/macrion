@@ -45,6 +45,7 @@ data class PythonSourceImageResult(
     val binding: String,
     val targetId: String,
     val label: String? = null,
+    val alias: String? = null,
 )
 
 data class PythonSourceStatement(
@@ -70,6 +71,14 @@ data class PythonSourceAnalysis(
     val rootBlock: PythonSourceBlock? = null,
 )
 
+/** Insert-time screen conditions, discarded after producing ordinary Python. */
+sealed interface PythonSourceImageCondition {
+    data class Image(val alias: String, val targetId: String, val threshold: Int? = null) : PythonSourceImageCondition
+    data class All(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
+    data class Any(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
+    data class Not(val child: PythonSourceImageCondition) : PythonSourceImageCondition
+}
+
 /** Insert-time values that produce ordinary Python expressions, never a second saved program. */
 sealed interface PythonSourceValue {
     data class BooleanLiteral(val value: Boolean) : PythonSourceValue
@@ -80,6 +89,8 @@ sealed interface PythonSourceValue {
     data class Setting(val key: String) : PythonSourceValue
     data class ImageCheck(val targetId: String, val threshold: Int? = null) : PythonSourceValue
     data class ImageWait(val targetId: String, val timeoutSeconds: Double, val threshold: Int? = null) : PythonSourceValue
+    data class ImagesCheck(val condition: PythonSourceImageCondition) : PythonSourceValue
+    data class ImagesWait(val condition: PythonSourceImageCondition, val timeoutSeconds: Double) : PythonSourceValue
 }
 
 /** Values for bundled templates, never arbitrary generated source or evaluated expressions. */
@@ -103,11 +114,21 @@ sealed interface PythonSourceTemplate {
         val targetId: String,
         val threshold: Int? = null,
     ) : PythonSourceTemplate
+    data class ImagesIf(
+        val condition: PythonSourceImageCondition,
+        val timeoutSeconds: Double,
+        val includeElse: Boolean = true,
+    ) : PythonSourceTemplate
+    data class ImagesExecutionGroup(
+        val label: String,
+        val policy: String,
+        val condition: PythonSourceImageCondition,
+    ) : PythonSourceTemplate
     data class ExecutionGroup(val label: String, val policy: String) : PythonSourceTemplate
     data object CancellationHandler : PythonSourceTemplate
     data class Parallel(val name: String, val label: String) : PythonSourceTemplate
     data object StopMacro : PythonSourceTemplate
-    data class TapGroupResult(val binding: String) : PythonSourceTemplate
+    data class TapGroupResult(val binding: String, val alias: String? = null) : PythonSourceTemplate
     data class Repeat(val count: Int) : PythonSourceTemplate
     data class Function(val name: String) : PythonSourceTemplate
     data class Call(val name: String) : PythonSourceTemplate
@@ -306,7 +327,8 @@ private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = Python
     canInsert = optBoolean("can_insert", false),
     insertRejection = nullableString("insert_rejection"),
     imageResults = optJSONArray("image_results")?.mapObjects {
-        PythonSourceImageResult(it.getString("binding"), it.getString("target_id"), it.nullableString("label"))
+        PythonSourceImageResult(it.getString("binding"), it.getString("target_id"), it.nullableString("label"),
+            it.nullableString("alias"))
     } ?: emptyList(),
 )
 
@@ -329,6 +351,11 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceTemplate.ImageExecutionGroup -> put("kind", "image_execution_group")
             .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
             .apply { template.threshold?.let { put("threshold", it) } }
+        is PythonSourceTemplate.ImagesIf -> put("kind", "images_if")
+            .put("condition", template.condition.toJson()).put("timeout_seconds", template.timeoutSeconds)
+            .put("include_else", template.includeElse)
+        is PythonSourceTemplate.ImagesExecutionGroup -> put("kind", "images_execution_group")
+            .put("label", template.label).put("policy", template.policy).put("condition", template.condition.toJson())
         is PythonSourceTemplate.ExecutionGroup -> put("kind", "execution_group")
             .put("label", template.label).put("policy", template.policy)
         PythonSourceTemplate.CancellationHandler -> put("kind", "cancellation_handler")
@@ -336,6 +363,7 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("name", template.name).put("label", template.label)
         PythonSourceTemplate.StopMacro -> put("kind", "stop_macro")
         is PythonSourceTemplate.TapGroupResult -> put("kind", "tap_group_result").put("binding", template.binding)
+            .apply { template.alias?.let { put("alias", it) } }
         is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
         is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)
         is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)
@@ -357,7 +385,42 @@ private fun PythonSourceValue.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceValue.ImageWait -> put("kind", "image_wait").put("target_id", value.targetId)
             .put("timeout_seconds", value.timeoutSeconds)
             .apply { value.threshold?.let { put("threshold", it) } }
+        is PythonSourceValue.ImagesCheck -> put("kind", "images_check").put("condition", value.condition.toJson())
+        is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
+            .put("timeout_seconds", value.timeoutSeconds)
     }
+}
+
+private fun PythonSourceImageCondition.toJson(): JSONObject {
+    var remainingNodes = 64
+    val aliases = mutableSetOf<String>()
+    fun visit(condition: PythonSourceImageCondition, depth: Int): JSONObject {
+        require(depth <= 8 && remainingNodes-- > 0) { "The visual condition is too deeply nested or large." }
+        return JSONObject().apply {
+            when (condition) {
+                is PythonSourceImageCondition.Image -> {
+                    require(condition.alias.isNotEmpty() && condition.targetId.isNotEmpty() && aliases.add(condition.alias)) {
+                        "Each image condition needs a unique name and an owned target."
+                    }
+                    put("kind", "image").put("alias", condition.alias).put("target_id", condition.targetId)
+                    condition.threshold?.let {
+                        require(it in 1..20) { "An image threshold must be from 1 to 20 percent." }
+                        put("threshold", it)
+                    }
+                }
+                is PythonSourceImageCondition.All -> {
+                    require(condition.children.isNotEmpty()) { "All conditions needs at least one child." }
+                    put("kind", "all").put("children", JSONArray(condition.children.map { visit(it, depth + 1) }))
+                }
+                is PythonSourceImageCondition.Any -> {
+                    require(condition.children.isNotEmpty()) { "Any condition needs at least one child." }
+                    put("kind", "any").put("children", JSONArray(condition.children.map { visit(it, depth + 1) }))
+                }
+                is PythonSourceImageCondition.Not -> put("kind", "not").put("child", visit(condition.child, depth + 1))
+            }
+        }
+    }
+    return visit(this, 1)
 }
 
 private fun JSONObject.toSpan() = PythonSourceSpan(getInt("start"), getInt("end"))

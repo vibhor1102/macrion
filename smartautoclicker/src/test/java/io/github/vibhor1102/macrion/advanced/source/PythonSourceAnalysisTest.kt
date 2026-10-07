@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 66)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 74)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -319,13 +319,101 @@ class PythonSourceAnalysisTest {
     }
 
     @Test
+    fun `combined insertion transport carries a bounded transient tree and named result references`() = runTest {
+        val condition = PythonSourceImageCondition.All(listOf(
+            PythonSourceImageCondition.Image("ready:🙂", "target:ready", 3),
+            PythonSourceImageCondition.Not(PythonSourceImageCondition.Any(listOf(
+                PythonSourceImageCondition.Image("done", "target:done"),
+                PythonSourceImageCondition.Image("popup", "target:popup"),
+            ))),
+        ))
+        val templates = listOf(
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImagesCheck(condition)),
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImagesWait(condition, 5.5)),
+            PythonSourceTemplate.ImagesIf(condition, 5.5, false),
+            PythonSourceTemplate.ImagesExecutionGroup("Together", "wait", condition),
+            PythonSourceTemplate.TapGroupResult("group", "ready:🙂"),
+        )
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals("# exact draft\n", arguments.first())
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            if (calls == 4) {
+                assertEquals("tap_group_result", template.getString("kind"))
+                assertEquals("group", template.getString("binding"))
+                assertEquals("ready:🙂", template.getString("alias"))
+            } else {
+                val fields = if (template.has("value")) template.getJSONObject("value") else template
+                assertEquals(listOf("images_check", "images_wait", "images_if", "images_execution_group")[calls], fields.getString("kind"))
+                val root = fields.getJSONObject("condition")
+                assertEquals("all", root.getString("kind"))
+                val children = root.getJSONArray("children")
+                assertEquals(2, children.length())
+                assertEquals("ready:🙂", children.getJSONObject(0).getString("alias"))
+                assertEquals("target:ready", children.getJSONObject(0).getString("target_id"))
+                assertEquals(3, children.getJSONObject(0).getInt("threshold"))
+                assertEquals("not", children.getJSONObject(1).getString("kind"))
+                val any = children.getJSONObject(1).getJSONObject("child")
+                assertEquals("any", any.getString("kind"))
+                assertFalse(any.getJSONArray("children").getJSONObject(0).has("threshold"))
+                if (calls in 1..2) assertEquals(5.5, fields.getDouble("timeout_seconds"), 0.0)
+                else assertFalse(fields.has("timeout_seconds"))
+                if (calls == 2) assertFalse(fields.getBoolean("include_else"))
+                if (calls == 3) assertEquals("wait", fields.getString("policy"))
+            }
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson("# exact draft\n"))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure("# exact draft\n", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `combined condition serialization rejects invalid trees before host transport`() = runTest {
+        val image = PythonSourceImageCondition.Image("ready", "target:ready")
+        var tooDeep: PythonSourceImageCondition = image
+        repeat(8) { tooDeep = PythonSourceImageCondition.Not(tooDeep) }
+        val invalid = listOf(
+            PythonSourceImageCondition.All(emptyList()),
+            PythonSourceImageCondition.Any(emptyList()),
+            PythonSourceImageCondition.All(listOf(image, image)),
+            PythonSourceImageCondition.Image("", "target:ready"),
+            PythonSourceImageCondition.Image("ready", ""),
+            PythonSourceImageCondition.Image("ready", "target:ready", 0),
+            PythonSourceImageCondition.Image("ready", "target:ready", 21),
+            tooDeep,
+            PythonSourceImageCondition.All(List(64) { PythonSourceImageCondition.Image("image$it", "target:ready") }),
+        )
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            throw AssertionError("Invalid conditions must not reach the Python host")
+        }, UnconfinedTestDispatcher(testScheduler))
+        invalid.forEach { condition ->
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.Insert(
+                    "source-revision", "statement", null, PythonSourceTemplate.ImagesIf(condition, 5.0),
+                ))
+                throw AssertionError("Expected rejection for $condition")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+    }
+
+    @Test
     fun `JSON block metadata transports scoped image matches and preserves optional labels`() = runTest {
         val source = "# Parser fixture, never executed\n"
         val allowed = JSONObject().put("id", "statement:0/body:0/body").put("label", "Body")
             .put("statements", JSONArray()).put("image_results", JSONArray()
                 .put(JSONObject().put("binding", "_macrion_group_1").put("target_id", "ready:🙂").put("label", "Ready action"))
                 .put(JSONObject().put("binding", "K").put("target_id", "popup").put("label", JSONObject.NULL))
-                .put(JSONObject().put("binding", "legacy").put("target_id", "older")))
+                .put(JSONObject().put("binding", "legacy").put("target_id", "older"))
+                .put(JSONObject().put("binding", "batch").put("target_id", "ready").put("label", "Together").put("alias", "ready:🙂")))
         val guard = statementJson("statement:0/body:0", "If", "Allowed branch", source.length)
             .put("blocks", JSONArray().put(allowed))
         val body = JSONObject().put("id", "statement:0/body").put("label", "Body")
@@ -344,6 +432,7 @@ class PythonSourceAnalysisTest {
             PythonSourceImageResult("_macrion_group_1", "ready:🙂", "Ready action"),
             PythonSourceImageResult("K", "popup"),
             PythonSourceImageResult("legacy", "older"),
+            PythonSourceImageResult("batch", "ready", "Together", "ready:🙂"),
         ), groupBody.statements.single().blocks.single().imageResults)
     }
 

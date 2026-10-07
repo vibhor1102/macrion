@@ -93,6 +93,22 @@ class _Macro:
     def detect_image(self, target, *, threshold=None):
         return self._capabilities.detect_image(target, threshold=threshold)
 
+    def check_images(self, images, predicate):
+        """Return one current image batch when an ordinary Python condition holds."""
+        if not callable(predicate):
+            raise TypeError("A screen condition predicate must be callable")
+        matches = self._capabilities.detect_images(images)
+
+        def evaluate():
+            result = predicate(matches)
+            if inspect.isawaitable(result) or inspect.isgenerator(result) or inspect.isasyncgen(result):
+                if inspect.iscoroutine(result) or inspect.isgenerator(result):
+                    result.close()
+                raise TypeError("Screen condition predicates must execute synchronously; returned asynchronous/generator work was not run")
+            return bool(result)
+
+        return matches if self._runtime.check(evaluate) else None
+
     def tap(self, x, y):
         return self._runtime.action("Tap", fn=lambda: self._capabilities.tap(x, y))
 

@@ -134,6 +134,19 @@ class PythonWorkerCapabilitiesTest {
     }
 
     @Test
+    fun `combined image checks cross the bridge as one ordinary request`() {
+        val operations = ConcurrentLinkedQueue<Pair<String, String>>()
+        val bridge = bridge(submitRequest = { _, operation, payload -> operations.add(operation to payload) })
+        val payload = "{\"images\":{\"ready\":{\"target\":\"ready\"},\"done\":{\"target\":\"done\"}}}"
+        val id = offMain { bridge.submit("detect_images", payload) }
+
+        assertEquals(listOf("detect_images" to payload), operations.toList())
+        val result = "{\"matches\":{\"ready\":{\"x\":12,\"y\":34},\"done\":null}}"
+        complete(bridge, id, "ok", result)
+        assertEquals(result, JSONObject(offMain { bridge.poll(id, 0) }!!).getString("message"))
+    }
+
+    @Test
     fun `parallel Python submissions assign unique IDs in the same order as outgoing requests`() {
         val posted = ConcurrentLinkedQueue<Long>()
         val bridge = bridge(submitRequest = { id, _, _ -> posted.add(id) })

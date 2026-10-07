@@ -249,8 +249,70 @@ def _statement_metadata(node, positions, tokens):
     }
 
 
-def _image_group_result(node):
-    """Recognize an exact fresh image entry check without evaluating authored code."""
+def _batch_image_results(detection):
+    """Recognize named observations plus a pure Boolean predicate, never running it."""
+    if not _macro_call(detection, "check_images") or len(detection.args) != 2 or detection.keywords:
+        return None
+    targets, predicate = detection.args
+    if not isinstance(targets, ast.Dict) or not targets.keys or len(targets.keys) > 64 or \
+            not isinstance(predicate, ast.Lambda):
+        return None
+    arguments = predicate.args
+    if arguments.posonlyargs or len(arguments.args) != 1 or arguments.defaults or arguments.kwonlyargs or \
+            arguments.vararg or arguments.kwarg:
+        return None
+    name = arguments.args[0].arg
+    images = {}
+    for alias, options in zip(targets.keys, targets.values):
+        if not isinstance(alias, ast.Constant) or not isinstance(alias.value, str) or not alias.value or \
+                alias.value in images or not isinstance(options, ast.Dict):
+            return None
+        fields = {}
+        for key, value in zip(options.keys, options.values):
+            if not isinstance(key, ast.Constant) or not isinstance(key.value, str) or key.value in fields:
+                return None
+            fields[key.value] = value
+        if not {"target"} <= set(fields) or set(fields) - {"target", "threshold"}:
+            return None
+        target = fields["target"]
+        if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
+            return None
+        if "threshold" in fields:
+            threshold = fields["threshold"]
+            if not isinstance(threshold, ast.Constant) or type(threshold.value) is not int or \
+                    not 1 <= threshold.value <= 20:
+                return None
+        images[alias.value] = target.value
+
+    remaining = 64
+
+    def guaranteed(node, truth=True, depth=1):
+        # Keep this recognition bounded like insertion. Unknown Python remains
+        # source-editable, without promising that its result is a usable match.
+        nonlocal remaining
+        remaining -= 1
+        if depth > 8 or remaining < 0:
+            raise ValueError("Condition is too large")
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == name and \
+                isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str) and node.slice.value in images:
+            return {node.slice.value} if truth else set()
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return guaranteed(node.operand, not truth, depth + 1)
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
+            children = [guaranteed(child, truth, depth + 1) for child in node.values]
+            requires_all = isinstance(node.op, ast.And) == truth
+            return set.union(*children) if requires_all else set.intersection(*children)
+        raise ValueError("Unknown condition")
+
+    try:
+        positive = guaranteed(predicate.body)
+    except ValueError:
+        return None
+    return [{"alias": alias, "target_id": target} for alias, target in images.items() if alias in positive]
+
+
+def _image_group_results(node):
+    """Recognize exact fresh entry matches without evaluating authored code."""
     if not isinstance(node, ast.With) or len(node.items) != 1:
         return None
     item = node.items[0]
@@ -271,24 +333,31 @@ def _image_group_result(node):
             check.args.kwonlyargs or check.args.vararg or check.args.kwarg:
         return None
     detection = check.body
-    if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or len(detection.keywords) > 1:
-        return None
-    if detection.keywords:
-        argument = detection.keywords[0]
-        if argument.arg != "threshold" or not isinstance(argument.value, ast.Constant) or \
-                type(argument.value.value) is not int or not 1 <= argument.value.value <= 20:
+    if _macro_call(detection, "check_images"):
+        results = _batch_image_results(detection)
+        if results is None:
             return None
-    target = detection.args[0]
-    if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
-        return None
+    else:
+        if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or len(detection.keywords) > 1:
+            return None
+        if detection.keywords:
+            argument = detection.keywords[0]
+            if argument.arg != "threshold" or not isinstance(argument.value, ast.Constant) or \
+                    type(argument.value.value) is not int or not 1 <= argument.value.value <= 20:
+                return None
+        target = detection.args[0]
+        if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
+            return None
+        results = [{"target_id": target.value}]
     binding = item.optional_vars.id
     # A handwritten reassignment can make a syntactic `binding.allowed` refer to
     # a different object. Be conservative rather than offer an obsolete match.
     if any(binding in _written_names(child) for child in node.body):
         return None
     label = call.args[0] if call.args else keywords.get("name")
-    return {"binding": binding, "target_id": target.value,
-            "label": label.value if isinstance(label, ast.Constant) and isinstance(label.value, str) else None}
+    return [{**result, "binding": binding,
+             "label": label.value if isinstance(label, ast.Constant) and isinstance(label.value, str) else None}
+            for result in results]
 
 
 def _macro_call(node, method):
@@ -363,14 +432,15 @@ def _structure(tree, positions):
             if getattr(node, "body", None):
                 body_groups = child_groups
                 body_results = child_results
-                result = _image_group_result(node)
-                if result is not None:
-                    body_groups = {**child_groups, result["binding"]: result}
+                results = _image_group_results(node)
+                if results:
+                    body_groups = {**child_groups, results[0]["binding"]: results}
                 if isinstance(node, ast.If) and isinstance(node.test, ast.Attribute) and \
                         node.test.attr == "allowed" and isinstance(node.test.value, ast.Name):
-                    result = child_groups.get(node.test.value.id)
-                    if result is not None:
-                        body_results = {**child_results, result["binding"]: result}
+                    results = child_groups.get(node.test.value.id)
+                    if results is not None:
+                        body_results = {**child_results, **{
+                            (result["binding"], result.get("alias")): result for result in results}}
                 visit(node.body, statement_id + "/body", groups=body_groups, image_results=body_results)
             for handler_index, handler in enumerate(getattr(node, "handlers", ())):
                 visit(handler.body, statement_id + "/handler/" + str(handler_index),
@@ -609,6 +679,46 @@ def _threshold_keyword(fields):
     return ", threshold=" + str(threshold)
 
 
+def _images_source(condition):
+    """Discard the insert-time tree after rendering one ordinary Python check."""
+    targets = {}
+    remaining = 64
+
+    def visit(node, depth):
+        nonlocal remaining
+        remaining -= 1
+        if depth > 8 or remaining < 0:
+            raise ValueError("The visual condition is too deeply nested or large.")
+        if not isinstance(node, dict):
+            raise ValueError("Choose a supported screen condition.")
+        kind = node.get("kind")
+        if kind == "image":
+            if not {"kind", "alias", "target_id"} <= set(node) or \
+                    set(node) - {"kind", "alias", "target_id", "threshold"}:
+                raise ValueError("The image condition fields are invalid.")
+            alias, target = node["alias"], node["target_id"]
+            if not isinstance(alias, str) or not alias or alias in targets or not isinstance(target, str) or not target:
+                raise ValueError("Each image condition needs a unique name and an owned target.")
+            options = {"target": target}
+            if "threshold" in node:
+                _threshold_keyword(node)
+                options["threshold"] = node["threshold"]
+            targets[alias] = options
+            return "found[" + repr(alias) + "]"
+        if kind in ("all", "any"):
+            children = node.get("children")
+            if set(node) != {"kind", "children"} or not isinstance(children, list) or not children:
+                raise ValueError("All and Any conditions need at least one child.")
+            operator = " and " if kind == "all" else " or "
+            return "(" + operator.join(visit(child, depth + 1) for child in children) + ")"
+        if kind == "not" and set(node) == {"kind", "child"}:
+            return "(not " + visit(node["child"], depth + 1) + ")"
+        raise ValueError("Choose an Image, All, Any, or Not condition.")
+
+    expression = visit(condition, 1)
+    return "macro.check_images(" + repr(targets) + ", lambda found: " + expression + ")"
+
+
 def _value_source(value):
     """Typed insert-time input, rendered as one ordinary, non-evaluated expression."""
     if not isinstance(value, dict):
@@ -617,7 +727,8 @@ def _value_source(value):
     keys = {
         "bool": {"value"}, "int": {"value"}, "decimal": {"value"}, "text": {"value"},
         "reference": {"name"}, "setting": {"key"}, "image_check": {"target_id"},
-        "image_wait": {"target_id", "timeout_seconds"},
+        "image_wait": {"target_id", "timeout_seconds"}, "images_check": {"condition"},
+        "images_wait": {"condition", "timeout_seconds"},
     }.get(kind)
     optional = {"threshold"} if kind in ("image_check", "image_wait") else set()
     if keys is None or not {"kind", *keys} <= set(value) or set(value) - {"kind", *keys, *optional}:
@@ -642,14 +753,17 @@ def _value_source(value):
         return repr(literal)
     if kind == "reference":
         return _identifier(value["name"])
-    key = "key" if kind == "setting" else "target_id"
-    text = value[key]
-    if not isinstance(text, str) or not text:
-        raise ValueError("Enter text for " + key + ".")
-    if kind == "setting":
-        return "macro.setting(" + repr(text) + ")"
-    detection = "macro.detect_image(" + repr(text) + _threshold_keyword(value) + ")"
-    if kind == "image_check":
+    if kind in ("images_check", "images_wait"):
+        detection = _images_source(value["condition"])
+    else:
+        key = "key" if kind == "setting" else "target_id"
+        text = value[key]
+        if not isinstance(text, str) or not text:
+            raise ValueError("Enter text for " + key + ".")
+        if kind == "setting":
+            return "macro.setting(" + repr(text) + ")"
+        detection = "macro.detect_image(" + repr(text) + _threshold_keyword(value) + ")"
+    if kind in ("image_check", "images_check"):
         return detection
     timeout = value["timeout_seconds"]
     if type(timeout) not in (int, float) or \
@@ -705,8 +819,9 @@ def _template_source(template, tree, block):
     if kind == "delay":
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"
-    if kind in ("execution_group", "image_execution_group"):
-        require_keys({"label", "policy", "target_id"} if kind == "image_execution_group" else {"label", "policy"},
+    if kind in ("execution_group", "image_execution_group", "images_execution_group"):
+        require_keys({"label", "policy", "target_id"} if kind == "image_execution_group" else
+                     {"label", "policy", "condition"} if kind == "images_execution_group" else {"label", "policy"},
                      {"threshold"} if kind == "image_execution_group" else ())
         policy = text("policy")
         if policy not in ("wait", "cancel", "concurrent"):
@@ -715,9 +830,9 @@ def _template_source(template, tree, block):
         group = "with macro.execution_group(" + repr(text("label", nonempty=True)) + ", policy=" + repr(policy)
         if kind == "execution_group":
             return group + ") as " + binding + ":\n    pass"
-        return (group +
-                ", entry_check=lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) +
-                _threshold_keyword(template) + ")) as " +
+        detection = (_images_source(template["condition"]) if kind == "images_execution_group" else
+                     "macro.detect_image(" + repr(text("target_id", nonempty=True)) + _threshold_keyword(template) + ")")
+        return (group + ", entry_check=lambda: " + detection + ") as " +
                 binding + ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
     if kind == "cancellation_handler":
         require_keys(set())
@@ -726,12 +841,14 @@ def _template_source(template, tree, block):
         require_keys(set())
         return "macro.stop_macro()"
     if kind == "tap_group_result":
-        require_keys({"binding"})
+        require_keys({"binding"}, {"alias"})
         binding = identifier("binding")
-        if not any(result["binding"] == binding for result in block["image_results"]):
+        alias = text("alias", nonempty=True) if "alias" in template else None
+        if not any(result["binding"] == binding and result.get("alias") == alias for result in block["image_results"]):
             raise ValueError("This fresh group result is not available in the selected source block.")
-        return "macro.tap(" + binding + ".entry_result['x'], " + binding + ".entry_result['y'])"
-    if kind in ("if", "image_if"):
+        result = binding + ".entry_result" + ("[" + repr(alias) + "]" if alias is not None else "")
+        return "macro.tap(" + result + "['x'], " + result + "['y'])"
+    if kind in ("if", "image_if", "images_if"):
         if kind == "if":
             require_keys({"condition", "include_else"})
             condition = template.get("condition")
@@ -739,10 +856,13 @@ def _template_source(template, tree, block):
                     condition.get("kind") != "boolean" or type(condition.get("value")) is not bool:
                 raise ValueError("Choose a boolean condition for this visual step.")
             expression = repr(condition["value"])
-        else:
+        elif kind == "image_if":
             require_keys({"target_id", "timeout_seconds", "include_else"}, {"threshold"})
             expression = ("macro.wait_for(lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) +
                           _threshold_keyword(template) + "), timeout=" + number("timeout_seconds") + ")")
+        else:
+            require_keys({"condition", "timeout_seconds", "include_else"})
+            expression = "macro.wait_for(lambda: " + _images_source(template["condition"]) + ", timeout=" + number("timeout_seconds") + ")"
         if type(template.get("include_else")) is not bool:
             raise ValueError("Choose whether this condition has an Else branch.")
         return "if " + expression + ":\n    pass" + ("\nelse:\n    pass" if template["include_else"] else "")

@@ -14,6 +14,9 @@ import time
 from macrion_runtime import GroupCancelled, MacroStopped
 
 
+_MAX_IMAGE_BATCH_SIZE = 64
+
+
 class CapabilityError(Exception):
     """An unavailable or failed host operation, distinct from an absent target."""
 
@@ -37,22 +40,44 @@ class Capabilities:
         result = self._request("detect_image", payload)
         if not isinstance(result, dict) or "match" not in result:
             raise CapabilityError("Host detection did not return a match outcome")
-        match = result["match"]
-        if match is None:
-            return None
-        if not isinstance(match, dict):
-            raise CapabilityError("Host detection returned an invalid match")
-        try:
-            x = self._number(match["x"])
-            y = self._number(match["y"])
-            width = self._number(match["frameWidth"])
-            height = self._number(match["frameHeight"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise CapabilityError("Host detection returned invalid screen coordinates") from error
-        if width <= 0 or height <= 0 or not (0 <= x < width and 0 <= y < height):
-            raise CapabilityError("Host detection coordinates lie outside the captured screen")
-        # Each observation remains an independent ordinary Python value.
-        return dict(match)
+        return self._match(result["match"])
+
+    def detect_images(self, images):
+        """Observe every aliased image against one host-owned screen capture."""
+        if not isinstance(images, dict) or not images:
+            raise ValueError("A screen condition requires a nonempty image alias dictionary")
+        if len(images) > _MAX_IMAGE_BATCH_SIZE:
+            raise ValueError(f"A screen condition supports at most {_MAX_IMAGE_BATCH_SIZE} image aliases")
+        validated = {}
+        for alias, spec in images.items():
+            if not isinstance(alias, str) or not alias:
+                raise ValueError("An image alias must be a nonempty string")
+            if not isinstance(spec, dict) or not {"target"} <= spec.keys() <= {"target", "threshold"}:
+                raise ValueError("An image specification requires target and only an optional threshold")
+            target = spec["target"]
+            if not isinstance(target, str) or target not in self._targets:
+                raise ValueError(f"Unknown owned image target: {target}")
+            validated[alias] = {"target": target}
+            if "threshold" in spec:
+                threshold = spec["threshold"]
+                if type(threshold) is not int or not 1 <= threshold <= 20:
+                    raise ValueError("Image threshold must be an integer from 1 to 20")
+                validated[alias]["threshold"] = threshold
+        # Validate the entire batch before submitting any Android work.
+        result = self._request("detect_images", {"images": validated})
+        if not isinstance(result, dict) or set(result) != {"matches"}:
+            raise CapabilityError("Host batch detection did not return match outcomes")
+        matches = result["matches"]
+        if not isinstance(matches, dict) or matches.keys() != validated.keys():
+            raise CapabilityError("Host batch detection returned different image aliases")
+        observations = {alias: self._match(matches[alias]) for alias in validated}
+        frame_dimensions = {
+            (match["frameWidth"], match["frameHeight"])
+            for match in observations.values() if match is not None
+        }
+        if len(frame_dimensions) > 1:
+            raise CapabilityError("Host batch detection returned inconsistent captured screen dimensions")
+        return observations
 
     def tap(self, x, y):
         x = self._number(x)
@@ -71,6 +96,23 @@ class Capabilities:
         if not isinstance(result, dict) or "value" not in result:
             raise CapabilityError("The host did not return a setting value")
         return result["value"]
+
+    def _match(self, match):
+        if match is None:
+            return None
+        if not isinstance(match, dict):
+            raise CapabilityError("Host detection returned an invalid match")
+        try:
+            x = self._number(match["x"])
+            y = self._number(match["y"])
+            width = self._number(match["frameWidth"])
+            height = self._number(match["frameHeight"])
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise CapabilityError("Host detection returned invalid screen coordinates") from error
+        if width <= 0 or height <= 0 or not (0 <= x < width and 0 <= y < height):
+            raise CapabilityError("Host detection coordinates lie outside the captured screen")
+        # Each observation remains an independent ordinary Python value.
+        return dict(match)
 
     def _request(self, operation, payload):
         runtime = self._runtime

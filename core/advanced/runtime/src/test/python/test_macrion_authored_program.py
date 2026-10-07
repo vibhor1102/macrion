@@ -35,6 +35,10 @@ TARGET_DEFAULTS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/target-defaults.py"
 ).read_text(encoding="utf-8")
+COMBINED_CONDITIONS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/combined-conditions.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -75,6 +79,57 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_combined_proof_uses_batches_shared_timeout_and_fresh_named_entry(self):
+        checks = 0
+        tapped = False
+
+        def reply(operation, payload):
+            nonlocal checks, tapped
+            if operation == "detect_images":
+                checks += 1
+                images = payload["images"]
+                self.assertIn(set(images), ({"ready", "done"}, {"ready", "override", "done"}, {"ready"}))
+                matches = {}
+                for alias, spec in images.items():
+                    target = spec["target"]
+                    self.assertIn(target, ("ready", "done"))
+                    if alias == "override":
+                        self.assertEqual({"target": "ready", "threshold": 3}, spec)
+                    else:
+                        self.assertEqual({"target": target}, spec)
+                    visible = (target == "done") == tapped
+                    matches[alias] = {
+                        "x": 10 if checks == 1 else 42, "y": 67,
+                        "frameWidth": 100, "frameHeight": 200,
+                        "threshold": spec.get("threshold", 5),
+                    } if visible else None
+                return {"matches": matches}
+            self.assertEqual("tap", operation)
+            self.assertFalse(tapped, "The proof must tap only its fresh positive named result")
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+            tapped = True
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(COMBINED_CONDITIONS_SOURCE, Bridge(reply), {
+            "id": "combined-conditions-proof", "revision": 1, "name": "Combined conditions proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual([
+            "All + Not passed: Ready present, Done absent",
+            "Any passed: individual matches retained",
+            "Nested All / Any / Not passed; explicit override retained",
+            "All timeout followed its ordinary unfulfilled path",
+            "Combined conditions proof passed: one-frame checks; one timeout; fresh Ready -> Done",
+        ], output.messages)
+        operations = [operation for operation, _ in bridge.requests]
+        self.assertTrue(tapped)
+        self.assertEqual(1, operations.count("tap"))
+        self.assertTrue(all(operation in ("detect_images", "tap") for operation in operations))
+        self.assertGreaterEqual(checks, 7)
+        self.assertEqual(["tap", "detect_images", "detect_images"], operations[-3:])
+
     def test_prepared_target_defaults_proof_retains_inherited_values_and_fresh_overrides(self):
         for target_default in (5, 10):
             with self.subTest(target_default=target_default):
@@ -255,6 +310,265 @@ class AuthoredProgramTests(unittest.TestCase):
                 self.assertEqual([], bridge.requests)
                 self.assertEqual(1, len(output.errors))
                 self.assertIn("integer from 1 to 20", output.errors[0])
+
+    def test_combined_image_condition_uses_plain_nested_logic_and_returns_named_matches(self):
+        expected_images = {
+            "start": {"target": "owned-ready"},
+            "ready": {"target": "owned-ready", "threshold": 3},
+            "done": {"target": "owned-done", "threshold": 20},
+        }
+        ready = {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200}
+
+        def reply(operation, payload):
+            self.assertEqual("detect_images", operation)
+            self.assertEqual({"images": expected_images}, payload)
+            return {"matches": {"start": None, "ready": ready, "done": None}}
+
+        result, output, bridge = self.run_program('''
+            def play():
+                observed = macro.check_images({
+                    "start": {"target": "owned-ready"},
+                    "ready": {"target": "owned-ready", "threshold": 3},
+                    "done": {"target": "owned-done", "threshold": 20},
+                }, lambda found: (found["start"] or found["ready"]) and not found["done"])
+                assert set(observed) == {"start", "ready", "done"}
+                assert observed["start"] is None and observed["done"] is None
+                macro.report(observed["ready"]["x"])
+                observed["ready"]["x"] = 12
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["42"], output.messages)
+        self.assertEqual(42, ready["x"], "Author edits must not alter the host observation")
+        self.assertEqual(1, len(bridge.requests))
+
+    def test_combined_wait_does_not_remember_matches_from_different_frames(self):
+        checks = 0
+        ready = {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200}
+
+        def reply(operation, payload):
+            nonlocal checks
+            checks += 1
+            self.assertEqual("detect_images", operation)
+            self.assertEqual({"images": {
+                "start": {"target": "owned-ready"},
+                "ready": {"target": "owned-done"},
+            }}, payload)
+            return {"matches": {"start": ready if checks % 2 else None,
+                                "ready": None if checks % 2 else ready}}
+
+        result, output, bridge = self.run_program('''
+            def current_screen():
+                return macro.check_images({
+                    "start": {"target": "owned-ready"},
+                    "ready": {"target": "owned-done"},
+                }, lambda found: found["start"] and found["ready"])
+            def play():
+                observed = macro.wait_for(current_screen, timeout=0.1, poll_interval=0.001)
+                assert observed is None, "Separate screens must not combine into a successful AND"
+                macro.report("One shared timeout; no remembered matches")
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["One shared timeout; no remembered matches"], output.messages)
+        self.assertGreaterEqual(len(bridge.requests), 2)
+
+    def test_combined_wait_succeeds_only_when_all_images_share_a_later_batch(self):
+        checks = 0
+        ready = {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200}
+
+        def reply(operation, payload):
+            nonlocal checks
+            checks += 1
+            self.assertEqual("detect_images", operation)
+            return {"matches": {
+                "start": ready if checks != 2 else None,
+                "ready": ready if checks != 1 else None,
+            }}
+
+        result, output, bridge = self.run_program('''
+            def current_screen():
+                return macro.check_images({
+                    "start": {"target": "owned-ready"},
+                    "ready": {"target": "owned-done"},
+                }, lambda found: found["start"] and found["ready"])
+            def play():
+                observed = macro.wait_for(current_screen, timeout=0.1, poll_interval=0.001)
+                assert observed["start"] and observed["ready"]
+                macro.report("Both visible together")
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Both visible together"], output.messages)
+        self.assertEqual(3, len(bridge.requests))
+
+    def test_combined_negative_only_success_returns_absence_without_invented_coordinates(self):
+        result, output, bridge = self.run_program('''
+            def play():
+                observed = macro.check_images({
+                    "done": {"target": "owned-done"},
+                }, lambda found: not found["done"])
+                assert observed == {"done": None}
+                macro.report("Done is absent")
+            macro.start_routine("Play", play)
+        ''', Bridge(lambda operation, payload: {"matches": {"done": None}}))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Done is absent"], output.messages)
+        self.assertEqual([("detect_images", {"images": {"done": {"target": "owned-done"}}})],
+                         bridge.requests)
+
+    def test_combined_group_entry_uses_fresh_named_match_and_retains_earlier_local(self):
+        checks = 0
+
+        def reply(operation, payload):
+            nonlocal checks
+            if operation == "detect_images":
+                checks += 1
+                self.assertEqual({"images": {
+                    "ready": {"target": "owned-ready", "threshold": 3},
+                    "done": {"target": "owned-done"},
+                }}, payload)
+                return {"matches": {"ready": {
+                    "x": 10 if checks == 1 else 42, "y": 67,
+                    "frameWidth": 100, "frameHeight": 200,
+                }, "done": None}}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+            return {"completed": True}
+
+        result, output, bridge = self.run_program('''
+            def current_screen():
+                return macro.check_images({
+                    "ready": {"target": "owned-ready", "threshold": 3},
+                    "done": {"target": "owned-done"},
+                }, lambda found: found["ready"] and not found["done"])
+            def play():
+                earlier = macro.wait_for(current_screen, timeout=0.1)
+                with macro.execution_group("Navigate", entry_check=current_screen) as group:
+                    if group.allowed:
+                        fresh = group.entry_result["ready"]
+                        macro.tap(fresh["x"], fresh["y"])
+                macro.report(earlier["ready"]["x"])
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["10"], output.messages)
+        self.assertEqual(["detect_images", "detect_images", "tap"],
+                         [operation for operation, _ in bridge.requests])
+
+    def test_combined_group_skips_if_condition_disappears_before_admission(self):
+        checks = 0
+
+        def reply(operation, payload):
+            nonlocal checks
+            checks += 1
+            self.assertEqual("detect_images", operation, "A skipped activation must not tap")
+            ready = {"x": 10, "y": 20, "frameWidth": 100, "frameHeight": 200}
+            return {"matches": {"ready": ready if checks == 1 else None}}
+
+        result, output, bridge = self.run_program('''
+            def current_screen():
+                return macro.check_images({"ready": {"target": "owned-ready"}},
+                                          lambda found: found["ready"])
+            def play():
+                earlier = macro.check_images({"ready": {"target": "owned-ready"}},
+                                             lambda found: found["ready"])
+                with macro.execution_group("Navigate", entry_check=current_screen) as group:
+                    if group.allowed:
+                        raise AssertionError("A vanished entry condition was admitted")
+                    else:
+                        assert group.entry_result is None
+                macro.report(earlier["ready"]["x"])
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["10"], output.messages)
+        self.assertEqual(2, len(bridge.requests))
+
+    def test_authored_invalid_combined_image_request_fails_before_host_dispatch(self):
+        cases = (
+            '{}',
+            '{"ready": {"target": "owned-ready"}, "unknown": {"target": "foreign"}}',
+            '{"ready": {"target": "owned-ready", "threshold": True}}',
+            '{"ready": {"target": "owned-ready", "threshold": 3.0}}',
+            '{"ready": {"target": "owned-ready", "threshold": None}}',
+            '{"ready": {"target": "owned-ready", "threshold": 0}}',
+            '{"ready": {"target": "owned-ready", "timeout": 1}}',
+            '{"ready": "owned-ready"}',
+            '{"": {"target": "owned-ready"}}',
+            '{str(index): {"target": "owned-ready"} for index in range(65)}',
+        )
+        for images in cases:
+            with self.subTest(images=images):
+                result, output, bridge = self.run_program(f'''
+                    def play():
+                        macro.check_images({images}, lambda found: True)
+                    macro.start_routine("Play", play)
+                ''')
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], bridge.requests)
+                self.assertEqual(1, len(output.errors))
+        result, output, bridge = self.run_program('''
+            def play():
+                macro.check_images({"ready": {"target": "owned-ready"}}, True)
+            macro.start_routine("Play", play)
+        ''')
+        self.assertEqual("error", result["status"])
+        self.assertEqual([], bridge.requests)
+        self.assertIn("must be callable", output.errors[0])
+
+    def test_combined_host_error_does_not_become_an_ordinary_wait_timeout(self):
+        class FailedBridge(Bridge):
+            def submit(self, operation, payload):
+                self.requests.append((operation, json.loads(payload)))
+                self.pending[1] = json.dumps({"status": "error", "message": "Screen capture unavailable"})
+                return 1
+
+        result, output, bridge = self.run_program('''
+            def play():
+                observed = macro.wait_for(lambda: macro.check_images({
+                    "ready": {"target": "owned-ready"},
+                }, lambda found: found["ready"]), timeout=0)
+                if observed is None:
+                    macro.report("Ordinary timeout")
+            macro.start_routine("Play", play)
+        ''', FailedBridge())
+        self.assertEqual("error", result["status"])
+        self.assertEqual([], output.messages)
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("Screen capture unavailable", output.errors[0])
+        self.assertEqual(1, len(bridge.requests))
+
+    def test_combined_predicate_cannot_return_unexecuted_async_or_generator_work(self):
+        definitions = (
+            'async def condition(found):\n    return True',
+            'def condition(found):\n    yield True',
+            'async def condition(found):\n    yield True',
+            'class Deferred:\n    def __await__(self):\n        yield True\n'
+            'def condition(found):\n    return Deferred()',
+        )
+        for definition in definitions:
+            with self.subTest(definition=definition):
+                source = definition + '''
+def play():
+    macro.check_images({"ready": {"target": "owned-ready"}}, condition)
+    macro.report("Unexecuted work was accepted")
+macro.start_routine("Play", play)
+'''
+                result, output, bridge = self.run_program(
+                    source, Bridge(lambda operation, payload: {"matches": {"ready": None}}),
+                )
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], output.messages)
+                self.assertEqual(1, len(output.errors))
+                self.assertIn("synchronously", output.errors[0])
+                self.assertEqual(1, len(bridge.requests))
 
     def test_prepared_fresh_match_proof_taps_the_entry_match_and_observes_done(self):
         ready_checks = 0
