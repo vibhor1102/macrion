@@ -84,11 +84,24 @@ class AdvancedMacroStore internal constructor(
         readDocument(id)
     }
 
-    /** Updates supplied keys, retaining the other chosen values and the authored revision. */
-    fun updateChosenValues(id: String, values: Map<String, AdvancedSettingValue>) = operation {
+    /**
+     * Updates supplied keys, retaining the other chosen values and the authored revision.
+     * A loaded overlay may retain an older declaration list until its next Play. Its live inputs
+     * are validated against that list, while ordinary edits use the latest saved declarations.
+     */
+    fun updateChosenValues(
+        id: String,
+        values: Map<String, AdvancedSettingValue>,
+        declarations: List<AdvancedSettingDeclaration>? = null,
+    ) = operation {
         val ownedValues = values.toMap()
         val document = readDocument(id)
-        validateChosenValues(document.draft, ownedValues)
+        val validationDraft = if (declarations == null) document.draft else {
+            val capturedDeclarations = declarations.toList()
+            AdvancedMacroFormat.validateSettingDeclarations(capturedDeclarations)
+            document.draft.copy(settings = capturedDeclarations)
+        }
+        validateChosenValues(validationDraft, ownedValues)
         writeAtomic(
             File(macroDirectory(id), VALUES_FILE),
             encodeValues(document.chosenValues + ownedValues).toString(),

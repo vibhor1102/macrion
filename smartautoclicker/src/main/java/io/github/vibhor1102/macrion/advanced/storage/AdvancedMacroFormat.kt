@@ -27,12 +27,15 @@ internal object AdvancedMacroFormat {
                     images.put(JSONObject().put("id", target.id).put("name", target.name))
                 }
             })
-            .put("settings", JSONArray().also { settings ->
-                draft.settings.forEach { setting ->
-                    settings.put(JSONObject().put("key", setting.key).put("name", setting.name)
-                        .put("defaultValue", encodeValue(setting.defaultValue)))
-                }
-            })
+            .put("settings", encodeSettings(draft.settings))
+
+    private fun encodeSettings(declarations: List<AdvancedSettingDeclaration>): JSONArray =
+        JSONArray().also { settings ->
+            declarations.forEach { setting ->
+                settings.put(JSONObject().put("key", setting.key).put("name", setting.name)
+                    .put("defaultValue", encodeValue(setting.defaultValue)))
+            }
+        }
 
     fun decodeSettings(json: JSONArray): List<AdvancedSettingDeclaration> {
         require(json.length() <= 128) { "Too many macro settings" }
@@ -93,9 +96,8 @@ internal object AdvancedMacroFormat {
     fun validateDraft(draft: AdvancedMacroDraft) {
         require(draft.name.isNotBlank() && draft.name.length <= 160) { "A macro needs a name of at most 160 characters" }
         require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
-        require(draft.imageTargets.size <= 64 && draft.settings.size <= 128) { "Too many macro targets or settings" }
+        require(draft.imageTargets.size <= 64) { "Too many macro image targets" }
         require(draft.imageTargets.map { it.id }.distinct().size == draft.imageTargets.size) { "Duplicate image target IDs" }
-        require(draft.settings.map { it.key }.distinct().size == draft.settings.size) { "Duplicate setting keys" }
         var totalImageBytes = 0L
         draft.imageTargets.forEach { target ->
             validateKey(target.id)
@@ -104,13 +106,25 @@ internal object AdvancedMacroFormat {
             totalImageBytes += target.encodedImage.size
         }
         require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
-        draft.settings.forEach { setting ->
-            validateKey(setting.key)
-            require(setting.name.isNotBlank() && setting.name.length <= 160) { "Invalid setting name" }
-            validateValue(setting.defaultValue)
-        }
+        validateSettingDeclarations(draft.settings)
         require(encodeDraftMetadata(draft).toString().toByteArray(Charsets.UTF_8).size <= MAX_METADATA_BYTES) {
             "Macro metadata is too large"
+        }
+    }
+
+    /** Declaration forms and storage share the same limits before a draft can be published. */
+    fun validateSettingDeclarations(declarations: List<AdvancedSettingDeclaration>) {
+        require(declarations.size <= 128) { "A macro supports at most 128 settings" }
+        require(declarations.map { it.key }.distinct().size == declarations.size) { "Duplicate setting keys" }
+        declarations.forEach { setting ->
+            validateKey(setting.key)
+            require(setting.name.isNotBlank() && setting.name.length <= 160) {
+                "A setting needs a name of at most 160 characters"
+            }
+            validateValue(setting.defaultValue)
+        }
+        require(encodeSettings(declarations).toString().toByteArray(Charsets.UTF_8).size <= MAX_METADATA_BYTES) {
+            "Macro settings metadata is too large"
         }
     }
 

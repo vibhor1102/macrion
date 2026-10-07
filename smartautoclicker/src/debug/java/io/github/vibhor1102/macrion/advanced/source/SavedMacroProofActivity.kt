@@ -61,7 +61,12 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroSummary
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingDeclaration
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingType
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+import io.github.vibhor1102.macrion.advanced.storage.advancedSettingInputText
+import io.github.vibhor1102.macrion.advanced.storage.advancedSettingType
+import io.github.vibhor1102.macrion.advanced.storage.removeAdvancedSettingDeclaration
+import io.github.vibhor1102.macrion.advanced.storage.updateAdvancedSettingDeclarations
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -90,6 +95,7 @@ class SavedMacroProofActivity : ComponentActivity() {
             val editor = viewModel.editor
             var structure by rememberSaveable { mutableStateOf(true) }
             var selected by remember { mutableStateOf<LiteralSelection?>(null) }
+            var settingSelection by remember { mutableStateOf<SettingDeclarationSelection?>(null) }
             LaunchedEffect(viewModel.launchId) {
                 viewModel.launchId?.let { id ->
                     val activity = if (viewModel.launchWithOverlay) OverlayMacroProofActivity::class.java else ScreenProofActivity::class.java
@@ -177,6 +183,38 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 ) { Text(stringResource(R.string.saved_macro_proof_save_draft)) }
                             }
                             item {
+                                Text(stringResource(R.string.saved_macro_proof_declarations), style = MaterialTheme.typography.titleSmall)
+                                Text(stringResource(R.string.saved_macro_proof_declaration_notice))
+                                val current = viewModel.document
+                                OutlinedButton(
+                                    enabled = current != null && !viewModel.busy && !state.isApplying,
+                                    onClick = {
+                                        current?.let {
+                                            viewModel.beginSettingEdit()
+                                            settingSelection = SettingDeclarationSelection(it.id, it.revision, null)
+                                        }
+                                    },
+                                ) { Text(stringResource(R.string.saved_macro_proof_add_setting)) }
+                                current?.draft?.settings?.forEach { declaration ->
+                                    TextButton(
+                                        enabled = !viewModel.busy && !state.isApplying,
+                                        onClick = {
+                                            viewModel.beginSettingEdit()
+                                            settingSelection = SettingDeclarationSelection(current.id, current.revision, declaration)
+                                        },
+                                    ) {
+                                        Column(Modifier.fillMaxWidth()) {
+                                            Text(declaration.name)
+                                            Text(stringResource(R.string.saved_macro_proof_declaration_summary,
+                                                declaration.key, stringResource(advancedSettingType(declaration.defaultValue).labelResource()),
+                                                advancedSettingInputText(declaration.defaultValue)),
+                                                style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                        }
+                                    }
+                                }
+                                if (current?.draft?.settings.isNullOrEmpty()) Text(stringResource(R.string.overlay_macro_proof_no_settings))
+                            }
+                            item {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(onClick = { structure = true }, enabled = !structure) {
                                         Text(stringResource(R.string.source_editor_proof_structure))
@@ -256,7 +294,6 @@ class SavedMacroProofActivity : ComponentActivity() {
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_assets), style = MaterialTheme.typography.titleSmall)
                                 viewModel.document?.draft?.imageTargets?.forEach { Text(it.name) }
-                                Text(stringResource(R.string.saved_macro_proof_setting_notice))
                             }
                             item {
                                 TextButton(onClick = { editor.setSource(SAVED_SAMPLE_SOURCE) }, enabled = !viewModel.busy) {
@@ -290,12 +327,36 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        settingSelection?.let { selection ->
+                            key(selection) {
+                                SettingDeclarationProofDialog(
+                                    declaration = selection.declaration,
+                                    busy = viewModel.busy || state.isApplying,
+                                    error = viewModel.declarationError,
+                                    onSave = { settingKey, name, type, defaultText ->
+                                        viewModel.updateSetting(selection, settingKey, name, type, defaultText) {
+                                            settingSelection = null
+                                        }
+                                    },
+                                    onRemove = {
+                                        viewModel.removeSetting(selection) { settingSelection = null }
+                                    },
+                                    onDismiss = { settingSelection = null },
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+internal data class SettingDeclarationSelection(
+    val macroId: String,
+    val revision: Long,
+    val declaration: AdvancedSettingDeclaration?,
+)
 
 @Keep
 internal class SavedMacroProofViewModel(
@@ -316,6 +377,8 @@ internal class SavedMacroProofViewModel(
     var macros by mutableStateOf<List<AdvancedMacroSummary>>(emptyList())
         private set
     var message by mutableStateOf<String?>(null)
+        private set
+    var declarationError by mutableStateOf<String?>(null)
         private set
     var launchId by mutableStateOf<String?>(null)
         private set
@@ -373,6 +436,71 @@ internal class SavedMacroProofViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 message = "Unable to save this draft: ${error.message}"
+            } finally { saving = false }
+        }
+    }
+
+    fun beginSettingEdit() { declarationError = null }
+
+    fun updateSetting(
+        selection: SettingDeclarationSelection,
+        key: String,
+        name: String,
+        type: AdvancedSettingType,
+        defaultText: String,
+        onSaved: () -> Unit,
+    ) {
+        saveSettingDeclarations(selection, onSaved) { declarations ->
+            updateAdvancedSettingDeclarations(declarations, selection.declaration?.key, key, name, type, defaultText)
+        }
+    }
+
+    fun removeSetting(selection: SettingDeclarationSelection, onSaved: () -> Unit) {
+        val key = selection.declaration?.key ?: return
+        saveSettingDeclarations(selection, onSaved) { removeAdvancedSettingDeclaration(it, key) }
+    }
+
+    private fun saveSettingDeclarations(
+        selection: SettingDeclarationSelection,
+        onSaved: () -> Unit,
+        edit: (List<AdvancedSettingDeclaration>) -> List<AdvancedSettingDeclaration>,
+    ) {
+        val current = document ?: return
+        val state = editor?.state?.value ?: return
+        if (busy || state.isApplying) return
+        if (current.id != selection.macroId || current.revision != selection.revision) {
+            declarationError = "This macro changed; reopen the setting before editing it."
+            return
+        }
+        val declarations = try { edit(current.draft.settings) }
+        catch (error: Exception) {
+            declarationError = error.message ?: "This setting declaration is invalid."
+            return
+        }
+        declarationError = null
+        if (declarations == current.draft.settings && state.source == current.draft.source) {
+            onSaved()
+            return
+        }
+        saving = true
+        viewModelScope.launch {
+            try {
+                // Save the exact current source and declarations as one revision. Incomplete Python
+                // is still an authored draft. Independently saved chosen values belong to the store.
+                val saved = withContext(Dispatchers.IO) {
+                    store.save(current.id, current.draft.copy(source = state.source, settings = declarations), current.revision)
+                }
+                document = saved
+                // Keep the same editor and its in-flight analysis; metadata never rewrites Python.
+                macros = macros.map { summary ->
+                    if (summary.id == saved.id) summary.copy(revision = saved.revision) else summary
+                }
+                message = "Saved declarations and Python draft in revision ${saved.revision}. Changes apply on the next Play."
+                onSaved()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                declarationError = "Unable to save this setting: ${error.message}"
             } finally { saving = false }
         }
     }

@@ -20,6 +20,24 @@
     <string name="saved_macro_proof_save_draft" translatable="false">Save draft</string>
     <string name="saved_macro_proof_assets" translatable="false">Macro-owned image targets</string>
     <string name="saved_macro_proof_setting_notice" translatable="false">Declared settings are configurable on the run screen. Chosen values are saved separately from the Python.</string>
+    <string name="saved_macro_proof_declarations" translatable="false">Declared macro settings</string>
+    <string name="saved_macro_proof_declaration_notice" translatable="false">Define names, types and defaults here. Configure chosen values in toolbar Settings. Declaration edits apply on the next Play.</string>
+    <string name="saved_macro_proof_add_setting" translatable="false">Add setting</string>
+    <string name="saved_macro_proof_edit_setting" translatable="false">Edit setting</string>
+    <string name="saved_macro_proof_setting_key" translatable="false">Key used by Python</string>
+    <string name="saved_macro_proof_setting_key_hint" translatable="false">1–64 letters, digits, underscores or hyphens. Each key must be unique.</string>
+    <string name="saved_macro_proof_setting_key_fixed" translatable="false">Existing keys stay fixed so Python references keep working.</string>
+    <string name="saved_macro_proof_setting_name" translatable="false">Display name</string>
+    <string name="saved_macro_proof_setting_default" translatable="false">Default value</string>
+    <string name="saved_macro_proof_type_toggle" translatable="false">Toggle</string>
+    <string name="saved_macro_proof_type_integer" translatable="false">Whole number</string>
+    <string name="saved_macro_proof_type_decimal" translatable="false">Decimal</string>
+    <string name="saved_macro_proof_type_text" translatable="false">Text</string>
+    <string name="saved_macro_proof_declaration_summary" translatable="false">%1$s · %2$s · default: %3$s</string>
+    <string name="saved_macro_proof_declaration_save_notice" translatable="false">Save declaration also saves the current Python draft, including unfinished code. Previously chosen values stay saved separately.</string>
+    <string name="saved_macro_proof_save_declaration" translatable="false">Save declaration</string>
+    <string name="saved_macro_proof_remove_setting" translatable="false">Remove declaration</string>
+    <string name="saved_macro_proof_declaration_remove_notice" translatable="false">Removing a declaration keeps its Python references. Update those uses before running. A type change uses its new default when the saved chosen value has a different type.</string>
     <string name="saved_macro_proof_reset" translatable="false">Restore sample in draft</string>
     <string name="saved_macro_proof_run" translatable="false">Run saved macro</string>
     <string name="saved_macro_proof_run_notice" translatable="false">This saved revision runs against its owned patterns. Leave the target untouched. Reports explain the current proof step.</string>

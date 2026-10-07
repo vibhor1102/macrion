@@ -224,6 +224,116 @@ class AdvancedMacroStoreTest {
     }
 
     @Test
+    fun `saving edited declarations with a dirty Python draft preserves latest live choices and owned assets`() {
+        val created = store.create(draft(), mapOf("enabled" to bool(false)))
+        val staleEditorDocument = store.load(created.id)
+        val oldRun = store.snapshot(created.id)
+        // The overlay changes a choice after the editor loads, without advancing the authored revision.
+        AdvancedMacroStore(root).updateChosenValues(created.id, mapOf("enabled" to bool(true)))
+        val source = "# edited café 🍃\r\nif unfinished(\n    # keep my draft exactly\r\n"
+        val declarations = listOf(
+            staleEditorDocument.draft.settings.single().copy(name = "Collect rewards", defaultValue = bool(false)),
+            AdvancedSettingDeclaration("message", "Report message", AdvancedSettingValue.TextValue("  New\n🍃")),
+        )
+
+        val saved = store.save(
+            created.id,
+            staleEditorDocument.draft.copy(source = source, settings = declarations),
+            staleEditorDocument.revision,
+        )
+        val nextRun = AdvancedMacroStore(root).snapshot(created.id)
+
+        assertEquals(2L, saved.revision)
+        assertEquals(source, nextRun.draft.source)
+        assertEquals(declarations, nextRun.draft.settings)
+        assertArrayEquals(byteArrayOf(1, 2, 3), nextRun.draft.imageTargets.single().encodedImage)
+        assertEquals("ready", nextRun.draft.imageTargets.single().id)
+        assertEquals("Ready", nextRun.draft.imageTargets.single().name)
+        assertEquals(mapOf("enabled" to bool(true)), nextRun.chosenValues)
+        assertEquals(bool(true), nextRun.settingValues()["enabled"])
+        assertEquals(AdvancedSettingValue.TextValue("  New\n🍃"), nextRun.settingValues()["message"])
+        assertEquals(nextRun.chosenValues, saved.chosenValues)
+
+        assertEquals(1L, oldRun.revision)
+        assertEquals("old program", oldRun.draft.source)
+        assertEquals("Enabled", oldRun.draft.settings.single().name)
+        assertEquals(bool(true), oldRun.draft.settings.single().defaultValue)
+        assertEquals(bool(false), oldRun.settingValues()["enabled"])
+        assertEquals(bool(true), store.readSetting(created.id, oldRun.draft.settings.single()))
+    }
+
+    @Test
+    fun `declaration type changes and removal retain dormant choices for a matching declaration later`() {
+        val created = store.create(draft(), mapOf("enabled" to bool(false)))
+        val originalRun = store.snapshot(created.id)
+        val countDeclaration = AdvancedSettingDeclaration("enabled", "Battle count", AdvancedSettingValue.IntegerValue(10))
+        val changed = store.save(created.id, created.draft.copy(settings = listOf(countDeclaration)), 1)
+        val countRun = store.snapshot(created.id)
+
+        assertEquals(mapOf("enabled" to bool(false)), changed.chosenValues)
+        assertEquals(AdvancedSettingValue.IntegerValue(10), countRun.settingValues()["enabled"])
+        assertEquals(bool(false), store.readSetting(created.id, originalRun.draft.settings.single()))
+        assertEquals(AdvancedSettingValue.IntegerValue(10), store.readSetting(created.id, countDeclaration))
+
+        val removed = store.save(created.id, changed.draft.copy(settings = emptyList()), 2)
+        assertEquals(mapOf("enabled" to bool(false)), removed.chosenValues)
+        assertTrue(removed.settingValues().isEmpty())
+        assertEquals(bool(false), store.readSetting(created.id, originalRun.draft.settings.single()))
+        assertEquals(AdvancedSettingValue.IntegerValue(10), store.readSetting(created.id, countDeclaration))
+
+        val restoredDeclaration = AdvancedSettingDeclaration("enabled", "Collect rewards again", bool(true))
+        store.save(created.id, removed.draft.copy(settings = listOf(restoredDeclaration)), 3)
+        val restored = AdvancedMacroStore(root).snapshot(created.id)
+        assertEquals(4L, restored.revision)
+        assertEquals(mapOf("enabled" to bool(false)), restored.chosenValues)
+        assertEquals(bool(false), restored.settingValues()["enabled"])
+        assertEquals(bool(false), store.readSetting(created.id, restoredDeclaration))
+        assertEquals(AdvancedSettingValue.IntegerValue(10), countRun.settingValues()["enabled"])
+        assertEquals(listOf(countDeclaration), countRun.draft.settings)
+        assertArrayEquals(byteArrayOf(1, 2, 3), restored.draft.imageTargets.single().encodedImage)
+    }
+
+    @Test
+    fun `a retained overlay can update its declarations after authored removal or type change`() {
+        val count = AdvancedSettingDeclaration("count", "Count", AdvancedSettingValue.IntegerValue(1))
+        val created = store.create(draft().copy(settings = draft().settings + count))
+        val retainedDeclarations = created.draft.settings
+        val changedType = AdvancedSettingDeclaration("enabled", "Retry count", AdvancedSettingValue.IntegerValue(7))
+        store.save(created.id, created.draft.copy(settings = listOf(changedType, count)), 1)
+        store.updateChosenValues(created.id, mapOf("count" to AdvancedSettingValue.IntegerValue(9)))
+
+        // This overlay still owns the earlier toggle declaration, not the edited integer.
+        store.updateChosenValues(created.id, mapOf("enabled" to bool(false)), retainedDeclarations)
+        val edited = store.snapshot(created.id)
+        assertEquals(2L, edited.revision)
+        assertEquals(bool(false), store.readSetting(created.id, retainedDeclarations.first()))
+        assertEquals(AdvancedSettingValue.IntegerValue(7), edited.settingValues()["enabled"])
+        assertEquals(AdvancedSettingValue.IntegerValue(9), edited.settingValues()["count"])
+        assertThrows(AdvancedMacroStorageException::class.java) {
+            store.updateChosenValues(created.id, mapOf("enabled" to bool(true)))
+        }
+        assertThrows(AdvancedMacroStorageException::class.java) {
+            store.updateChosenValues(created.id, mapOf("enabled" to AdvancedSettingValue.IntegerValue(2)), retainedDeclarations)
+        }
+
+        store.save(created.id, edited.draft.copy(settings = listOf(count)), 2)
+        store.updateChosenValues(created.id, mapOf("enabled" to bool(true)), retainedDeclarations)
+        val removed = store.snapshot(created.id)
+        assertEquals(3L, removed.revision)
+        assertEquals(listOf(count), removed.draft.settings)
+        assertEquals(bool(true), store.readSetting(created.id, retainedDeclarations.first()))
+        assertEquals(bool(true), removed.chosenValues["enabled"])
+        assertEquals(AdvancedSettingValue.IntegerValue(9), removed.chosenValues["count"])
+        assertThrows(AdvancedMacroStorageException::class.java) {
+            store.updateChosenValues(created.id, mapOf("missing" to bool(false)), retainedDeclarations)
+        }
+        assertThrows(AdvancedMacroStorageException::class.java) {
+            store.updateChosenValues(created.id, mapOf("enabled" to bool(false)), retainedDeclarations + retainedDeclarations.first())
+        }
+        assertEquals(removed.chosenValues, store.load(created.id).chosenValues)
+    }
+
+    @Test
     fun `missing owned assets and unsupported manifests are errors rather than empty content`() {
         val missingAsset = store.create(draft())
         assertTrue(File(root, "${missingAsset.id}/revision-1/images/ready.bin").delete())

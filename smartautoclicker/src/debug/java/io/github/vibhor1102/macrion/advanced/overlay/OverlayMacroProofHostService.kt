@@ -262,10 +262,11 @@ internal class OverlayMacroProofHostService : Service() {
         if (!state.value.isLoaded || state.value.settingsSaving || values.isEmpty() ||
             session.coordinator.state.value.worker.status == PythonWorkerProofStatus.STARTING) return
         val detached = values.toMap()
+        val declarations = state.value.settings.toList()
         mutableState.value = mutableState.value.copy(settingsSaving = true, settingsError = null)
         session.settingsUpdate = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                withContext(Dispatchers.IO) { session.store.updateChosenValues(session.macroId, detached) }
+                withContext(Dispatchers.IO) { session.store.updateChosenValues(session.macroId, detached, declarations) }
                 if (active === session && !session.closing) {
                     mutableState.value = mutableState.value.copy(chosenValues = mutableState.value.chosenValues + detached)
                     event("Saved setting values; subsequent Python reads use the new values.")
