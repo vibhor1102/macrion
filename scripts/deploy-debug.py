@@ -265,7 +265,8 @@ def deploy(args):
         base = [str(ROOT / "gradlew"), "--daemon", "--console=plain",
                 f"-Dorg.gradle.java.home={java.resolve()}",
                 f"--max-workers={args.workers}", "--parallel", "--build-cache",
-                "--configuration-cache", "-PmacrionDebugAbi=arm64-v8a",
+                # Chaquopy 17's Python build tasks do not support configuration caching.
+                "--no-configuration-cache", "-PmacrionDebugAbi=arm64-v8a",
                 f"-PmacrionDebugMode={effective_mode}"]
         if args.source_info:
             base += ["-PmacrionIncludeComposeSourceInfo=true"]

@@ -1,0 +1,205 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package io.github.vibhor1102.macrion.advanced.proof
+
+import android.app.ActivityManager
+import android.app.Application
+import android.app.Service
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
+import android.os.RemoteException
+import android.util.Log
+import androidx.annotation.Keep
+import com.chaquo.python.PyException
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import java.util.concurrent.Executors
+
+/**
+ * Dedicated, bound-only process for three bundled samples. The main looper never
+ * enters Python, so STOP does not depend on Python releasing the GIL.
+ */
+class PythonWorkerService : Service() {
+
+    private val mainHandler = Handler(Looper.getMainLooper(), ::handleRequest)
+    private val requestMessenger = Messenger(mainHandler)
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "MacrionPythonProof").apply { isDaemon = true }
+    }
+
+    // Owned by the main looper; background output is delivered back onto it.
+    private var session: Session? = null
+    private var activeRun: Run? = null
+    private var destroyed = false
+    private var isWorkerProcess = false
+
+    override fun onCreate() {
+        super.onCreate()
+        isWorkerProcess = currentProcessName() == packageName + PythonWorkerProofProtocol.WORKER_PROCESS_SUFFIX
+    }
+
+    override fun onBind(intent: Intent): IBinder = requestMessenger.binder
+
+    override fun onDestroy() {
+        destroyed = true
+        activeRun = null
+        session = null
+        executor.shutdownNow()
+        super.onDestroy()
+        // A Python CPU loop need not react to a Java interrupt. Never join it.
+        // Releasing the binding must also dispose of this interpreter process.
+        terminateWorkerProcess()
+    }
+
+    private fun handleRequest(request: Message): Boolean {
+        if (destroyed) return true
+
+        val sessionId = request.data.getLong(PythonWorkerProofProtocol.SESSION_ID)
+        when (request.what) {
+            PythonWorkerProofProtocol.HELLO -> handleHello(sessionId, request.replyTo)
+            PythonWorkerProofProtocol.RUN -> handleRun(sessionId, request.data.getString(PythonWorkerProofProtocol.PROGRAM))
+            PythonWorkerProofProtocol.STOP -> {
+                if (session?.id == sessionId) {
+                    // The host records intentional Stop before sending this request.
+                    activeRun = null
+                    session = null
+                    executor.shutdownNow()
+                    terminateWorkerProcess()
+                }
+            }
+            else -> session?.takeIf { it.id == sessionId }?.let {
+                sendReply(it, PythonWorkerProofProtocol.ERROR, "Unknown proof request: ${request.what}")
+            }
+        }
+        return true
+    }
+
+    private fun handleHello(sessionId: Long, replyTo: Messenger?) {
+        if (sessionId <= 0L || replyTo == null) return
+        val incomingSession = Session(sessionId, replyTo)
+        if (!isWorkerProcess) {
+            sendReply(incomingSession, PythonWorkerProofProtocol.ERROR, "Python worker is not in its dedicated process")
+            return
+        }
+        if (activeRun != null) {
+            sendReply(incomingSession, PythonWorkerProofProtocol.ERROR, "A proof sample is already running")
+            return
+        }
+        session = incomingSession
+        // No interpreter initialization on the main looper. READY gives the host
+        // the worker PID before any Python startup or sample can become stuck.
+        sendReply(incomingSession, PythonWorkerProofProtocol.READY, "Worker connected")
+    }
+
+    private fun handleRun(sessionId: Long, program: String?) {
+        val runSession = session?.takeIf { it.id == sessionId } ?: return
+        if (activeRun != null) {
+            sendReply(runSession, PythonWorkerProofProtocol.ERROR, "A proof sample is already running")
+            return
+        }
+        if (program !in PythonWorkerProofProtocol.programs) {
+            sendReply(runSession, PythonWorkerProofProtocol.ERROR, "Unknown proof sample: $program")
+            return
+        }
+
+        val run = Run(runSession)
+        activeRun = run
+        executor.execute {
+            try {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+                val output = PythonWorkerProofOutput { text ->
+                    postReply(run, PythonWorkerProofProtocol.OUTPUT, text)
+                }
+                Python.getInstance()
+                    .getModule(PythonWorkerProofProtocol.PYTHON_MODULE)
+                    .callAttr("run_sample", program, output)
+                postReply(run, PythonWorkerProofProtocol.COMPLETED, "Python sample completed", terminal = true)
+            } catch (error: PyException) {
+                // A Python error is a run diagnostic, not an Android app crash.
+                // JVM Errors remain uncaught for the app's crash reporting path.
+                val javaCause = error.cause
+                if (javaCause is Error) throw javaCause
+                postReply(run, PythonWorkerProofProtocol.ERROR, error.stackTraceToString(), terminal = true)
+            }
+        }
+    }
+
+    private fun postReply(run: Run, what: Int, text: String, terminal: Boolean = false) {
+        mainHandler.post {
+            // Object identity distinguishes runs even if a session is reused.
+            if (destroyed || session !== run.session || activeRun !== run) return@post
+            if (terminal) activeRun = null
+            sendReply(run.session, what, text)
+        }
+    }
+
+    private fun sendReply(replySession: Session, what: Int, text: String) {
+        val response = Message.obtain(null, what).apply {
+            data = Bundle().apply {
+                putLong(PythonWorkerProofProtocol.SESSION_ID, replySession.id)
+                putInt(PythonWorkerProofProtocol.PID, Process.myPid())
+                putString(PythonWorkerProofProtocol.MESSAGE, text.take(MAX_MESSAGE_LENGTH))
+            }
+        }
+        try {
+            replySession.replyTo.send(response)
+        } catch (error: RemoteException) {
+            Log.i(TAG, "Proof host is no longer available", error)
+            activeRun = null
+            session = null
+            executor.shutdownNow()
+            terminateWorkerProcess()
+        }
+    }
+
+    private fun terminateWorkerProcess() {
+        // Guard against accidentally declaring this service in the app process.
+        if (isWorkerProcess) {
+            destroyed = true
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    private fun currentProcessName(): String? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Application.getProcessName()
+        else getSystemService(ActivityManager::class.java)
+            ?.runningAppProcesses
+            ?.firstOrNull { it.pid == Process.myPid() }
+            ?.processName
+
+    private class Session(val id: Long, val replyTo: Messenger)
+    private class Run(val session: Session)
+
+    private companion object {
+        const val TAG = "PythonWorkerProof"
+        const val MAX_MESSAGE_LENGTH = 8_000
+    }
+}
+
+/** Called reflectively by Python; retain its method name in performance builds. */
+@Keep
+class PythonWorkerProofOutput internal constructor(private val emit: (String) -> Unit) {
+    @Keep
+    fun write(message: String) = emit(message)
+}

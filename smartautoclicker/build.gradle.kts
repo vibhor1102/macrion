@@ -32,7 +32,8 @@ plugins {
     alias(libs.plugins.jetbrainsKotlinCompose)
 }
 
-val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+// v0.7 development uses 64-bit Python; v0.6 releases retain 32-bit support.
+val supportedAbis = listOf("arm64-v8a", "x86_64")
 val isRelease = project.isBuildForVariant(MacrionFlavour.F_DROID, MacrionBuildType.RELEASE)
 val macrionDebugMode = providers.gradleProperty("macrionDebugMode").orElse("debug").get()
 require(macrionDebugMode in setOf("debug", "performance")) {
@@ -202,6 +203,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.common.java8)
 
+    implementation(project(":core:advanced:runtime"))
     implementation(project(":core:common:accessibility"))
     implementation(project(":core:common:actions"))
     implementation(project(":core:common:base"))

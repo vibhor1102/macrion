@@ -17,7 +17,10 @@
 package io.github.vibhor1102.macrion.application
 
 import android.app.Application
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
+import android.os.Process
 import io.github.vibhor1102.macrion.crash.registerUiCrashDiagnostics
 import io.github.vibhor1102.macrion.crash.initializeLocalCrashReporting
 import io.github.vibhor1102.macrion.crash.captureHistoricalNativeCrash
@@ -38,6 +41,16 @@ class SmartAutoClickerApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+
+        // The worker retains ACRA initialization in attachBaseContext, but must not
+        // register UI callbacks or consume the host's native-crash history checkpoint.
+        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getProcessName()
+        } else {
+            getSystemService(ActivityManager::class.java).runningAppProcesses
+                ?.firstOrNull { it.pid == Process.myPid() }?.processName
+        }
+        if (processName == "$packageName:python") return
 
         // Group keys add no continuous composition tracing and survive release minification.
         androidx.compose.runtime.Composer.setDiagnosticStackTraceMode(

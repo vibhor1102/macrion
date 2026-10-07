@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal diagnostics, excluded from the release UI. -->
+    <string name="python_worker_proof_section" translatable="false">Local diagnostics</string>
+    <string name="python_worker_proof_title" translatable="false">Python worker proof</string>
+    <string name="python_worker_proof_description" translatable="false">Test Python completion, Stop and a fresh restart. These bundled samples do not capture the screen or perform gestures.</string>
+    <string name="python_worker_proof_normal" translatable="false">Run normal sample</string>
+    <string name="python_worker_proof_stuck" translatable="false">Run intentional loop</string>
+    <string name="python_worker_proof_error" translatable="false">Run Python error</string>
+    <string name="python_worker_proof_stop" translatable="false">Stop worker</string>
+    <string name="python_worker_proof_host_pid" translatable="false">App process: %1$d</string>
+    <string name="python_worker_proof_worker_pid" translatable="false">Worker process: %1$d</string>
+    <string name="python_worker_proof_idle" translatable="false">Ready to run</string>
+    <string name="python_worker_proof_starting" translatable="false">Starting worker</string>
+    <string name="python_worker_proof_running" translatable="false">Python running</string>
+    <string name="python_worker_proof_stopping" translatable="false">Stopping worker</string>
+    <string name="python_worker_proof_completed" translatable="false">Sample completed</string>
+    <string name="python_worker_proof_stopped" translatable="false">Worker stopped</string>
+    <string name="python_worker_proof_failed" translatable="false">Run ended with an error</string>
+    <string name="python_worker_proof_events" translatable="false">Recent events</string>
+</resources>
