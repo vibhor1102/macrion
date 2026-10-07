@@ -268,6 +268,163 @@ class SourceAnalysisTests(unittest.TestCase):
         self.assert_structure_applied(result["analysis"]["source"], second)
         self.assertIn("as _macrion_group_5:", second["analysis"]["source"])
 
+    def test_shared_visual_values_generate_signed_literals_without_changing_python_types(self):
+        cases = (
+            ({"kind": "bool", "value": False}, "False"),
+            ({"kind": "int", "value": -9223372036854775808}, "-9223372036854775808"),
+            ({"kind": "int", "value": 9223372036854775807}, "9223372036854775807"),
+            ({"kind": "decimal", "value": -2.5}, "-2.5"),
+            ({"kind": "decimal", "value": 2}, "2.0"),
+            ({"kind": "text", "value": ""}, "''"),
+            ({"kind": "text", "value": "😀 café\n'quoted'"}, repr("😀 café\n'quoted'")),
+        )
+        for value, expression in cases:
+            with self.subTest(value=value):
+                result = self.insert("", template={"kind": "assign", "name": "value", "value": value})
+                self.assert_structure_applied("", result)
+                self.assertEqual("value = " + expression + "\n", result["analysis"]["source"])
+
+    def test_shared_detection_values_keep_immediate_and_waited_checks_on_the_existing_api(self):
+        cases = (
+            ({"kind": "image_check", "target_id": "ready"}, "macro.detect_image('ready')"),
+            ({"kind": "image_wait", "target_id": "ready", "timeout_seconds": 5.5},
+             "macro.wait_for(lambda: macro.detect_image('ready'), timeout=5.5)"),
+            ({"kind": "image_wait", "target_id": "ready", "timeout_seconds": 0},
+             "macro.wait_for(lambda: macro.detect_image('ready'), timeout=0)"),
+            ({"kind": "setting", "key": "reward_toggle"}, "macro.setting('reward_toggle')"),
+        )
+        for value, expression in cases:
+            with self.subTest(value=value):
+                result = self.insert("", template={"kind": "assign", "name": "observed", "value": value})
+                self.assert_structure_applied("", result)
+                self.assertEqual("observed = " + expression + "\n", result["analysis"]["source"])
+
+    def test_shared_values_can_be_reused_as_condition_report_and_standalone_assignment(self):
+        value = {"kind": "reference", "name": "observed"}
+        source = "observed = None\n"
+        condition = self.insert(source, template={"kind": "value_if", "value": value, "include_else": True})
+        self.assert_structure_applied(source, condition)
+        self.assertEqual(source + "if observed:\n    pass\nelse:\n    pass\n", condition["analysis"]["source"])
+        changed = condition["analysis"]["source"]
+        reported = self.insert(changed, "statement/1/body", {"kind": "report_value", "value": value})
+        self.assert_structure_applied(changed, reported)
+        self.assertEqual(changed.replace("    pass\nelse:", "    pass\n    macro.report(observed)\nelse:", 1),
+                         reported["analysis"]["source"])
+        wait = {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 5}
+        condition = self.insert("", template={"kind": "value_if", "value": wait, "include_else": False})
+        self.assert_structure_applied("", condition)
+        self.assertEqual("if macro.wait_for(lambda: macro.detect_image('ready'), timeout=5):\n    pass\n",
+                         condition["analysis"]["source"])
+
+    def test_assignment_and_reference_names_normalize_but_preserve_normal_python_reassignment(self):
+        source = "K  =  7  # keep earlier value\n"
+        assigned = self.insert(source, template={"kind": "assign", "name": "K",
+                                                "value": {"kind": "int", "value": 8}})
+        self.assert_structure_applied(source, assigned)
+        self.assertEqual(source + "K = 8\n", assigned["analysis"]["source"])
+        reported = self.insert(source, template={"kind": "report_value",
+                                                "value": {"kind": "reference", "name": "Ｋ"}})
+        self.assert_structure_applied(source, reported)
+        self.assertEqual(source + "macro.report(K)\n", reported["analysis"]["source"])
+        # A reference is ordinary Python: source editing does not pretend that its
+        # definition or runtime type is provable from the selected insertion block.
+        unbound = self.insert("", template={"kind": "value_if",
+                                             "value": {"kind": "reference", "name": "later"}, "include_else": False})
+        self.assert_structure_applied("", unbound)
+        self.assertEqual("if later:\n    pass\n", unbound["analysis"]["source"])
+
+    def test_tap_observed_result_explicitly_uses_a_named_original_without_an_implicit_recheck(self):
+        source = ("def routine():\n"
+                  "    observed = macro.wait_for(lambda: macro.detect_image('ready'), timeout=5)\n"
+                  "    with macro.execution_group('Historical response'):\n        pass\n")
+        template = {"kind": "tap_observed_result", "name": "observed"}
+        result = self.insert(source, "statement/0/body/1/body", template)
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "        macro.tap(observed['x'], observed['y'])\n", result["analysis"]["source"])
+        self.assertEqual(1, result["analysis"]["source"].count("macro.detect_image"))
+        self.assertEqual([], result["analysis"]["statements"][0]["blocks"][0]["statements"][1]["blocks"][0]["image_results"])
+        normalized = self.insert("", template={"kind": "tap_observed_result", "name": "K"})
+        self.assert_structure_applied("", normalized)
+        self.assertEqual("macro.tap(K['x'], K['y'])\n", normalized["analysis"]["source"])
+
+    def test_shared_value_validation_rejects_wrong_types_unknown_fields_nonfinite_numbers_and_code(self):
+        values = (
+            None, [], {}, {"kind": []}, {"kind": "expression", "value": "evil()"},
+            {"kind": "bool", "value": 1}, {"kind": "int", "value": True}, {"kind": "int", "value": 1.5},
+            {"kind": "decimal", "value": True}, {"kind": "decimal", "value": "1; evil()"},
+            {"kind": "decimal", "value": float("nan")}, {"kind": "decimal", "value": float("inf")},
+            {"kind": "decimal", "value": 10 ** 400}, {"kind": "text", "value": 42},
+            {"kind": "reference", "name": "observed['x']"}, {"kind": "reference", "name": "evil()"},
+            {"kind": "reference", "name": "ｍａｃｒｏ"}, {"kind": "reference", "name": "if"},
+            {"kind": "reference", "name": "good", "source": "evil()"},
+            {"kind": "setting", "key": ""}, {"kind": "setting", "key": False},
+            {"kind": "image_check", "target_id": ""}, {"kind": "image_check", "target_id": "ready", "timeout_seconds": 5},
+            {"kind": "image_wait", "target_id": "ready"},
+            {"kind": "image_wait", "target_id": "ready", "timeout_seconds": -1},
+            {"kind": "image_wait", "target_id": "ready", "timeout_seconds": True},
+            {"kind": "image_wait", "target_id": "ready", "timeout_seconds": float("inf")},
+            {"kind": "image_wait", "target_id": "ready", "timeout_seconds": "5; evil()"},
+        )
+        source = "# untouched\nvalue  =  3\n"
+        for value in values:
+            with self.subTest(value=value):
+                self.assert_rejected(source, self.insert(source, template={"kind": "assign", "name": "value", "value": value}))
+
+    def test_shared_value_templates_reject_identifier_injection_and_extra_fields(self):
+        value = {"kind": "int", "value": 1}
+        templates = (
+            {"kind": "assign", "name": "macro", "value": value},
+            {"kind": "assign", "name": "ｍａｃｒｏ", "value": value},
+            {"kind": "assign", "name": "value; evil()", "value": value},
+            {"kind": "assign", "name": "item.value", "value": value},
+            {"kind": "assign", "name": "value", "value": value, "source": "evil()"},
+            {"kind": "value_if", "value": value, "include_else": 1},
+            {"kind": "value_if", "value": value},
+            {"kind": "report_value", "value": value, "text": "ignored"},
+            {"kind": "tap_observed_result", "name": "observed); evil(); #"},
+            {"kind": "tap_observed_result", "name": "macro"},
+            {"kind": "tap_observed_result", "name": "observed", "recheck": True},
+        )
+        for template in templates:
+            with self.subTest(template=template):
+                self.assert_rejected("", self.insert("", template=template))
+
+    def test_shared_values_escape_text_setting_and_target_data_without_executing_authored_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "must-not-exist"
+            text = "'); __import__('pathlib').Path(" + repr(str(marker)) + ").write_text('ran'); # 😀\n"
+            values = (
+                ({"kind": "text", "value": text}, repr(text)),
+                ({"kind": "setting", "key": text}, "macro.setting(" + repr(text) + ")"),
+                ({"kind": "image_check", "target_id": text}, "macro.detect_image(" + repr(text) + ")"),
+                ({"kind": "image_wait", "target_id": text, "timeout_seconds": 1},
+                 "macro.wait_for(lambda: macro.detect_image(" + repr(text) + "), timeout=1)"),
+            )
+            source = "raise RuntimeError('never execute')\n"
+            for value, expression in values:
+                with self.subTest(value=value):
+                    result = self.insert(source, template={"kind": "assign", "name": "observed", "value": value})
+                    self.assert_structure_applied(source, result)
+                    self.assertEqual(source + "observed = " + expression + "\n", result["analysis"]["source"])
+                    self.assertEqual(2, len(result["analysis"]["statements"]))
+                    self.assertFalse(marker.exists())
+
+    def test_shared_value_steps_preserve_nested_crlf_tabs_comments_and_unaffected_source(self):
+        source = "# 😀 café\r\ndef routine():\r\n\twith macro.execution_group('response'):\r\n\t\tpass  # retained\r\n"
+        cases = (
+            ({"kind": "assign", "name": "observed", "value": {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 5}},
+             "observed = macro.wait_for(lambda: macro.detect_image('ready'), timeout=5)\r\n"),
+            ({"kind": "value_if", "value": {"kind": "reference", "name": "observed"}, "include_else": True},
+             "if observed:\r\n\t\t\tpass\r\n\t\telse:\r\n\t\t\tpass\r\n"),
+            ({"kind": "report_value", "value": {"kind": "reference", "name": "observed"}}, "macro.report(observed)\r\n"),
+            ({"kind": "tap_observed_result", "name": "observed"}, "macro.tap(observed['x'], observed['y'])\r\n"),
+        )
+        for template, generated in cases:
+            with self.subTest(template=template):
+                result = self.insert(source, "statement/0/body/0/body", template)
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source + "\t\t" + generated, result["analysis"]["source"])
+
     def test_group_image_result_is_exposed_only_under_allowed_body_and_inherits_normal_blocks(self):
         source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
                   "    if group.allowed:\n"

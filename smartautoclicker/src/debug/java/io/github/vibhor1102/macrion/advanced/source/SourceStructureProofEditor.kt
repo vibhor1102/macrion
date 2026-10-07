@@ -35,6 +35,7 @@ internal fun SourceStructureProofEditor(
     editor: SourceEditorProofController,
     canEdit: Boolean = state.canEditStructure,
     imageTargets: List<Pair<String, String>> = emptyList(),
+    settings: List<Pair<String, String>> = emptyList(),
     onEditLiteral: (PythonSourceLiteral) -> Unit,
 ) {
     var insertion by remember { mutableStateOf<InsertSelection?>(null) }
@@ -62,6 +63,7 @@ internal fun SourceStructureProofEditor(
             InsertDialog(
                 selection = selection,
                 imageTargets = imageTargets,
+                settings = settings,
                 canApply = canChange && analysis?.revision == selection.revision,
                 onDismiss = { insertion = null },
                 onApply = { template ->
@@ -128,6 +130,10 @@ private enum class ProofTemplate(val label: Int) {
     START_ROUTINE(R.string.source_structure_proof_start_routine),
     PARALLEL(R.string.source_structure_proof_parallel),
     STOP_MACRO(R.string.source_structure_proof_stop_macro),
+    ASSIGN(R.string.source_structure_proof_assign),
+    VALUE_IF(R.string.source_structure_proof_value_if),
+    REPORT_VALUE(R.string.source_structure_proof_report_value),
+    TAP_OBSERVED(R.string.source_structure_proof_tap_observed),
 }
 
 private enum class ProofExecutionPolicy(val value: String, val label: Int) {
@@ -140,6 +146,7 @@ private enum class ProofExecutionPolicy(val value: String, val label: Int) {
 private fun InsertDialog(
     selection: InsertSelection,
     imageTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
     canApply: Boolean,
     onDismiss: () -> Unit,
     onApply: (PythonSourceTemplate) -> Unit,
@@ -157,6 +164,11 @@ private fun InsertDialog(
     var groupLabel by remember { mutableStateOf("Screen actions") }
     var policy by remember { mutableStateOf(ProofExecutionPolicy.WAIT) }
     var resultBinding by remember { mutableStateOf(selection.block.imageResults.firstOrNull()?.binding) }
+    var variableName by remember { mutableStateOf("observation") }
+    var valueDraft by remember {
+        mutableStateOf(ProofValueDraft(targetId = imageTargets.firstOrNull()?.first.orEmpty(),
+            settingKey = settings.firstOrNull()?.first.orEmpty()))
+    }
 
     val delayValue = delay.nonnegativeDouble()
     val timeoutValue = timeout.nonnegativeDouble()
@@ -186,6 +198,12 @@ private fun InsertDialog(
             PythonSourceTemplate.Parallel(name, label)
         } else null
         ProofTemplate.STOP_MACRO -> PythonSourceTemplate.StopMacro
+        ProofTemplate.ASSIGN -> if (variableName.isNotBlank()) valueDraft.toValue()
+            ?.let { PythonSourceTemplate.Assign(variableName, it) } else null
+        ProofTemplate.VALUE_IF -> valueDraft.toValue()?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
+        ProofTemplate.REPORT_VALUE -> valueDraft.toValue()?.let { PythonSourceTemplate.ReportValue(it) }
+        ProofTemplate.TAP_OBSERVED -> variableName.takeIf(String::isNotBlank)
+            ?.let { PythonSourceTemplate.TapObservedResult(it) }
     }
 
     AlertDialog(
@@ -278,6 +296,18 @@ private fun InsertDialog(
                         stringResource(R.string.source_structure_proof_stop_notice),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    ProofTemplate.ASSIGN, ProofTemplate.VALUE_IF, ProofTemplate.REPORT_VALUE -> {
+                        if (chosen == ProofTemplate.ASSIGN) {
+                            ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
+                                variableName.isBlank())
+                        }
+                        ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, settings)
+                    }
+                    ProofTemplate.TAP_OBSERVED -> {
+                        ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
+                            variableName.isBlank())
+                        Text(stringResource(R.string.source_structure_proof_observed_notice), style = MaterialTheme.typography.bodySmall)
+                    }
                     ProofTemplate.REPEAT -> {
                         ProofField(count, { count = it }, R.string.source_structure_proof_count, countValue == null)
                         if (countValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_count))
@@ -292,7 +322,7 @@ private fun InsertDialog(
                         }
                     }
                 }
-                if (chosen == ProofTemplate.IF || chosen == ProofTemplate.IMAGE_IF) {
+                if (chosen == ProofTemplate.IF || chosen == ProofTemplate.IMAGE_IF || chosen == ProofTemplate.VALUE_IF) {
                     ProofCheck(includeElse, { includeElse = it }, R.string.source_structure_proof_include_else)
                 }
                 if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
@@ -307,6 +337,111 @@ private fun InsertDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.source_editor_proof_cancel)) }
         },
     )
+}
+
+private enum class ProofValueKind(val label: Int) {
+    BOOLEAN(R.string.source_structure_proof_value_boolean),
+    INTEGER(R.string.source_structure_proof_value_integer),
+    DECIMAL(R.string.source_structure_proof_value_decimal),
+    TEXT(R.string.source_structure_proof_value_text),
+    REFERENCE(R.string.source_structure_proof_value_reference),
+    SETTING(R.string.source_structure_proof_value_setting),
+    IMAGE_CHECK(R.string.source_structure_proof_value_image_check),
+    IMAGE_WAIT(R.string.source_structure_proof_value_image_wait),
+}
+
+/** Temporary form state only: the inserted ordinary Python is the saved program. */
+private data class ProofValueDraft(
+    val kind: ProofValueKind = ProofValueKind.IMAGE_WAIT,
+    val boolean: Boolean = true,
+    val integer: String = "1",
+    val decimal: String = "1.0",
+    val text: String = "Saved value",
+    val reference: String = "observation",
+    val settingKey: String = "",
+    val targetId: String = "",
+    val timeout: String = "5",
+) {
+    fun toValue(): PythonSourceValue? = when (kind) {
+        ProofValueKind.BOOLEAN -> PythonSourceValue.BooleanLiteral(boolean)
+        ProofValueKind.INTEGER -> integer.toLongOrNull()?.let { PythonSourceValue.IntegerLiteral(it) }
+        ProofValueKind.DECIMAL -> decimal.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { PythonSourceValue.DecimalLiteral(it) }
+        ProofValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
+        ProofValueKind.REFERENCE -> reference.takeIf(String::isNotBlank)?.let { PythonSourceValue.Reference(it) }
+        ProofValueKind.SETTING -> settingKey.takeIf(String::isNotBlank)?.let { PythonSourceValue.Setting(it) }
+        ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it) }
+        ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeout.nonnegativeDouble()
+            ?.let { PythonSourceValue.ImageWait(targetId, it) } else null
+    }
+}
+
+@Composable
+private fun ProofValueEditor(
+    draft: ProofValueDraft,
+    onChange: (ProofValueDraft) -> Unit,
+    imageTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+) {
+    Text(stringResource(R.string.source_structure_proof_value_type), style = MaterialTheme.typography.titleSmall)
+    ProofValueKind.entries.chunked(2).forEach { options ->
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.forEach { option ->
+                TextButton(enabled = draft.kind != option, onClick = { onChange(draft.copy(kind = option)) }) {
+                    Text(stringResource(option.label))
+                }
+            }
+        }
+    }
+    Text(stringResource(draft.kind.label), style = MaterialTheme.typography.labelMedium)
+    when (draft.kind) {
+        ProofValueKind.BOOLEAN -> ProofCheck(draft.boolean, { onChange(draft.copy(boolean = it)) },
+            R.string.source_structure_proof_condition)
+        ProofValueKind.INTEGER -> ProofField(draft.integer, { onChange(draft.copy(integer = it)) },
+            R.string.source_structure_proof_value_integer, draft.toValue() == null)
+        ProofValueKind.DECIMAL -> ProofField(draft.decimal, { onChange(draft.copy(decimal = it)) },
+            R.string.source_structure_proof_value_decimal, draft.toValue() == null)
+        ProofValueKind.TEXT -> ProofField(draft.text, { onChange(draft.copy(text = it)) },
+            R.string.source_structure_proof_value_text)
+        ProofValueKind.REFERENCE -> {
+            ProofField(draft.reference, { onChange(draft.copy(reference = it)) },
+                R.string.source_structure_proof_variable_name, draft.reference.isBlank())
+            Text(stringResource(R.string.source_structure_proof_reference_notice), style = MaterialTheme.typography.bodySmall)
+        }
+        ProofValueKind.SETTING -> {
+            if (settings.isEmpty()) {
+                ProofField(draft.settingKey, { onChange(draft.copy(settingKey = it)) },
+                    R.string.source_structure_proof_setting_key, draft.settingKey.isBlank())
+            } else {
+                settings.forEach { (key, name) ->
+                    TextButton(enabled = draft.settingKey != key, onClick = { onChange(draft.copy(settingKey = key)) }) {
+                        Text(name)
+                    }
+                }
+            }
+        }
+        ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT -> {
+            if (imageTargets.isEmpty()) {
+                ProofField(draft.targetId, { onChange(draft.copy(targetId = it)) },
+                    R.string.source_structure_proof_target_id, draft.targetId.isBlank())
+            } else {
+                imageTargets.forEach { (id, name) ->
+                    TextButton(enabled = draft.targetId != id, onClick = { onChange(draft.copy(targetId = id)) }) {
+                        Text(name)
+                    }
+                }
+            }
+            if (draft.kind == ProofValueKind.IMAGE_WAIT) {
+                ProofField(draft.timeout, { onChange(draft.copy(timeout = it)) },
+                    R.string.source_structure_proof_timeout, draft.timeout.nonnegativeDouble() == null)
+            }
+            Text(stringResource(if (draft.kind == ProofValueKind.IMAGE_WAIT)
+                R.string.source_structure_proof_wait_value_notice else R.string.source_structure_proof_check_value_notice),
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (draft.toValue() == null) {
+        Text(stringResource(R.string.source_structure_proof_value_invalid), style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable

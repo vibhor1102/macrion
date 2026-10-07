@@ -23,6 +23,10 @@ RECOVERY_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/cancellation-recovery.py"
 ).read_text(encoding="utf-8")
+WAIT_RESULT_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/wait-results.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -255,6 +259,100 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual("error", statuses["Recovery"])
         self.assertEqual("stopped", statuses["Independent watcher"])
         self.assertIn(statuses["Battle"], ("stopped", "cancelled"))
+
+    def test_prepared_wait_results_retain_earlier_observation_and_take_the_timeout_branch(self):
+        tapped = False
+        ready_checks = 0
+        earlier = {"x": 10, "y": 20, "frameWidth": 100, "frameHeight": 200}
+        admitted = dict(earlier, x=42, y=67)
+
+        def reply(operation, payload):
+            nonlocal tapped, ready_checks
+            if operation == "detect_image":
+                if payload["target"] == "ready":
+                    ready_checks += 1
+                    return {"match": None if tapped else earlier if ready_checks == 1 else admitted}
+                self.assertEqual("done", payload["target"])
+                self.assertTrue(tapped)
+                return {"match": admitted}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+            tapped = True
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(WAIT_RESULT_SOURCE, Bridge(reply), {
+            "id": "wait-result-proof", "revision": 1, "name": "Named wait result proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual([
+            "Ready observation saved in a variable",
+            "Standalone Done wait returned a match",
+            "Absent Ready followed the timeout branch",
+            "None",
+            "Earlier Ready observation is unchanged",
+            str(earlier),
+            "Wait result proof passed: retained observation; Ready -> Done; normal timeout",
+        ], output.messages)
+        self.assertEqual(["detect_image", "detect_image", "tap", "detect_image"],
+                         [operation for operation, _ in bridge.requests[:4]])
+        self.assertGreaterEqual(ready_checks, 3)
+        self.assertTrue(all(request == ("detect_image", {"target": "ready"})
+                            for request in bridge.requests[4:]))
+        analysis = json.loads(analyze_source(WAIT_RESULT_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
+    def test_prepared_wait_results_entry_failure_does_not_take_timeout_or_success_paths(self):
+        detections = 0
+
+        def reply(operation, payload):
+            nonlocal detections
+            self.assertEqual(("detect_image", {"target": "ready"}), (operation, payload))
+            detections += 1
+            return {"match": {"x": 10, "y": 20, "frameWidth": 100, "frameHeight": 200}
+                    if detections == 1 else None}
+
+        result, output, bridge = self.run_program(WAIT_RESULT_SOURCE, Bridge(reply), {
+            "id": "wait-result-proof", "revision": 1, "name": "Named wait result proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("error", result["status"])
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("Ready disappeared before the fresh tap", output.errors[0])
+        self.assertEqual(["Ready observation saved in a variable"], output.messages)
+        self.assertEqual(2, len(bridge.requests))
+
+    def test_authored_tap_can_explicitly_use_an_earlier_observation(self):
+        checks = 0
+
+        def reply(operation, payload):
+            nonlocal checks
+            if operation == "detect_image":
+                self.assertEqual("owned-ready", payload["target"])
+                checks += 1
+                return {"match": {"x": 10 if checks == 1 else 42, "y": 20,
+                                  "frameWidth": 100, "frameHeight": 200}}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 10.0, "y": 20.0}, payload)
+            return {"completed": True}
+
+        result, output, bridge = self.run_program('''
+            def play():
+                observed = macro.wait_for(lambda: macro.detect_image("owned-ready"), timeout=0.1)
+                if observed:
+                    with macro.execution_group("Respond to the past observation",
+                                               entry_check=lambda: macro.detect_image("owned-ready")) as group:
+                        if group.allowed:
+                            macro.tap(observed['x'], observed['y'])
+                    macro.report(observed['x'])
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["10"], output.messages)
+        self.assertEqual(["detect_image", "detect_image", "tap"],
+                         [operation for operation, _ in bridge.requests])
 
     def test_later_setting_reads_update_while_copied_local_stays(self):
         values = iter((1, 4))

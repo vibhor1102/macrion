@@ -34,6 +34,26 @@
     <string name="source_structure_proof_parallel_notice" translatable="false">Call this within an active execution group. The selected function runs alongside the caller; the group waits for it and cancels it when cancelled. Use Start routine for an independent peer.</string>
     <string name="source_structure_proof_stop_macro" translatable="false">Stop Macro</string>
     <string name="source_structure_proof_stop_notice" translatable="false">End the whole run, including its routines and owned work. The loaded overlay remains available for a fresh Play.</string>
+    <string name="source_structure_proof_assign" translatable="false">Set variable</string>
+    <string name="source_structure_proof_value_if" translatable="false">If value / Else</string>
+    <string name="source_structure_proof_report_value" translatable="false">Report value</string>
+    <string name="source_structure_proof_tap_observed" translatable="false">Tap saved observation</string>
+    <string name="source_structure_proof_variable_name" translatable="false">Variable name</string>
+    <string name="source_structure_proof_observed_notice" translatable="false">Explicitly use coordinates saved in this variable without rechecking the screen. Check the result exists and use an active execution group. Tap fresh match uses the current group admission result instead.</string>
+    <string name="source_structure_proof_value_type" translatable="false">Value source</string>
+    <string name="source_structure_proof_value_boolean" translatable="false">True / False</string>
+    <string name="source_structure_proof_value_integer" translatable="false">Whole number</string>
+    <string name="source_structure_proof_value_decimal" translatable="false">Decimal number</string>
+    <string name="source_structure_proof_value_text" translatable="false">Text value</string>
+    <string name="source_structure_proof_value_reference" translatable="false">Existing variable</string>
+    <string name="source_structure_proof_value_setting" translatable="false">Macro setting</string>
+    <string name="source_structure_proof_value_image_check" translatable="false">Check image now</string>
+    <string name="source_structure_proof_value_image_wait" translatable="false">Wait for image result</string>
+    <string name="source_structure_proof_setting_key" translatable="false">Declared setting key</string>
+    <string name="source_structure_proof_reference_notice" translatable="false">Use an ordinary Python variable already assigned in this scope. Later detections do not replace its saved value.</string>
+    <string name="source_structure_proof_wait_value_notice" translatable="false">Returns a new match, or None when no image matches within the time limit. Set variable retains that observation; If value checks whether a match was found.</string>
+    <string name="source_structure_proof_check_value_notice" translatable="false">Checks the current screen once and returns a new match or None. Set variable retains that observation; If value checks whether a match was found.</string>
+    <string name="source_structure_proof_value_invalid" translatable="false">Complete the value fields with a valid name, finite number or nonnegative wait limit.</string>
     <string name="source_structure_proof_text" translatable="false">Report text</string>
     <string name="source_structure_proof_seconds" translatable="false">Delay in seconds</string>
     <string name="source_structure_proof_condition" translatable="false">Condition is true</string>

@@ -138,6 +138,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_recovery)) }
                                 Text(stringResource(R.string.saved_macro_proof_recovery_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createWaitResultProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_wait_result)) }
+                                Text(stringResource(R.string.saved_macro_proof_wait_result_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -184,6 +190,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     state = state, editor = editor,
                                     canEdit = state.canEditStructure && !viewModel.busy,
                                     imageTargets = viewModel.document?.draft?.imageTargets.orEmpty().map { it.id to it.name },
+                                    settings = viewModel.document?.draft?.settings.orEmpty().map { it.key to it.name },
                                     onEditLiteral = { field ->
                                         state.analysis?.revision?.let { selected = LiteralSelection(it, field) }
                                     },
@@ -388,6 +395,8 @@ internal class SavedMacroProofViewModel(
     fun createFreshMatchProof() = createPreparedProof("Fresh match proof", "fresh-match.py")
 
     fun createRecoveryProof() = createPreparedProof("Cancellation recovery proof", "cancellation-recovery.py")
+
+    fun createWaitResultProof() = createPreparedProof("Named wait result proof", "wait-results.py")
 
     private fun createPreparedProof(name: String, assetName: String) {
         val current = document ?: return

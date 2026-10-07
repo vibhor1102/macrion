@@ -6,6 +6,8 @@
     <string name="saved_macro_proof_fresh_match_notice" translatable="false">Saves any unfinished draft, creates a separate Ready/Done test macro and opens its overlay screen. No manual authoring required.</string>
     <string name="saved_macro_proof_recovery" translatable="false">Run ready-made cancellation proof</string>
     <string name="saved_macro_proof_recovery_notice" translatable="false">Preserves your draft and opens a prepared recovery test. Cancels a group and its owned work, keeps routine progress, taps Ready into Done, then stops the remaining watcher.</string>
+    <string name="saved_macro_proof_wait_result" translatable="false">Run ready-made wait-result proof</string>
+    <string name="saved_macro_proof_wait_result_notice" translatable="false">Preserves your draft and opens a prepared test of named detection results. Taps Ready into Done, retains the earlier observation, and follows the normal timeout branch for absent Ready.</string>
     <string name="saved_macro_proof_loading" translatable="false">Loading saved macro…</string>
     <string name="saved_macro_proof_retry" translatable="false">Retry loading</string>
     <string name="saved_macro_proof_revision" translatable="false">Saved revision: %1$d</string>

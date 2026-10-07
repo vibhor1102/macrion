@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 53)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 62)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -117,9 +117,14 @@ class PythonSourceAnalysisTest {
             PythonSourceTemplate.CancellationHandler,
             PythonSourceTemplate.Parallel("attack", "Owned attack loop"),
             PythonSourceTemplate.StopMacro,
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImageWait("ready", 5.0)),
+            PythonSourceTemplate.ValueIf(PythonSourceValue.Reference("observed"), false),
+            PythonSourceTemplate.ReportValue(PythonSourceValue.Setting("battle_count")),
+            PythonSourceTemplate.TapObservedResult("observed"),
         )
         val kinds = listOf("report", "delay", "if", "image_if", "repeat", "function", "call", "start_routine",
-            "image_execution_group", "tap_group_result", "execution_group", "cancellation_handler", "parallel", "stop_macro")
+            "image_execution_group", "tap_group_result", "execution_group", "cancellation_handler", "parallel", "stop_macro",
+            "assign", "value_if", "report_value", "tap_observed_result")
         var calls = 0
         val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
             assertEquals("apply_structure", function)
@@ -169,6 +174,31 @@ class PythonSourceAnalysisTest {
                     assertEquals("attack", template.getString("name"))
                     assertEquals("Owned attack loop", template.getString("label"))
                 }
+                14 -> {
+                    assertEquals(setOf("kind", "name", "value"), template.keys().asSequence().toSet())
+                    assertEquals("observed", template.getString("name"))
+                    val value = template.getJSONObject("value")
+                    assertEquals("image_wait", value.getString("kind"))
+                    assertEquals("ready", value.getString("target_id"))
+                    assertEquals(5.0, value.getDouble("timeout_seconds"), 0.0)
+                }
+                15 -> {
+                    assertEquals(setOf("kind", "value", "include_else"), template.keys().asSequence().toSet())
+                    val value = template.getJSONObject("value")
+                    assertEquals("reference", value.getString("kind"))
+                    assertEquals("observed", value.getString("name"))
+                    assertFalse(template.getBoolean("include_else"))
+                }
+                16 -> {
+                    assertEquals(setOf("kind", "value"), template.keys().asSequence().toSet())
+                    val value = template.getJSONObject("value")
+                    assertEquals("setting", value.getString("kind"))
+                    assertEquals("battle_count", value.getString("key"))
+                }
+                17 -> {
+                    assertEquals(setOf("kind", "name"), template.keys().asSequence().toSet())
+                    assertEquals("observed", template.getString("name"))
+                }
             }
             JSONObject().put("applied", false).put("analysis", analysisJson(source))
                 .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
@@ -183,6 +213,71 @@ class PythonSourceAnalysisTest {
             assertEquals("Fixture rejection", result.rejection)
         }
         assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `shared values transport as typed data including exact signed integers and escaped text`() = runTest {
+        val values = listOf(
+            PythonSourceValue.BooleanLiteral(false),
+            PythonSourceValue.IntegerLiteral(Long.MIN_VALUE),
+            PythonSourceValue.IntegerLiteral(Long.MAX_VALUE),
+            PythonSourceValue.DecimalLiteral(-2.5),
+            PythonSourceValue.DecimalLiteral(2.0),
+            PythonSourceValue.TextLiteral("'); evil(); #\n🙂"),
+            PythonSourceValue.Reference("K"),
+            PythonSourceValue.Setting("reward_toggle"),
+            PythonSourceValue.ImageCheck("ready:🙂"),
+            PythonSourceValue.ImageWait("done", 0.5),
+        )
+        val kinds = listOf("bool", "int", "int", "decimal", "decimal", "text", "reference", "setting", "image_check", "image_wait")
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals("# untouched\n", arguments.first())
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            assertEquals("assign", template.getString("kind"))
+            assertEquals("observed", template.getString("name"))
+            val value = template.getJSONObject("value")
+            assertEquals(kinds[calls], value.getString("kind"))
+            when (calls++) {
+                0 -> {
+                    assertEquals(setOf("kind", "value"), value.keys().asSequence().toSet())
+                    assertFalse(value.getBoolean("value"))
+                }
+                1 -> assertEquals(Long.MIN_VALUE, value.getLong("value"))
+                2 -> assertEquals(Long.MAX_VALUE, value.getLong("value"))
+                3 -> assertEquals(-2.5, value.getDouble("value"), 0.0)
+                4 -> assertEquals(2.0, value.getDouble("value"), 0.0)
+                5 -> assertEquals("'); evil(); #\n🙂", value.getString("value"))
+                6 -> {
+                    assertEquals(setOf("kind", "name"), value.keys().asSequence().toSet())
+                    assertEquals("K", value.getString("name"))
+                }
+                7 -> {
+                    assertEquals(setOf("kind", "key"), value.keys().asSequence().toSet())
+                    assertEquals("reward_toggle", value.getString("key"))
+                }
+                8 -> {
+                    assertEquals(setOf("kind", "target_id"), value.keys().asSequence().toSet())
+                    assertEquals("ready:🙂", value.getString("target_id"))
+                }
+                9 -> {
+                    assertEquals(setOf("kind", "target_id", "timeout_seconds"), value.keys().asSequence().toSet())
+                    assertEquals("done", value.getString("target_id"))
+                    assertEquals(0.5, value.getDouble("timeout_seconds"), 0.0)
+                }
+            }
+            JSONObject().put("applied", false).put("analysis", analysisJson("# untouched\n"))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+
+        values.forEach { value ->
+            val result = analyzer.applyStructure("# untouched\n", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, PythonSourceTemplate.Assign("observed", value),
+            ))
+            assertFalse(result.applied)
+        }
+        assertEquals(values.size, calls)
     }
 
     @Test

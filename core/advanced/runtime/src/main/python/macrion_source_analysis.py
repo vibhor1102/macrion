@@ -585,6 +585,63 @@ def _unique_name(prefix, tree):
     return prefix + str(index)
 
 
+def _identifier(value):
+    if not isinstance(value, str) or not value:
+        raise ValueError("Choose a Python identifier; macro is reserved.")
+    name = unicodedata.normalize("NFKC", value)
+    if not name.isidentifier() or keyword.iskeyword(name) or name == "macro":
+        raise ValueError("Choose a Python identifier; macro is reserved.")
+    return name
+
+
+def _value_source(value):
+    """Typed insert-time input, rendered as one ordinary, non-evaluated expression."""
+    if not isinstance(value, dict):
+        raise ValueError("Choose a supported visual value.")
+    kind = value.get("kind")
+    keys = {
+        "bool": {"value"}, "int": {"value"}, "decimal": {"value"}, "text": {"value"},
+        "reference": {"name"}, "setting": {"key"}, "image_check": {"target_id"},
+        "image_wait": {"target_id", "timeout_seconds"},
+    }.get(kind)
+    if keys is None or set(value) != {"kind", *keys}:
+        raise ValueError("The visual value fields are invalid.")
+    if kind in ("bool", "int", "decimal", "text"):
+        literal = value["value"]
+        if kind == "bool" and type(literal) is not bool or \
+                kind == "int" and type(literal) is not int or \
+                kind == "text" and not isinstance(literal, str):
+            raise ValueError("The visual literal has an invalid type.")
+        if kind == "decimal":
+            # JSONObject may serialize an integral Double as a JSON integer.
+            # The explicit kind preserves decimal intent without accepting bool.
+            if type(literal) not in (int, float):
+                raise ValueError("Enter a finite decimal value.")
+            try:
+                literal = float(literal)
+            except (ValueError, OverflowError):
+                raise ValueError("Enter a finite decimal value.")
+            if not math.isfinite(literal):
+                raise ValueError("Enter a finite decimal value.")
+        return repr(literal)
+    if kind == "reference":
+        return _identifier(value["name"])
+    key = "key" if kind == "setting" else "target_id"
+    text = value[key]
+    if not isinstance(text, str) or not text:
+        raise ValueError("Enter text for " + key + ".")
+    if kind == "setting":
+        return "macro.setting(" + repr(text) + ")"
+    detection = "macro.detect_image(" + repr(text) + ")"
+    if kind == "image_check":
+        return detection
+    timeout = value["timeout_seconds"]
+    if type(timeout) not in (int, float) or \
+            (type(timeout) is float and not math.isfinite(timeout)) or timeout < 0:
+        raise ValueError("Enter a finite nonnegative detection timeout.")
+    return "macro.wait_for(lambda: " + detection + ", timeout=" + repr(timeout) + ")"
+
+
 def _template_source(template, tree, block):
     """Only trusted templates produce code. Strings are always Python literals."""
     if not isinstance(template, dict):
@@ -607,15 +664,28 @@ def _template_source(template, tree, block):
         return repr(value)
 
     def identifier(key="name"):
-        name = unicodedata.normalize("NFKC", text(key, nonempty=True))
-        if not name.isidentifier() or keyword.iskeyword(name) or name == "macro":
-            raise ValueError("Choose a Python identifier; macro is reserved.")
-        return name
+        return _identifier(text(key, nonempty=True))
 
     kind = template.get("kind")
     if kind == "report":
         require_keys({"text"})
         return "macro.report(" + repr(text("text")) + ")"
+    if kind == "report_value":
+        require_keys({"value"})
+        return "macro.report(" + _value_source(template["value"]) + ")"
+    if kind == "assign":
+        require_keys({"name", "value"})
+        return identifier() + " = " + _value_source(template["value"])
+    if kind == "value_if":
+        require_keys({"value", "include_else"})
+        if type(template["include_else"]) is not bool:
+            raise ValueError("Choose whether this condition has an Else branch.")
+        return "if " + _value_source(template["value"]) + ":\n    pass" + \
+            ("\nelse:\n    pass" if template["include_else"] else "")
+    if kind == "tap_observed_result":
+        require_keys({"name"})
+        name = identifier()
+        return "macro.tap(" + name + "['x'], " + name + "['y'])"
     if kind == "delay":
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"

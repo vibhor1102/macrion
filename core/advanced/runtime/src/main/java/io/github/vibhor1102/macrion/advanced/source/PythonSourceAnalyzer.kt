@@ -70,9 +70,25 @@ data class PythonSourceAnalysis(
     val rootBlock: PythonSourceBlock? = null,
 )
 
+/** Insert-time values that produce ordinary Python expressions, never a second saved program. */
+sealed interface PythonSourceValue {
+    data class BooleanLiteral(val value: Boolean) : PythonSourceValue
+    data class IntegerLiteral(val value: Long) : PythonSourceValue
+    data class DecimalLiteral(val value: Double) : PythonSourceValue
+    data class TextLiteral(val value: String) : PythonSourceValue
+    data class Reference(val name: String) : PythonSourceValue
+    data class Setting(val key: String) : PythonSourceValue
+    data class ImageCheck(val targetId: String) : PythonSourceValue
+    data class ImageWait(val targetId: String, val timeoutSeconds: Double) : PythonSourceValue
+}
+
 /** Values for bundled templates, never arbitrary generated source or evaluated expressions. */
 sealed interface PythonSourceTemplate {
     data class Report(val text: String) : PythonSourceTemplate
+    data class ReportValue(val value: PythonSourceValue) : PythonSourceTemplate
+    data class Assign(val name: String, val value: PythonSourceValue) : PythonSourceTemplate
+    data class ValueIf(val value: PythonSourceValue, val includeElse: Boolean = true) : PythonSourceTemplate
+    data class TapObservedResult(val name: String) : PythonSourceTemplate
     data class Delay(val seconds: Double) : PythonSourceTemplate
     data class If(val condition: Boolean, val includeElse: Boolean = true) : PythonSourceTemplate
     data class ImageIf(
@@ -291,6 +307,11 @@ private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = Python
 private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
     when (val template = this@toJson) {
         is PythonSourceTemplate.Report -> put("kind", "report").put("text", template.text)
+        is PythonSourceTemplate.ReportValue -> put("kind", "report_value").put("value", template.value.toJson())
+        is PythonSourceTemplate.Assign -> put("kind", "assign").put("name", template.name).put("value", template.value.toJson())
+        is PythonSourceTemplate.ValueIf -> put("kind", "value_if").put("value", template.value.toJson())
+            .put("include_else", template.includeElse)
+        is PythonSourceTemplate.TapObservedResult -> put("kind", "tap_observed_result").put("name", template.name)
         is PythonSourceTemplate.Delay -> put("kind", "delay").put("seconds", template.seconds)
         is PythonSourceTemplate.If -> put("kind", "if")
             .put("condition", JSONObject().put("kind", "boolean").put("value", template.condition))
@@ -312,6 +333,20 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)
         is PythonSourceTemplate.StartRoutine -> put("kind", "start_routine")
             .put("name", template.name).put("label", template.label)
+    }
+}
+
+private fun PythonSourceValue.toJson(): JSONObject = JSONObject().apply {
+    when (val value = this@toJson) {
+        is PythonSourceValue.BooleanLiteral -> put("kind", "bool").put("value", value.value)
+        is PythonSourceValue.IntegerLiteral -> put("kind", "int").put("value", value.value)
+        is PythonSourceValue.DecimalLiteral -> put("kind", "decimal").put("value", value.value)
+        is PythonSourceValue.TextLiteral -> put("kind", "text").put("value", value.value)
+        is PythonSourceValue.Reference -> put("kind", "reference").put("name", value.name)
+        is PythonSourceValue.Setting -> put("kind", "setting").put("key", value.key)
+        is PythonSourceValue.ImageCheck -> put("kind", "image_check").put("target_id", value.targetId)
+        is PythonSourceValue.ImageWait -> put("kind", "image_wait").put("target_id", value.targetId)
+            .put("timeout_seconds", value.timeoutSeconds)
     }
 }
 
