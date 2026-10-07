@@ -29,5 +29,6 @@
     <string name="saved_macro_proof_save_before_transfer" translatable="false">Save the draft before exporting, importing or selecting another macro. Unfinished Python drafts can also be saved and exported.</string>
     <string name="saved_macro_proof_transferring" translatable="false">File selection or package transfer in progress…</string>
     <string name="saved_macro_proof_library" translatable="false">Saved macros</string>
+    <string name="saved_macro_proof_new_blank" translatable="false">New blank authoring proof</string>
     <string name="saved_macro_proof_library_item" translatable="false">%1$s · %2$s · revision %3$d</string>
 </resources>

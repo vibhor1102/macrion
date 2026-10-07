@@ -14,8 +14,11 @@ import copy
 import hashlib
 import io
 import json
+import keyword
+import math
 import re
 import tokenize
+import unicodedata
 
 
 _FILENAME = "<macrion-editor>"
@@ -191,34 +194,133 @@ def _title(node, positions):
     return first_line[:160]
 
 
-def _statements(nodes, path, positions, tokens):
+def _line_parts(positions, line):
+    start = positions.line_starts[line - 1]
+    stop = positions.line_starts[line] if line < len(positions.line_starts) else len(positions.source)
+    content_end = stop
+    while content_end > start and positions.source[content_end - 1] in "\r\n":
+        content_end -= 1
+    return start, content_end, stop
+
+
+def _before_location(node, positions):
+    """A complete physical header, including decorators, is an insertion anchor."""
+    source = positions.source
+    if re.match(r"elif\b", positions.text(positions.span(node))):
+        return None, "This elif belongs to its original condition; edit its Body instead."
+    first_line = min([node.lineno] + [decorator.lineno for decorator in getattr(node, "decorator_list", ())])
+    start, _, _ = _line_parts(positions, first_line)
+    if getattr(node, "decorator_list", ()):
+        first_header = source[start:positions.ast_index(node.lineno, node.col_offset)]
+        if not first_header.lstrip(" \t\f").startswith("@"):
+            return None, "This decorated header needs the Python editor."
+    else:
+        prefix = source[start:positions.ast_index(node.lineno, node.col_offset)]
+        if prefix.strip(" \t\f"):
+            return None, "Inline suites and shared statement lines need the Python editor in this proof."
+    _, content_end, _ = _line_parts(positions, node.end_lineno)
+    tail = source[positions.ast_index(node.end_lineno, node.end_col_offset):content_end]
+    if not re.fullmatch(r"[ \t\f]*(?:#.*)?", tail):
+        return None, "Shared statement lines need the Python editor in this proof."
+    return start, None
+
+
+def _delete_rejection(node, positions, tokens):
+    _, reason = _before_location(node, positions)
+    if reason:
+        return reason
+    if getattr(node, "decorator_list", ()):
+        return "Deleting a decorated definition needs the Python editor in this proof."
+    span = positions.span(node)
+    if any(kind == tokenize.COMMENT and start < span["end"] and end > span["start"]
+           for kind, start, end in tokens):
+        return "This step contains comments; keep those comments through the Python editor when deleting it."
+    return None
+
+
+def _statement_metadata(node, positions, tokens):
+    _, insert_reason = _before_location(node, positions)
+    delete_reason = _delete_rejection(node, positions, tokens)
+    return {
+        "can_insert_before": insert_reason is None,
+        "insert_before_rejection": insert_reason,
+        "can_delete": delete_reason is None,
+        "delete_rejection": delete_reason,
+    }
+
+
+def _structure(tree, positions):
+    """Map parser-owned list identities; no arbitrary source span is accepted."""
+    blocks = {}
+
+    def visit(nodes, identity, is_module=False):
+        reason = None
+        indent = ""
+        if not is_module:
+            if not nodes:
+                reason = "This source suite has no supported insertion location."
+            elif re.match(r"elif\b", positions.text(positions.span(nodes[0]))):
+                reason = "This elif belongs to its original condition; edit its Body instead."
+            else:
+                start, _, _ = _line_parts(positions, nodes[0].lineno)
+                indent = positions.source[start:positions.ast_index(nodes[0].lineno, nodes[0].col_offset)]
+                if not indent or indent.strip(" \t\f"):
+                    reason = "Inline suites need the Python editor in this proof."
+        blocks[identity] = {"id": identity, "nodes": nodes, "module": is_module,
+                            "indent": indent, "insert_rejection": reason}
+        for index, node in enumerate(nodes):
+            statement_id = identity + "/" + str(index)
+            if getattr(node, "body", None):
+                visit(node.body, statement_id + "/body")
+            for handler_index, handler in enumerate(getattr(node, "handlers", ())):
+                visit(handler.body, statement_id + "/handler/" + str(handler_index))
+            for attribute in ("orelse", "finalbody"):
+                if getattr(node, attribute, None):
+                    visit(getattr(node, attribute), statement_id + "/" + attribute)
+            for case_index, case in enumerate(getattr(node, "cases", ())):
+                visit(case.body, statement_id + "/case/" + str(case_index))
+
+    visit(tree.body, "statement", is_module=True)
+    return blocks
+
+
+def _block_metadata(block):
+    return {"id": block["id"], "can_insert": block["insert_rejection"] is None,
+            "insert_rejection": block["insert_rejection"]}
+
+
+def _statements(nodes, path, positions, tokens, structure):
     projected = []
     for index, node in enumerate(nodes):
         identity = path + "/" + str(index)
         blocks = []
         if getattr(node, "body", None):
             blocks.append({
+                **_block_metadata(structure[identity + "/body"]),
                 "label": "Body",
-                "statements": _statements(node.body, identity + "/body", positions, tokens),
+                "statements": _statements(node.body, identity + "/body", positions, tokens, structure),
             })
         for handler_index, handler in enumerate(getattr(node, "handlers", ())):
             handler_title = _title(handler, positions).removesuffix(":")
             blocks.append({
+                **_block_metadata(structure[identity + "/handler/" + str(handler_index)]),
                 "label": handler_title[:1].upper() + handler_title[1:],
-                "statements": _statements(handler.body, identity + "/handler/" + str(handler_index), positions, tokens),
+                "statements": _statements(handler.body, identity + "/handler/" + str(handler_index), positions, tokens, structure),
             })
         for attribute, label in (("orelse", "Else"), ("finalbody", "Finally")):
             body = getattr(node, attribute, None)
             if body:
                 blocks.append({
+                    **_block_metadata(structure[identity + "/" + attribute]),
                     "label": label,
-                    "statements": _statements(body, identity + "/" + attribute, positions, tokens),
+                    "statements": _statements(body, identity + "/" + attribute, positions, tokens, structure),
                 })
         for case_index, case in enumerate(getattr(node, "cases", ())):
             pattern_span = positions.span(case.pattern)
             blocks.append({
+                **_block_metadata(structure[identity + "/case/" + str(case_index)]),
                 "label": "Case " + positions.text(pattern_span),
-                "statements": _statements(case.body, identity + "/case/" + str(case_index), positions, tokens),
+                "statements": _statements(case.body, identity + "/case/" + str(case_index), positions, tokens, structure),
             })
         projected.append({
             "id": identity,
@@ -227,6 +329,7 @@ def _statements(nodes, path, positions, tokens):
             "span": positions.span(node),
             "fields": _literal_fields(node, identity, positions, tokens),
             "blocks": blocks,
+            **_statement_metadata(node, positions, tokens),
         })
     return projected
 
@@ -239,6 +342,8 @@ def _analyze(source):
         "valid": False,
         "diagnostics": [],
         "statements": [],
+        "root_block": {"id": "statement", "label": "Program", "can_insert": False,
+                       "insert_rejection": "Fix the Python draft before adding a visual step."},
     }
     try:
         tree = ast.parse(source, filename=_FILENAME, mode="exec")
@@ -246,12 +351,14 @@ def _analyze(source):
         # Compile validates these scopes without running a single authored step.
         compile(tree, _FILENAME, "exec", dont_inherit=True)
         tokens = _tokens(source, positions)
-        statements = _statements(tree.body, "statement", positions, tokens)
+        structure = _structure(tree, positions)
+        statements = _statements(tree.body, "statement", positions, tokens, structure)
     except (SyntaxError, ValueError, UnicodeError, RecursionError, tokenize.TokenError) as error:
         result["diagnostics"] = [_diagnostic(error, positions)]
         return result
     result["valid"] = True
     result["statements"] = statements
+    result["root_block"] = {**_block_metadata(structure["statement"]), "label": "Program"}
     return result
 
 
@@ -348,3 +455,209 @@ def apply_patch(source, patch_json):
             "Use parentheses around a signed literal when its expression requires them."
         )
     return _json({"applied": True, "analysis": candidate, "rejection": None})
+
+
+def _authored_names(tree):
+    names = {"macro"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.alias):
+            names.add(node.asname or node.name.split(".", 1)[0])
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.update(node.names)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
+
+
+def _template_source(template, tree):
+    """Only trusted templates produce code. Strings are always Python literals."""
+    if not isinstance(template, dict):
+        raise ValueError("Select a supported visual step.")
+
+    def require_keys(keys):
+        if set(template) != {"kind", *keys}:
+            raise ValueError("The visual step fields are invalid.")
+
+    def text(key, nonempty=False):
+        value = template.get(key)
+        if not isinstance(value, str) or (nonempty and not value):
+            raise ValueError("Enter text for " + key + ".")
+        return value
+
+    def number(key):
+        value = template.get(key)
+        if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)) or value < 0:
+            raise ValueError("Enter a finite nonnegative number for " + key + ".")
+        return repr(value)
+
+    def identifier():
+        name = unicodedata.normalize("NFKC", text("name", nonempty=True))
+        if not name.isidentifier() or keyword.iskeyword(name) or name == "macro":
+            raise ValueError("Choose a Python function name; macro is reserved.")
+        return name
+
+    kind = template.get("kind")
+    if kind == "report":
+        require_keys({"text"})
+        return "macro.report(" + repr(text("text")) + ")"
+    if kind == "delay":
+        require_keys({"seconds"})
+        return "macro.sleep(" + number("seconds") + ")"
+    if kind in ("if", "image_if"):
+        if kind == "if":
+            require_keys({"condition", "include_else"})
+            condition = template.get("condition")
+            if not isinstance(condition, dict) or set(condition) != {"kind", "value"} or \
+                    condition.get("kind") != "boolean" or type(condition.get("value")) is not bool:
+                raise ValueError("Choose a boolean condition for this visual step.")
+            expression = repr(condition["value"])
+        else:
+            require_keys({"target_id", "timeout_seconds", "include_else"})
+            expression = ("macro.wait_for(lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) +
+                          "), timeout=" + number("timeout_seconds") + ")")
+        if type(template.get("include_else")) is not bool:
+            raise ValueError("Choose whether this condition has an Else branch.")
+        return "if " + expression + ":\n    pass" + ("\nelse:\n    pass" if template["include_else"] else "")
+    if kind == "repeat":
+        require_keys({"count"})
+        count = template.get("count")
+        if type(count) is not int or count < 0:
+            raise ValueError("Enter a nonnegative whole repeat count.")
+        existing = _authored_names(tree)
+        index = 1
+        while "_macrion_repeat_" + str(index) in existing:
+            index += 1
+        return "for _macrion_repeat_" + str(index) + " in range(" + str(count) + "):\n    pass"
+    if kind == "function":
+        require_keys({"name"})
+        name = identifier()
+        if name in _authored_names(tree):
+            raise ValueError("That function name is already used in this program; choose a new name.")
+        return "def " + name + "():\n    pass"
+    if kind == "call":
+        require_keys({"name"})
+        return identifier() + "()"
+    if kind == "start_routine":
+        require_keys({"name", "label"})
+        return "macro.start_routine(" + repr(text("label", nonempty=True)) + ", " + identifier() + ")"
+    raise ValueError("This visual step is not supported by this proof.")
+
+
+def _newline(source):
+    match = re.search(r"\r\n|\r|\n", source)
+    return match.group() if match else "\n"
+
+
+def _indent_unit(structure):
+    # Existing tabs remain tabs. Newly added suite levels do not reindent source.
+    return "\t" if any("\t" in block["indent"] for block in structure.values()) else "    "
+
+
+def apply_structure(source, request_json):
+    """Apply exactly one parser-owned insert/delete, never executing authored code."""
+    original = _analyze(source)
+
+    def reject(message):
+        return _json({"applied": False, "analysis": original, "rejection": message, "source_patch": None})
+
+    if not original["valid"]:
+        return reject("Fix the Python draft before changing its visual structure.")
+    try:
+        request = json.loads(request_json)
+    except (ValueError, TypeError):
+        return reject("The structural edit request is invalid.")
+    if not isinstance(request, dict):
+        return reject("The structural edit request is invalid.")
+    if request.get("revision") != original["revision"]:
+        return reject("The Python source changed; analyze the current draft before editing.")
+
+    try:
+        positions = _Positions(source)
+        tree = ast.parse(source, filename=_FILENAME, mode="exec")
+        tokens = _tokens(source, positions)
+        structure = _structure(tree, positions)
+        expected = copy.deepcopy(tree)
+        expected_structure = _structure(expected, positions)
+        operation = request.get("operation")
+        if operation == "insert":
+            block_id = request.get("block_id")
+            if not isinstance(block_id, str) or block_id not in structure:
+                return reject("The selected source block no longer exists.")
+            block = structure[block_id]
+            if block["insert_rejection"]:
+                return reject(block["insert_rejection"])
+            before = request.get("before_statement_id")
+            nodes = block["nodes"]
+            if before is None:
+                insertion_index = len(nodes)
+                start = len(source) if block["module"] else _line_parts(positions, nodes[-1].end_lineno)[2]
+            else:
+                matches = [index for index in range(len(nodes)) if before == block_id + "/" + str(index)]
+                if len(matches) != 1:
+                    return reject("The insertion anchor does not belong to this source block.")
+                insertion_index = matches[0]
+                start, reason = _before_location(nodes[insertion_index], positions)
+                if reason:
+                    return reject(reason)
+            code = _template_source(request.get("template"), tree)
+            generated = ast.parse(code, filename=_FILENAME, mode="exec").body
+            if len(generated) != 1:
+                return reject("The visual step did not generate exactly one statement.")
+            expected_structure[block_id]["nodes"].insert(insertion_index, generated[0])
+            newline = _newline(source)
+            indent = block["indent"]
+            unit = _indent_unit(structure)
+            lines = []
+            for line in code.split("\n"):
+                levels = (len(line) - len(line.lstrip(" "))) // 4
+                lines.append(indent + unit * levels + line.lstrip(" "))
+            replacement = newline.join(lines) + newline
+            if start > 0 and source[start - 1] not in "\r\n":
+                replacement = newline + replacement
+            end = start
+        elif operation == "delete":
+            identity = request.get("statement_id")
+            if not isinstance(identity, str):
+                return reject("The selected step no longer exists.")
+            matches = [(block_id, block, index, node) for block_id, block in structure.items()
+                       for index, node in enumerate(block["nodes"]) if identity == block_id + "/" + str(index)]
+            if len(matches) != 1:
+                return reject("The selected step no longer exists.")
+            block_id, block, index, node = matches[0]
+            reason = _delete_rejection(node, positions, tokens)
+            if reason:
+                return reject(reason)
+            span = positions.span(node)
+            start = positions.python_index(span["start"])
+            end = positions.python_index(span["end"])
+            replacement = "pass" if not block["module"] and len(block["nodes"]) == 1 else ""
+            expected_nodes = expected_structure[block_id]["nodes"]
+            if replacement:
+                expected_nodes[index] = ast.Pass()
+            else:
+                del expected_nodes[index]
+        else:
+            return reject("Choose an insert or delete structural edit.")
+
+        changed = source[:start] + replacement + source[end:]
+        candidate = _analyze(changed)
+        if not candidate["valid"]:
+            return reject("The edit would make the Python program invalid: " + candidate["diagnostics"][0]["message"])
+        actual = ast.parse(changed, filename=_FILENAME, mode="exec")
+        if ast.dump(expected, include_attributes=False) != ast.dump(actual, include_attributes=False):
+            return reject("The edit would also change surrounding Python code; use the Python editor for this layout.")
+        patch = {"span": {"start": positions.utf16[start], "end": positions.utf16[end]},
+                 "expected_text": source[start:end], "replacement_text": replacement}
+        return _json({"applied": True, "analysis": candidate, "rejection": None, "source_patch": patch})
+    except (SyntaxError, ValueError, TypeError, UnicodeError, RecursionError, tokenize.TokenError) as error:
+        return reject("The structural edit could not be applied: " + (getattr(error, "msg", None) or str(error)))

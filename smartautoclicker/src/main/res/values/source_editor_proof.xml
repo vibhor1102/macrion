@@ -2,7 +2,7 @@
 <resources>
     <!-- Temporary internal proof controls, not the production Advanced editor. -->
     <string name="source_editor_proof_title" translatable="false">Python editing proof</string>
-    <string name="source_editor_proof_notice" translatable="false">Temporary test layout. Both views use one saved Python draft. Structure can edit literal values; this proof does not run your draft.</string>
+    <string name="source_editor_proof_notice" translatable="false">Temporary test layout. Both views use one saved Python draft. Structure can insert and delete nested steps and edit literal values; this screen does not run your draft.</string>
     <string name="source_editor_proof_code" translatable="false">Python</string>
     <string name="source_editor_proof_structure" translatable="false">Structure</string>
     <string name="source_editor_proof_sample" translatable="false">Restore sample</string>

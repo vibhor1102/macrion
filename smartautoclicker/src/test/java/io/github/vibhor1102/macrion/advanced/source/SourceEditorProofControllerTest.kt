@@ -171,6 +171,223 @@ class SourceEditorProofControllerTest {
     }
 
     @Test
+    fun `nested insertion binds the current block and revision and preserves the rest of the source`() = runTest {
+        val original = "# 🙂 keep this comment\r\ndef battle():\r\n    macro.report('ready')  # retain\r\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(original, nested = true)
+            val body = initial.statements.single().blocks.single()
+            val before = body.statements.single()
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+
+            val template = PythonSourceTemplate.Repeat(3)
+            proof.controller.insertStatement(body, template, before.id)
+            assertEquals(original, proof.state.source)
+            assertTrue(proof.saved.isEmpty())
+            runCurrent()
+            val request = proof.service.structures.single()
+            assertEquals(original, request.source)
+            assertEquals(
+                PythonSourceStructureRequest.Insert(initial.revision, body.id, before.id, template),
+                request.request,
+            )
+
+            val insertion = "    for _iteration in range(3):\r\n        pass\r\n"
+            val offset = original.indexOf("    macro.report")
+            val edited = original.replaceRange(offset, offset, insertion)
+            val projected = structuralAnalysis(edited, nested = true)
+            request.result.complete(
+                PythonSourceStructureResult(true, projected, null, PythonSourceTextPatch(PythonSourceSpan(offset, offset), "", insertion)),
+            )
+            runCurrent()
+            assertEquals(edited, proof.state.source)
+            assertEquals(projected, proof.state.analysis)
+            assertEquals(listOf(edited), proof.saved)
+            assertFalse(proof.state.isApplying)
+        }
+    }
+
+    @Test
+    fun `deleting the last nested statement accepts the exact replacement with pass`() = runTest {
+        val original = "def battle():\n    macro.report('ready')\n# stay\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(original, nested = true)
+            val selected = initial.statements.single().blocks.single().statements.single()
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.deleteStatement(selected)
+            runCurrent()
+            val request = proof.service.structures.single()
+            assertEquals(PythonSourceStructureRequest.Delete(initial.revision, selected.id), request.request)
+
+            val removed = "    macro.report('ready')\n"
+            val offset = original.indexOf(removed)
+            val edited = original.replaceRange(offset, offset + removed.length, "    pass\n")
+            request.result.complete(
+                PythonSourceStructureResult(
+                    true,
+                    structuralAnalysis(edited, nested = true),
+                    null,
+                    PythonSourceTextPatch(PythonSourceSpan(offset, offset + removed.length), removed, "    pass\n"),
+                ),
+            )
+            runCurrent()
+            assertEquals(edited, proof.state.source)
+            assertEquals(listOf(edited), proof.saved)
+            assertTrue(proof.state.canEditStructure)
+        }
+    }
+
+    @Test
+    fun `invalid typing revokes insert and delete authority before its parsing completes`() = runTest {
+        withEditor("macro.report('ready')\n") { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(proof.state.source)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+
+            val draft = "if ready:\n"
+            proof.controller.setSource(draft)
+            proof.controller.insertStatement(initial.rootBlock!!, PythonSourceTemplate.Report("later"))
+            proof.controller.deleteStatement(initial.statements.single())
+            assertTrue(proof.service.structures.isEmpty())
+            assertEquals(draft, proof.state.source)
+            assertNull(proof.state.analysis)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(draft, valid = false))
+            runCurrent()
+            proof.controller.insertStatement(initial.rootBlock!!, PythonSourceTemplate.Delay(1.0))
+            assertTrue(proof.service.structures.isEmpty())
+            assertFalse(proof.state.canEditStructure)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
+    fun `equal block and statement copies cannot authorize editing outside the current projection`() = runTest {
+        withEditor("macro.report('ready')\n") { proof ->
+            runCurrent()
+            val current = structuralAnalysis(proof.state.source)
+            proof.service.analyses.single().result.complete(current)
+            runCurrent()
+
+            proof.controller.insertStatement(current.rootBlock!!.copy(), PythonSourceTemplate.Report("later"))
+            proof.controller.deleteStatement(current.statements.single().copy())
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertTrue(proof.saved.isEmpty())
+            assertEquals(current, proof.state.analysis)
+        }
+    }
+
+    @Test
+    fun `late structural result cannot replace a newer authored draft`() = runTest {
+        val original = "macro.report('ready')\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(original)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.insertStatement(initial.rootBlock!!, PythonSourceTemplate.Report("later"))
+            runCurrent()
+            val request = proof.service.structures.single()
+            assertTrue(proof.state.isApplying)
+
+            val draft = "# newer\nmacro.report('changed')\n"
+            proof.controller.setSource(draft)
+            runCurrent()
+            proof.service.analyses.last().result.complete(structuralAnalysis(draft))
+            runCurrent()
+            val current = proof.state
+            val insertion = "macro.report('later')\n"
+            request.result.complete(
+                PythonSourceStructureResult(
+                    true,
+                    structuralAnalysis(original + insertion),
+                    null,
+                    PythonSourceTextPatch(PythonSourceSpan(original.length, original.length), "", insertion),
+                ),
+            )
+            runCurrent()
+            assertEquals(current, proof.state)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
+    fun `invalid exact patch claims and unrelated projections do not change authoritative source`() = runTest {
+        val original = "macro.report('ready')\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(original)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val insertion = "macro.report('later')\n"
+            val validPatch = PythonSourceTextPatch(PythonSourceSpan(original.length, original.length), "", insertion)
+            val projected = structuralAnalysis(original + insertion)
+            val rejected = listOf(
+                PythonSourceStructureResult(true, projected, null, null),
+                PythonSourceStructureResult(true, projected, null, validPatch.copy(span = PythonSourceSpan(-1, 0))),
+                PythonSourceStructureResult(true, projected, null, validPatch.copy(span = PythonSourceSpan(2, 1))),
+                PythonSourceStructureResult(true, projected, null, validPatch.copy(span = PythonSourceSpan(0, original.length + 1))),
+                PythonSourceStructureResult(true, projected, null, validPatch.copy(expectedText = "wrong")),
+                PythonSourceStructureResult(true, structuralAnalysis("unrelated = 42\n"), null, validPatch),
+                PythonSourceStructureResult(true, analysis(projected.source, valid = false), null, validPatch),
+                PythonSourceStructureResult(false, projected, "Unsupported insertion", validPatch),
+            )
+            for (result in rejected) {
+                proof.controller.insertStatement(initial.rootBlock!!, PythonSourceTemplate.Report("later"))
+                runCurrent()
+                proof.service.structures.last().result.complete(result)
+                runCurrent()
+                assertEquals(original, proof.state.source)
+                assertEquals(initial, proof.state.analysis)
+                assertTrue(proof.saved.isEmpty())
+                assertFalse(proof.state.isApplying)
+                assertTrue(proof.state.canEditStructure)
+            }
+        }
+    }
+
+    @Test
+    fun `readonly statements and unavailable before positions never reach the structural service`() = runTest {
+        withEditor("macro.report('ready')\n") { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(proof.state.source)
+            val readonlyStatement = initial.statements.single().copy(canInsertBefore = false, canDelete = false)
+            val statements = listOf(readonlyStatement)
+            val root = initial.rootBlock!!.copy(statements = statements)
+            proof.service.analyses.single().result.complete(initial.copy(statements = statements, rootBlock = root))
+            runCurrent()
+
+            proof.controller.insertStatement(root, PythonSourceTemplate.Report("later"), "unknown")
+            proof.controller.insertStatement(root, PythonSourceTemplate.Report("later"), readonlyStatement.id)
+            proof.controller.deleteStatement(readonlyStatement)
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertTrue(proof.saved.isEmpty())
+        }
+    }
+
+    @Test
+    fun `readonly block denies both append and insertion before an otherwise editable statement`() = runTest {
+        withEditor("macro.report('ready')\n") { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(proof.state.source)
+            val root = initial.rootBlock!!.copy(canInsert = false)
+            proof.service.analyses.single().result.complete(initial.copy(rootBlock = root))
+            runCurrent()
+            proof.controller.insertStatement(root, PythonSourceTemplate.Report("later"))
+            proof.controller.insertStatement(root, PythonSourceTemplate.Report("later"), initial.statements.single().id)
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertTrue(proof.saved.isEmpty())
+        }
+    }
+
+    @Test
     fun `closing cancels only editor work and leaves its caller scope usable`() = runTest {
         withEditor("attempts = 5\n") { proof ->
             runCurrent()
@@ -210,6 +427,7 @@ class SourceEditorProofControllerTest {
     private class ControlledService : PythonSourceAnalysisService {
         val analyses = mutableListOf<AnalysisRequest>()
         val patches = mutableListOf<PatchRequest>()
+        val structures = mutableListOf<StructureRequest>()
 
         override suspend fun analyze(source: String): PythonSourceAnalysis {
             val request = AnalysisRequest(source)
@@ -221,6 +439,15 @@ class SourceEditorProofControllerTest {
             val request = PatchRequest(source, patch)
             patches += request
             return request.result.await()
+        }
+
+        override suspend fun applyStructure(
+            source: String,
+            request: PythonSourceStructureRequest,
+        ): PythonSourceStructureResult {
+            val pending = StructureRequest(source, request)
+            structures += pending
+            return pending.result.await()
         }
     }
 
@@ -234,6 +461,45 @@ class SourceEditorProofControllerTest {
         val patch: PythonSourcePatch,
         val result: CompletableDeferred<PythonSourcePatchResult> = CompletableDeferred(),
     )
+
+    private data class StructureRequest(
+        val source: String,
+        val request: PythonSourceStructureRequest,
+        val result: CompletableDeferred<PythonSourceStructureResult> = CompletableDeferred(),
+    )
+
+    private fun structuralAnalysis(source: String, nested: Boolean = false): PythonSourceAnalysis {
+        val bodyStart = if (nested) source.indexOf("    ").also { require(it >= 0) } else 0
+        val step = PythonSourceStatement(
+            id = "statement:body:0",
+            kind = "Expr",
+            title = "Report",
+            span = PythonSourceSpan(bodyStart, source.length),
+            fields = emptyList(),
+            blocks = emptyList(),
+            canDelete = true,
+            canInsertBefore = true,
+        )
+        val statements = if (nested) {
+            listOf(
+                step.copy(
+                    id = "statement:0",
+                    kind = "FunctionDef",
+                    title = "Function battle",
+                    span = PythonSourceSpan(0, source.length),
+                    blocks = listOf(PythonSourceBlock("body", listOf(step), "statement:0/body", canInsert = true)),
+                ),
+            )
+        } else listOf(step)
+        return PythonSourceAnalysis(
+            source,
+            "revision:$source",
+            true,
+            emptyList(),
+            statements,
+            PythonSourceBlock("Program", statements, "statement", canInsert = true),
+        )
+    }
 
     private fun literal(source: String, text: String): PythonSourceLiteral {
         val start = source.indexOf(text)

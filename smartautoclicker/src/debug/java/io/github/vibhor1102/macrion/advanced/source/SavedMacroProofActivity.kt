@@ -166,9 +166,14 @@ class SavedMacroProofActivity : ComponentActivity() {
                             }
                             if (structure) item {
                                 if (state.analysis?.valid != true) Text(stringResource(R.string.source_editor_proof_invalid))
-                                else SourceStatements(state.analysis?.statements.orEmpty(), state.canEditStructure && !viewModel.busy) { field ->
-                                    state.analysis?.revision?.let { selected = LiteralSelection(it, field) }
-                                }
+                                else SourceStructureProofEditor(
+                                    state = state, editor = editor,
+                                    canEdit = state.canEditStructure && !viewModel.busy,
+                                    imageTargets = viewModel.document?.draft?.imageTargets.orEmpty().map { it.id to it.name },
+                                    onEditLiteral = { field ->
+                                        state.analysis?.revision?.let { selected = LiteralSelection(it, field) }
+                                    },
+                                )
                             } else item {
                                 OutlinedTextField(
                                     value = state.source, onValueChange = editor::setSource,
@@ -206,6 +211,11 @@ class SavedMacroProofActivity : ComponentActivity() {
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_library), style = MaterialTheme.typography.titleSmall)
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createBlank() },
+                                    enabled = !dirty && !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_new_blank)) }
                                 viewModel.macros.forEach { macro ->
                                     TextButton(
                                         onClick = { selected = null; viewModel.load(macro.id) },
@@ -336,6 +346,26 @@ internal class SavedMacroProofViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 message = "Unable to save this draft: ${error.message}"
+            } finally { saving = false }
+        }
+    }
+
+    fun createBlank() {
+        if (busy || dirty || editor?.state?.value?.isApplying == true) return
+        saving = true
+        message = null
+        viewModelScope.launch {
+            try {
+                val created = withContext(Dispatchers.IO) {
+                    store.create(sampleDraft(getApplication()).copy(name = "Visual authoring proof", source = ""))
+                }
+                val summaries = withContext(Dispatchers.IO) { store.list() }
+                showDocument(created, summaries)
+                message = "Created a blank program with owned test targets. Add steps in Structure."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message = "Unable to create this macro: ${error.message}"
             } finally { saving = false }
         }
     }

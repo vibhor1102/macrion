@@ -31,7 +31,13 @@ data class PythonSourceLiteral(
     val displayValue: String,
 )
 
-data class PythonSourceBlock(val label: String, val statements: List<PythonSourceStatement>)
+data class PythonSourceBlock(
+    val label: String,
+    val statements: List<PythonSourceStatement>,
+    val id: String = "",
+    val canInsert: Boolean = false,
+    val insertRejection: String? = null,
+)
 
 data class PythonSourceStatement(
     val id: String,
@@ -40,6 +46,10 @@ data class PythonSourceStatement(
     val span: PythonSourceSpan,
     val fields: List<PythonSourceLiteral>,
     val blocks: List<PythonSourceBlock>,
+    val canDelete: Boolean = false,
+    val deleteRejection: String? = null,
+    val canInsertBefore: Boolean = false,
+    val insertBeforeRejection: String? = null,
 )
 
 /** The complete source remains authoritative, including invalid drafts. */
@@ -49,6 +59,53 @@ data class PythonSourceAnalysis(
     val valid: Boolean,
     val diagnostics: List<PythonSourceDiagnostic>,
     val statements: List<PythonSourceStatement>,
+    val rootBlock: PythonSourceBlock? = null,
+)
+
+/** Values for bundled templates, never arbitrary generated source or evaluated expressions. */
+sealed interface PythonSourceTemplate {
+    data class Report(val text: String) : PythonSourceTemplate
+    data class Delay(val seconds: Double) : PythonSourceTemplate
+    data class If(val condition: Boolean, val includeElse: Boolean = true) : PythonSourceTemplate
+    data class ImageIf(
+        val targetId: String,
+        val timeoutSeconds: Double,
+        val includeElse: Boolean = true,
+    ) : PythonSourceTemplate
+    data class Repeat(val count: Int) : PythonSourceTemplate
+    data class Function(val name: String) : PythonSourceTemplate
+    data class Call(val name: String) : PythonSourceTemplate
+    data class StartRoutine(val name: String, val label: String) : PythonSourceTemplate
+}
+
+sealed interface PythonSourceStructureRequest {
+    val revision: String
+
+    data class Insert(
+        override val revision: String,
+        val blockId: String,
+        val beforeStatementId: String?,
+        val template: PythonSourceTemplate,
+    ) : PythonSourceStructureRequest
+
+    data class Delete(
+        override val revision: String,
+        val statementId: String,
+    ) : PythonSourceStructureRequest
+}
+
+/** The one exact source range the trusted structural operation proposes replacing. */
+data class PythonSourceTextPatch(
+    val span: PythonSourceSpan,
+    val expectedText: String,
+    val replacementText: String,
+)
+
+data class PythonSourceStructureResult(
+    val applied: Boolean,
+    val analysis: PythonSourceAnalysis,
+    val rejection: String?,
+    val sourcePatch: PythonSourceTextPatch?,
 )
 
 data class PythonSourcePatch(
@@ -69,6 +126,8 @@ data class PythonSourcePatchResult(
 interface PythonSourceAnalysisService {
     suspend fun analyze(source: String): PythonSourceAnalysis
     suspend fun applyPatch(source: String, patch: PythonSourcePatch): PythonSourcePatchResult
+    suspend fun applyStructure(source: String, request: PythonSourceStructureRequest): PythonSourceStructureResult =
+        throw UnsupportedOperationException("Structural editing is not supported by this analysis service.")
 }
 
 /** A replaceable JSON transport, also usable without Android/Python in controller tests. */
@@ -109,6 +168,39 @@ class PythonSourceAnalyzer(
                 rejection = result.nullableString("rejection"),
             )
         }
+
+    override suspend fun applyStructure(
+        source: String,
+        request: PythonSourceStructureRequest,
+    ): PythonSourceStructureResult = withContext(dispatcher) {
+        val serialized = JSONObject().put("revision", request.revision).apply {
+            when (request) {
+                is PythonSourceStructureRequest.Insert -> {
+                    put("operation", "insert")
+                    put("block_id", request.blockId)
+                    put("before_statement_id", request.beforeStatementId ?: JSONObject.NULL)
+                    put("template", request.template.toJson())
+                }
+                is PythonSourceStructureRequest.Delete -> {
+                    put("operation", "delete")
+                    put("statement_id", request.statementId)
+                }
+            }
+        }
+        val result = JSONObject(backend.call("apply_structure", listOf(source, serialized.toString())))
+        PythonSourceStructureResult(
+            applied = result.getBoolean("applied"),
+            analysis = result.getJSONObject("analysis").toAnalysis(),
+            rejection = result.nullableString("rejection"),
+            sourcePatch = if (result.isNull("source_patch")) null else result.getJSONObject("source_patch").let {
+                PythonSourceTextPatch(
+                    it.getJSONObject("span").toSpan(),
+                    it.getString("expected_text"),
+                    it.getString("replacement_text"),
+                )
+            },
+        )
+    }
 }
 
 private class ChaquopySourceJsonBackend(private val context: Context) : PythonSourceJsonBackend {
@@ -129,20 +221,24 @@ private class ChaquopySourceJsonBackend(private val context: Context) : PythonSo
     }
 }
 
-private fun JSONObject.toAnalysis(): PythonSourceAnalysis = PythonSourceAnalysis(
-    source = getString("source"),
-    revision = getString("revision"),
-    valid = getBoolean("valid"),
-    diagnostics = getJSONArray("diagnostics").mapObjects {
-        PythonSourceDiagnostic(
-            message = it.getString("message"),
-            line = it.nullableInt("line"),
-            column = it.nullableInt("column"),
-            span = if (it.isNull("span")) null else it.getJSONObject("span").toSpan(),
-        )
-    },
-    statements = getJSONArray("statements").mapObjects { it.toStatement() },
-)
+private fun JSONObject.toAnalysis(): PythonSourceAnalysis {
+    val statements = getJSONArray("statements").mapObjects { it.toStatement() }
+    return PythonSourceAnalysis(
+        source = getString("source"),
+        revision = getString("revision"),
+        valid = getBoolean("valid"),
+        diagnostics = getJSONArray("diagnostics").mapObjects {
+            PythonSourceDiagnostic(
+                message = it.getString("message"),
+                line = it.nullableInt("line"),
+                column = it.nullableInt("column"),
+                span = if (it.isNull("span")) null else it.getJSONObject("span").toSpan(),
+            )
+        },
+        statements = statements,
+        rootBlock = if (isNull("root_block")) null else getJSONObject("root_block").toBlock(statements),
+    )
+}
 
 private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatement(
     id = getString("id"),
@@ -159,12 +255,39 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
         )
     },
     blocks = getJSONArray("blocks").mapObjects {
-        PythonSourceBlock(
-            label = it.getString("label"),
-            statements = it.getJSONArray("statements").mapObjects { child -> child.toStatement() },
-        )
+        it.toBlock(it.getJSONArray("statements").mapObjects { child -> child.toStatement() })
     },
+    canDelete = optBoolean("can_delete", false),
+    deleteRejection = nullableString("delete_rejection"),
+    canInsertBefore = optBoolean("can_insert_before", false),
+    insertBeforeRejection = nullableString("insert_before_rejection"),
 )
+
+private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = PythonSourceBlock(
+    label = getString("label"),
+    statements = statements,
+    id = optString("id", ""),
+    canInsert = optBoolean("can_insert", false),
+    insertRejection = nullableString("insert_rejection"),
+)
+
+private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
+    when (val template = this@toJson) {
+        is PythonSourceTemplate.Report -> put("kind", "report").put("text", template.text)
+        is PythonSourceTemplate.Delay -> put("kind", "delay").put("seconds", template.seconds)
+        is PythonSourceTemplate.If -> put("kind", "if")
+            .put("condition", JSONObject().put("kind", "boolean").put("value", template.condition))
+            .put("include_else", template.includeElse)
+        is PythonSourceTemplate.ImageIf -> put("kind", "image_if")
+            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
+            .put("include_else", template.includeElse)
+        is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
+        is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)
+        is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)
+        is PythonSourceTemplate.StartRoutine -> put("kind", "start_routine")
+            .put("name", template.name).put("label", template.label)
+    }
+}
 
 private fun JSONObject.toSpan() = PythonSourceSpan(getInt("start"), getInt("end"))
 

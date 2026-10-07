@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal proof controls, not approved production UI. -->
+    <string name="source_structure_add_before" translatable="false">Add before</string>
+    <string name="source_structure_delete" translatable="false">Delete</string>
+    <string name="source_structure_add_to_block" translatable="false">Add to %1$s</string>
+    <string name="source_structure_proof_insert_title" translatable="false">Insert a step</string>
+    <string name="source_structure_proof_destination" translatable="false">Into: %1$s</string>
+    <string name="source_structure_proof_template_notice" translatable="false">Internal proof controls. Choose a step and enter its values; the editor writes the Python.</string>
+    <string name="source_structure_proof_report" translatable="false">Report text</string>
+    <string name="source_structure_proof_delay" translatable="false">Delay</string>
+    <string name="source_structure_proof_if" translatable="false">If / Else</string>
+    <string name="source_structure_proof_image_if" translatable="false">Wait for image</string>
+    <string name="source_structure_proof_repeat" translatable="false">Repeat</string>
+    <string name="source_structure_proof_function" translatable="false">Define function</string>
+    <string name="source_structure_proof_call" translatable="false">Call function</string>
+    <string name="source_structure_proof_start_routine" translatable="false">Start routine</string>
+    <string name="source_structure_proof_text" translatable="false">Report text</string>
+    <string name="source_structure_proof_seconds" translatable="false">Delay in seconds</string>
+    <string name="source_structure_proof_condition" translatable="false">Condition is true</string>
+    <string name="source_structure_proof_include_else" translatable="false">Include an Else branch</string>
+    <string name="source_structure_proof_target_id" translatable="false">Image target ID</string>
+    <string name="source_structure_proof_target" translatable="false">Choose an image target</string>
+    <string name="source_structure_proof_target_manual" translatable="false">This standalone draft has no saved targets. Enter an existing target ID when using it in a macro.</string>
+    <string name="source_structure_proof_timeout" translatable="false">Wait limit in seconds</string>
+    <string name="source_structure_proof_count" translatable="false">Repeat count</string>
+    <string name="source_structure_proof_function_name" translatable="false">Function name</string>
+    <string name="source_structure_proof_routine_label" translatable="false">Routine label</string>
+    <string name="source_structure_proof_nonnegative_number" translatable="false">Enter a finite number of zero or more.</string>
+    <string name="source_structure_proof_nonnegative_count" translatable="false">Enter a whole number of zero or more.</string>
+    <string name="source_structure_proof_stale" translatable="false">Editing is unavailable for this revision. Close this dialog and reopen it after the current edit or analysis finishes.</string>
+    <string name="source_structure_proof_delete_title" translatable="false">Delete this step?</string>
+    <string name="source_structure_proof_delete_notice" translatable="false">This removes the entire step and its nested body. Comments outside the step stay in place.</string>
+    <string name="source_structure_proof_delete" translatable="false">Delete step</string>
+</resources>

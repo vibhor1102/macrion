@@ -4,18 +4,33 @@
  */
 package io.github.vibhor1102.macrion.advanced.source
 
+import android.app.Application
 import io.github.vibhor1102.macrion.resources.ResourceTestUtils
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Runs trusted parser tests against CPython, without executing any authored macro source. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class PythonSourceAnalysisTest {
 
     @Test
-    fun `CPython analysis and literal patches preserve authored source and reject unsafe edits`() {
+    fun `CPython analysis and source edits preserve authored source and reject unsafe edits`() {
         val repository = ResourceTestUtils.findRepositoryRoot()
         val suite = File(repository, "core/advanced/runtime/src/test/python/test_macrion_source_analysis.py")
         assertTrue("The trusted CPython test suite is missing: $suite", suite.isFile)
@@ -40,10 +55,147 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 17)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 37)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
         }
     }
+
+    @Test
+    fun `JSON analysis projects insertion capabilities without duplicating root statements`() = runTest {
+        val source = "def battle():\n    pass\n"
+        val child = statementJson("statement:0/body:0", "Pass", "Empty step", source.length)
+            .put("can_delete", true).put("can_insert_before", true)
+        val body = JSONObject().put("id", "statement:0/body").put("label", "body")
+            .put("can_insert", false).put("insert_rejection", "Inline suite")
+            .put("statements", JSONArray().put(child))
+        val statement = statementJson("statement:0", "FunctionDef", "Function battle", source.length)
+            .put("can_delete", false).put("delete_rejection", "Readonly statement")
+            .put("can_insert_before", false).put("insert_before_rejection", "Shared source line")
+            .put("blocks", JSONArray().put(body))
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            calls++
+            assertEquals("analyze_source", function)
+            assertEquals(listOf(source), arguments)
+            analysisJson(source).put("statements", JSONArray().put(statement)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+
+        val analysis = analyzer.analyze(source)
+        assertEquals(1, calls)
+        val root = analysis.rootBlock!!
+        assertEquals("statement", root.id)
+        assertTrue(root.canInsert)
+        assertSame(analysis.statements, root.statements)
+        assertSame(analysis.statements.single(), root.statements.single())
+        val projected = root.statements.single()
+        assertFalse(projected.canDelete)
+        assertEquals("Readonly statement", projected.deleteRejection)
+        assertFalse(projected.canInsertBefore)
+        assertEquals("Shared source line", projected.insertBeforeRejection)
+        assertFalse(projected.blocks.single().canInsert)
+        assertEquals("Inline suite", projected.blocks.single().insertRejection)
+        assertTrue(projected.blocks.single().statements.single().canDelete)
+    }
+
+    @Test
+    fun `structural transport sends typed templates as data with exact revision and insertion anchor`() = runTest {
+        val source = "# Source is data, even when it contains code\nraise RuntimeError('never execute')\n"
+        val templates = listOf(
+            PythonSourceTemplate.Report("quote ' newline\n🙂"),
+            PythonSourceTemplate.Delay(1.25),
+            PythonSourceTemplate.If(true, false),
+            PythonSourceTemplate.ImageIf("target:🙂", 5.5, true),
+            PythonSourceTemplate.Repeat(4),
+            PythonSourceTemplate.Function("battle"),
+            PythonSourceTemplate.Call("battle"),
+            PythonSourceTemplate.StartRoutine("battle", "Battle watcher"),
+        )
+        val kinds = listOf("report", "delay", "if", "image_if", "repeat", "function", "call", "start_routine")
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(2, arguments.size)
+            assertEquals(source, arguments.first())
+            val request = JSONObject(arguments.last())
+            assertEquals("source-revision", request.getString("revision"))
+            assertEquals("insert", request.getString("operation"))
+            assertEquals("statement:0/body", request.getString("block_id"))
+            if (calls == 0) assertTrue(request.isNull("before_statement_id"))
+            else assertEquals("statement:0/body:0", request.getString("before_statement_id"))
+            val template = request.getJSONObject("template")
+            assertEquals(kinds[calls], template.getString("kind"))
+            when (calls++) {
+                0 -> assertEquals("quote ' newline\n🙂", template.getString("text"))
+                1 -> assertEquals(1.25, template.getDouble("seconds"), 0.0)
+                2 -> {
+                    assertEquals("boolean", template.getJSONObject("condition").getString("kind"))
+                    assertTrue(template.getJSONObject("condition").getBoolean("value"))
+                    assertFalse(template.getBoolean("include_else"))
+                }
+                3 -> {
+                    assertEquals("target:🙂", template.getString("target_id"))
+                    assertEquals(5.5, template.getDouble("timeout_seconds"), 0.0)
+                    assertTrue(template.getBoolean("include_else"))
+                }
+                4 -> assertEquals(4, template.getInt("count"))
+                5, 6 -> assertEquals("battle", template.getString("name"))
+                7 -> {
+                    assertEquals("battle", template.getString("name"))
+                    assertEquals("Battle watcher", template.getString("label"))
+                }
+            }
+            JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+
+        templates.forEachIndexed { index, template ->
+            val result = analyzer.applyStructure(source, PythonSourceStructureRequest.Insert(
+                "source-revision", "statement:0/body", if (index == 0) null else "statement:0/body:0", template,
+            ))
+            assertFalse(result.applied)
+            assertNull(result.sourcePatch)
+            assertEquals("Fixture rejection", result.rejection)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `delete transport returns one exact UTF16 source patch without executing authored code`() = runTest {
+        val source = "# 🙂\r\nmacro.report('ready')\r\n"
+        val removed = "macro.report('ready')\r\n"
+        val offset = source.indexOf(removed)
+        val edited = source.substring(0, offset)
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            val request = JSONObject(arguments.last())
+            assertEquals("delete", request.getString("operation"))
+            assertEquals("source-revision", request.getString("revision"))
+            assertEquals("statement:0", request.getString("statement_id"))
+            assertFalse(request.has("template"))
+            JSONObject().put("applied", true).put("analysis", analysisJson(edited))
+                .put("rejection", JSONObject.NULL).put("source_patch", JSONObject()
+                    .put("span", JSONObject().put("start", offset).put("end", source.length))
+                    .put("expected_text", removed).put("replacement_text", "")).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+
+        val result = analyzer.applyStructure(source, PythonSourceStructureRequest.Delete("source-revision", "statement:0"))
+        assertTrue(result.applied)
+        assertEquals(edited, result.analysis.source)
+        assertEquals(PythonSourceTextPatch(PythonSourceSpan(offset, source.length), removed, ""), result.sourcePatch)
+        assertNull(result.rejection)
+    }
+
+    private fun analysisJson(source: String): JSONObject = JSONObject()
+        .put("source", source).put("revision", "revision:$source").put("valid", true)
+        .put("diagnostics", JSONArray()).put("statements", JSONArray())
+        .put("root_block", JSONObject().put("id", "statement").put("label", "Program")
+            .put("can_insert", true).put("insert_rejection", JSONObject.NULL))
+
+    private fun statementJson(id: String, kind: String, title: String, end: Int): JSONObject = JSONObject()
+        .put("id", id).put("kind", kind).put("title", title)
+        .put("span", JSONObject().put("start", 0).put("end", end))
+        .put("fields", JSONArray()).put("blocks", JSONArray())
 }

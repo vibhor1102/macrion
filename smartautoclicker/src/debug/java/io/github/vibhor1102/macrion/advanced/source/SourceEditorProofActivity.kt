@@ -118,13 +118,11 @@ class SourceEditorProofActivity : ComponentActivity() {
                             item {
                                 if (state.analysis?.valid != true) {
                                     Text(stringResource(R.string.source_editor_proof_invalid))
-                                } else if (state.analysis?.statements?.isEmpty() == true) {
-                                    Text(stringResource(R.string.source_editor_proof_empty))
                                 } else {
-                                    SourceStatements(
-                                        statements = state.analysis?.statements.orEmpty(),
-                                        canEdit = state.canEditStructure,
-                                        onEdit = { field ->
+                                    SourceStructureProofEditor(
+                                        state = state,
+                                        editor = editor,
+                                        onEditLiteral = { field ->
                                             state.analysis?.revision?.let { selected = LiteralSelection(it, field) }
                                         },
                                     )
@@ -188,11 +186,32 @@ class SourceEditorProofActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun SourceStatements(statements: List<PythonSourceStatement>, canEdit: Boolean, onEdit: (PythonSourceLiteral) -> Unit) {
+internal fun SourceStatements(
+    statements: List<PythonSourceStatement>,
+    canEdit: Boolean,
+    onEdit: (PythonSourceLiteral) -> Unit,
+    parentBlock: PythonSourceBlock? = null,
+    onInsert: ((PythonSourceBlock, String?) -> Unit)? = null,
+    onDelete: ((PythonSourceStatement) -> Unit)? = null,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         statements.forEach { statement ->
             key(statement.id) {
                 var expanded by rememberSaveable { mutableStateOf(true) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (parentBlock != null && onInsert != null) {
+                        TextButton(
+                            enabled = canEdit && statement.canInsertBefore,
+                            onClick = { onInsert(parentBlock, statement.id) },
+                        ) { Text(stringResource(R.string.source_structure_add_before)) }
+                    }
+                    if (onDelete != null) {
+                        TextButton(enabled = canEdit && statement.canDelete, onClick = { onDelete(statement) }) {
+                            Text(stringResource(R.string.source_structure_delete))
+                        }
+                    }
+                }
+                statement.deleteRejection?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 val expandable = statement.blocks.isNotEmpty() || statement.fields.isNotEmpty()
                 if (expandable) {
                     val description = stringResource(
@@ -222,11 +241,17 @@ internal fun SourceStatements(statements: List<PythonSourceStatement>, canEdit: 
                         }
                         statement.blocks.forEach { block ->
                             Text(block.label, style = MaterialTheme.typography.labelMedium)
-                            SourceStatements(block.statements, canEdit, onEdit)
+                            SourceStatements(block.statements, canEdit, onEdit, block, onInsert, onDelete)
                         }
                     }
                 }
             }
+        }
+        if (parentBlock != null && onInsert != null) {
+            TextButton(enabled = canEdit && parentBlock.canInsert, onClick = { onInsert(parentBlock, null) }) {
+                Text(stringResource(R.string.source_structure_add_to_block, parentBlock.label))
+            }
+            parentBlock.insertRejection?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

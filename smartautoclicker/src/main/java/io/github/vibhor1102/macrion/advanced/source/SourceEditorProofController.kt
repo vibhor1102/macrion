@@ -110,6 +110,87 @@ internal class SourceEditorProofController(
         }
     }
 
+    fun insertStatement(
+        block: PythonSourceBlock,
+        template: PythonSourceTemplate,
+        beforeStatementId: String? = null,
+    ) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        val before = beforeStatementId?.let { id -> block.statements.singleOrNull { it.id == id } }
+        if (!current.canEditStructure || analysis == null || !analysis.containsBlock(block) || !block.canInsert ||
+            block.id.isEmpty() || (beforeStatementId != null && (before == null || !before.canInsertBefore))
+        ) {
+            mutableState.value = current.copy(
+                message = "This location is no longer available for structural editing.",
+            )
+            return
+        }
+        applyStructure(
+            current,
+            PythonSourceStructureRequest.Insert(analysis.revision, block.id, beforeStatementId, template),
+            "Inserted a step into the Python source.",
+        )
+    }
+
+    fun deleteStatement(statement: PythonSourceStatement) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        if (!current.canEditStructure || analysis == null || !analysis.statements.containsStatement(statement) ||
+            !statement.canDelete || statement.id.isEmpty()
+        ) {
+            mutableState.value = current.copy(
+                message = "This step is no longer available for structural editing.",
+            )
+            return
+        }
+        applyStructure(
+            current,
+            PythonSourceStructureRequest.Delete(analysis.revision, statement.id),
+            "Deleted the selected step from the Python source.",
+        )
+    }
+
+    private fun applyStructure(
+        current: SourceEditorProofState,
+        request: PythonSourceStructureRequest,
+        successMessage: String,
+    ) {
+        val operation = ++generation
+        val source = current.source
+        mutableState.value = current.copy(isApplying = true, message = null)
+        ownedScope.launch {
+            try {
+                val result = service.applyStructure(source, request)
+                if (!isCurrent(operation, source)) return@launch
+                if (!result.applied || !result.analysis.valid || !result.hasExactSourcePatch(source)) {
+                    mutableState.value = mutableState.value.copy(
+                        isApplying = false,
+                        message = result.rejection ?: "The change did not return one valid, exact source edit.",
+                    )
+                    return@launch
+                }
+                mutableState.value = SourceEditorProofState(
+                    source = result.analysis.source,
+                    analysis = result.analysis,
+                    message = successMessage,
+                )
+                persist(result.analysis.source, operation)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (isCurrent(operation, source)) {
+                    mutableState.value = mutableState.value.copy(
+                        isApplying = false,
+                        message = "Unable to apply this change: ${error.message ?: error.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
+    }
+
     /** Cancel only this controller's work; the caller may own other controllers or UI work. */
     fun close() {
         if (closed) return
@@ -169,4 +250,23 @@ internal class SourceEditorProofController(
 
 private fun List<PythonSourceStatement>.containsLiteral(field: PythonSourceLiteral): Boolean = any { statement ->
     field in statement.fields || statement.blocks.any { it.statements.containsLiteral(field) }
+}
+
+private fun PythonSourceAnalysis.containsBlock(block: PythonSourceBlock): Boolean =
+    rootBlock === block || statements.containsBlock(block)
+
+private fun List<PythonSourceStatement>.containsBlock(block: PythonSourceBlock): Boolean = any { statement ->
+    statement.blocks.any { it === block || it.statements.containsBlock(block) }
+}
+
+private fun List<PythonSourceStatement>.containsStatement(selected: PythonSourceStatement): Boolean = any { statement ->
+    statement === selected || statement.blocks.any { it.statements.containsStatement(selected) }
+}
+
+private fun PythonSourceStructureResult.hasExactSourcePatch(source: String): Boolean {
+    val patch = sourcePatch ?: return false
+    val span = patch.span
+    if (span.start < 0 || span.end < span.start || span.end > source.length) return false
+    if (source.substring(span.start, span.end) != patch.expectedText) return false
+    return source.replaceRange(span.start, span.end, patch.replacementText) == analysis.source
 }

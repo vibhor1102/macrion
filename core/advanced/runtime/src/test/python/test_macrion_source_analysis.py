@@ -62,6 +62,208 @@ class SourceAnalysisTests(unittest.TestCase):
         self.assertTrue(result["rejection"])
         self.assertEqual(source, result["analysis"]["source"])
 
+    def insert(self, source, block_id="statement", template=None, before=None, **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "insert", "block_id": block_id,
+                   "before_statement_id": before, "template": template or {"kind": "report", "text": "Added"}}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
+    def delete(self, source, statement_id, **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "delete", "statement_id": statement_id}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
+    def assert_structure_applied(self, source, result):
+        self.assertTrue(result["applied"], result["rejection"])
+        self.assertTrue(result["analysis"]["valid"], result["analysis"]["diagnostics"])
+        patch = result["source_patch"]
+        self.assertEqual(patch["expected_text"], source_at(source, patch["span"]))
+        encoded = source.encode("utf-16-le")
+        reconstructed = (encoded[:patch["span"]["start"] * 2] + patch["replacement_text"].encode("utf-16-le") +
+                         encoded[patch["span"]["end"] * 2:]).decode("utf-16-le")
+        self.assertEqual(reconstructed, result["analysis"]["source"])
+
+    def test_empty_and_comment_only_programs_support_visual_creation(self):
+        for source in ("", "# 😀 keep this note", "# retained\r\n"):
+            with self.subTest(source=source):
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["root_block"]["can_insert"])
+                self.assertEqual("statement", analysis["root_block"]["id"])
+                self.assertNotIn("statements", analysis["root_block"])
+                result = self.insert(source)
+                self.assert_structure_applied(source, result)
+                self.assertTrue(result["analysis"]["source"].startswith(source))
+                self.assertEqual("Expr", result["analysis"]["statements"][0]["kind"])
+
+    def test_nested_block_ids_allow_body_and_else_appends_without_reformatting(self):
+        source = "if True:\n  pass  # body\nelse:\n  pass  # else\n# end\n"
+        analysis = self.analyze(source)
+        blocks = analysis["statements"][0]["blocks"]
+        self.assertEqual(["statement/0/body", "statement/0/orelse"], [block["id"] for block in blocks])
+        result = self.insert(source, "statement/0/body", {"kind": "delay", "seconds": 0.5})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("  pass  # body\n", "  pass  # body\n  macro.sleep(0.5)\n"), result["analysis"]["source"])
+        result = self.insert(source, "statement/0/orelse")
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("  pass  # else\n", "  pass  # else\n  macro.report('Added')\n"), result["analysis"]["source"])
+
+    def test_typed_templates_create_conditions_repeat_function_call_and_routine(self):
+        templates = (
+            ({"kind": "if", "condition": {"kind": "boolean", "value": True}, "include_else": True}, "If"),
+            ({"kind": "image_if", "target_id": "Ready button", "timeout_seconds": 3, "include_else": False}, "If"),
+            ({"kind": "repeat", "count": 4}, "For"),
+            ({"kind": "function", "name": "battle"}, "FunctionDef"),
+            ({"kind": "call", "name": "battle"}, "Expr"),
+            ({"kind": "start_routine", "name": "battle", "label": "Battle"}, "Expr"),
+        )
+        for template, kind in templates:
+            with self.subTest(template=template):
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                self.assertEqual(kind, result["analysis"]["statements"][0]["kind"])
+        image = self.insert("", template=templates[1][0])["analysis"]["source"]
+        self.assertEqual("if macro.wait_for(lambda: macro.detect_image('Ready button'), timeout=3):\n    pass\n", image)
+
+    def test_source_patch_and_generated_suite_indentation_preserve_crlf_tabs_and_unicode(self):
+        source = "# 😀 café\r\ndef battle():\r\n\tmacro.report('keep')"
+        result = self.insert(source, "statement/0/body", {"kind": "repeat", "count": 2})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "\r\n\tfor _macrion_repeat_1 in range(2):\r\n\t\tpass\r\n", result["analysis"]["source"])
+        self.assertEqual(utf16_length(source), result["source_patch"]["span"]["start"])
+
+    def test_insert_before_statement_leaves_its_preceding_comment_and_format_exact(self):
+        source = "# before\nvalue  =  3  # retained\nnext_value = 4\n"
+        result = self.insert(source, before="statement/0")
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("value  =", "macro.report('Added')\nvalue  =", 1), result["analysis"]["source"])
+
+    def test_arbitrary_unrelated_python_is_retained_while_nested_function_is_authored(self):
+        source = ("class Result:\n    def __init__(self, value):\n        self.value = value\n\n"
+                  "transform = lambda x: x * 2\n"
+                  "values = [transform(x) for x in range(4)]  # keep expression\n"
+                  "def battle():\n    pass\n")
+        result = self.insert(source, "statement/3/body", {"kind": "report", "text": "Run"})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "    macro.report('Run')\n", result["analysis"]["source"])
+
+    def test_insert_before_decorated_definition_precedes_complete_header(self):
+        source = "# retained\n@wrap(3)\ndef battle():\n    pass\n"
+        result = self.insert(source, before="statement/0")
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("@wrap", "macro.report('Added')\n@wrap", 1), result["analysis"]["source"])
+        self.assert_rejected(source, self.delete(source, "statement/0"))
+        self.assertFalse(self.analyze(source)["statements"][0]["can_delete"])
+
+    def test_inline_suite_and_shared_semicolon_line_edits_are_rejected_unchanged(self):
+        inline = "if True: macro.report('first')\n"
+        self.assertFalse(self.analyze(inline)["statements"][0]["blocks"][0]["can_insert"])
+        self.assert_rejected(inline, self.insert(inline, "statement/0/body"))
+        self.assert_rejected(inline, self.delete(inline, "statement/0/body/0"))
+        semicolon = "value = 3; next_value = 4\n"
+        for identity in ("statement/0", "statement/1"):
+            with self.subTest(identity=identity):
+                self.assert_rejected(semicolon, self.delete(semicolon, identity))
+                self.assert_rejected(semicolon, self.insert(semicolon, before=identity))
+        # A safe new physical module line remains editable even with authored semicolons elsewhere.
+        self.assert_structure_applied(semicolon, self.insert(semicolon))
+
+    def test_elif_is_not_exposed_as_an_ordinary_else_suite_but_its_body_is_editable(self):
+        source = "if False:\n    pass\nelif True:\n    pass\n"
+        else_block = self.analyze(source)["statements"][0]["blocks"][1]
+        self.assertFalse(else_block["can_insert"])
+        self.assert_rejected(source, self.insert(source, "statement/0/orelse"))
+        self.assert_rejected(source, self.delete(source, "statement/0/orelse/0"))
+        result = self.insert(source, "statement/0/orelse/0/body")
+        self.assert_structure_applied(source, result)
+        self.assertTrue(result["analysis"]["source"].endswith("    pass\n    macro.report('Added')\n"))
+
+    def test_deleting_sole_suite_child_keeps_standalone_and_trailing_comments(self):
+        source = "def battle():\n    # 😀 keep why\n    macro.sleep(5)  # keep duration note\n"
+        result = self.delete(source, "statement/0/body/0")
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("macro.sleep(5)", "pass"), result["analysis"]["source"])
+
+    def test_deleting_module_statement_retains_comment_and_leaves_valid_empty_program(self):
+        source = "# keep\nmacro.report('delete')  # retain\n"
+        result = self.delete(source, "statement/0")
+        self.assert_structure_applied(source, result)
+        self.assertEqual("# keep\n  # retain\n", result["analysis"]["source"])
+        self.assertEqual([], result["analysis"]["statements"])
+
+    def test_deleting_one_of_several_suite_children_preserves_every_surrounding_character(self):
+        source = "def battle():\r\n    first = 1\r\n    second  =  2  # retain\r\n    third = 3\r\n"
+        result = self.delete(source, "statement/0/body/1")
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("second  =  2", ""), result["analysis"]["source"])
+
+    def test_deleting_compound_with_interior_comments_rejects_without_taking_comment(self):
+        source = "if True:  # keep header\n    macro.report('child')\n"
+        self.assert_rejected(source, self.delete(source, "statement/0"))
+        source = "if True:\n    # keep body\n    macro.report('child')\n"
+        self.assert_rejected(source, self.delete(source, "statement/0"))
+
+    def test_uncommented_compound_deletion_can_replace_sole_function_child(self):
+        source = "def battle():\n    if True:\n        macro.sleep(2)\n    # remains\n"
+        result = self.delete(source, "statement/0/body/0")
+        self.assert_structure_applied(source, result)
+        self.assertEqual("def battle():\n    pass\n    # remains\n", result["analysis"]["source"])
+
+    def test_repeat_iterator_does_not_overwrite_existing_authored_names(self):
+        source = "_macrion_repeat_1 = 99\nfrom package import thing as _macrion_repeat_2\n"
+        result = self.insert(source, template={"kind": "repeat", "count": 2})
+        self.assert_structure_applied(source, result)
+        self.assertTrue(result["analysis"]["source"].endswith("for _macrion_repeat_3 in range(2):\n    pass\n"))
+
+    def test_function_name_collision_and_reserved_macro_names_are_rejected(self):
+        sources = ("battle = 1\n", "def other(battle):\n    pass\n", "import package as battle\n",
+                   "def other():\n    global battle\n", "match 1:\n    case battle:\n        pass\n")
+        for source in sources:
+            with self.subTest(source=source):
+                self.assert_rejected(source, self.insert(source, template={"kind": "function", "name": "battle"}))
+        for name in ("macro", "ｍａｃｒｏ", "if", "bad name", "battle(); evil()"):
+            with self.subTest(name=name):
+                self.assert_rejected("", self.insert("", template={"kind": "function", "name": name}))
+        self.assert_rejected("K = 1\n", self.insert("K = 1\n", template={"kind": "function", "name": "K"}))
+
+    def test_large_finite_integer_template_does_not_overflow_float_validation(self):
+        count = 10 ** 400
+        result = self.insert("", template={"kind": "delay", "seconds": count})
+        self.assert_structure_applied("", result)
+        self.assertEqual("macro.sleep(" + str(count) + ")\n", result["analysis"]["source"])
+
+    def test_typed_template_validation_rejects_code_numeric_and_boolean_injection(self):
+        templates = ({"kind": "delay", "seconds": "3; evil()"}, {"kind": "delay", "seconds": True},
+                     {"kind": "delay", "seconds": -1}, {"kind": "delay", "seconds": float("inf")},
+                     {"kind": "repeat", "count": 1.5}, {"kind": "repeat", "count": True},
+                     {"kind": "if", "condition": {"kind": "boolean", "value": "evil()"}, "include_else": True},
+                     {"kind": "report", "text": "valid", "source": "evil()"},
+                     {"kind": "start_routine", "name": "battle", "label": ""})
+        for template in templates:
+            with self.subTest(template=template):
+                self.assert_rejected("", self.insert("", template=template))
+
+    def test_structural_requests_reject_stale_invalid_or_wrong_block_identity(self):
+        source = "macro.report('keep')\n"
+        for overrides in ({"revision": "stale"}, {"block_id": "missing"}, {"before_statement_id": "statement/4"},
+                          {"operation": "replace"}):
+            with self.subTest(overrides=overrides):
+                self.assert_rejected(source, self.insert(source, **overrides))
+        self.assert_rejected(source, self.delete(source, "missing"))
+        self.assert_rejected("if True:\n", self.insert("if True:\n"))
+        for invalid in ("not-json", "[]", "null"):
+            self.assert_rejected(source, json.loads(analyzer.apply_structure(source, invalid)))
+
+    def test_generated_text_is_only_a_literal_and_structural_analysis_never_executes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "must-not-exist"
+            text = "'); __import__('pathlib').Path(" + repr(str(marker)) + ").write_text('ran'); #"
+            source = "raise RuntimeError('never run')\n"
+            result = self.insert(source, template={"kind": "report", "text": text})
+            self.assert_structure_applied(source, result)
+            self.assertEqual(2, len(result["analysis"]["statements"]))
+            self.assertEqual(text, result["analysis"]["statements"][1]["fields"][0]["display_value"])
+            self.assertFalse(marker.exists())
+
     def test_nested_functions_conditions_and_loop_branches_are_projected(self):
         source = (
             "# The complete program remains authoritative.\n"
