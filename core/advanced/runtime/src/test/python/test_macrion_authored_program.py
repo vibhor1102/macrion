@@ -12,6 +12,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from macrion_authored_program import run_source
+from macrion_source_analysis import analyze_source
+
+
+FRESH_MATCH_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/fresh-match.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -130,6 +137,70 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual(["detect_image", "detect_image", "tap"], [operation for operation, _ in bridge.requests])
         self.assertEqual(["42"], output.messages)
         self.assertEqual([], output.errors)
+
+    def test_prepared_fresh_match_proof_taps_the_entry_match_and_observes_done(self):
+        ready_checks = 0
+        tapped = False
+
+        def reply(operation, payload):
+            nonlocal ready_checks, tapped
+            if operation == "detect_image":
+                if payload["target"] == "ready":
+                    ready_checks += 1
+                    # The target moved between the initial wait and admission. The
+                    # exact bundled specimen must tap the admitted observation.
+                    x, y = (10, 20) if ready_checks == 1 else (42, 67)
+                    return {"match": {"x": x, "y": y, "frameWidth": 100, "frameHeight": 200}}
+                self.assertEqual("done", payload["target"])
+                self.assertTrue(tapped, "Done must be checked after the actual tap")
+                return {"match": {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200}}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+            tapped = True
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(FRESH_MATCH_SOURCE, Bridge(reply), {
+            "id": "fresh-match-proof", "revision": 1, "name": "Fresh match proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["Fresh match proof passed: Ready -> Done"], output.messages)
+        self.assertEqual([], output.errors)
+        self.assertEqual(["detect_image", "detect_image", "tap", "detect_image"],
+                         [operation for operation, _ in bridge.requests])
+        self.assertEqual(2, ready_checks)
+
+        # The prepared specimen also remains readable by the same visual editor:
+        # its tap is offered an entry match only in the positive allowed branch.
+        analysis = json.loads(analyze_source(FRESH_MATCH_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+        routine_body = analysis["statements"][0]["blocks"][0]
+        ready_body = routine_body["statements"][0]["blocks"][0]
+        group_body = ready_body["statements"][0]["blocks"][0]
+        allowed, skipped = group_body["statements"][0]["blocks"]
+        self.assertEqual([{"binding": "_macrion_group_1", "target_id": "ready", "label": "Tap Ready"}],
+                         allowed["image_results"])
+        self.assertEqual([], skipped["image_results"])
+
+    def test_prepared_proof_skips_activation_if_ready_disappears_before_entry(self):
+        ready_checks = 0
+
+        def reply(operation, payload):
+            nonlocal ready_checks
+            self.assertEqual("detect_image", operation, "A rejected activation must not tap")
+            self.assertEqual("ready", payload["target"])
+            ready_checks += 1
+            return {"match": {"x": 10, "y": 20, "frameWidth": 100, "frameHeight": 200}
+                    if ready_checks == 1 else None}
+
+        result, output, bridge = self.run_program(FRESH_MATCH_SOURCE, Bridge(reply), {
+            "id": "fresh-match-proof", "revision": 1, "name": "Fresh match proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["Ready disappeared before execution; activation skipped"], output.messages)
+        self.assertEqual([], output.errors)
+        self.assertEqual(2, len(bridge.requests))
 
     def test_later_setting_reads_update_while_copied_local_stays(self):
         values = iter((1, 4))

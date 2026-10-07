@@ -2,6 +2,8 @@
 <resources>
     <string name="saved_macro_proof_title" translatable="false">Saved macro proof</string>
     <string name="saved_macro_proof_notice" translatable="false">Edit the same Python through code or nested structure, then save the draft and run it against the controlled screen. This is an internal architecture proof.</string>
+    <string name="saved_macro_proof_fresh_match" translatable="false">Run ready-made fresh-match proof</string>
+    <string name="saved_macro_proof_fresh_match_notice" translatable="false">Saves any unfinished draft, creates a separate Ready/Done test macro and opens its overlay screen. No manual authoring required.</string>
     <string name="saved_macro_proof_loading" translatable="false">Loading saved macro…</string>
     <string name="saved_macro_proof_retry" translatable="false">Retry loading</string>
     <string name="saved_macro_proof_revision" translatable="false">Saved revision: %1$d</string>
@@ -11,10 +13,10 @@
     <string name="saved_macro_proof_open_run" translatable="false">Save and open run screen</string>
     <string name="saved_macro_proof_save_draft" translatable="false">Save draft</string>
     <string name="saved_macro_proof_assets" translatable="false">Macro-owned image targets</string>
-    <string name="saved_macro_proof_setting_notice" translatable="false">The declared delay setting is configurable on the run screen. Chosen values are saved separately from the Python.</string>
+    <string name="saved_macro_proof_setting_notice" translatable="false">Declared settings are configurable on the run screen. Chosen values are saved separately from the Python.</string>
     <string name="saved_macro_proof_reset" translatable="false">Restore sample in draft</string>
     <string name="saved_macro_proof_run" translatable="false">Run saved macro</string>
-    <string name="saved_macro_proof_run_notice" translatable="false">This saved revision runs against its owned patterns. Leave the target untouched. After the first setting read, the sample waits five seconds so you can change the setting before its next read.</string>
+    <string name="saved_macro_proof_run_notice" translatable="false">This saved revision runs against its owned patterns. Leave the target untouched. Reports explain the current proof step.</string>
     <string name="saved_macro_proof_setting" translatable="false">Delay before tapping (seconds)</string>
     <string name="saved_macro_proof_setting_value" translatable="false">Delay before tapping: %1$s seconds</string>
     <string name="saved_macro_proof_save_setting" translatable="false">Save setting</string>
