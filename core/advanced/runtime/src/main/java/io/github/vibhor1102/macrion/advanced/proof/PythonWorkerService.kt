@@ -37,7 +37,7 @@ import com.chaquo.python.android.AndroidPlatform
 import java.util.concurrent.Executors
 
 /**
- * Dedicated, bound-only process for three bundled samples. The main looper never
+ * Dedicated, bound-only process for bundled samples. The main looper never
  * enters Python, so STOP does not depend on Python releasing the GIL.
  */
 class PythonWorkerService : Service() {
@@ -131,8 +131,11 @@ class PythonWorkerService : Service() {
                 val output = PythonWorkerProofOutput { text ->
                     postReply(run, PythonWorkerProofProtocol.OUTPUT, text)
                 }
+                val module = if (program in PythonWorkerProofProtocol.routinePrograms)
+                    PythonWorkerProofProtocol.ROUTINE_PYTHON_MODULE
+                else PythonWorkerProofProtocol.PYTHON_MODULE
                 Python.getInstance()
-                    .getModule(PythonWorkerProofProtocol.PYTHON_MODULE)
+                    .getModule(module)
                     .callAttr("run_sample", program, output)
                 postReply(run, PythonWorkerProofProtocol.COMPLETED, "Python sample completed", terminal = true)
             } catch (error: PyException) {

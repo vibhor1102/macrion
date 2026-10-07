@@ -16,7 +16,7 @@
  */
 package io.github.vibhor1102.macrion.advanced.proof
 
-/** Private IPC for the worker lifecycle proof, not the future macro API. */
+/** Private IPC for bundled runtime proofs, not the future macro API. */
 object PythonWorkerProofProtocol {
     const val HELLO = 1
     const val RUN = 2
@@ -35,9 +35,17 @@ object PythonWorkerProofProtocol {
     const val PROGRAM_COMPLETED = "completed"
     const val PROGRAM_STUCK = "stuck"
     const val PROGRAM_ERROR = "error"
+    const val PROGRAM_BATTLE_RECOVERY = "battle_recovery"
+    const val PROGRAM_GROUP_WAIT = "group_wait"
+    const val PROGRAM_GROUP_CONCURRENT = "group_concurrent"
+    const val PROGRAM_STALE_ACTIVATION = "stale_activation"
 
     const val WORKER_PROCESS_SUFFIX = ":python"
     const val PYTHON_MODULE = "macrion_worker_proof"
+    const val ROUTINE_PYTHON_MODULE = "macrion_routine_proof"
 
-    val programs: Set<String> = setOf(PROGRAM_COMPLETED, PROGRAM_STUCK, PROGRAM_ERROR)
+    val routinePrograms: Set<String> = setOf(
+        PROGRAM_BATTLE_RECOVERY, PROGRAM_GROUP_WAIT, PROGRAM_GROUP_CONCURRENT, PROGRAM_STALE_ACTIVATION,
+    )
+    val programs: Set<String> = setOf(PROGRAM_COMPLETED, PROGRAM_STUCK, PROGRAM_ERROR) + routinePrograms
 }
