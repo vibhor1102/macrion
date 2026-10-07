@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
 
 /** Internal authoring proof: these controls do not define the production editor layout. */
 @Composable
@@ -158,6 +159,7 @@ private fun InsertDialog(
     var includeElse by remember { mutableStateOf(true) }
     var targetId by remember { mutableStateOf(imageTargets.firstOrNull()?.first.orEmpty()) }
     var timeout by remember { mutableStateOf("5") }
+    var threshold by remember { mutableStateOf("") }
     var count by remember { mutableStateOf("2") }
     var name by remember { mutableStateOf("routine") }
     var label by remember { mutableStateOf("Parallel routine") }
@@ -172,16 +174,18 @@ private fun InsertDialog(
 
     val delayValue = delay.nonnegativeDouble()
     val timeoutValue = timeout.nonnegativeDouble()
+    val thresholdValue = threshold.imageThresholdOverride()
+    val thresholdValid = threshold.isBlank() || thresholdValue != null
     val countValue = count.toIntOrNull()?.takeIf { it >= 0 }
     val template: PythonSourceTemplate? = when (chosen) {
         ProofTemplate.REPORT -> PythonSourceTemplate.Report(text)
         ProofTemplate.DELAY -> delayValue?.let { PythonSourceTemplate.Delay(it) }
         ProofTemplate.IF -> PythonSourceTemplate.If(condition, includeElse)
-        ProofTemplate.IMAGE_IF -> if (targetId.isNotBlank() && timeoutValue != null) {
-            PythonSourceTemplate.ImageIf(targetId, timeoutValue, includeElse)
+        ProofTemplate.IMAGE_IF -> if (targetId.isNotBlank() && timeoutValue != null && thresholdValid) {
+            PythonSourceTemplate.ImageIf(targetId, timeoutValue, includeElse, thresholdValue)
         } else null
-        ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank()) {
-            PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId)
+        ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank() && thresholdValid) {
+            PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId, thresholdValue)
         } else null
         ProofTemplate.GROUP -> groupLabel.takeIf(String::isNotBlank)
             ?.let { PythonSourceTemplate.ExecutionGroup(it, policy.value) }
@@ -249,6 +253,7 @@ private fun InsertDialog(
                                 }
                             }
                         }
+                        ProofThresholdField(threshold, { threshold = it })
                         if (chosen == ProofTemplate.IMAGE_IF) {
                             ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
                             if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
@@ -361,17 +366,23 @@ private data class ProofValueDraft(
     val settingKey: String = "",
     val targetId: String = "",
     val timeout: String = "5",
+    val threshold: String = "",
 ) {
-    fun toValue(): PythonSourceValue? = when (kind) {
-        ProofValueKind.BOOLEAN -> PythonSourceValue.BooleanLiteral(boolean)
-        ProofValueKind.INTEGER -> integer.toLongOrNull()?.let { PythonSourceValue.IntegerLiteral(it) }
-        ProofValueKind.DECIMAL -> decimal.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { PythonSourceValue.DecimalLiteral(it) }
-        ProofValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
-        ProofValueKind.REFERENCE -> reference.takeIf(String::isNotBlank)?.let { PythonSourceValue.Reference(it) }
-        ProofValueKind.SETTING -> settingKey.takeIf(String::isNotBlank)?.let { PythonSourceValue.Setting(it) }
-        ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it) }
-        ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeout.nonnegativeDouble()
-            ?.let { PythonSourceValue.ImageWait(targetId, it) } else null
+    fun toValue(): PythonSourceValue? {
+        val thresholdValue = threshold.imageThresholdOverride()
+        if (kind in listOf(ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT) &&
+            threshold.isNotBlank() && thresholdValue == null) return null
+        return when (kind) {
+            ProofValueKind.BOOLEAN -> PythonSourceValue.BooleanLiteral(boolean)
+            ProofValueKind.INTEGER -> integer.toLongOrNull()?.let { PythonSourceValue.IntegerLiteral(it) }
+            ProofValueKind.DECIMAL -> decimal.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { PythonSourceValue.DecimalLiteral(it) }
+            ProofValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
+            ProofValueKind.REFERENCE -> reference.takeIf(String::isNotBlank)?.let { PythonSourceValue.Reference(it) }
+            ProofValueKind.SETTING -> settingKey.takeIf(String::isNotBlank)?.let { PythonSourceValue.Setting(it) }
+            ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, thresholdValue) }
+            ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeout.nonnegativeDouble()
+                ?.let { PythonSourceValue.ImageWait(targetId, it, thresholdValue) } else null
+        }
     }
 }
 
@@ -430,6 +441,7 @@ private fun ProofValueEditor(
                     }
                 }
             }
+            ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) })
             if (draft.kind == ProofValueKind.IMAGE_WAIT) {
                 ProofField(draft.timeout, { onChange(draft.copy(timeout = it)) },
                     R.string.source_structure_proof_timeout, draft.timeout.nonnegativeDouble() == null)
@@ -442,6 +454,13 @@ private fun ProofValueEditor(
     if (draft.toValue() == null) {
         Text(stringResource(R.string.source_structure_proof_value_invalid), style = MaterialTheme.typography.bodySmall)
     }
+}
+
+@Composable
+private fun ProofThresholdField(value: String, onChange: (String) -> Unit) {
+    ProofField(value, onChange, R.string.source_structure_proof_threshold_override,
+        value.isNotBlank() && value.imageThresholdOverride() == null)
+    Text(stringResource(R.string.source_structure_proof_threshold_notice), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -464,3 +483,6 @@ private fun ProofCheck(value: Boolean, onValueChange: (Boolean) -> Unit, label: 
 }
 
 private fun String.nonnegativeDouble(): Double? = toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+
+private fun String.imageThresholdOverride(): Int? = trim().toIntOrNull()
+    ?.takeIf { it in AdvancedImageTarget.MIN_THRESHOLD..AdvancedImageTarget.MAX_THRESHOLD }

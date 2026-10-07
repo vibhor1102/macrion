@@ -78,8 +78,8 @@ sealed interface PythonSourceValue {
     data class TextLiteral(val value: String) : PythonSourceValue
     data class Reference(val name: String) : PythonSourceValue
     data class Setting(val key: String) : PythonSourceValue
-    data class ImageCheck(val targetId: String) : PythonSourceValue
-    data class ImageWait(val targetId: String, val timeoutSeconds: Double) : PythonSourceValue
+    data class ImageCheck(val targetId: String, val threshold: Int? = null) : PythonSourceValue
+    data class ImageWait(val targetId: String, val timeoutSeconds: Double, val threshold: Int? = null) : PythonSourceValue
 }
 
 /** Values for bundled templates, never arbitrary generated source or evaluated expressions. */
@@ -95,8 +95,14 @@ sealed interface PythonSourceTemplate {
         val targetId: String,
         val timeoutSeconds: Double,
         val includeElse: Boolean = true,
+        val threshold: Int? = null,
     ) : PythonSourceTemplate
-    data class ImageExecutionGroup(val label: String, val policy: String, val targetId: String) : PythonSourceTemplate
+    data class ImageExecutionGroup(
+        val label: String,
+        val policy: String,
+        val targetId: String,
+        val threshold: Int? = null,
+    ) : PythonSourceTemplate
     data class ExecutionGroup(val label: String, val policy: String) : PythonSourceTemplate
     data object CancellationHandler : PythonSourceTemplate
     data class Parallel(val name: String, val label: String) : PythonSourceTemplate
@@ -319,8 +325,10 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceTemplate.ImageIf -> put("kind", "image_if")
             .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
             .put("include_else", template.includeElse)
+            .apply { template.threshold?.let { put("threshold", it) } }
         is PythonSourceTemplate.ImageExecutionGroup -> put("kind", "image_execution_group")
             .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
+            .apply { template.threshold?.let { put("threshold", it) } }
         is PythonSourceTemplate.ExecutionGroup -> put("kind", "execution_group")
             .put("label", template.label).put("policy", template.policy)
         PythonSourceTemplate.CancellationHandler -> put("kind", "cancellation_handler")
@@ -345,8 +353,10 @@ private fun PythonSourceValue.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceValue.Reference -> put("kind", "reference").put("name", value.name)
         is PythonSourceValue.Setting -> put("kind", "setting").put("key", value.key)
         is PythonSourceValue.ImageCheck -> put("kind", "image_check").put("target_id", value.targetId)
+            .apply { value.threshold?.let { put("threshold", it) } }
         is PythonSourceValue.ImageWait -> put("kind", "image_wait").put("target_id", value.targetId)
             .put("timeout_seconds", value.timeoutSeconds)
+            .apply { value.threshold?.let { put("threshold", it) } }
     }
 }
 

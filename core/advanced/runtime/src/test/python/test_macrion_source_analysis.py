@@ -299,6 +299,57 @@ class SourceAnalysisTests(unittest.TestCase):
                 self.assert_structure_applied("", result)
                 self.assertEqual("observed = " + expression + "\n", result["analysis"]["source"])
 
+    def test_per_use_image_thresholds_preserve_existing_source_and_cover_all_four_forms(self):
+        source = "# 😀 keep this comment\r\ndef routine():\r\n\tpass  # retained\r\n"
+        forms = (
+            ({"kind": "assign", "name": "observed", "value": {"kind": "image_check", "target_id": "ready"}},
+             "observed = macro.detect_image('ready'{threshold})\r\n"),
+            ({"kind": "assign", "name": "observed", "value": {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 5}},
+             "observed = macro.wait_for(lambda: macro.detect_image('ready'{threshold}), timeout=5)\r\n"),
+            ({"kind": "image_if", "target_id": "ready", "timeout_seconds": 5, "include_else": True},
+             "if macro.wait_for(lambda: macro.detect_image('ready'{threshold}), timeout=5):\r\n"
+             "\t\tpass\r\n\telse:\r\n\t\tpass\r\n"),
+            ({"kind": "image_execution_group", "label": "Ready", "policy": "wait", "target_id": "ready"},
+             "with macro.execution_group('Ready', policy='wait', entry_check=lambda: macro.detect_image('ready'{threshold})) as _macrion_group_1:\r\n"
+             "\t\tif _macrion_group_1.allowed:\r\n\t\t\tpass\r\n\t\telse:\r\n\t\t\tpass\r\n"),
+        )
+        for template, expected in forms:
+            for threshold in (None, 1, 7, 20):
+                with self.subTest(template=template, threshold=threshold):
+                    updated = json.loads(json.dumps(template))
+                    fields = updated.get("value", updated)
+                    if threshold is not None:
+                        fields["threshold"] = threshold
+                    result = self.insert(source, "statement/0/body", updated)
+                    self.assert_structure_applied(source, result)
+                    suffix = "" if threshold is None else ", threshold=" + str(threshold)
+                    self.assertEqual(source + "\t" + expected.format(threshold=suffix), result["analysis"]["source"])
+
+    def test_per_use_image_thresholds_reject_malformed_values_and_unrelated_keywords_without_changing_source(self):
+        source = "# unchanged\nvalue  =  3  # retained\n"
+        forms = (
+            {"kind": "assign", "name": "observed", "value": {"kind": "image_check", "target_id": "ready"}},
+            {"kind": "assign", "name": "observed", "value": {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 5}},
+            {"kind": "image_if", "target_id": "ready", "timeout_seconds": 5, "include_else": False},
+            {"kind": "image_execution_group", "label": "Ready", "policy": "wait", "target_id": "ready"},
+        )
+        for template in forms:
+            for threshold in (None, False, True, 1.0, 0, -1, 21, 10 ** 100, "7", "7); evil(); #", [], {}):
+                with self.subTest(template=template, threshold=threshold):
+                    updated = json.loads(json.dumps(template))
+                    updated.get("value", updated)["threshold"] = threshold
+                    self.assert_rejected(source, self.insert(source, template=updated))
+            for unexpected in ("confidence", "threshold_source"):
+                with self.subTest(template=template, unexpected=unexpected):
+                    updated = json.loads(json.dumps(template))
+                    updated.get("value", updated).update({"threshold": 7, unexpected: "evil()"})
+                    self.assert_rejected(source, self.insert(source, template=updated))
+        # Threshold is an image-use option, never an arbitrary argument on other visual steps.
+        for template in ({"kind": "execution_group", "label": "Actions", "policy": "wait", "threshold": 7},
+                         {"kind": "report_value", "value": {"kind": "setting", "key": "count", "threshold": 7}}):
+            with self.subTest(template=template):
+                self.assert_rejected(source, self.insert(source, template=template))
+
     def test_shared_values_can_be_reused_as_condition_report_and_standalone_assignment(self):
         value = {"kind": "reference", "name": "observed"}
         source = "observed = None\n"
@@ -522,6 +573,32 @@ class SourceAnalysisTests(unittest.TestCase):
                 source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
                           "    " + overwrite + "\n    if group.allowed:\n        pass\n")
                 self.assert_rejected(source, self.insert(source, "statement/0/body/1/body", template))
+
+    def test_fresh_group_results_recognize_safe_literal_threshold_overrides(self):
+        for threshold in (1, 7, 20):
+            with self.subTest(threshold=threshold):
+                source = ("# retained\nwith macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready', threshold=" +
+                          str(threshold) + ")) as group:\n    if group.allowed:\n        pass  # retained\n")
+                allowed = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                self.assertEqual([{"binding": "group", "target_id": "ready", "label": "Ready"}], allowed["image_results"])
+                result = self.insert(source, allowed["id"], {"kind": "tap_group_result", "binding": "group"})
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source + "        macro.tap(group.entry_result['x'], group.entry_result['y'])\n",
+                                 result["analysis"]["source"])
+                self.assertEqual(1, result["analysis"]["source"].count("detect_image"))
+
+    def test_fresh_group_result_recognition_keeps_dynamic_and_unknown_detection_arguments_conservative(self):
+        arguments = ("threshold=0", "threshold=21", "threshold=-1", "threshold=True", "threshold=None",
+                     "threshold=1.0", "threshold='7'", "threshold=value", "threshold=macro.setting('limit')",
+                     "threshold=1 + 1", "threshold=+1", "threshold=7, region='screen'", "region='screen'",
+                     "**options", "threshold=7, **options")
+        for argument in arguments:
+            with self.subTest(argument=argument):
+                source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready', " + argument +
+                          ")) as group:\n    if group.allowed:\n        pass\n")
+                allowed = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                self.assertEqual([], allowed["image_results"])
+                self.assert_rejected(source, self.insert(source, allowed["id"], {"kind": "tap_group_result", "binding": "group"}))
 
     def test_group_and_tap_templates_preserve_unicode_and_reject_identifier_or_policy_injection(self):
         template = {"kind": "image_execution_group", "label": "'); evil(); # 😀", "policy": "wait",

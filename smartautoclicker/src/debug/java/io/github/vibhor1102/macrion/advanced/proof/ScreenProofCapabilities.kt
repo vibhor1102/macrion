@@ -40,6 +40,8 @@ internal class ScreenProofCapabilities(
     private val dimensions = Point(displaySize)
     private val targets = mutableMapOf<String, Bitmap>()
     private val encodedTargets = ownedImageTargets?.associate { it.id to it.encodedImage.copyOf() }
+    private val targetThresholds = ownedImageTargets?.associate { it.id to it.threshold }
+        ?: mapOf("ready" to AdvancedImageTarget.DEFAULT_THRESHOLD, "done" to AdvancedImageTarget.DEFAULT_THRESHOLD)
     private val nativeMutex = Mutex()
     private val gestureMutex = Mutex()
     private var detector: ImageDetector? = null
@@ -77,7 +79,7 @@ internal class ScreenProofCapabilities(
     override suspend fun execute(operation: String, payload: String): String {
         val arguments = JSONObject(payload)
         return when (operation) {
-            "detect_image" -> detect(arguments.getString("target"))
+            "detect_image" -> detect(arguments.getString("target"), arguments)
             "tap" -> tap(arguments.coordinate("x"), arguments.coordinate("y"))
             "read_setting" -> readSetting(arguments.getString("key"))
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
@@ -114,12 +116,13 @@ internal class ScreenProofCapabilities(
         JSONObject().put("value", value.asScreenProofJsonValue()).toString()
     }
 
-    private suspend fun detect(targetName: String): String = withContext(nativeDispatcher) {
+    private suspend fun detect(targetName: String, arguments: JSONObject): String = withContext(nativeDispatcher) {
         nativeMutex.withLock {
             currentCoroutineContext().ensureActive()
             ensureSessionUsable()
             check(!closed) { "The diagnostic screen session has ended." }
             val target = targets[targetName] ?: throw IllegalArgumentException("Unknown diagnostic target: $targetName")
+            val threshold = resolveScreenProofImageThreshold(arguments, targetThresholds.getValue(targetName))
             val activeDetector = checkNotNull(detector) { "The image detection engine is not ready." }
             val frame = checkNotNull(recorder.acquireLatestBitmap()) { "Screen capture did not provide a frame." }
             check(frame.width == dimensions.x && frame.height == dimensions.y) {
@@ -128,7 +131,7 @@ internal class ScreenProofCapabilities(
             // The recorder reuses one mutable bitmap. No other acquisition runs while native holds its pixels.
             activeDetector.setScreenBitmap(frame, "advanced-screen-proof:$targetName")
             val result = try {
-                activeDetector.detectImage(target, area.width(), area.height(), area, IMAGE_THRESHOLD)
+                activeDetector.detectImage(target, area.width(), area.height(), area, threshold)
             } finally {
                 activeDetector.releaseScreenBitmap(frame)
             }
@@ -141,6 +144,7 @@ internal class ScreenProofCapabilities(
                 JSONObject()
                     .put("x", result.position.x).put("y", result.position.y)
                     .put("frameWidth", frame.width).put("frameHeight", frame.height)
+                    .put("threshold", threshold)
             } else JSONObject.NULL).toString()
         }
     }
@@ -189,10 +193,22 @@ internal class ScreenProofCapabilities(
 
     private companion object {
         const val TAP_DURATION_MS = 80L
-        const val IMAGE_THRESHOLD = 5
         const val MAX_TARGET_PIXELS = 4L * 1024 * 1024
         const val MAX_TOTAL_TARGET_PIXELS = 8L * 1024 * 1024
     }
+}
+
+/** Omitted options inherit from this Play's owned target; malformed overrides are execution errors. */
+internal fun resolveScreenProofImageThreshold(arguments: JSONObject, defaultThreshold: Int): Int {
+    val threshold = if (!arguments.has("threshold")) defaultThreshold.toLong() else {
+        val value = arguments.get("threshold")
+        require(value is Int || value is Long) { "An image threshold must be a whole number." }
+        (value as Number).toLong()
+    }
+    require(threshold in AdvancedImageTarget.MIN_THRESHOLD.toLong()..AdvancedImageTarget.MAX_THRESHOLD.toLong()) {
+        "An image threshold must be from ${AdvancedImageTarget.MIN_THRESHOLD} to ${AdvancedImageTarget.MAX_THRESHOLD} percent."
+    }
+    return threshold.toInt()
 }
 
 internal fun AdvancedSettingValue.asScreenProofJsonValue(): Any = when (this) {

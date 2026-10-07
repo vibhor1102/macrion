@@ -334,6 +334,66 @@ class AdvancedMacroStoreTest {
     }
 
     @Test
+    fun `image name and threshold edits persist for next Play while old run and duplicate remain fixed`() {
+        val created = store.create(draft(), mapOf("enabled" to bool(false)))
+        val oldRun = store.snapshot(created.id)
+        val copy = store.duplicate(created.id, "Independent copy")
+        val targets = updateAdvancedImageTarget(created.draft.imageTargets, "ready", "Start button", "14")
+        val dirtySource = "# retained draft\r\nif unfinished(\n"
+        val saved = store.save(created.id, created.draft.copy(source = dirtySource, imageTargets = targets), 1)
+        val nextRun = AdvancedMacroStore(root).snapshot(created.id)
+
+        assertEquals(2L, nextRun.revision)
+        assertEquals(dirtySource, nextRun.draft.source)
+        assertEquals("ready", nextRun.draft.imageTargets.single().id)
+        assertEquals("Start button", nextRun.draft.imageTargets.single().name)
+        assertEquals(14, nextRun.draft.imageTargets.single().threshold)
+        assertArrayEquals(byteArrayOf(1, 2, 3), nextRun.draft.imageTargets.single().encodedImage)
+        assertEquals(created.draft.settings, nextRun.draft.settings)
+        assertEquals(created.chosenValues, saved.chosenValues)
+        assertEquals("Ready", oldRun.draft.imageTargets.single().name)
+        assertEquals(5, oldRun.draft.imageTargets.single().threshold)
+        val reopenedCopy = store.load(copy.id)
+        assertEquals("Ready", reopenedCopy.draft.imageTargets.single().name)
+        assertEquals(5, reopenedCopy.draft.imageTargets.single().threshold)
+        assertArrayEquals(byteArrayOf(1, 2, 3), reopenedCopy.draft.imageTargets.single().encodedImage)
+    }
+
+    @Test
+    fun `legacy stored targets use default threshold and malformed metadata is rejected`() {
+        val custom = draft().copy(imageTargets = listOf(draft().imageTargets.single().copy(threshold = 17)))
+        val created = store.create(custom)
+        val manifestFile = File(root, "${created.id}/revision-1/manifest.json")
+        val manifest = JSONObject(manifestFile.readText())
+        assertEquals(17, manifest.getJSONArray("imageTargets").getJSONObject(0).getInt("threshold"))
+        manifest.getJSONArray("imageTargets").getJSONObject(0).remove("threshold")
+        manifestFile.writeText(manifest.toString())
+        assertEquals(5, AdvancedMacroStore(root).snapshot(created.id).draft.imageTargets.single().threshold)
+        assertEquals(17, created.draft.imageTargets.single().threshold)
+
+        for (value in listOf("5", 5.5, true, JSONObject.NULL, 0, 21, Long.MAX_VALUE)) {
+            val malformed = JSONObject(manifest.toString())
+            malformed.getJSONArray("imageTargets").getJSONObject(0).put("threshold", value)
+            manifestFile.writeText(malformed.toString())
+            assertThrows(AdvancedMacroStorageException::class.java) { store.load(created.id) }
+        }
+        manifestFile.writeText(manifest.toString())
+        assertEquals(5, store.load(created.id).draft.imageTargets.single().threshold)
+    }
+
+    @Test
+    fun `out of range authored image thresholds are refused before publishing`() {
+        for (threshold in listOf(0, 21)) {
+            assertThrows(AdvancedMacroStorageException::class.java) {
+                store.create(draft().copy(imageTargets = listOf(draft().imageTargets.single().copy(threshold = threshold))))
+            }
+        }
+        assertTrue(store.list().isEmpty())
+        val created = store.create(draft())
+        assertEquals(5, created.draft.imageTargets.single().threshold)
+    }
+
+    @Test
     fun `missing owned assets and unsupported manifests are errors rather than empty content`() {
         val missingAsset = store.create(draft())
         assertTrue(File(root, "${missingAsset.id}/revision-1/images/ready.bin").delete())

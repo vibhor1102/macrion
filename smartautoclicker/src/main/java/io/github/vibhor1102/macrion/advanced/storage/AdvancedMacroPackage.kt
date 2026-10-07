@@ -86,6 +86,7 @@ internal object AdvancedMacroPackage {
                 id = id,
                 name = AdvancedMacroFormat.string(target, "name"),
                 encodedImage = entries["images/$id.bin"] ?: throw IllegalArgumentException("Missing owned image asset: $id"),
+                threshold = AdvancedMacroFormat.decodeImageThreshold(target),
             )
         }
         val expected = setOf(AdvancedMacroFormat.MANIFEST_FILE, AdvancedMacroFormat.SOURCE_FILE) +

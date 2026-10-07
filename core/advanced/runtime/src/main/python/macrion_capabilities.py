@@ -24,10 +24,17 @@ class Capabilities:
         self._bridge = bridge
         self._targets = frozenset(targets)
 
-    def detect_image(self, target):
+    def detect_image(self, target, *, threshold=None):
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned image target: {target}")
-        result = self._request("detect_image", {"target": target})
+        payload = {"target": target}
+        if threshold is not None:
+            if type(threshold) is not int or not 1 <= threshold <= 20:
+                raise ValueError("Image threshold must be an integer from 1 to 20")
+            payload["threshold"] = threshold
+        # An omitted override leaves the fixed run snapshot's target default to
+        # the host. Python only needs to know which target IDs this macro owns.
+        result = self._request("detect_image", payload)
         if not isinstance(result, dict) or "match" not in result:
             raise CapabilityError("Host detection did not return a match outcome")
         match = result["match"]

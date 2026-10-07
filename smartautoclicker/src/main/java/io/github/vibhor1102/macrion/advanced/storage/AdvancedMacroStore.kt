@@ -177,6 +177,7 @@ class AdvancedMacroStore internal constructor(
                 id = targetId,
                 name = target.getString("name"),
                 encodedImage = readBytes(imageFile, MAX_IMAGE_BYTES),
+                threshold = AdvancedMacroFormat.decodeImageThreshold(target),
             )
         }
         val draft = AdvancedMacroDraft(

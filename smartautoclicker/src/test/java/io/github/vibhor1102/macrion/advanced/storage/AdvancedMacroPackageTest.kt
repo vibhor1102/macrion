@@ -70,6 +70,7 @@ class AdvancedMacroPackageTest {
         saved.draft.imageTargets.zip(imported.draft.imageTargets).forEach { (expected, actual) ->
             assertEquals(expected.id, actual.id)
             assertEquals(expected.name, actual.name)
+            assertEquals(expected.threshold, actual.threshold)
             assertArrayEquals(expected.encodedImage, actual.encodedImage)
         }
         val reopened = AdvancedMacroStore(root).load(imported.id)
@@ -87,16 +88,55 @@ class AdvancedMacroPackageTest {
         assertEquals(3, setOf(original.id, first.id, second.id).size)
 
         first.draft.imageTargets.first().encodedImage.fill(0)
-        store.save(first.id, first.draft.copy(name = "Edited copy", source = "changed program"), 1)
+        val editedTargets = updateAdvancedImageTarget(first.draft.imageTargets, "ready", "Changed image", "1")
+        store.save(first.id, first.draft.copy(name = "Edited copy", source = "changed program", imageTargets = editedTargets), 1)
         store.updateChosenValues(first.id, mapOf("enabled" to AdvancedSettingValue.BooleanValue(true)))
 
         for (id in listOf(original.id, second.id)) {
             val unchanged = store.load(id)
             assertEquals(draft().name, unchanged.draft.name)
             assertEquals(draft().source, unchanged.draft.source)
+            assertEquals(9, unchanged.draft.imageTargets.first().threshold)
+            assertEquals("Ready", unchanged.draft.imageTargets.first().name)
             assertArrayEquals(draft().imageTargets.first().encodedImage, unchanged.draft.imageTargets.first().encodedImage)
             assertEquals(chosenValues(), unchanged.chosenValues)
             assertEquals(1L, unchanged.revision)
+        }
+    }
+
+    @Test
+    fun `legacy packages without image thresholds import the matcher default into independent copies`() {
+        val original = store.create(draft(), chosenValues())
+        val entries = unzip(export(original.id))
+        val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+        val targets = manifest.getJSONArray("imageTargets")
+        repeat(targets.length()) { targets.getJSONObject(it).remove("threshold") }
+        val legacy = zip(entries + ("manifest.json" to manifest.toString().toByteArray(Charsets.UTF_8)))
+        val imported = store.importPackage(ByteArrayInputStream(legacy))
+
+        assertNotEquals(original.id, imported.id)
+        assertEquals(listOf(5, 5), imported.draft.imageTargets.map { it.threshold })
+        assertEquals(original.draft.source, imported.draft.source)
+        assertEquals(original.chosenValues, imported.chosenValues)
+        original.draft.imageTargets.zip(imported.draft.imageTargets).forEach { (expected, actual) ->
+            assertEquals(expected.id, actual.id)
+            assertEquals(expected.name, actual.name)
+            assertArrayEquals(expected.encodedImage, actual.encodedImage)
+        }
+        val changed = updateAdvancedImageTarget(imported.draft.imageTargets, "ready", "Imported start", "13")
+        store.save(imported.id, imported.draft.copy(imageTargets = changed), 1)
+        assertEquals(9, store.load(original.id).draft.imageTargets.first().threshold)
+        assertEquals(13, store.load(imported.id).draft.imageTargets.first().threshold)
+    }
+
+    @Test
+    fun `malformed image thresholds in portable metadata cannot publish a partial copy`() {
+        val entries = unzip(seedPackage())
+        for (value in listOf("5", 5.5, true, JSONObject.NULL, 0, 21, Long.MAX_VALUE)) {
+            val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+            manifest.getJSONArray("imageTargets").getJSONObject(0).put("threshold", value)
+            assertImportRejected("image threshold $value",
+                zip(entries + ("manifest.json" to manifest.toString().toByteArray(Charsets.UTF_8))))
         }
     }
 
@@ -293,8 +333,8 @@ class AdvancedMacroPackageTest {
         name = "Battle",
         source = "# unchanged café 🍃\r\n\r\nif unfinished(\n    # draft\r\n",
         imageTargets = listOf(
-            AdvancedImageTarget("ready", "Ready", byteArrayOf(0, 1, -1, 37)),
-            AdvancedImageTarget("reward", "Récompense", byteArrayOf(9, 8, 7, 6)),
+            AdvancedImageTarget("ready", "Ready", byteArrayOf(0, 1, -1, 37), threshold = 9),
+            AdvancedImageTarget("reward", "Récompense", byteArrayOf(9, 8, 7, 6), threshold = 20),
         ),
         settings = listOf(
             AdvancedSettingDeclaration("enabled", "Enabled", AdvancedSettingValue.BooleanValue(true)),

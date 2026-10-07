@@ -271,8 +271,13 @@ def _image_group_result(node):
             check.args.kwonlyargs or check.args.vararg or check.args.kwarg:
         return None
     detection = check.body
-    if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or detection.keywords:
+    if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or len(detection.keywords) > 1:
         return None
+    if detection.keywords:
+        argument = detection.keywords[0]
+        if argument.arg != "threshold" or not isinstance(argument.value, ast.Constant) or \
+                type(argument.value.value) is not int or not 1 <= argument.value.value <= 20:
+            return None
     target = detection.args[0]
     if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
         return None
@@ -594,6 +599,16 @@ def _identifier(value):
     return name
 
 
+def _threshold_keyword(fields):
+    """Only a validated whole per-use threshold may become a detection keyword."""
+    if "threshold" not in fields:
+        return ""
+    threshold = fields["threshold"]
+    if type(threshold) is not int or not 1 <= threshold <= 20:
+        raise ValueError("Enter a whole image threshold from 1 to 20.")
+    return ", threshold=" + str(threshold)
+
+
 def _value_source(value):
     """Typed insert-time input, rendered as one ordinary, non-evaluated expression."""
     if not isinstance(value, dict):
@@ -604,7 +619,8 @@ def _value_source(value):
         "reference": {"name"}, "setting": {"key"}, "image_check": {"target_id"},
         "image_wait": {"target_id", "timeout_seconds"},
     }.get(kind)
-    if keys is None or set(value) != {"kind", *keys}:
+    optional = {"threshold"} if kind in ("image_check", "image_wait") else set()
+    if keys is None or not {"kind", *keys} <= set(value) or set(value) - {"kind", *keys, *optional}:
         raise ValueError("The visual value fields are invalid.")
     if kind in ("bool", "int", "decimal", "text"):
         literal = value["value"]
@@ -632,7 +648,7 @@ def _value_source(value):
         raise ValueError("Enter text for " + key + ".")
     if kind == "setting":
         return "macro.setting(" + repr(text) + ")"
-    detection = "macro.detect_image(" + repr(text) + ")"
+    detection = "macro.detect_image(" + repr(text) + _threshold_keyword(value) + ")"
     if kind == "image_check":
         return detection
     timeout = value["timeout_seconds"]
@@ -647,8 +663,8 @@ def _template_source(template, tree, block):
     if not isinstance(template, dict):
         raise ValueError("Select a supported visual step.")
 
-    def require_keys(keys):
-        if set(template) != {"kind", *keys}:
+    def require_keys(keys, optional=()):
+        if not {"kind", *keys} <= set(template) or set(template) - {"kind", *keys, *optional}:
             raise ValueError("The visual step fields are invalid.")
 
     def text(key, nonempty=False):
@@ -690,7 +706,8 @@ def _template_source(template, tree, block):
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"
     if kind in ("execution_group", "image_execution_group"):
-        require_keys({"label", "policy", "target_id"} if kind == "image_execution_group" else {"label", "policy"})
+        require_keys({"label", "policy", "target_id"} if kind == "image_execution_group" else {"label", "policy"},
+                     {"threshold"} if kind == "image_execution_group" else ())
         policy = text("policy")
         if policy not in ("wait", "cancel", "concurrent"):
             raise ValueError("Choose Wait, Cancel, or Concurrent execution.")
@@ -699,7 +716,8 @@ def _template_source(template, tree, block):
         if kind == "execution_group":
             return group + ") as " + binding + ":\n    pass"
         return (group +
-                ", entry_check=lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) + ")) as " +
+                ", entry_check=lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) +
+                _threshold_keyword(template) + ")) as " +
                 binding + ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
     if kind == "cancellation_handler":
         require_keys(set())
@@ -722,9 +740,9 @@ def _template_source(template, tree, block):
                 raise ValueError("Choose a boolean condition for this visual step.")
             expression = repr(condition["value"])
         else:
-            require_keys({"target_id", "timeout_seconds", "include_else"})
+            require_keys({"target_id", "timeout_seconds", "include_else"}, {"threshold"})
             expression = ("macro.wait_for(lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) +
-                          "), timeout=" + number("timeout_seconds") + ")")
+                          _threshold_keyword(template) + "), timeout=" + number("timeout_seconds") + ")")
         if type(template.get("include_else")) is not bool:
             raise ValueError("Choose whether this condition has an Else branch.")
         return "if " + expression + ":\n    pass" + ("\nelse:\n    pass" if template["include_else"] else "")

@@ -62,6 +62,8 @@
     <string name="source_structure_proof_target" translatable="false">Choose an image target</string>
     <string name="source_structure_proof_target_manual" translatable="false">This standalone draft has no saved targets. Enter an existing target ID when using it in a macro.</string>
     <string name="source_structure_proof_timeout" translatable="false">Wait limit in seconds</string>
+    <string name="source_structure_proof_threshold_override" translatable="false">Image threshold override (%)</string>
+    <string name="source_structure_proof_threshold_notice" translatable="false">Leave empty to use the target default. An override stays fixed for this use. Enter a whole number from 1 to 20; higher values allow more image difference.</string>
     <string name="source_structure_proof_count" translatable="false">Repeat count</string>
     <string name="source_structure_proof_function_name" translatable="false">Function name</string>
     <string name="source_structure_proof_routine_label" translatable="false">Routine label</string>

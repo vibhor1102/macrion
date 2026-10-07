@@ -138,6 +138,39 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(["ready", "done"], [item[2]["target"] for item in bridge.requests])
         self.assertEqual([1, 2], bridge.forgotten)
 
+    def test_omitted_or_none_image_threshold_preserves_the_legacy_host_payload(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": None}))
+        capabilities = Capabilities(runtime, bridge)
+        self.assertIsNone(capabilities.detect_image("ready"))
+        self.assertIsNone(capabilities.detect_image("done", threshold=None))
+        self.assertEqual([
+            (1, "detect_image", {"target": "ready"}),
+            (2, "detect_image", {"target": "done"}),
+        ], bridge.requests)
+
+    def test_image_threshold_override_is_sent_as_an_integer(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": match()}))
+        capabilities = Capabilities(runtime, bridge)
+        for threshold in (1, 8, 20):
+            self.assertEqual(match(), capabilities.detect_image("ready", threshold=threshold))
+        self.assertEqual([
+            (index, "detect_image", {"target": "ready", "threshold": threshold})
+            for index, threshold in enumerate((1, 8, 20), start=1)
+        ], bridge.requests)
+
+    def test_invalid_or_positional_image_threshold_never_reaches_the_host(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        for threshold in (0, 21, -1, True, False, 8.0, "8", float("nan"), float("inf"), [], {}):
+            with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "integer from 1 to 20"):
+                capabilities.detect_image("ready", threshold=threshold)
+        with self.assertRaises(TypeError):
+            capabilities.detect_image("ready", 8)
+        self.assertEqual([], bridge.requests)
+
     def test_host_failure_is_an_error_rather_than_absence(self):
         runtime = self.runtime()
         bridge = Bridge(lambda *_: envelope(status="error", message="Screen capture was revoked"))

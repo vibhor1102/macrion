@@ -67,6 +67,7 @@ import io.github.vibhor1102.macrion.advanced.storage.advancedSettingInputText
 import io.github.vibhor1102.macrion.advanced.storage.advancedSettingType
 import io.github.vibhor1102.macrion.advanced.storage.removeAdvancedSettingDeclaration
 import io.github.vibhor1102.macrion.advanced.storage.updateAdvancedSettingDeclarations
+import io.github.vibhor1102.macrion.advanced.storage.updateAdvancedImageTarget
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -96,6 +97,7 @@ class SavedMacroProofActivity : ComponentActivity() {
             var structure by rememberSaveable { mutableStateOf(true) }
             var selected by remember { mutableStateOf<LiteralSelection?>(null) }
             var settingSelection by remember { mutableStateOf<SettingDeclarationSelection?>(null) }
+            var targetSelection by remember { mutableStateOf<ImageTargetSelection?>(null) }
             LaunchedEffect(viewModel.launchId) {
                 viewModel.launchId?.let { id ->
                     val activity = if (viewModel.launchWithOverlay) OverlayMacroProofActivity::class.java else ScreenProofActivity::class.java
@@ -156,6 +158,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_typed_settings)) }
                                 Text(stringResource(R.string.saved_macro_proof_typed_settings_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createTargetDefaultsProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_target_defaults)) }
+                                Text(stringResource(R.string.saved_macro_proof_target_defaults_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -213,6 +221,21 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     }
                                 }
                                 if (current?.draft?.settings.isNullOrEmpty()) Text(stringResource(R.string.overlay_macro_proof_no_settings))
+                            }
+                            item {
+                                Text(stringResource(R.string.saved_macro_proof_assets), style = MaterialTheme.typography.titleSmall)
+                                val current = viewModel.document
+                                current?.draft?.imageTargets?.forEach { target ->
+                                    TextButton(
+                                        enabled = !viewModel.busy && !state.isApplying,
+                                        onClick = {
+                                            viewModel.beginTargetEdit()
+                                            targetSelection = ImageTargetSelection(current.id, current.revision, target)
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.saved_macro_proof_target_summary, target.name, target.threshold))
+                                    }
+                                }
                             }
                             item {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -292,10 +315,6 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 }
                             }
                             item {
-                                Text(stringResource(R.string.saved_macro_proof_assets), style = MaterialTheme.typography.titleSmall)
-                                viewModel.document?.draft?.imageTargets?.forEach { Text(it.name) }
-                            }
-                            item {
                                 TextButton(onClick = { editor.setSource(SAVED_SAMPLE_SOURCE) }, enabled = !viewModel.busy) {
                                     Text(stringResource(R.string.saved_macro_proof_reset))
                                 }
@@ -345,6 +364,19 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        targetSelection?.let { selection ->
+                            key(selection) {
+                                ImageTargetProofDialog(
+                                    target = selection.target,
+                                    busy = viewModel.busy || state.isApplying,
+                                    error = viewModel.targetError,
+                                    onSave = { name, threshold ->
+                                        viewModel.updateTarget(selection, name, threshold) { targetSelection = null }
+                                    },
+                                    onDismiss = { targetSelection = null },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -357,6 +389,8 @@ internal data class SettingDeclarationSelection(
     val revision: Long,
     val declaration: AdvancedSettingDeclaration?,
 )
+
+internal data class ImageTargetSelection(val macroId: String, val revision: Long, val target: AdvancedImageTarget)
 
 @Keep
 internal class SavedMacroProofViewModel(
@@ -379,6 +413,8 @@ internal class SavedMacroProofViewModel(
     var message by mutableStateOf<String?>(null)
         private set
     var declarationError by mutableStateOf<String?>(null)
+        private set
+    var targetError by mutableStateOf<String?>(null)
         private set
     var launchId by mutableStateOf<String?>(null)
         private set
@@ -441,6 +477,44 @@ internal class SavedMacroProofViewModel(
     }
 
     fun beginSettingEdit() { declarationError = null }
+
+    fun beginTargetEdit() { targetError = null }
+
+    fun updateTarget(selection: ImageTargetSelection, name: String, threshold: String, onSaved: () -> Unit) {
+        val current = document ?: return
+        val state = editor?.state?.value ?: return
+        if (busy || state.isApplying) return
+        if (current.id != selection.macroId || current.revision != selection.revision) {
+            targetError = "This macro changed; reopen the target before editing it."
+            return
+        }
+        val targets = try { updateAdvancedImageTarget(current.draft.imageTargets, selection.target.id, name, threshold) }
+        catch (error: Exception) {
+            targetError = error.message ?: "This image target is invalid."
+            return
+        }
+        targetError = null
+        if (targets == current.draft.imageTargets && state.source == current.draft.source) {
+            onSaved()
+            return
+        }
+        saving = true
+        viewModelScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    store.save(current.id, current.draft.copy(source = state.source, imageTargets = targets), current.revision)
+                }
+                document = saved
+                macros = macros.map { if (it.id == saved.id) it.copy(revision = saved.revision) else it }
+                message = "Saved target defaults and Python draft in revision ${saved.revision}. Changes apply on the next Play."
+                onSaved()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                targetError = "Unable to save this target: ${error.message}"
+            } finally { saving = false }
+        }
+    }
 
     fun updateSetting(
         selection: SettingDeclarationSelection,
@@ -531,6 +605,8 @@ internal class SavedMacroProofViewModel(
     fun createRecoveryProof() = createPreparedProof("Cancellation recovery proof", "cancellation-recovery.py")
 
     fun createWaitResultProof() = createPreparedProof("Named wait result proof", "wait-results.py")
+
+    fun createTargetDefaultsProof() = createPreparedProof("Target defaults proof", "target-defaults.py", settings = emptyList())
 
     fun createTypedSettingsProof() = createPreparedProof("Typed live settings proof", "live-settings.py", listOf(
         AdvancedSettingDeclaration("battle_count", "Battle count", AdvancedSettingValue.IntegerValue(1)),

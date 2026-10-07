@@ -31,6 +31,10 @@ LIVE_SETTINGS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/live-settings.py"
 ).read_text(encoding="utf-8")
+TARGET_DEFAULTS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/target-defaults.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -71,6 +75,56 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_target_defaults_proof_retains_inherited_values_and_fresh_overrides(self):
+        for target_default in (5, 10):
+            with self.subTest(target_default=target_default):
+                ready_checks = 0
+                tapped = False
+
+                def reply(operation, payload):
+                    nonlocal ready_checks, tapped
+                    if operation == "detect_image":
+                        if payload["target"] == "ready":
+                            ready_checks += 1
+                            expected = ({"target": "ready"} if ready_checks == 1 else
+                                        {"target": "ready", "threshold": 3})
+                            self.assertEqual(expected, payload)
+                            x = 15 if ready_checks == 1 else (25 if ready_checks == 2 else 42)
+                            threshold = payload.get("threshold", target_default)
+                        else:
+                            self.assertEqual({"target": "done"}, payload)
+                            self.assertTrue(tapped)
+                            x, threshold = 42, 5
+                        return {"match": {"x": x, "y": 67, "frameWidth": 100,
+                                          "frameHeight": 200, "threshold": threshold}}
+                    self.assertEqual("tap", operation)
+                    self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+                    tapped = True
+                    return {"completed": True}
+
+                result, output, bridge = self.run_program(TARGET_DEFAULTS_SOURCE, Bridge(reply), {
+                    "id": "target-defaults-proof", "revision": 1, "name": "Target defaults proof",
+                    "targets": ["ready", "done"], "settings": {},
+                })
+                self.assertEqual("completed", result["status"])
+                self.assertEqual([], output.errors)
+                self.assertEqual([
+                    f"Ready used target default: {target_default}%",
+                    "Ready used fixed override: 3%",
+                    "Group entry used fixed override: 3%",
+                    "Done used target default: 5%",
+                    "Target defaults proof passed: inherited options; fixed overrides; Ready -> Done",
+                ], output.messages)
+                self.assertEqual(3, ready_checks)
+                self.assertEqual(["detect_image"] * 3 + ["tap", "detect_image"],
+                                 [operation for operation, _ in bridge.requests])
+        analysis = json.loads(analyze_source(TARGET_DEFAULTS_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+        routine = analysis["statements"][0]["blocks"][0]
+        group = next(statement for statement in routine["statements"] if statement["kind"] == "With")
+        allowed = group["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual("_macrion_group_1", allowed["image_results"][0]["binding"])
+
     def run_program(self, source, bridge=None, snapshot=None):
         output = Output()
         bridge = bridge or Bridge()
@@ -149,6 +203,58 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual(["detect_image", "detect_image", "tap"], [operation for operation, _ in bridge.requests])
         self.assertEqual(["42"], output.messages)
         self.assertEqual([], output.errors)
+
+    def test_image_threshold_override_preserves_fresh_group_matches_and_normal_wait_timeouts(self):
+        ready_checks = 0
+
+        def reply(operation, payload):
+            nonlocal ready_checks
+            if operation == "detect_image":
+                if payload["target"] == "owned-done":
+                    self.assertEqual({"target": "owned-done", "threshold": 1}, payload)
+                    return {"match": None}
+                ready_checks += 1
+                self.assertEqual({"target": "owned-ready"} if ready_checks == 1 else {
+                    "target": "owned-ready", "threshold": 20}, payload)
+                return {"match": {"x": 10 if ready_checks == 1 else 42, "y": 20,
+                                  "frameWidth": 100, "frameHeight": 200}}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 42.0, "y": 20.0}, payload)
+            return {"completed": True}
+
+        result, output, bridge = self.run_program('''
+            def play():
+                earlier = macro.wait_for(lambda: macro.detect_image("owned-ready"), timeout=0.1)
+                with macro.execution_group("Fresh threshold match", entry_check=lambda:
+                                           macro.detect_image("owned-ready", threshold=20)) as group:
+                    if group.allowed:
+                        macro.tap(group.entry_result["x"], group.entry_result["y"])
+                missing = macro.wait_for(lambda: macro.detect_image("owned-done", threshold=1), timeout=0)
+                macro.report(f"earlier={earlier['x']}; missing={missing}")
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["earlier=10; missing=None"], output.messages)
+        self.assertEqual([
+            ("detect_image", {"target": "owned-ready"}),
+            ("detect_image", {"target": "owned-ready", "threshold": 20}),
+            ("tap", {"x": 42.0, "y": 20.0}),
+            ("detect_image", {"target": "owned-done", "threshold": 1}),
+        ], bridge.requests)
+
+    def test_authored_invalid_image_threshold_is_a_clear_error_before_host_dispatch(self):
+        for threshold in ("True", "8.0", '"8"', "0", "21"):
+            with self.subTest(threshold=threshold):
+                result, output, bridge = self.run_program(f'''
+                    def play():
+                        macro.detect_image("owned-ready", threshold={threshold})
+                    macro.start_routine("Play", play)
+                ''')
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], bridge.requests)
+                self.assertEqual(1, len(output.errors))
+                self.assertIn("integer from 1 to 20", output.errors[0])
 
     def test_prepared_fresh_match_proof_taps_the_entry_match_and_observes_done(self):
         ready_checks = 0

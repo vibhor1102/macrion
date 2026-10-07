@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 62)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 66)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -147,6 +147,7 @@ class PythonSourceAnalysisTest {
                     assertFalse(template.getBoolean("include_else"))
                 }
                 3 -> {
+                    assertEquals(setOf("kind", "target_id", "timeout_seconds", "include_else"), template.keys().asSequence().toSet())
                     assertEquals("target:🙂", template.getString("target_id"))
                     assertEquals(5.5, template.getDouble("timeout_seconds"), 0.0)
                     assertTrue(template.getBoolean("include_else"))
@@ -158,6 +159,7 @@ class PythonSourceAnalysisTest {
                     assertEquals("Battle watcher", template.getString("label"))
                 }
                 8 -> {
+                    assertEquals(setOf("kind", "label", "policy", "target_id"), template.keys().asSequence().toSet())
                     assertEquals("Ready action", template.getString("label"))
                     assertEquals("cancel", template.getString("policy"))
                     assertEquals("target:🙂", template.getString("target_id"))
@@ -278,6 +280,42 @@ class PythonSourceAnalysisTest {
             assertFalse(result.applied)
         }
         assertEquals(values.size, calls)
+    }
+
+    @Test
+    fun `per-use thresholds transport only explicit overrides in all four image forms`() = runTest {
+        val templates = listOf(
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImageCheck("ready", threshold = 1)),
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImageWait("ready", 5.0, threshold = 20)),
+            PythonSourceTemplate.ImageIf("ready", 5.0, threshold = 7),
+            PythonSourceTemplate.ImageExecutionGroup("Ready", "wait", "ready", threshold = 12),
+        )
+        val thresholds = listOf(1, 20, 7, 12)
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals("# untouched\n", arguments.first())
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            val fields = if (template.has("value")) template.getJSONObject("value") else template
+            assertEquals(thresholds[calls++], fields.getInt("threshold"))
+            assertEquals("ready", fields.getString("target_id"))
+            when (fields.getString("kind")) {
+                "image_check" -> assertEquals(setOf("kind", "target_id", "threshold"), fields.keys().asSequence().toSet())
+                "image_wait" -> assertEquals(setOf("kind", "target_id", "timeout_seconds", "threshold"), fields.keys().asSequence().toSet())
+                "image_if" -> assertEquals(setOf("kind", "target_id", "timeout_seconds", "include_else", "threshold"), fields.keys().asSequence().toSet())
+                "image_execution_group" -> assertEquals(setOf("kind", "label", "policy", "target_id", "threshold"), fields.keys().asSequence().toSet())
+                else -> throw AssertionError("Unexpected image form")
+            }
+            JSONObject().put("applied", false).put("analysis", analysisJson("# untouched\n"))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure("# untouched\n", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
     }
 
     @Test

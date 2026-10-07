@@ -17,7 +17,14 @@ data class AdvancedImageTarget(
     val id: String,
     val name: String,
     val encodedImage: ByteArray,
-)
+    val threshold: Int = DEFAULT_THRESHOLD,
+) {
+    companion object {
+        const val DEFAULT_THRESHOLD = 5
+        const val MIN_THRESHOLD = 1
+        const val MAX_THRESHOLD = 20
+    }
+}
 
 data class AdvancedSettingDeclaration(
     val key: String,

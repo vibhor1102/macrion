@@ -24,10 +24,23 @@ internal object AdvancedMacroFormat {
         JSONObject().put("name", draft.name)
             .put("imageTargets", JSONArray().also { images ->
                 draft.imageTargets.forEach { target ->
-                    images.put(JSONObject().put("id", target.id).put("name", target.name))
+                    images.put(JSONObject().put("id", target.id).put("name", target.name)
+                        .put("threshold", target.threshold))
                 }
             })
             .put("settings", encodeSettings(draft.settings))
+
+    /** Existing alpha metadata omitted this field and used the matcher's default of five. */
+    fun decodeImageThreshold(metadata: JSONObject): Int {
+        if (!metadata.has("threshold")) return AdvancedImageTarget.DEFAULT_THRESHOLD
+        val value = metadata.get("threshold")
+        require(value is Int || value is Long) { "An image threshold must be a whole number" }
+        val threshold = (value as Number).toLong()
+        require(threshold in AdvancedImageTarget.MIN_THRESHOLD.toLong()..AdvancedImageTarget.MAX_THRESHOLD.toLong()) {
+            "An image threshold must be between ${AdvancedImageTarget.MIN_THRESHOLD} and ${AdvancedImageTarget.MAX_THRESHOLD}"
+        }
+        return threshold.toInt()
+    }
 
     private fun encodeSettings(declarations: List<AdvancedSettingDeclaration>): JSONArray =
         JSONArray().also { settings ->
@@ -96,20 +109,28 @@ internal object AdvancedMacroFormat {
     fun validateDraft(draft: AdvancedMacroDraft) {
         require(draft.name.isNotBlank() && draft.name.length <= 160) { "A macro needs a name of at most 160 characters" }
         require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
-        require(draft.imageTargets.size <= 64) { "Too many macro image targets" }
-        require(draft.imageTargets.map { it.id }.distinct().size == draft.imageTargets.size) { "Duplicate image target IDs" }
-        var totalImageBytes = 0L
-        draft.imageTargets.forEach { target ->
-            validateKey(target.id)
-            require(target.name.isNotBlank() && target.name.length <= 160) { "Invalid image target name" }
-            require(target.encodedImage.isNotEmpty() && target.encodedImage.size <= MAX_IMAGE_BYTES) { "Invalid image asset size" }
-            totalImageBytes += target.encodedImage.size
-        }
-        require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
+        validateImageTargets(draft.imageTargets)
         validateSettingDeclarations(draft.settings)
         require(encodeDraftMetadata(draft).toString().toByteArray(Charsets.UTF_8).size <= MAX_METADATA_BYTES) {
             "Macro metadata is too large"
         }
+    }
+
+    /** Target forms and persistence validate the same owned asset and matcher limits. */
+    fun validateImageTargets(targets: List<AdvancedImageTarget>) {
+        require(targets.size <= 64) { "Too many macro image targets" }
+        require(targets.map { it.id }.distinct().size == targets.size) { "Duplicate image target IDs" }
+        var totalImageBytes = 0L
+        targets.forEach { target ->
+            validateKey(target.id)
+            require(target.name.isNotBlank() && target.name.length <= 160) { "Invalid image target name" }
+            require(target.encodedImage.isNotEmpty() && target.encodedImage.size <= MAX_IMAGE_BYTES) { "Invalid image asset size" }
+            require(target.threshold in AdvancedImageTarget.MIN_THRESHOLD..AdvancedImageTarget.MAX_THRESHOLD) {
+                "An image threshold must be between ${AdvancedImageTarget.MIN_THRESHOLD} and ${AdvancedImageTarget.MAX_THRESHOLD}"
+            }
+            totalImageBytes += target.encodedImage.size
+        }
+        require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
     }
 
     /** Declaration forms and storage share the same limits before a draft can be published. */
