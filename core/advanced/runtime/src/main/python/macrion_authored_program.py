@@ -1,0 +1,195 @@
+# Copyright (C) 2026 Vibhor Goel
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Execute one exact saved Python revision inside the isolated worker.
+
+The injected ``macro`` facade is provisional for the internal architecture
+alpha. Ordinary Python remains ordinary Python; the facade owns explicit peers,
+execution groups and calls to host-owned Android capabilities.
+"""
+
+import inspect
+import json
+import math
+import sys
+import threading
+import traceback
+import types
+
+from macrion_capabilities import Capabilities, CapabilityError
+from macrion_runtime import GroupCancelled, MacroStopped, Runtime
+
+
+_MAX_SOURCE_LENGTH = 128_000
+_MAX_SNAPSHOT_LENGTH = 64_000
+
+
+def _primitive(value):
+    if type(value) not in (type(None), bool, int, float, str):
+        return False
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def _setting_type(value):
+    # JSON does not retain an integer-versus-float distinction consistently
+    # across the Android boundary, but a bool must never stand in for a number.
+    return "number" if type(value) in (int, float) else type(value)
+
+
+def _snapshot(snapshot_json):
+    if not isinstance(snapshot_json, str) or len(snapshot_json) > _MAX_SNAPSHOT_LENGTH:
+        raise ValueError("Missing or oversized saved-program snapshot")
+    snapshot = json.loads(snapshot_json)
+    if not isinstance(snapshot, dict):
+        raise ValueError("The saved-program snapshot must be an object")
+    for key in ("id", "name"):
+        if not isinstance(snapshot.get(key), str) or not snapshot[key]:
+            raise ValueError(f"The saved-program snapshot requires {key}")
+    if type(snapshot.get("revision")) is not int or snapshot["revision"] <= 0:
+        raise ValueError("The saved-program snapshot requires a positive integer revision")
+    targets = snapshot.get("targets")
+    if not isinstance(targets, list) or any(not isinstance(target, str) or not target for target in targets):
+        raise ValueError("Owned target IDs must be a list of nonempty strings")
+    if len(set(targets)) != len(targets):
+        raise ValueError("Owned target IDs must be unique")
+    settings = snapshot.get("settings")
+    if not isinstance(settings, dict) or any(
+        not isinstance(key, str) or not key or not _primitive(value)
+        for key, value in settings.items()
+    ):
+        raise ValueError("Setting defaults must be named finite JSON primitives")
+    return snapshot
+
+
+class _Macro:
+    """Session-bound facade; users can catch cancellation outside a group."""
+
+    GroupCancelled = GroupCancelled
+
+    def __init__(self, runtime, capabilities, settings, output):
+        self._runtime = runtime
+        self._capabilities = capabilities
+        self._settings = dict(settings)
+        self._output = output
+
+    def start_routine(self, name, function, *args, **kwargs):
+        return self._runtime.start_routine(name, self._body(function), *args, **kwargs)
+
+    def parallel(self, name, function, *args, **kwargs):
+        return self._runtime.parallel(name, self._body(function), *args, **kwargs)
+
+    def execution_group(self, name, policy="wait", entry_check=None):
+        return self._runtime.execution_group(name, policy=policy, entry_check=entry_check)
+
+    def check(self, predicate):
+        return self._runtime.check(predicate)
+
+    def wait_for(self, predicate, timeout, poll_interval=0.02):
+        return self._runtime.wait_for(predicate, timeout, poll_interval)
+
+    def sleep(self, seconds):
+        return self._runtime.sleep(seconds)
+
+    def detect_image(self, target):
+        return self._capabilities.detect_image(target)
+
+    def tap(self, x, y):
+        return self._runtime.action("Tap", fn=lambda: self._capabilities.tap(x, y))
+
+    def stop_macro(self):
+        return self._runtime.stop_macro()
+
+    def report(self, message):
+        self._runtime.checkpoint()
+        self._output.write(str(message))
+
+    def setting(self, key):
+        if not isinstance(key, str) or key not in self._settings:
+            raise ValueError(f"Unknown declared macro setting: {key}")
+        value = self._capabilities.read_setting(key)
+        if not _primitive(value) or _setting_type(value) != _setting_type(self._settings[key]):
+            raise CapabilityError(f"The host returned an invalid value for setting {key!r}")
+        # This is a newly received ordinary Python value. Earlier locals are
+        # intentionally retained when the host's chosen value changes later.
+        return value
+
+    @staticmethod
+    def _body(function):
+        if not callable(function):
+            raise TypeError("A routine body must be callable")
+
+        def call(*args, **kwargs):
+            result = function(*args, **kwargs)
+            if inspect.isawaitable(result) or inspect.isgenerator(result) or inspect.isasyncgen(result):
+                if inspect.iscoroutine(result) or inspect.isgenerator(result):
+                    result.close()
+                raise TypeError("Managed routine bodies must execute synchronously; returned asynchronous/generator work was not run")
+            return result
+
+        return call
+
+
+def run_source(source, snapshot_json, output, bridge):
+    """Compile/execute once, then join explicit macro-owned peers.
+
+    A first clear failure is reported before joining so Android can invalidate
+    capabilities and terminate a worker whose other authored peer is stuck.
+    No arbitrary Python instruction is executed by the host/editor process.
+    """
+    failure_lock = threading.Lock()
+    failed = False
+
+    def failure(detail):
+        nonlocal failed
+        with failure_lock:
+            if failed:
+                return
+            failed = True
+        output.error(detail)
+
+    def event(item):
+        if item["type"] == "macro_error":
+            failure(item.get("detail") or item["error"])
+
+    runtime = Runtime(on_event=event)
+    module_name = "__macrion_macro__"
+    missing = object()
+    previous_module = sys.modules.get(module_name, missing)
+    module = None
+    try:
+        if not isinstance(source, str) or len(source) > _MAX_SOURCE_LENGTH:
+            raise ValueError("Missing or oversized saved Python source")
+        snapshot = _snapshot(snapshot_json)
+        filename = f"macro://{snapshot['id']}/{snapshot['revision']}"
+        code = compile(source, filename, "exec", dont_inherit=True)
+        capabilities = Capabilities(runtime, bridge, targets=snapshot["targets"])
+        macro = _Macro(runtime, capabilities, snapshot["settings"], output)
+        module = types.ModuleType(module_name)
+        module.__file__ = filename
+        module.macro = macro
+        # Standard Python helpers such as dataclasses resolve a class's module
+        # through sys.modules. Retain the module until every managed peer drains.
+        sys.modules[module_name] = module
+        exec(code, module.__dict__, module.__dict__)
+    except MacroStopped:
+        # A peer can stop the macro while module-level authored setup is still
+        # reaching a Macrion checkpoint. Preserve Stop as control flow; a known
+        # peer error has already emitted its separate macro_error event.
+        runtime.stop_macro()
+        return runtime.run()
+    except BaseException:
+        failure(traceback.format_exc())
+        runtime.stop_macro()
+        runtime.run()
+        return {"status": "error"}
+    else:
+        result = runtime.run()
+        if result["status"] == "error":
+            failure(result["error"])
+        return result
+    finally:
+        if module is not None and sys.modules.get(module_name) is module:
+            if previous_module is missing:
+                del sys.modules[module_name]
+            else:
+                sys.modules[module_name] = previous_module

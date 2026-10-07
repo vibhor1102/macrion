@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity
+            android:name="io.github.vibhor1102.macrion.advanced.source.SavedMacroProofActivity"
+            android:exported="false" />
+        <activity
             android:name="io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity"
             android:exported="false" />
         <service

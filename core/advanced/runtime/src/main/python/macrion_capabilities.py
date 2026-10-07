@@ -19,13 +19,14 @@ class CapabilityError(Exception):
 
 
 class Capabilities:
-    def __init__(self, runtime, bridge):
+    def __init__(self, runtime, bridge, targets=("ready", "done")):
         self._runtime = runtime
         self._bridge = bridge
+        self._targets = frozenset(targets)
 
     def detect_image(self, target):
-        if target not in ("ready", "done"):
-            raise ValueError(f"Unknown screen-proof target: {target}")
+        if not isinstance(target, str) or target not in self._targets:
+            raise ValueError(f"Unknown owned image target: {target}")
         result = self._request("detect_image", {"target": target})
         if not isinstance(result, dict) or "match" not in result:
             raise CapabilityError("Host detection did not return a match outcome")
@@ -55,6 +56,14 @@ class Capabilities:
         if not isinstance(result, dict) or result.get("completed") is not True:
             raise CapabilityError("The host gesture did not complete successfully")
         return True
+
+    def read_setting(self, key):
+        if not isinstance(key, str) or not key:
+            raise ValueError("A setting key must be a nonempty string")
+        result = self._request("read_setting", {"key": key})
+        if not isinstance(result, dict) or "value" not in result:
+            raise CapabilityError("The host did not return a setting value")
+        return result["value"]
 
     def _request(self, operation, payload):
         runtime = self._runtime

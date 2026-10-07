@@ -1,0 +1,327 @@
+# Copyright (C) 2026 Vibhor Goel
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Execute trusted authored samples against a simulated Android boundary."""
+
+import json
+from pathlib import Path
+import sys
+import textwrap
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
+from macrion_authored_program import run_source
+
+
+class Output:
+    def __init__(self):
+        self.messages = []
+        self.errors = []
+        self.error_seen = threading.Event()
+
+    def write(self, message):
+        self.messages.append(message)
+
+    def error(self, message):
+        self.errors.append(message)
+        self.error_seen.set()
+
+
+class Bridge:
+    def __init__(self, reply=None):
+        self.reply = reply or (lambda operation, payload: {"match": None})
+        self.requests = []
+        self.pending = {}
+
+    def submit(self, operation, payload):
+        payload = json.loads(payload)
+        request_id = len(self.requests) + 1
+        self.requests.append((operation, payload))
+        self.pending[request_id] = json.dumps({"status": "ok", "message": json.dumps(self.reply(operation, payload))})
+        return request_id
+
+    def poll(self, request_id, wait_ms):
+        return self.pending[request_id]
+
+    def cancel(self, request_id):
+        raise AssertionError("No simulated host work remains pending")
+
+    def forget(self, request_id):
+        del self.pending[request_id]
+
+
+class AuthoredProgramTests(unittest.TestCase):
+    def run_program(self, source, bridge=None, snapshot=None):
+        output = Output()
+        bridge = bridge or Bridge()
+        snapshot = snapshot or {
+            "id": "test-owned-macro", "revision": 7, "name": "Controlled macro",
+            "targets": ["owned-ready", "owned-done"], "settings": {"count": 1, "enabled": True},
+        }
+        result = run_source(textwrap.dedent(source), json.dumps(snapshot), output, bridge)
+        return result, output, bridge
+
+    def test_real_python_functions_classes_collections_and_lambdas(self):
+        result, output, _ = self.run_program('''
+            # The source is executed as ordinary Python, including imports.
+            from __future__ import annotations
+            from collections import Counter
+            from dataclasses import dataclass
+            @dataclass
+            class Reward:
+                values: list[int]
+                def total(self):
+                    return sum(map(lambda item: item * 2, self.values))
+            def helper():
+                return Reward([1, 2, 3]).total() + Counter("aba")["a"]
+            def battle():
+                macro.report(f"Reward {helper()}")
+                macro.report(__file__)
+            macro.start_routine("Battle", battle)
+        ''')
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["Reward 14", "macro://test-owned-macro/7"], output.messages)
+        self.assertEqual([], output.errors)
+
+    def test_only_explicit_peers_start_and_both_finish(self):
+        result, output, _ = self.run_program('''
+            import threading
+            ready = threading.Event()
+            def unused():
+                raise AssertionError("Not a startup routine")
+            def first():
+                if not ready.wait(1):
+                    raise AssertionError("The second peer never started")
+                macro.report("Both peers ran")
+            def second():
+                ready.set()
+            macro.start_routine("First", first)
+            macro.start_routine("Second", second)
+        ''')
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["First", "Second"], [item["name"] for item in result["routines"]])
+        self.assertEqual(["Both peers ran"], output.messages)
+        self.assertEqual([], output.errors)
+
+    def test_fresh_owned_detection_and_automatic_grouped_tap(self):
+        def reply(operation, payload):
+            if operation == "detect_image":
+                self.assertEqual("owned-ready", payload["target"])
+                return {"match": {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200}}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+            return {"completed": True}
+        result, output, bridge = self.run_program('''
+            def play():
+                first = macro.wait_for(lambda: macro.detect_image("owned-ready"), timeout=0.1)
+                fresh = None
+                def current_screen():
+                    nonlocal fresh
+                    fresh = macro.detect_image("owned-ready")
+                    return fresh
+                with macro.execution_group("Navigate", entry_check=current_screen) as group:
+                    if group.allowed:
+                        macro.tap(fresh["x"], fresh["y"])
+                macro.report(first["x"])
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["detect_image", "detect_image", "tap"], [operation for operation, _ in bridge.requests])
+        self.assertEqual(["42"], output.messages)
+        self.assertEqual([], output.errors)
+
+    def test_later_setting_reads_update_while_copied_local_stays(self):
+        values = iter((1, 4))
+        def reply(operation, payload):
+            self.assertEqual("read_setting", operation)
+            self.assertEqual({"key": "count"}, payload)
+            return {"value": next(values)}
+        result, output, bridge = self.run_program('''
+            def play():
+                copied = macro.setting("count")
+                later = macro.setting("count")
+                macro.report(f"{copied}/{later}")
+            macro.start_routine("Play", play)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["1/4"], output.messages)
+        self.assertEqual(2, len(bridge.requests))
+        self.assertEqual([], output.errors)
+
+    def test_unknown_owned_target_or_setting_fails_without_host_request(self):
+        for call in ('macro.detect_image("foreign")', 'macro.setting("foreign")'):
+            with self.subTest(call=call):
+                result, output, bridge = self.run_program(f'''
+                    def play():
+                        {call}
+                    macro.start_routine("Play", play)
+                ''')
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], bridge.requests)
+                self.assertEqual(1, len(output.errors))
+
+    def test_absent_target_is_an_authored_false_branch(self):
+        result, output, _ = self.run_program('''
+            def play():
+                if macro.wait_for(lambda: macro.detect_image("owned-ready"), timeout=0):
+                    raise AssertionError("An absent match became true")
+                else:
+                    macro.report("Ordinary timeout")
+            macro.start_routine("Play", play)
+        ''')
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["Ordinary timeout"], output.messages)
+        self.assertEqual([], output.errors)
+
+    def test_malformed_or_wrong_type_live_setting_is_a_run_error(self):
+        for value in ({}, {"value": False}, {"value": []}, {"value": float("nan")}):
+            with self.subTest(value=value):
+                result, output, _ = self.run_program('''
+                    def play():
+                        macro.setting("count")
+                    macro.start_routine("Play", play)
+                ''', Bridge(lambda operation, payload: value))
+                self.assertEqual("error", result["status"])
+                self.assertEqual(1, len(output.errors))
+
+    def test_tap_outside_group_is_a_known_error_before_host_dispatch(self):
+        result, output, bridge = self.run_program('''
+            def play():
+                macro.tap(1, 2)
+            macro.start_routine("Play", play)
+        ''')
+        self.assertEqual("error", result["status"])
+        self.assertEqual([], bridge.requests)
+        self.assertIn("active execution group", output.errors[0])
+
+    def test_syntax_error_is_reported_with_saved_filename_and_line(self):
+        result, output, bridge = self.run_program("def play(:\n    pass\n")
+        self.assertEqual("error", result["status"])
+        self.assertEqual([], bridge.requests)
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("macro://test-owned-macro/7", output.errors[0])
+        self.assertIn("line 1", output.errors[0])
+
+    def test_clear_peer_failure_is_reported_before_another_peer_drains(self):
+        output = Output()
+        # A known failure must reach Android even if a separate authored peer
+        # has not reached a cooperative Macrion operation yet. This trusted
+        # sample releases it on the error event instead of operating a device.
+        class BridgeWithSignals(Bridge):
+            pass
+        bridge = BridgeWithSignals()
+        bridge.error_event = output.error_seen
+        bridge.ready = threading.Event()
+        source = '''
+            def blocked():
+                gate.ready.set()
+                if not gate.error_event.wait(1):
+                    raise AssertionError("Known failure was withheld until peer drain")
+            def broken():
+                if not gate.ready.wait(1):
+                    raise AssertionError("Blocked peer did not start")
+                raise ValueError("Invalid battle parameter")
+            macro.start_routine("Blocked", blocked)
+            macro.start_routine("Broken", broken)
+        '''
+        # No extra globals are part of the macro API; the controlled test uses
+        # an ordinary Python module import for its trusted coordination signals.
+        import types
+        module = types.ModuleType("macrion_test_signals")
+        module.gate = bridge
+        sys.modules[module.__name__] = module
+        try:
+            result = run_source(
+                "from macrion_test_signals import gate\n" + textwrap.dedent(source),
+                json.dumps({"id": "test", "revision": 1, "name": "Test", "targets": [], "settings": {}}),
+                output, bridge,
+            )
+        finally:
+            del sys.modules[module.__name__]
+        self.assertEqual("error", result["status"])
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("Invalid battle parameter", output.errors[0])
+
+    def test_top_level_failure_cancels_started_watchers(self):
+        result, output, _ = self.run_program('''
+            def watcher():
+                while True:
+                    macro.sleep(0.01)
+            macro.start_routine("Watcher", watcher)
+            raise ValueError("Invalid top-level parameter")
+        ''')
+        self.assertEqual("error", result["status"])
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("Invalid top-level parameter", output.errors[0])
+
+    def test_explicit_stop_ends_peers_without_error(self):
+        result, output, _ = self.run_program('''
+            def watcher():
+                while True:
+                    macro.sleep(0.01)
+            def play():
+                macro.stop_macro()
+            macro.start_routine("Watcher", watcher)
+            macro.start_routine("Play", play)
+        ''')
+        self.assertEqual("stopped", result["status"])
+        self.assertEqual([], output.errors)
+
+    def test_async_and_generator_routine_bodies_cannot_report_false_completion(self):
+        for definition in ('async def play():\n    return 1', 'def play():\n    yield 1'):
+            with self.subTest(definition=definition):
+                result, output, _ = self.run_program(definition + '\nmacro.start_routine("Play", play)')
+                self.assertEqual("error", result["status"])
+                self.assertIn("synchronously", output.errors[0])
+
+    def test_peer_stop_unwinds_top_level_checkpoint_without_error(self):
+        result, output, _ = self.run_program('''
+            import threading
+            stopped = threading.Event()
+            def stopper():
+                try:
+                    macro.stop_macro()
+                finally:
+                    stopped.set()
+            macro.start_routine("Stopper", stopper)
+            if not stopped.wait(1):
+                raise AssertionError("The Stop routine did not run")
+            macro.report("A checkpoint after Stop must not run")
+        ''')
+        self.assertEqual("stopped", result["status"])
+        self.assertEqual([], output.messages)
+        self.assertEqual([], output.errors)
+
+    def test_bad_snapshot_prevents_any_authored_execution(self):
+        for patch in (
+            {"targets": ["duplicate", "duplicate"]}, {"settings": {"bad": []}},
+            {"revision": "1"}, {"revision": True}, {"revision": 0}, {"revision": -1}, {"revision": 1.0},
+        ):
+            snapshot = {"id": "test", "revision": 1, "name": "Test", "targets": [], "settings": {}}
+            snapshot.update(patch)
+            result, output, _ = self.run_program('raise AssertionError("Authored code ran")', snapshot=snapshot)
+            self.assertEqual("error", result["status"])
+            self.assertNotIn("Authored code ran", output.errors[0])
+
+    def test_android_store_metadata_types_are_accepted_without_coercion(self):
+        # Mirrors workerMetadataJson: revision is a Kotlin Long, settings are
+        # raw JSONObject boolean/Long/Double/String defaults, and targets are IDs.
+        snapshot = {
+            "id": "0796bf19-4d1b-46e3-99bc-63c08e21d04d", "revision": 2,
+            "name": "Saved screen capability proof", "targets": ["ready", "done"],
+            "settings": {"collect": True, "count": 3, "delay": 0.25, "label": "Battle"},
+        }
+        result, output, _ = self.run_program('''
+            def play():
+                macro.report(__file__)
+            macro.start_routine("Play", play)
+        ''', snapshot=snapshot)
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(["macro://0796bf19-4d1b-46e3-99bc-63c08e21d04d/2"], output.messages)
+        self.assertEqual([], output.errors)
+
+
+if __name__ == "__main__":
+    print(f"CPython {sys.version_info.major}.{sys.version_info.minor}", flush=True)
+    unittest.main(verbosity=2)

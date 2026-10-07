@@ -15,6 +15,9 @@ import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.core.base.extensions.startForegroundMediaProjectionServiceCompat
 import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
@@ -41,8 +44,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** Host capabilities for the fixed, foreground diagnostic target. No Smart scenario is constructed. */
+/** Host capabilities for a controlled foreground target. Authored Python executes only in the worker. */
 @AndroidEntryPoint
 internal class ScreenProofHostService : Service() {
     @Inject lateinit var recorder: DisplayRecorder
@@ -85,6 +90,8 @@ internal class ScreenProofHostService : Service() {
         targetArea: Rect,
         displaySize: Point,
         reservationOwner: Any,
+        authored: AdvancedMacroDocument? = null,
+        store: AdvancedMacroStore? = null,
     ) {
         if (destroyed || active != null) return
         if (!ScreenProofReservation.isOwnedBy(reservationOwner)) {
@@ -102,10 +109,26 @@ internal class ScreenProofHostService : Service() {
         }
 
         val dimensions = Point(displaySize)
-        val session = Session(reservationOwner, dimensions)
+        val frozen = authored?.copy(
+            draft = authored.draft.copy(
+                imageTargets = authored.draft.imageTargets.toList(),
+                settings = authored.draft.settings.toList(),
+            ),
+            chosenValues = authored.chosenValues.toMap(),
+        )
+        val session = Session(reservationOwner, dimensions, frozen)
         try {
+            require(frozen == null || store != null) { "The authored macro's settings store is unavailable." }
+            val declarations = frozen?.draft?.settings?.associateBy { it.key }.orEmpty()
+            val settingReader: (suspend (String) -> AdvancedSettingValue)? = if (frozen == null) null else { key ->
+                val declaration = declarations[key] ?: throw IllegalArgumentException("Unknown macro setting: $key")
+                checkNotNull(store).readSetting(frozen.id, declaration)
+            }
+            session.snapshotJson = frozen?.workerMetadataJson()
             session.capabilities = ScreenProofCapabilities(
                 recorder, actions, nativeDispatcher, readyBitmap, doneBitmap, targetArea, dimensions,
+                ownedImageTargets = frozen?.draft?.imageTargets,
+                settingReader = settingReader,
             ) {
                 check(session.allowed.get() && ScreenProofReservation.isOwnedBy(session.reservationOwner)) {
                     "The diagnostic screen session has ended."
@@ -127,7 +150,8 @@ internal class ScreenProofHostService : Service() {
         active = session
         mutableState.value = PythonWorkerProofState(
             status = PythonWorkerProofStatus.STARTING,
-            program = PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP,
+            program = if (frozen == null) PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP
+                else PythonWorkerProofProtocol.PROGRAM_AUTHORED,
             events = listOf("Starting host capture for the diagnostic target."),
         )
 
@@ -176,7 +200,11 @@ internal class ScreenProofHostService : Service() {
                 check(session.allowed.get()) { "The diagnostic screen session has ended." }
                 session.captureEvents = listOf("Host capture is ready; native image matching uses the live display.")
                 session.workerStarted = true
-                session.controller.run(PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP)
+                if (session.authored == null) {
+                    session.controller.run(PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP)
+                } else {
+                    session.controller.runAuthored(session.authored.draft.source, checkNotNull(session.snapshotJson))
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -289,10 +317,15 @@ internal class ScreenProofHostService : Service() {
         scope.cancel()
     }
 
-    private inner class Session(val reservationOwner: Any, val dimensions: Point) {
+    private inner class Session(
+        val reservationOwner: Any,
+        val dimensions: Point,
+        val authored: AdvancedMacroDocument?,
+    ) {
         val allowed = AtomicBoolean(true)
         lateinit var capabilities: ScreenProofCapabilities
         lateinit var controller: PythonWorkerProofController
+        var snapshotJson: String? = null
         var initializationJob: Job? = null
         var observationJob: Job? = null
         var accessibilityJob: Job? = null
@@ -307,6 +340,16 @@ internal class ScreenProofHostService : Service() {
             }
         }
     }
+
+    /** Metadata describes only this Play's declarations; chosen values are requested live from the host. */
+    private fun AdvancedMacroDocument.workerMetadataJson(): String = JSONObject()
+        .put("id", id).put("revision", revision).put("name", draft.name)
+        .put("targets", JSONArray(draft.imageTargets.map { it.id }))
+        .put("settings", JSONObject().also { values ->
+            draft.settings.forEach { declaration ->
+                values.put(declaration.key, declaration.defaultValue.asScreenProofJsonValue())
+            }
+        }).toString()
 
     private companion object {
         const val CHANNEL_ID = "advanced_screen_proof"

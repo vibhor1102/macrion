@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -19,6 +20,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,6 +30,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -55,10 +58,22 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import kotlin.math.roundToInt
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 
 /** Controlled physical screen target for the host/worker capability proof. */
 class ScreenProofActivity : ComponentActivity() {
@@ -70,6 +85,11 @@ class ScreenProofActivity : ComponentActivity() {
     private var tapped by mutableStateOf(false)
     private var bound = false
     private var transferred = false
+    private var loading by mutableStateOf(false)
+    private var savedDocument by mutableStateOf<AdvancedMacroDocument?>(null)
+    private var settingText by mutableStateOf("2")
+    private var savingSetting by mutableStateOf(false)
+    private val store by lazy { AdvancedMacroStore(File(filesDir, "advanced-macros-alpha")) }
     private var targetArea = Rect()
     private lateinit var readyBitmap: Bitmap
     private lateinit var doneBitmap: Bitmap
@@ -101,6 +121,7 @@ class ScreenProofActivity : ComponentActivity() {
             service.start(
                 result.resultCode, data, readyBitmap, doneBitmap, Rect(targetArea),
                 capturedDisplaySize(), owner,
+                authored = savedDocument, store = if (savedDocument != null) store else null,
             )
         }
     }
@@ -110,16 +131,30 @@ class ScreenProofActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val pixels = (96 * resources.displayMetrics.density).roundToInt().coerceAtLeast(48)
-        readyBitmap = pattern(pixels, done = false)
-        doneBitmap = pattern(pixels, done = true)
+        readyBitmap = screenProofPattern(pixels, done = false)
+        doneBitmap = screenProofPattern(pixels, done = true)
         bound = bindService(Intent(this, ScreenProofHostService::class.java), connection, Context.BIND_AUTO_CREATE)
+        intent.getStringExtra(EXTRA_MACRO_ID)?.let { id ->
+            loading = true
+            lifecycleScope.launch {
+                try {
+                    refreshSavedDocument(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    message = "Unable to load the saved macro: ${error.message}"
+                } finally {
+                    loading = false
+                }
+            }
+        }
         setContent {
             val state by (host?.state ?: idleState).collectAsStateWithLifecycle()
             val busy = permissionPending || state.isActive
             MacrionTheme {
                 Scaffold(topBar = {
                     TopAppBar(
-                        title = { Text(stringResource(R.string.screen_proof_title)) },
+                        title = { Text(stringResource(if (savedDocument != null) R.string.saved_macro_proof_run else R.string.screen_proof_title)) },
                         navigationIcon = {
                             IconButton(onClick = ::finish) {
                                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.content_desc_back))
@@ -132,7 +167,10 @@ class ScreenProofActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         userScrollEnabled = !busy,
                     ) {
-                        item { Text(stringResource(R.string.screen_proof_description)) }
+                        item { Text(stringResource(if (savedDocument != null) R.string.saved_macro_proof_run_notice else R.string.screen_proof_description)) }
+                        savedDocument?.let { document ->
+                            item { Text(stringResource(R.string.saved_macro_proof_revision, document.revision)) }
+                        }
                         item(key = "target") {
                             DisposableEffect(Unit) { onDispose { targetArea = Rect() } }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,9 +197,34 @@ class ScreenProofActivity : ComponentActivity() {
                             }
                         }
                         item { Text(stringResource(if (permissionPending) R.string.screen_proof_permission else state.status.screenLabel()), style = MaterialTheme.typography.titleMedium) }
+                        if (loading) item { Text(stringResource(R.string.saved_macro_proof_loading)) }
                         message?.let { detail -> item { Text(detail) } }
+                        if (savedDocument != null) item {
+                            if (busy) {
+                                Text(stringResource(R.string.saved_macro_proof_setting_value, settingText))
+                            } else {
+                                OutlinedTextField(
+                                    value = settingText, onValueChange = { settingText = it },
+                                    label = { Text(stringResource(R.string.saved_macro_proof_setting)) },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                    enabled = !savingSetting,
+                                )
+                                TextButton(onClick = ::saveSetting, enabled = !savingSetting) {
+                                    Text(stringResource(R.string.saved_macro_proof_save_setting))
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { settingText = "0"; saveSetting() }, enabled = !savingSetting) {
+                                    Text(stringResource(R.string.saved_macro_proof_zero_delay))
+                                }
+                                TextButton(onClick = { settingText = "4"; saveSetting() }, enabled = !savingSetting) {
+                                    Text(stringResource(R.string.saved_macro_proof_four_delay))
+                                }
+                            }
+                        }
                         item {
-                            Button(onClick = ::startProof, enabled = !busy && host != null, modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = ::startProof, enabled = !busy && !loading && host != null &&
+                                (intent.getStringExtra(EXTRA_MACRO_ID) == null || savedDocument != null), modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.screen_proof_start))
                             }
                         }
@@ -179,7 +242,52 @@ class ScreenProofActivity : ComponentActivity() {
     }
 
     private fun startProof() {
-        if (targetArea.width() != readyBitmap.width || targetArea.height() != readyBitmap.height) {
+        if (loading || permissionPending || host?.state?.value?.isActive == true) return
+        val id = intent.getStringExtra(EXTRA_MACRO_ID)
+        if (id == null) {
+            requestCapture()
+            return
+        }
+        loading = true
+        lifecycleScope.launch {
+            try {
+                // Every Play gets the latest coherent revision. The host then keeps it fixed.
+                refreshSavedDocument(id)
+                requestCapture()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message = "Unable to prepare the saved macro: ${error.message}"
+            } finally { loading = false }
+        }
+    }
+
+    private suspend fun refreshSavedDocument(id: String) {
+        val document = withContext(Dispatchers.IO) { store.snapshot(id) }
+        val images = withContext(Dispatchers.IO) {
+            listOf("ready", "done").map { targetId ->
+                val bytes = document.draft.imageTargets.first { it.id == targetId }.encodedImage
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                check(bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                    bounds.outWidth.toLong() * bounds.outHeight <= 4L * 1024 * 1024
+                ) { "The saved target is invalid or too large for the screen proof." }
+                checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })) {
+                    "The saved target cannot be decoded."
+                }
+            }
+        }
+        readyBitmap = images[0]
+        doneBitmap = images[1]
+        savedDocument = document
+        settingText = (document.settingValues()["settle_seconds"] as? AdvancedSettingValue.DecimalValue)?.value?.toString() ?: "2"
+    }
+
+    private fun requestCapture() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val displayedPixels = (96 * resources.displayMetrics.density).roundToInt()
+        if (targetArea.width() != displayedPixels || targetArea.height() != displayedPixels) {
             message = getString(R.string.screen_proof_target_visible)
             return
         }
@@ -196,6 +304,8 @@ class ScreenProofActivity : ComponentActivity() {
         message = null
         permissionPending = true
         try {
+            currentFocus?.clearFocus()
+            getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(window.decorView.windowToken, 0)
             val manager = getSystemService(MediaProjectionManager::class.java)
             val request = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
                 manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
@@ -205,6 +315,30 @@ class ScreenProofActivity : ComponentActivity() {
             permissionPending = false
             ScreenProofReservation.release(owner)
             message = getString(R.string.screen_proof_unavailable, error.message.orEmpty())
+        }
+    }
+
+    private fun saveSetting() {
+        val document = savedDocument ?: return
+        val value = settingText.toDoubleOrNull()
+        if (value == null || !value.isFinite() || value < 0 || value > 30) {
+            message = getString(R.string.saved_macro_proof_setting_invalid)
+            return
+        }
+        savingSetting = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    store.updateChosenValues(document.id, mapOf("settle_seconds" to AdvancedSettingValue.DecimalValue(value)))
+                }
+                message = getString(R.string.saved_macro_proof_setting_saved)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message = "Unable to save the setting: ${error.message}"
+            } finally {
+                savingSetting = false
+            }
         }
     }
 
@@ -228,9 +362,13 @@ class ScreenProofActivity : ComponentActivity() {
         if (bound) unbindService(connection)
         super.onDestroy()
     }
+
+    companion object {
+        const val EXTRA_MACRO_ID = "advanced.saved.macro.id"
+    }
 }
 
-private fun pattern(size: Int, done: Boolean): Bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
+internal fun screenProofPattern(size: Int, done: Boolean): Bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
     val canvas = Canvas(bitmap)
     val paint = Paint().apply { isAntiAlias = false }
     val colors = if (done) intArrayOf(Color.BLUE, Color.YELLOW, Color.CYAN, Color.BLACK)

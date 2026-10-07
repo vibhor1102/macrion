@@ -28,7 +28,9 @@ class PythonWorkerCapabilities internal constructor(
     @Keep
     fun submit(operation: String, payload: String): Long {
         requireWorkerThread()
-        require(operation == "detect_image" || operation == "tap") { "Unknown proof capability: $operation" }
+        require(operation == "detect_image" || operation == "tap" || operation == "read_setting") {
+            "Unknown alpha capability: $operation"
+        }
         // ID assignment and nonblocking post stay in order across Python routine threads.
         synchronized(submissionLock) {
             check(!closed) { "The capability transport is closed" }

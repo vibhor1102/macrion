@@ -16,7 +16,7 @@
  */
 package io.github.vibhor1102.macrion.advanced.proof
 
-/** Private IPC for bundled runtime proofs, not the future macro API. */
+/** Private IPC for runtime proofs and the saved-program alpha, not the final macro API. */
 object PythonWorkerProofProtocol {
     const val HELLO = 1
     const val RUN = 2
@@ -38,6 +38,8 @@ object PythonWorkerProofProtocol {
     const val OPERATION = "operation"
     const val PAYLOAD = "payload"
     const val STATUS = "status"
+    const val SOURCE = "source"
+    const val SNAPSHOT = "snapshot"
 
     const val STATUS_OK = "ok"
     const val STATUS_ERROR = "error"
@@ -51,16 +53,22 @@ object PythonWorkerProofProtocol {
     const val PROGRAM_GROUP_CONCURRENT = "group_concurrent"
     const val PROGRAM_STALE_ACTIVATION = "stale_activation"
     const val PROGRAM_SCREEN_ROUNDTRIP = "screen_roundtrip"
+    const val PROGRAM_AUTHORED = "authored"
 
     const val WORKER_PROCESS_SUFFIX = ":python"
     const val PYTHON_MODULE = "macrion_worker_proof"
     const val ROUTINE_PYTHON_MODULE = "macrion_routine_proof"
     const val SCREEN_PYTHON_MODULE = "macrion_screen_proof"
+    const val AUTHORED_PYTHON_MODULE = "macrion_authored_program"
+
+    // Keep the private Binder payload comfortably below its transaction budget.
+    const val MAX_SOURCE_LENGTH = 128_000
+    const val MAX_SNAPSHOT_LENGTH = 64_000
 
     val routinePrograms: Set<String> = setOf(
         PROGRAM_BATTLE_RECOVERY, PROGRAM_GROUP_WAIT, PROGRAM_GROUP_CONCURRENT, PROGRAM_STALE_ACTIVATION,
     )
     val programs: Set<String> = setOf(
-        PROGRAM_COMPLETED, PROGRAM_STUCK, PROGRAM_ERROR, PROGRAM_SCREEN_ROUNDTRIP,
+        PROGRAM_COMPLETED, PROGRAM_STUCK, PROGRAM_ERROR, PROGRAM_SCREEN_ROUNDTRIP, PROGRAM_AUTHORED,
     ) + routinePrograms
 }

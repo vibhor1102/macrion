@@ -188,7 +188,7 @@ class SourceEditorProofActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SourceStatements(statements: List<PythonSourceStatement>, canEdit: Boolean, onEdit: (PythonSourceLiteral) -> Unit) {
+internal fun SourceStatements(statements: List<PythonSourceStatement>, canEdit: Boolean, onEdit: (PythonSourceLiteral) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         statements.forEach { statement ->
             key(statement.id) {
@@ -231,7 +231,7 @@ private fun SourceStatements(statements: List<PythonSourceStatement>, canEdit: B
     }
 }
 
-private data class LiteralSelection(val revision: String, val field: PythonSourceLiteral)
+internal data class LiteralSelection(val revision: String, val field: PythonSourceLiteral)
 
 // Default ViewModel construction and its constructor are reflective in local performance builds.
 @Keep

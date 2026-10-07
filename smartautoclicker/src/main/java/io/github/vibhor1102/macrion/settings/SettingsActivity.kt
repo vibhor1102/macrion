@@ -70,6 +70,12 @@ class SettingsActivity : ComponentActivity() {
                             "io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity"))
                     }
                 },
+                onShowSavedMacroProof = {
+                    if (BuildConfig.LOCAL_DIAGNOSTICS) {
+                        startActivity(Intent().setClassName(this,
+                            "io.github.vibhor1102.macrion.advanced.source.SavedMacroProofActivity"))
+                    }
+                },
                 onOpenGithub = { openUrl(GITHUB_URL) },
                 onJoinDiscord = { openUrl(DISCORD_URL) },
                 onReportBug = { openUrl(createBugReportUrl()) },

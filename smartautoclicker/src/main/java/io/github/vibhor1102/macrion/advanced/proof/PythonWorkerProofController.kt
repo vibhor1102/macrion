@@ -59,7 +59,7 @@ internal data class PythonWorkerProofState(
             status == PythonWorkerProofStatus.RUNNING || status == PythonWorkerProofStatus.STOPPING
 }
 
-/** Host-owned lifecycle for the isolated, fixed-program proof; never executes Python in the app process. */
+/** Host-owned worker lifecycle; authored Python is sent as data and never executed in the host. */
 internal class PythonWorkerProofController(
     context: Context,
     private val capabilityExecutor: PythonWorkerCapabilityExecutor? = null,
@@ -82,15 +82,30 @@ internal class PythonWorkerProofController(
     private var closed = false
 
     @MainThread
-    fun run(program: String) {
+    fun run(program: String) = start(program, null, null)
+
+    @MainThread
+    fun runAuthored(source: String, snapshotJson: String) =
+        start(PythonWorkerProofProtocol.PROGRAM_AUTHORED, source, snapshotJson)
+
+    private fun start(program: String, source: String?, snapshotJson: String?) {
         if (closed || active != null || retiring != null) return
         if (program !in PythonWorkerProofProtocol.programs) {
             mutableState.value = mutableState.value.copy(status = PythonWorkerProofStatus.ERROR)
             record("Unknown proof program: $program")
             return
         }
+        if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED &&
+            (source == null || snapshotJson == null ||
+                source.length > PythonWorkerProofProtocol.MAX_SOURCE_LENGTH ||
+                snapshotJson.length > PythonWorkerProofProtocol.MAX_SNAPSHOT_LENGTH)
+        ) {
+            mutableState.value = mutableState.value.copy(status = PythonWorkerProofStatus.ERROR)
+            record("The authored program is missing or exceeds the alpha transport limit.")
+            return
+        }
 
-        val session = Session(nextSessionId.incrementAndGet(), program)
+        val session = Session(nextSessionId.incrementAndGet(), program, source, snapshotJson)
         active = session
         mutableState.value = mutableState.value.copy(
             status = PythonWorkerProofStatus.STARTING,
@@ -208,6 +223,10 @@ internal class PythonWorkerProofController(
                 data = Bundle().apply {
                     putLong(PythonWorkerProofProtocol.SESSION_ID, session.id)
                     if (program != null) putString(PythonWorkerProofProtocol.PROGRAM, program)
+                    if (command == PythonWorkerProofProtocol.RUN) {
+                        session.source?.let { putString(PythonWorkerProofProtocol.SOURCE, it) }
+                        session.snapshotJson?.let { putString(PythonWorkerProofProtocol.SNAPSHOT, it) }
+                    }
                 }
             })
         } catch (error: RemoteException) {
@@ -368,7 +387,12 @@ internal class PythonWorkerProofController(
         else if (retiring === session && session.binder?.isBinderAlive == false) finishCleanup(session)
     }
 
-    private inner class Session(val id: Long, val program: String) : ServiceConnection {
+    private inner class Session(
+        val id: Long,
+        val program: String,
+        val source: String?,
+        val snapshotJson: String?,
+    ) : ServiceConnection {
         var bound = false
         var binder: IBinder? = null
         var messenger: Messenger? = null

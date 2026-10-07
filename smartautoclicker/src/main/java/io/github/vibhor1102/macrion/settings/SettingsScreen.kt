@@ -99,6 +99,7 @@ internal fun SettingsRoute(
     onShowSourceEditorProof: () -> Unit,
     onShowRoutineProof: () -> Unit,
     onShowScreenProof: () -> Unit,
+    onShowSavedMacroProof: () -> Unit,
     onOpenGithub: () -> Unit,
     onJoinDiscord: () -> Unit,
     onReportBug: () -> Unit,
@@ -252,6 +253,7 @@ internal fun SettingsRoute(
                             SettingsItem.Action(R.string.source_editor_proof_title, onShowSourceEditorProof),
                             SettingsItem.Action(R.string.routine_proof_title, onShowRoutineProof),
                             SettingsItem.Action(R.string.screen_proof_title, onShowScreenProof),
+                            SettingsItem.Action(R.string.saved_macro_proof_title, onShowSavedMacroProof),
                         ),
                     ))
                 }

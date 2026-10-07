@@ -3,9 +3,12 @@ package io.github.vibhor1102.macrion.advanced.proof
 
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
@@ -20,7 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** Only the diagnostic target's image and a short tap inside its bounds are accepted. */
+/** Owned image targets are searched only within the controlled diagnostic screen's tap bounds. */
 internal class ScreenProofCapabilities(
     private val recorder: DisplayRecorder,
     private val actions: AndroidActionExecutor,
@@ -29,18 +32,34 @@ internal class ScreenProofCapabilities(
     doneBitmap: Bitmap,
     targetArea: Rect,
     displaySize: Point,
+    ownedImageTargets: List<AdvancedImageTarget>? = null,
+    private val settingReader: (suspend (String) -> AdvancedSettingValue)? = null,
     private val ensureSessionUsable: () -> Unit,
 ) : PythonWorkerCapabilityExecutor {
     private val area = Rect(targetArea)
     private val dimensions = Point(displaySize)
-    private val targets = mapOf(
-        "ready" to checkNotNull(readyBitmap.copy(Bitmap.Config.ARGB_8888, false)),
-        "done" to checkNotNull(doneBitmap.copy(Bitmap.Config.ARGB_8888, false)),
-    )
+    private val targets = mutableMapOf<String, Bitmap>()
+    private val encodedTargets = ownedImageTargets?.associate { it.id to it.encodedImage.copyOf() }
     private val nativeMutex = Mutex()
     private val gestureMutex = Mutex()
     private var detector: ImageDetector? = null
     private var closed = false
+
+    init {
+        if (ownedImageTargets == null) {
+            try {
+                targets["ready"] = checkNotNull(readyBitmap.copy(Bitmap.Config.ARGB_8888, false))
+                targets["done"] = checkNotNull(doneBitmap.copy(Bitmap.Config.ARGB_8888, false))
+            } catch (error: Exception) {
+                targets.values.forEach(Bitmap::recycle)
+                throw error
+            }
+        } else {
+            require(ownedImageTargets.map { it.id }.distinct().size == ownedImageTargets.size) {
+                "The macro has duplicate image target IDs."
+            }
+        }
+    }
 
     suspend fun initialize() = withContext(nativeDispatcher) {
         nativeMutex.withLock {
@@ -49,8 +68,9 @@ internal class ScreenProofCapabilities(
                 Rect(0, 0, dimensions.x, dimensions.y).contains(area)
             ) { "The diagnostic target is outside the captured display." }
             ensureSessionUsable()
+            decodeOwnedTargets()
             detector = checkNotNull(NativeDetector.newInstance()) { "The image detection engine is unavailable." }
-                .also { it.init() }
+            checkNotNull(detector).init()
         }
     }
 
@@ -59,8 +79,39 @@ internal class ScreenProofCapabilities(
         return when (operation) {
             "detect_image" -> detect(arguments.getString("target"))
             "tap" -> tap(arguments.coordinate("x"), arguments.coordinate("y"))
+            "read_setting" -> readSetting(arguments.getString("key"))
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
         }
+    }
+
+    /** Decode once before the worker starts. Bad assets are errors, never absent screen matches. */
+    private fun decodeOwnedTargets() {
+        var decodedPixels = 0L
+        encodedTargets?.forEach { (id, bytes) ->
+            ensureSessionUsable()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val pixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+            require(bounds.outWidth > 0 && bounds.outHeight > 0 && pixels in 1L..MAX_TARGET_PIXELS) {
+                "The image asset for '$id' is invalid or too large."
+            }
+            decodedPixels += pixels
+            require(decodedPixels <= MAX_TOTAL_TARGET_PIXELS) { "The macro's decoded image assets are too large." }
+            targets[id] = checkNotNull(BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+            )) { "The image asset for '$id' could not be decoded." }
+        }
+    }
+
+    private suspend fun readSetting(key: String): String = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        ensureSessionUsable()
+        check(!closed) { "The diagnostic screen session has ended." }
+        val reader = checkNotNull(settingReader) { "This proof has no declared macro settings." }
+        val value = reader(key)
+        currentCoroutineContext().ensureActive()
+        ensureSessionUsable()
+        JSONObject().put("value", value.asScreenProofJsonValue()).toString()
     }
 
     private suspend fun detect(targetName: String): String = withContext(nativeDispatcher) {
@@ -139,5 +190,14 @@ internal class ScreenProofCapabilities(
     private companion object {
         const val TAP_DURATION_MS = 80L
         const val IMAGE_THRESHOLD = 5
+        const val MAX_TARGET_PIXELS = 4L * 1024 * 1024
+        const val MAX_TOTAL_TARGET_PIXELS = 8L * 1024 * 1024
     }
+}
+
+internal fun AdvancedSettingValue.asScreenProofJsonValue(): Any = when (this) {
+    is AdvancedSettingValue.BooleanValue -> value
+    is AdvancedSettingValue.IntegerValue -> value
+    is AdvancedSettingValue.DecimalValue -> value.also { require(it.isFinite()) { "A macro setting number must be finite." } }
+    is AdvancedSettingValue.TextValue -> value
 }

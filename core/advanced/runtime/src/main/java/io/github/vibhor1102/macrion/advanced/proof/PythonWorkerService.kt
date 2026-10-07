@@ -37,7 +37,7 @@ import com.chaquo.python.android.AndroidPlatform
 import java.util.concurrent.Executors
 
 /**
- * Dedicated, bound-only process for bundled samples. The main looper never
+ * Dedicated, bound-only process for bundled samples and saved authored programs. The main looper never
  * enters Python, so STOP does not depend on Python releasing the GIL.
  */
 class PythonWorkerService : Service() {
@@ -79,7 +79,7 @@ class PythonWorkerService : Service() {
         val sessionId = request.data.getLong(PythonWorkerProofProtocol.SESSION_ID)
         when (request.what) {
             PythonWorkerProofProtocol.HELLO -> handleHello(sessionId, request.replyTo)
-            PythonWorkerProofProtocol.RUN -> handleRun(sessionId, request.data.getString(PythonWorkerProofProtocol.PROGRAM))
+            PythonWorkerProofProtocol.RUN -> handleRun(sessionId, request.data)
             PythonWorkerProofProtocol.CAPABILITY_RESULT -> {
                 activeRun?.takeIf { it.session.id == sessionId }?.capabilities?.complete(
                     id = request.data.getLong(PythonWorkerProofProtocol.REQUEST_ID),
@@ -121,14 +121,24 @@ class PythonWorkerService : Service() {
         sendReply(incomingSession, PythonWorkerProofProtocol.READY, "Worker connected")
     }
 
-    private fun handleRun(sessionId: Long, program: String?) {
+    private fun handleRun(sessionId: Long, fields: Bundle) {
         val runSession = session?.takeIf { it.id == sessionId } ?: return
+        val program = fields.getString(PythonWorkerProofProtocol.PROGRAM)
         if (activeRun != null) {
             sendReply(runSession, PythonWorkerProofProtocol.ERROR, "A proof sample is already running")
             return
         }
         if (program !in PythonWorkerProofProtocol.programs) {
             sendReply(runSession, PythonWorkerProofProtocol.ERROR, "Unknown proof sample: $program")
+            return
+        }
+        val source = fields.getString(PythonWorkerProofProtocol.SOURCE)
+        val snapshot = fields.getString(PythonWorkerProofProtocol.SNAPSHOT)
+        if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED && (
+                source == null || source.length > PythonWorkerProofProtocol.MAX_SOURCE_LENGTH ||
+                    snapshot == null || snapshot.length > PythonWorkerProofProtocol.MAX_SNAPSHOT_LENGTH
+                )) {
+            sendReply(runSession, PythonWorkerProofProtocol.ERROR, "Missing or oversized saved-program payload")
             return
         }
 
@@ -145,21 +155,29 @@ class PythonWorkerService : Service() {
         executor.execute {
             try {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-                val output = PythonWorkerProofOutput { text ->
-                    postReply(run, PythonWorkerProofProtocol.OUTPUT, text)
-                }
+                val output = PythonWorkerProofOutput(
+                    emit = { text -> postReply(run, PythonWorkerProofProtocol.OUTPUT, text) },
+                    fail = { text -> postReply(run, PythonWorkerProofProtocol.ERROR, text, terminal = true) },
+                )
                 val module = when {
+                    program == PythonWorkerProofProtocol.PROGRAM_AUTHORED -> PythonWorkerProofProtocol.AUTHORED_PYTHON_MODULE
                     program == PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP -> PythonWorkerProofProtocol.SCREEN_PYTHON_MODULE
                     program in PythonWorkerProofProtocol.routinePrograms -> PythonWorkerProofProtocol.ROUTINE_PYTHON_MODULE
                     else -> PythonWorkerProofProtocol.PYTHON_MODULE
                 }
                 val sample = Python.getInstance().getModule(module)
-                if (program == PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP) {
+                if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED) {
+                    sample.callAttr("run_source", source, snapshot, output, run.capabilities)
+                } else if (program == PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP) {
                     sample.callAttr("run_sample", program, output, run.capabilities)
                 } else {
                     sample.callAttr("run_sample", program, output)
                 }
-                postReply(run, PythonWorkerProofProtocol.COMPLETED, "Python sample completed", terminal = true)
+                postReply(
+                    run, PythonWorkerProofProtocol.COMPLETED,
+                    if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED) "Python macro completed" else "Python sample completed",
+                    terminal = true,
+                )
             } catch (error: PyException) {
                 // A Python error is a run diagnostic, not an Android app crash.
                 // JVM Errors remain uncaught for the app's crash reporting path.
@@ -245,7 +263,14 @@ class PythonWorkerService : Service() {
 
 /** Called reflectively by Python; retain its method name in performance builds. */
 @Keep
-class PythonWorkerProofOutput internal constructor(private val emit: (String) -> Unit) {
+class PythonWorkerProofOutput internal constructor(
+    private val emit: (String) -> Unit,
+    private val fail: (String) -> Unit = {},
+) {
     @Keep
     fun write(message: String) = emit(message)
+
+    /** A known run failure lets the host stop even if another Python peer is stuck. */
+    @Keep
+    fun error(message: String) = fail(message)
 }

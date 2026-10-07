@@ -278,6 +278,34 @@ class PythonWorkerProofControllerTest {
         assertEquals(PythonWorkerProofStatus.RUNNING, controller.state.value.status)
     }
 
+    @Test
+    fun `authored source and frozen metadata reach only the ready worker unchanged`() {
+        val source = "# Preserve spacing and Unicode: 雪\nvalue  =  3\n"
+        val snapshot = "{\"id\":\"owned\",\"revision\":7,\"targets\":[\"ready\"]}"
+        controller.runAuthored(source, snapshot)
+        val worker = connectWorker()
+        assertTrue(worker.runRequests.isEmpty())
+
+        worker.reply(PythonWorkerProofProtocol.READY, pid = WORKER_PID)
+        drainMessages()
+
+        val request = worker.runRequests.single()
+        assertEquals(PythonWorkerProofProtocol.PROGRAM_AUTHORED, request.getString(PythonWorkerProofProtocol.PROGRAM))
+        assertEquals(source, request.getString(PythonWorkerProofProtocol.SOURCE))
+        assertEquals(snapshot, request.getString(PythonWorkerProofProtocol.SNAPSHOT))
+    }
+
+    @Test
+    fun `missing or oversized authored payload does not bind a worker`() {
+        controller.run(PythonWorkerProofProtocol.PROGRAM_AUTHORED)
+        assertEquals(PythonWorkerProofStatus.ERROR, controller.state.value.status)
+        assertTrue(context.bindings.isEmpty())
+
+        controller.runAuthored("x".repeat(PythonWorkerProofProtocol.MAX_SOURCE_LENGTH + 1), "{}")
+        assertEquals(PythonWorkerProofStatus.ERROR, controller.state.value.status)
+        assertTrue(context.bindings.isEmpty())
+    }
+
     private fun startRunning(program: String, pid: Int): FakeWorker {
         controller.run(program)
         val worker = connectWorker()
@@ -306,6 +334,7 @@ class PythonWorkerProofControllerTest {
 
     private inner class FakeWorker {
         val commands = mutableListOf<Int>()
+        val runRequests = mutableListOf<Bundle>()
         val capabilityResults = mutableListOf<Bundle>()
         var sessionId: Long = Long.MIN_VALUE
             private set
@@ -318,6 +347,7 @@ class PythonWorkerProofControllerTest {
             sessionId = message.data.getLong(PythonWorkerProofProtocol.SESSION_ID)
             replyTo = message.replyTo
             if (message.what == PythonWorkerProofProtocol.STOP) binder.alive = false
+            if (message.what == PythonWorkerProofProtocol.RUN) runRequests += Bundle(message.data)
             if (message.what == PythonWorkerProofProtocol.CAPABILITY_RESULT) capabilityResults += Bundle(message.data)
             return true
         }
