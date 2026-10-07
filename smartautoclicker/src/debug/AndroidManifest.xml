@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity
+            android:name="io.github.vibhor1102.macrion.advanced.source.SourceEditorProofActivity"
+            android:exported="false" />
+        <activity
             android:name="io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofActivity"
             android:exported="false" />
         <service

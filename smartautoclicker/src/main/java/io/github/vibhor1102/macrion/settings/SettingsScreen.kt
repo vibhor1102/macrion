@@ -96,6 +96,7 @@ internal fun SettingsRoute(
     onShowPurchase: () -> Unit,
     onShowCrashReports: () -> Unit,
     onShowPythonWorkerProof: () -> Unit,
+    onShowSourceEditorProof: () -> Unit,
     onOpenGithub: () -> Unit,
     onJoinDiscord: () -> Unit,
     onReportBug: () -> Unit,
@@ -244,7 +245,10 @@ internal fun SettingsRoute(
                 if (BuildConfig.LOCAL_DIAGNOSTICS) {
                     add(SettingsSection(
                         R.string.python_worker_proof_section,
-                        listOf(SettingsItem.Action(R.string.python_worker_proof_title, onShowPythonWorkerProof)),
+                        listOf(
+                            SettingsItem.Action(R.string.python_worker_proof_title, onShowPythonWorkerProof),
+                            SettingsItem.Action(R.string.source_editor_proof_title, onShowSourceEditorProof),
+                        ),
                     ))
                 }
                 val maxDiffLabel = if (displayedMaxDifference == 20) {

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Temporary internal proof controls, not the production Advanced editor. -->
+    <string name="source_editor_proof_title" translatable="false">Python editing proof</string>
+    <string name="source_editor_proof_notice" translatable="false">Temporary test layout. Both views use one saved Python draft. Structure can edit literal values; this proof does not run your draft.</string>
+    <string name="source_editor_proof_code" translatable="false">Python</string>
+    <string name="source_editor_proof_structure" translatable="false">Structure</string>
+    <string name="source_editor_proof_sample" translatable="false">Restore sample</string>
+    <string name="source_editor_proof_source" translatable="false">Saved Python draft</string>
+    <string name="source_editor_proof_analyzing" translatable="false">Analyzing current draft…</string>
+    <string name="source_editor_proof_applying" translatable="false">Checking visual edit…</string>
+    <string name="source_editor_proof_invalid" translatable="false">Draft kept exactly. Fix the Python before editing Structure.</string>
+    <string name="source_editor_proof_empty" translatable="false">The program has no statements.</string>
+    <string name="source_editor_proof_edit" translatable="false">Edit literal</string>
+    <string name="source_editor_proof_replacement" translatable="false">Replacement Python literal</string>
+    <string name="source_editor_proof_literal_hint" translatable="false">For this proof, enter a number, True/False, None or quoted text. Only this literal will change.</string>
+    <string name="source_editor_proof_apply" translatable="false">Apply to Python</string>
+    <string name="source_editor_proof_cancel" translatable="false">Cancel</string>
+    <string name="source_editor_proof_expand" translatable="false">Expand %1$s</string>
+    <string name="source_editor_proof_collapse" translatable="false">Collapse %1$s</string>
+    <string name="source_editor_proof_worker_notice" translatable="false">Independence check: start the bundled worker loop, then edit above. Parsing should remain responsive while the separate worker is busy.</string>
+    <string name="source_editor_proof_worker_start" translatable="false">Start worker loop</string>
+    <string name="source_editor_proof_worker_status" translatable="false">Separate worker: %1$s</string>
+</resources>
