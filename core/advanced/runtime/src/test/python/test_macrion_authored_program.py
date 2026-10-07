@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from macrion_authored_program import run_source
-from macrion_source_analysis import analyze_source
+from macrion_source_analysis import analyze_source, apply_structure
 
 
 FRESH_MATCH_SOURCE = (
@@ -38,6 +38,10 @@ TARGET_DEFAULTS_SOURCE = (
 COMBINED_CONDITIONS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/combined-conditions.py"
+).read_text(encoding="utf-8")
+FUNCTION_REUSE_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/function-reuse.py"
 ).read_text(encoding="utf-8")
 
 
@@ -79,6 +83,48 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_functions_proof_reuses_helpers_across_peers_and_owned_screen_work(self):
+        tapped = False
+
+        def reply(operation, payload):
+            nonlocal tapped
+            if operation == "detect_image":
+                self.assertEqual({"target": "done" if tapped else "ready"}, payload)
+                return {"match": {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200}}
+            self.assertEqual("tap", operation)
+            self.assertFalse(tapped, "The helper must tap its one admitted observation")
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+            tapped = True
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(FUNCTION_REUSE_SOURCE, Bridge(reply), {
+            "id": "function-reuse-proof", "revision": 1, "name": "Reusable functions proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([
+            {"name": "First function caller", "status": "completed"},
+            {"name": "Second function caller", "status": "completed"},
+            {"name": "Function-based screen roundtrip", "status": "completed"},
+        ], result["routines"])
+        self.assertCountEqual([
+            "Default argument and bare Return passed",
+            "First caller retained: Alpha",
+            "Second caller retained: Beta",
+            "Owned caller retained: Gamma",
+            "Reusable functions proof passed: arguments; returns; independent callers; Ready -> Done",
+        ], output.messages)
+        self.assertEqual(
+            "Reusable functions proof passed: arguments; returns; independent callers; Ready -> Done",
+            output.messages[-1],
+        )
+        self.assertEqual([], output.errors)
+        self.assertTrue(tapped)
+        self.assertEqual(["detect_image", "tap", "detect_image"],
+                         [operation for operation, _ in bridge.requests])
+        analysis = json.loads(analyze_source(FUNCTION_REUSE_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
     def test_prepared_combined_proof_uses_batches_shared_timeout_and_fresh_named_entry(self):
         checks = 0
         tapped = False
@@ -211,6 +257,202 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual("completed", result["status"])
         self.assertEqual(["Reward 14", "macro://test-owned-macro/7"], output.messages)
         self.assertEqual([], output.errors)
+
+    def test_peer_routines_reuse_a_function_with_independent_arguments_defaults_and_locals(self):
+        result, output, bridge = self.run_program('''
+            import threading
+            arrived = {"First": threading.Event(), "Second": threading.Event()}
+            def sequence(label, start, count=2, *, step=3):
+                values = [start]
+                arrived[label].set()
+                other = "Second" if label == "First" else "First"
+                if not macro.wait_for(arrived[other].is_set, timeout=1):
+                    raise AssertionError("The other caller never entered the helper")
+                for _ in range(count):
+                    values.append(values[-1] + step)
+                return values
+            def first():
+                values = sequence("First", 1)
+                assert values == [1, 4, 7]
+                macro.report(f"First: {values}")
+            def second():
+                values = sequence("Second", 10, count=1, step=5)
+                assert values == [10, 15]
+                macro.report(f"Second: {values}")
+            macro.start_routine("First", first)
+            macro.start_routine("Second", second)
+        ''')
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "First", "status": "completed"},
+                          {"name": "Second", "status": "completed"}], result["routines"])
+        self.assertCountEqual(["First: [1, 4, 7]", "Second: [10, 15]"], output.messages)
+        self.assertEqual([], output.errors)
+        self.assertEqual([], bridge.requests)
+
+    def test_function_return_is_an_ordinary_value_and_does_not_launch_managed_work(self):
+        result, output, bridge = self.run_program('''
+            def action():
+                raise AssertionError("Returning a function must not execute it")
+            def reusable():
+                return action
+            def play():
+                returned = reusable()
+                assert returned is action
+                macro.report("The caller received the function unchanged")
+                return returned
+            macro.start_routine("Play", play)
+        ''')
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "Play", "status": "completed"}], result["routines"])
+        self.assertEqual(["The caller received the function unchanged"], output.messages)
+        self.assertEqual([], output.errors)
+        self.assertEqual([], bridge.requests)
+
+    def test_cancelled_group_unwinds_nested_function_calls_and_preserves_caller_progress(self):
+        result, output, bridge = self.run_program('''
+            import threading
+            helper_started = threading.Event()
+            inner_finished = threading.Event()
+            outer_finished = threading.Event()
+            recovery_finished = threading.Event()
+            def inner(progress):
+                try:
+                    helper_started.set()
+                    macro.sleep(30)
+                    raise AssertionError("A cancelled helper continued")
+                finally:
+                    inner_finished.set()
+                return progress + 1
+            def outer(progress):
+                try:
+                    return inner(progress)
+                finally:
+                    outer_finished.set()
+            def battle():
+                progress = 1
+                try:
+                    with macro.execution_group("Battle"):
+                        progress = outer(progress)
+                        raise AssertionError("The cancelled group returned normally")
+                except macro.GroupCancelled:
+                    assert progress == 1
+                    assert inner_finished.is_set() and outer_finished.is_set()
+                    macro.report("Nested helpers unwound; progress retained: 1")
+                if not macro.wait_for(recovery_finished.is_set, timeout=1):
+                    raise AssertionError("Recovery did not finish")
+                macro.report(f"Caller continued with progress: {progress}")
+            def recovery():
+                if not macro.wait_for(helper_started.is_set, timeout=1):
+                    raise AssertionError("The nested helper never started")
+                with macro.execution_group("Recovery", policy="cancel"):
+                    assert inner_finished.is_set() and outer_finished.is_set()
+                recovery_finished.set()
+            macro.start_routine("Battle", battle)
+            macro.start_routine("Recovery", recovery)
+        ''')
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "Battle", "status": "completed"},
+                          {"name": "Recovery", "status": "completed"}], result["routines"])
+        self.assertEqual(["Nested helpers unwound; progress retained: 1",
+                          "Caller continued with progress: 1"], output.messages)
+        self.assertEqual([], output.errors)
+        self.assertEqual([], bridge.requests)
+
+    def test_wrong_function_arity_is_contained_and_cleanly_stops_an_independent_peer(self):
+        result, output, bridge = self.run_program('''
+            import threading
+            watcher_started = threading.Event()
+            def watcher():
+                watcher_started.set()
+                while True:
+                    macro.sleep(0.01)
+            def reusable(required):
+                raise AssertionError("A helper with missing arguments must not execute")
+            def play():
+                if not macro.wait_for(watcher_started.is_set, timeout=1):
+                    raise AssertionError("Watcher did not start")
+                reusable()
+                macro.report("A failed helper returned")
+            macro.start_routine("Watcher", watcher)
+            macro.start_routine("Play", play)
+        ''')
+        self.assertEqual("error", result["status"])
+        self.assertEqual({"Watcher": "stopped", "Play": "error"},
+                         {item["name"]: item["status"] for item in result["routines"]})
+        self.assertEqual([], output.messages)
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("TypeError", output.errors[0])
+        self.assertIn("reusable() missing 1 required positional argument: 'required'", output.errors[0])
+        self.assertNotIn("A helper with missing arguments must not execute", output.errors[0])
+        self.assertEqual([], bridge.requests)
+
+    def test_peer_and_owned_calls_forward_name_and_function_keywords_to_the_authored_body(self):
+        result, output, bridge = self.run_program('''
+            def reusable(name, function):
+                macro.report(f"{name}: {function}")
+                return function
+            def play():
+                with macro.execution_group("Owner"):
+                    child = macro.parallel("Owned helper", reusable,
+                                           name="Child argument", function="Child value")
+                assert child.status == "completed"
+                macro.report("Owned helper joined")
+            macro.start_routine("Peer helper", reusable,
+                                name="Peer argument", function="Peer value")
+            macro.start_routine("Play", play)
+        ''')
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "Peer helper", "status": "completed"},
+                          {"name": "Play", "status": "completed"}], result["routines"])
+        self.assertCountEqual(["Peer argument: Peer value", "Child argument: Child value",
+                               "Owned helper joined"], output.messages)
+        self.assertLess(output.messages.index("Child argument: Child value"),
+                        output.messages.index("Owned helper joined"))
+        self.assertEqual([], output.errors)
+        self.assertEqual([], bridge.requests)
+
+    def test_visual_function_call_value_and_return_templates_execute_as_ordinary_python(self):
+        source = ""
+
+        def insert(block, template):
+            nonlocal source
+            analysis = json.loads(analyze_source(source))
+            edit = json.loads(apply_structure(source, json.dumps({
+                "revision": analysis["revision"], "operation": "insert",
+                "block_id": block, "before_statement_id": None, "template": template,
+            })))
+            self.assertTrue(edit["applied"], edit["rejection"])
+            source = edit["analysis"]["source"]
+
+        insert("statement", {"kind": "function", "name": "reusable", "parameters": [
+            {"name": "value", "default": {"kind": "int", "value": 9}},
+        ]})
+        insert("statement/0/body", {"kind": "return", "value": {"kind": "reference", "name": "value"}})
+        insert("statement", {"kind": "function", "name": "play"})
+        insert("statement/1/body", {"kind": "assign", "name": "default_result", "value": {
+            "kind": "function_call", "name": "reusable",
+        }})
+        insert("statement/1/body", {"kind": "assign", "name": "keyword_result", "value": {
+            "kind": "function_call", "name": "reusable", "arguments": [
+                {"name": "value", "value": {"kind": "int", "value": 4}},
+            ],
+        }})
+        insert("statement/1/body", {"kind": "report_value", "value": {
+            "kind": "reference", "name": "default_result",
+        }})
+        insert("statement/1/body", {"kind": "report_value", "value": {
+            "kind": "reference", "name": "keyword_result",
+        }})
+        insert("statement/1/body", {"kind": "return"})
+        insert("statement/1/body", {"kind": "report", "text": "After Return must not run"})
+        insert("statement", {"kind": "start_routine", "name": "play", "label": "Play"})
+
+        result, output, bridge = self.run_program(source)
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "Play", "status": "completed"}], result["routines"])
+        self.assertEqual(["9", "4"], output.messages)
+        self.assertEqual([], output.errors)
+        self.assertEqual([], bridge.requests)
 
     def test_only_explicit_peers_start_and_both_finish(self):
         result, output, _ = self.run_program('''

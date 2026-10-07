@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
+import java.text.Normalizer
 
 /** Internal authoring proof: these controls do not define the production editor layout. */
 @Composable
@@ -133,6 +134,7 @@ private enum class ProofTemplate(val label: Int) {
     REPEAT(R.string.source_structure_proof_repeat),
     FUNCTION(R.string.source_structure_proof_function),
     CALL(R.string.source_structure_proof_call),
+    RETURN(R.string.function_authoring_proof_return),
     START_ROUTINE(R.string.source_structure_proof_start_routine),
     PARALLEL(R.string.source_structure_proof_parallel),
     STOP_MACRO(R.string.source_structure_proof_stop_macro),
@@ -167,6 +169,9 @@ private fun InsertDialog(
     var threshold by remember { mutableStateOf("") }
     var count by remember { mutableStateOf("2") }
     var name by remember { mutableStateOf("routine") }
+    var parameters by remember { mutableStateOf(emptyList<ProofParameterDraft>()) }
+    var arguments by remember { mutableStateOf(emptyList<ProofArgumentDraft>()) }
+    var returnValue by remember { mutableStateOf(true) }
     var label by remember { mutableStateOf("Parallel routine") }
     var groupLabel by remember { mutableStateOf("Screen actions") }
     var policy by remember { mutableStateOf(ProofExecutionPolicy.WAIT) }
@@ -206,20 +211,27 @@ private fun InsertDialog(
             it.binding == resultBinding && it.alias == resultAlias
         }?.let { PythonSourceTemplate.TapGroupResult(it.binding, it.alias) }
         ProofTemplate.REPEAT -> countValue?.let { PythonSourceTemplate.Repeat(it) }
-        ProofTemplate.FUNCTION -> name.takeIf(String::isNotBlank)?.let { PythonSourceTemplate.Function(it) }
-        ProofTemplate.CALL -> name.takeIf(String::isNotBlank)?.let { PythonSourceTemplate.Call(it) }
-        ProofTemplate.START_ROUTINE -> if (name.isNotBlank() && label.isNotBlank()) {
-            PythonSourceTemplate.StartRoutine(name, label)
+        ProofTemplate.FUNCTION -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
+            parameters.toParameters()?.let { PythonSourceTemplate.Function(functionName, it) }
+        }
+        ProofTemplate.CALL -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
+            arguments.toArguments()?.let { PythonSourceTemplate.Call(functionName, it) }
+        }
+        ProofTemplate.RETURN -> if (!selection.block.canReturn) null else if (!returnValue) {
+            PythonSourceTemplate.Return()
+        } else valueDraft.toValue()?.let { PythonSourceTemplate.Return(it) }
+        ProofTemplate.START_ROUTINE -> if (name.isPythonProofIdentifier() && label.isNotBlank()) {
+            arguments.toArguments()?.let { PythonSourceTemplate.StartRoutine(name, label, it) }
         } else null
-        ProofTemplate.PARALLEL -> if (name.isNotBlank() && label.isNotBlank()) {
-            PythonSourceTemplate.Parallel(name, label)
+        ProofTemplate.PARALLEL -> if (name.isPythonProofIdentifier() && label.isNotBlank()) {
+            arguments.toArguments()?.let { PythonSourceTemplate.Parallel(name, label, it) }
         } else null
         ProofTemplate.STOP_MACRO -> PythonSourceTemplate.StopMacro
-        ProofTemplate.ASSIGN -> if (variableName.isNotBlank()) valueDraft.toValue()
+        ProofTemplate.ASSIGN -> if (variableName.isPythonProofIdentifier()) valueDraft.toValue()
             ?.let { PythonSourceTemplate.Assign(variableName, it) } else null
         ProofTemplate.VALUE_IF -> valueDraft.toValue()?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
         ProofTemplate.REPORT_VALUE -> valueDraft.toValue()?.let { PythonSourceTemplate.ReportValue(it) }
-        ProofTemplate.TAP_OBSERVED -> variableName.takeIf(String::isNotBlank)
+        ProofTemplate.TAP_OBSERVED -> variableName.takeIf { it.isPythonProofIdentifier() }
             ?.let { PythonSourceTemplate.TapObservedResult(it) }
     }
 
@@ -233,7 +245,8 @@ private fun InsertDialog(
             ) {
                 Text(stringResource(R.string.source_structure_proof_destination, selection.block.label))
                 Text(stringResource(R.string.source_structure_proof_template_notice), style = MaterialTheme.typography.bodySmall)
-                ProofTemplate.entries.chunked(2).forEach { options ->
+                ProofTemplate.entries.filter { it != ProofTemplate.RETURN || selection.block.canReturn }
+                    .chunked(2).forEach { options ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         options.forEach { option ->
                             TextButton(enabled = chosen != option, onClick = { chosen = option }) {
@@ -342,13 +355,13 @@ private fun InsertDialog(
                     ProofTemplate.ASSIGN, ProofTemplate.VALUE_IF, ProofTemplate.REPORT_VALUE -> {
                         if (chosen == ProofTemplate.ASSIGN) {
                             ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
-                                variableName.isBlank())
+                                !variableName.isPythonProofIdentifier())
                         }
                         ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, settings)
                     }
                     ProofTemplate.TAP_OBSERVED -> {
                         ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
-                            variableName.isBlank())
+                            !variableName.isPythonProofIdentifier())
                         Text(stringResource(R.string.source_structure_proof_observed_notice), style = MaterialTheme.typography.bodySmall)
                     }
                     ProofTemplate.REPEAT -> {
@@ -356,13 +369,26 @@ private fun InsertDialog(
                         if (countValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_count))
                     }
                     ProofTemplate.FUNCTION, ProofTemplate.CALL, ProofTemplate.START_ROUTINE, ProofTemplate.PARALLEL -> {
-                        ProofField(name, { name = it }, R.string.source_structure_proof_function_name, name.isBlank())
+                        ProofField(name, { name = it }, R.string.source_structure_proof_function_name,
+                            !name.isPythonProofIdentifier())
+                        if (chosen == ProofTemplate.FUNCTION) {
+                            ProofParametersEditor(parameters, { parameters = it }, imageTargets, settings)
+                        } else {
+                            ProofArgumentsEditor(arguments, { arguments = it }, imageTargets, settings,
+                                canReplace = { it.argumentsWithinBounds() })
+                        }
                         if (chosen == ProofTemplate.START_ROUTINE || chosen == ProofTemplate.PARALLEL) {
                             ProofField(label, { label = it }, R.string.source_structure_proof_routine_label, label.isBlank())
                         }
                         if (chosen == ProofTemplate.PARALLEL) {
                             Text(stringResource(R.string.source_structure_proof_parallel_notice), style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                    ProofTemplate.RETURN -> {
+                        ProofCheck(returnValue, { returnValue = it }, R.string.function_authoring_proof_return_value)
+                        if (returnValue) ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, settings)
+                        Text(stringResource(R.string.function_authoring_proof_return_notice),
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (chosen in listOf(ProofTemplate.IF, ProofTemplate.IMAGE_IF, ProofTemplate.IMAGES_IF, ProofTemplate.VALUE_IF)) {
@@ -383,6 +409,7 @@ private fun InsertDialog(
 }
 
 private enum class ProofValueKind(val label: Int) {
+    NONE(R.string.function_authoring_proof_none),
     BOOLEAN(R.string.source_structure_proof_value_boolean),
     INTEGER(R.string.source_structure_proof_value_integer),
     DECIMAL(R.string.source_structure_proof_value_decimal),
@@ -393,7 +420,11 @@ private enum class ProofValueKind(val label: Int) {
     IMAGE_WAIT(R.string.source_structure_proof_value_image_wait),
     IMAGES_CHECK(R.string.combined_condition_proof_check),
     IMAGES_WAIT(R.string.combined_condition_proof_wait),
+    FUNCTION_CALL(R.string.function_authoring_proof_call_value),
 }
+
+private val proofDefaultValueKinds = setOf(ProofValueKind.NONE, ProofValueKind.BOOLEAN, ProofValueKind.INTEGER,
+    ProofValueKind.DECIMAL, ProofValueKind.TEXT)
 
 /** Temporary form state only: the inserted ordinary Python is the saved program. */
 private data class ProofValueDraft(
@@ -408,17 +439,29 @@ private data class ProofValueDraft(
     val timeout: String = "5",
     val threshold: String = "",
     val imagesCondition: ProofImagesConditionDraft = defaultImagesCondition(emptyList()),
+    val functionName: String = "routine",
+    val arguments: List<ProofArgumentDraft> = emptyList(),
 ) {
+    val nodeCount: Int get() = 1 + if (kind == ProofValueKind.FUNCTION_CALL)
+        arguments.sumOf { it.value.nodeCount } else 0
+    val depth: Int get() = 1 + if (kind == ProofValueKind.FUNCTION_CALL)
+        (arguments.maxOfOrNull { it.value.depth } ?: 0) else 0
+
+    fun withinBounds(): Boolean = nodeCount <= 64 && depth <= 8 &&
+        (kind != ProofValueKind.FUNCTION_CALL || arguments.size <= 64)
+
     fun toValue(): PythonSourceValue? {
+        if (!withinBounds()) return null
         val thresholdValue = threshold.imageThresholdOverride()
         if (kind in listOf(ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT) &&
             threshold.isNotBlank() && thresholdValue == null) return null
         return when (kind) {
+            ProofValueKind.NONE -> PythonSourceValue.NoneLiteral
             ProofValueKind.BOOLEAN -> PythonSourceValue.BooleanLiteral(boolean)
             ProofValueKind.INTEGER -> integer.toLongOrNull()?.let { PythonSourceValue.IntegerLiteral(it) }
             ProofValueKind.DECIMAL -> decimal.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { PythonSourceValue.DecimalLiteral(it) }
             ProofValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
-            ProofValueKind.REFERENCE -> reference.takeIf(String::isNotBlank)?.let { PythonSourceValue.Reference(it) }
+            ProofValueKind.REFERENCE -> reference.takeIf { it.isPythonProofIdentifier() }?.let { PythonSourceValue.Reference(it) }
             ProofValueKind.SETTING -> settingKey.takeIf(String::isNotBlank)?.let { PythonSourceValue.Setting(it) }
             ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, thresholdValue) }
             ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeout.nonnegativeDouble()
@@ -426,6 +469,9 @@ private data class ProofValueDraft(
             ProofValueKind.IMAGES_CHECK -> imagesCondition.toCondition()?.let { PythonSourceValue.ImagesCheck(it) }
             ProofValueKind.IMAGES_WAIT -> timeout.nonnegativeDouble()?.let { seconds ->
                 imagesCondition.toCondition()?.let { PythonSourceValue.ImagesWait(it, seconds) }
+            }
+            ProofValueKind.FUNCTION_CALL -> functionName.takeIf { it.isPythonProofIdentifier() }?.let { name ->
+                arguments.toArguments()?.let { PythonSourceValue.FunctionCall(name, it) }
             }
         }
     }
@@ -437,12 +483,15 @@ private fun ProofValueEditor(
     onChange: (ProofValueDraft) -> Unit,
     imageTargets: List<Pair<String, String>>,
     settings: List<Pair<String, String>>,
+    literalOnly: Boolean = false,
+    canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
 ) {
     Text(stringResource(R.string.source_structure_proof_value_type), style = MaterialTheme.typography.titleSmall)
-    ProofValueKind.entries.chunked(2).forEach { options ->
+    ProofValueKind.entries.filter { !literalOnly || it in proofDefaultValueKinds }.chunked(2).forEach { options ->
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             options.forEach { option ->
-                TextButton(enabled = draft.kind != option, onClick = { onChange(draft.copy(kind = option)) }) {
+                val replacement = draft.copy(kind = option)
+                TextButton(enabled = draft.kind != option && canReplace(replacement), onClick = { onChange(replacement) }) {
                     Text(stringResource(option.label))
                 }
             }
@@ -450,6 +499,8 @@ private fun ProofValueEditor(
     }
     Text(stringResource(draft.kind.label), style = MaterialTheme.typography.labelMedium)
     when (draft.kind) {
+        ProofValueKind.NONE -> Text(stringResource(R.string.function_authoring_proof_none_notice),
+            style = MaterialTheme.typography.bodySmall)
         ProofValueKind.BOOLEAN -> ProofCheck(draft.boolean, { onChange(draft.copy(boolean = it)) },
             R.string.source_structure_proof_condition)
         ProofValueKind.INTEGER -> ProofField(draft.integer, { onChange(draft.copy(integer = it)) },
@@ -460,7 +511,7 @@ private fun ProofValueEditor(
             R.string.source_structure_proof_value_text)
         ProofValueKind.REFERENCE -> {
             ProofField(draft.reference, { onChange(draft.copy(reference = it)) },
-                R.string.source_structure_proof_variable_name, draft.reference.isBlank())
+                R.string.source_structure_proof_variable_name, !draft.reference.isPythonProofIdentifier())
             Text(stringResource(R.string.source_structure_proof_reference_notice), style = MaterialTheme.typography.bodySmall)
         }
         ProofValueKind.SETTING -> {
@@ -504,11 +555,177 @@ private fun ProofValueEditor(
             Text(stringResource(R.string.combined_condition_proof_value_notice),
                 style = MaterialTheme.typography.bodySmall)
         }
+        ProofValueKind.FUNCTION_CALL -> {
+            ProofField(draft.functionName, { onChange(draft.copy(functionName = it)) },
+                R.string.source_structure_proof_function_name, !draft.functionName.isPythonProofIdentifier())
+            ProofArgumentsEditor(draft.arguments, { onChange(draft.copy(arguments = it)) }, imageTargets, settings,
+                canReplace = { canReplace(draft.copy(arguments = it)) })
+            Text(stringResource(R.string.function_authoring_proof_call_notice), style = MaterialTheme.typography.bodySmall)
+        }
     }
     if (draft.toValue() == null) {
         Text(stringResource(R.string.source_structure_proof_value_invalid), style = MaterialTheme.typography.bodySmall)
     }
 }
+
+private data class ProofParameterDraft(
+    val name: String,
+    val hasDefault: Boolean = false,
+    val defaultValue: ProofValueDraft = ProofValueDraft(kind = ProofValueKind.NONE),
+)
+
+private data class ProofArgumentDraft(
+    val value: ProofValueDraft = ProofValueDraft(kind = ProofValueKind.TEXT),
+    val named: Boolean = false,
+    val name: String = "",
+)
+
+private fun List<ProofParameterDraft>.toParameters(): List<PythonSourceParameter>? {
+    if (size > 64 || any { !it.name.isPythonProofIdentifier() } ||
+        map { it.name.normalizedPythonName() }.distinct().size != size) return null
+    var sawDefault = false
+    val result = mutableListOf<PythonSourceParameter>()
+    for (parameter in this) {
+        if (parameter.hasDefault) {
+            sawDefault = true
+            if (parameter.defaultValue.kind !in proofDefaultValueKinds) return null
+            val value = parameter.defaultValue.toValue() ?: return null
+            result += PythonSourceParameter(parameter.name, value)
+        } else {
+            if (sawDefault) return null
+            result += PythonSourceParameter(parameter.name)
+        }
+    }
+    return result
+}
+
+private fun List<ProofArgumentDraft>.argumentsWithinBounds(): Boolean = size <= 64 &&
+    1 + sumOf { it.value.nodeCount } <= 64 && 1 + (maxOfOrNull { it.value.depth } ?: 0) <= 8
+
+private fun List<ProofArgumentDraft>.toArguments(): List<PythonSourceArgument>? {
+    if (!argumentsWithinBounds()) return null
+    val keywordNames = mutableSetOf<String>()
+    var sawNamed = false
+    return map { argument ->
+        val name = if (argument.named) {
+            sawNamed = true
+            if (!argument.name.isPythonProofIdentifier() || !keywordNames.add(argument.name.normalizedPythonName())) {
+                return null
+            }
+            argument.name
+        } else {
+            if (sawNamed) return null
+            null
+        }
+        PythonSourceArgument(argument.value.toValue() ?: return null, name)
+    }
+}
+
+@Composable
+private fun ProofParametersEditor(
+    parameters: List<ProofParameterDraft>,
+    onChange: (List<ProofParameterDraft>) -> Unit,
+    imageTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+) {
+    Text(stringResource(R.string.function_authoring_proof_parameters), style = MaterialTheme.typography.titleSmall)
+    Text(stringResource(R.string.function_authoring_proof_parameters_notice), style = MaterialTheme.typography.bodySmall)
+    parameters.forEachIndexed { index, parameter ->
+        fun replacing(replacement: ProofParameterDraft) = parameters.mapIndexed { position, old ->
+            if (position == index) replacement else old
+        }
+        ProofNestedForm {
+            Text(stringResource(R.string.function_authoring_proof_parameter_number, index + 1),
+                style = MaterialTheme.typography.labelMedium)
+            ProofField(parameter.name, { onChange(replacing(parameter.copy(name = it))) },
+                R.string.function_authoring_proof_parameter_name, !parameter.name.isPythonProofIdentifier() ||
+                    parameters.count { it.name.normalizedPythonName() == parameter.name.normalizedPythonName() } > 1)
+            ProofCheck(parameter.hasDefault, { onChange(replacing(parameter.copy(hasDefault = it))) },
+                R.string.function_authoring_proof_has_default)
+            if (parameter.hasDefault) ProofValueEditor(parameter.defaultValue,
+                { onChange(replacing(parameter.copy(defaultValue = it))) }, imageTargets, settings, literalOnly = true)
+            TextButton(onClick = { onChange(parameters.filterIndexed { position, _ -> position != index }) }) {
+                Text(stringResource(R.string.function_authoring_proof_remove_parameter))
+            }
+        }
+    }
+    TextButton(enabled = parameters.size < 64, onClick = {
+        var index = 1
+        val names = parameters.map { it.name.normalizedPythonName() }
+        while ("parameter_$index" in names) index++
+        onChange(parameters + ProofParameterDraft("parameter_$index", hasDefault = parameters.any { it.hasDefault }))
+    }) { Text(stringResource(R.string.function_authoring_proof_add_parameter)) }
+    if (parameters.toParameters() == null) {
+        Text(stringResource(R.string.function_authoring_proof_parameters_invalid), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ProofArgumentsEditor(
+    arguments: List<ProofArgumentDraft>,
+    onChange: (List<ProofArgumentDraft>) -> Unit,
+    imageTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    canReplace: (List<ProofArgumentDraft>) -> Boolean,
+) {
+    Text(stringResource(R.string.function_authoring_proof_arguments), style = MaterialTheme.typography.titleSmall)
+    Text(stringResource(R.string.function_authoring_proof_arguments_notice), style = MaterialTheme.typography.bodySmall)
+    arguments.forEachIndexed { index, argument ->
+        fun replacing(replacement: ProofArgumentDraft) = arguments.mapIndexed { position, old ->
+            if (position == index) replacement else old
+        }
+        ProofNestedForm {
+            Text(stringResource(R.string.function_authoring_proof_argument_number, index + 1),
+                style = MaterialTheme.typography.labelMedium)
+            ProofCheck(argument.named, { onChange(replacing(argument.copy(named = it))) },
+                R.string.function_authoring_proof_named_argument)
+            if (argument.named) ProofField(argument.name, { onChange(replacing(argument.copy(name = it))) },
+                R.string.function_authoring_proof_parameter_name, !argument.name.isPythonProofIdentifier() ||
+                    arguments.count { it.named && it.name.normalizedPythonName() == argument.name.normalizedPythonName() } > 1)
+            ProofValueEditor(argument.value, { onChange(replacing(argument.copy(value = it))) }, imageTargets, settings,
+                canReplace = { value -> canReplace(replacing(argument.copy(value = value))) })
+            TextButton(onClick = { onChange(arguments.filterIndexed { position, _ -> position != index }) }) {
+                Text(stringResource(R.string.function_authoring_proof_remove_argument))
+            }
+        }
+    }
+    val appended = arguments + ProofArgumentDraft(named = arguments.any { it.named })
+    TextButton(enabled = arguments.size < 64 && canReplace(appended), onClick = { onChange(appended) }) {
+        Text(stringResource(R.string.function_authoring_proof_add_argument))
+    }
+    if (arguments.toArguments() == null) {
+        Text(stringResource(R.string.function_authoring_proof_arguments_invalid), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ProofNestedForm(content: @Composable () -> Unit) {
+    val guideColor = MaterialTheme.colorScheme.outlineVariant
+    Column(Modifier.fillMaxWidth().drawBehind {
+        drawLine(guideColor, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.dp.toPx())
+    }.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        content()
+    }
+}
+
+private fun String.normalizedPythonName(): String = Normalizer.normalize(this, Normalizer.Form.NFKC)
+
+/** Catch invalid form names early; trusted Python parsing remains the final authority. */
+private fun String.isPythonProofIdentifier(): Boolean {
+    val normalized = normalizedPythonName()
+    if (normalized.isEmpty() || normalized == "macro" || normalized in pythonProofKeywords) return false
+    val points = normalized.codePoints().toArray()
+    fun starts(point: Int): Boolean = point == '_'.code || Character.isUnicodeIdentifierStart(point) ||
+        point in setOf(0x2118, 0x212E, 0x309B, 0x309C)
+    fun continues(point: Int): Boolean = starts(point) ||
+        (Character.isUnicodeIdentifierPart(point) && !Character.isIdentifierIgnorable(point)) ||
+        point == 0x00B7 || point == 0x0387 || point in 0x1369..0x1371 || point == 0x19DA
+    return starts(points.first()) && points.drop(1).all(::continues)
+}
+
+private val pythonProofKeywords = setOf("False", "None", "True", "and", "as", "assert", "async", "await", "break",
+    "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield")
 
 private enum class ProofImagesConditionKind(val label: Int) {
     IMAGE(R.string.combined_condition_proof_image),

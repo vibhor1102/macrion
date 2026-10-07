@@ -404,7 +404,7 @@ def _structure(tree, positions):
     """Map parser-owned list identities; no arbitrary source span is accepted."""
     blocks = {}
 
-    def visit(nodes, identity, is_module=False, groups=None, image_results=None):
+    def visit(nodes, identity, is_module=False, groups=None, image_results=None, can_return=False):
         groups = groups or {}
         image_results = image_results or {}
         reason = None
@@ -421,7 +421,7 @@ def _structure(tree, positions):
                     reason = "Inline suites need the Python editor in this proof."
         blocks[identity] = {"id": identity, "nodes": nodes, "module": is_module,
                             "indent": indent, "insert_rejection": reason,
-                            "image_results": list(image_results.values())}
+                            "image_results": list(image_results.values()), "can_return": can_return}
         for index, node in enumerate(nodes):
             statement_id = identity + "/" + str(index)
             child_groups = groups
@@ -441,17 +441,20 @@ def _structure(tree, positions):
                     if results is not None:
                         body_results = {**child_results, **{
                             (result["binding"], result.get("alias")): result for result in results}}
-                visit(node.body, statement_id + "/body", groups=body_groups, image_results=body_results)
+                body_can_return = True if isinstance(node, ast.FunctionDef) else \
+                    False if isinstance(node, (ast.AsyncFunctionDef, ast.ClassDef)) else can_return
+                visit(node.body, statement_id + "/body", groups=body_groups, image_results=body_results,
+                      can_return=body_can_return)
             for handler_index, handler in enumerate(getattr(node, "handlers", ())):
                 visit(handler.body, statement_id + "/handler/" + str(handler_index),
-                      groups=child_groups, image_results=child_results)
+                      groups=child_groups, image_results=child_results, can_return=can_return)
             for attribute in ("orelse", "finalbody"):
                 if getattr(node, attribute, None):
                     visit(getattr(node, attribute), statement_id + "/" + attribute,
-                          groups=child_groups, image_results=child_results)
+                          groups=child_groups, image_results=child_results, can_return=can_return)
             for case_index, case in enumerate(getattr(node, "cases", ())):
                 visit(case.body, statement_id + "/case/" + str(case_index),
-                      groups=child_groups, image_results=child_results)
+                      groups=child_groups, image_results=child_results, can_return=can_return)
 
     visit(tree.body, "statement", is_module=True)
     return blocks
@@ -459,7 +462,8 @@ def _structure(tree, positions):
 
 def _block_metadata(block):
     return {"id": block["id"], "can_insert": block["insert_rejection"] is None,
-            "insert_rejection": block["insert_rejection"], "image_results": block["image_results"]}
+            "insert_rejection": block["insert_rejection"], "image_results": block["image_results"],
+            "can_return": block["can_return"]}
 
 
 def _statements(nodes, path, positions, tokens, structure):
@@ -516,7 +520,8 @@ def _analyze(source):
         "diagnostics": [],
         "statements": [],
         "root_block": {"id": "statement", "label": "Program", "can_insert": False,
-                       "insert_rejection": "Fix the Python draft before adding a visual step.", "image_results": []},
+                       "insert_rejection": "Fix the Python draft before adding a visual step.", "image_results": [],
+                       "can_return": False},
     }
     try:
         tree = ast.parse(source, filename=_FILENAME, mode="exec")
@@ -719,20 +724,76 @@ def _images_source(condition):
     return "macro.check_images(" + repr(targets) + ", lambda found: " + expression + ")"
 
 
-def _value_source(value):
+def _arguments_source(arguments, budget=None, depth=1):
+    """Validate ordered arguments before rendering ordinary call syntax."""
+    if not isinstance(arguments, list) or len(arguments) > 64:
+        raise ValueError("A visual call accepts at most 64 arguments.")
+    budget = [64] if budget is None else budget
+    keywords = set()
+    rendered = []
+    for argument in arguments:
+        if not isinstance(argument, dict) or not {"value"} <= set(argument) or set(argument) - {"value", "name"}:
+            raise ValueError("The function argument fields are invalid.")
+        expression = _value_source(argument["value"], budget, depth)
+        if "name" in argument:
+            name = _identifier(argument["name"])
+            if name in keywords:
+                raise ValueError("Each keyword argument needs a unique name.")
+            keywords.add(name)
+            expression = name + "=" + expression
+        elif keywords:
+            raise ValueError("Put positional arguments before keyword arguments.")
+        rendered.append(expression)
+    return ", ".join(rendered)
+
+
+def _parameters_source(parameters):
+    if not isinstance(parameters, list) or len(parameters) > 64:
+        raise ValueError("A visual function accepts at most 64 parameters.")
+    names = set()
+    saw_default = False
+    rendered = []
+    budget = [64]
+    for parameter in parameters:
+        if not isinstance(parameter, dict) or not {"name"} <= set(parameter) or set(parameter) - {"name", "default"}:
+            raise ValueError("The function parameter fields are invalid.")
+        name = _identifier(parameter["name"])
+        if name in names:
+            raise ValueError("Each function parameter needs a unique name.")
+        names.add(name)
+        if "default" in parameter:
+            saw_default = True
+            name += "=" + _value_source(parameter["default"], budget)
+        elif saw_default:
+            raise ValueError("Put required parameters before parameters with defaults.")
+        rendered.append(name)
+    return ", ".join(rendered)
+
+
+def _value_source(value, budget=None, depth=1):
     """Typed insert-time input, rendered as one ordinary, non-evaluated expression."""
+    budget = [64] if budget is None else budget
+    budget[0] -= 1
+    if depth > 8 or budget[0] < 0:
+        raise ValueError("The visual value is too deeply nested or large.")
     if not isinstance(value, dict):
         raise ValueError("Choose a supported visual value.")
     kind = value.get("kind")
     keys = {
-        "bool": {"value"}, "int": {"value"}, "decimal": {"value"}, "text": {"value"},
+        "none": set(), "bool": {"value"}, "int": {"value"}, "decimal": {"value"}, "text": {"value"},
         "reference": {"name"}, "setting": {"key"}, "image_check": {"target_id"},
         "image_wait": {"target_id", "timeout_seconds"}, "images_check": {"condition"},
         "images_wait": {"condition", "timeout_seconds"},
+        "function_call": {"name"},
     }.get(kind)
-    optional = {"threshold"} if kind in ("image_check", "image_wait") else set()
+    optional = {"threshold"} if kind in ("image_check", "image_wait") else \
+        {"arguments"} if kind == "function_call" else set()
     if keys is None or not {"kind", *keys} <= set(value) or set(value) - {"kind", *keys, *optional}:
         raise ValueError("The visual value fields are invalid.")
+    if kind == "none":
+        return "None"
+    if kind == "function_call":
+        return _identifier(value["name"]) + "(" + _arguments_source(value.get("arguments", []), budget, depth + 1) + ")"
     if kind in ("bool", "int", "decimal", "text"):
         literal = value["value"]
         if kind == "bool" and type(literal) is not bool or \
@@ -873,17 +934,24 @@ def _template_source(template, tree, block):
             raise ValueError("Enter a nonnegative whole repeat count.")
         return "for " + _unique_name("_macrion_repeat_", tree) + " in range(" + str(count) + "):\n    pass"
     if kind == "function":
-        require_keys({"name"})
+        require_keys({"name"}, {"parameters"})
         name = identifier()
         if name in _authored_names(tree):
             raise ValueError("That function name is already used in this program; choose a new name.")
-        return "def " + name + "():\n    pass"
+        return "def " + name + "(" + _parameters_source(template.get("parameters", [])) + "):\n    pass"
     if kind == "call":
-        require_keys({"name"})
-        return identifier() + "()"
+        require_keys({"name"}, {"arguments"})
+        return _value_source({**template, "kind": "function_call"})
+    if kind == "return":
+        require_keys(set(), {"value"})
+        if not block["can_return"]:
+            raise ValueError("Return is available inside an ordinary Python function.")
+        return "return" + (" " + _value_source(template["value"]) if "value" in template else "")
     if kind in ("start_routine", "parallel"):
-        require_keys({"name", "label"})
-        return "macro." + kind + "(" + repr(text("label", nonempty=True)) + ", " + identifier() + ")"
+        require_keys({"name", "label"}, {"arguments"})
+        arguments = _arguments_source(template.get("arguments", []))
+        return "macro." + kind + "(" + repr(text("label", nonempty=True)) + ", " + identifier() + \
+            (", " + arguments if arguments else "") + ")"
     raise ValueError("This visual step is not supported by this proof.")
 
 

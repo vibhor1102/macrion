@@ -190,8 +190,12 @@ class Runtime:
         self._stop_requested = False
         self._error = None
 
-    def start_routine(self, name, function, *args, **kwargs):
-        """Start macro-owned work, independent of the caller's group lifetime."""
+    def start_routine(self, name, function, /, *args, **kwargs):
+        """Start macro-owned work, independent of the caller's group lifetime.
+
+        Launch metadata is positional so body parameters named ``name`` or
+        ``function`` still receive their ordinary keyword arguments.
+        """
         if not callable(function):
             raise TypeError("A routine body must be callable")
         self.checkpoint()
@@ -206,8 +210,8 @@ class Runtime:
         self._start_work(handle, function, args, kwargs, (), self._macro_token, peer=True)
         return handle
 
-    def parallel(self, name, function, *args, **kwargs):
-        """Start child work owned and joined by the current execution group."""
+    def parallel(self, name, function, /, *args, **kwargs):
+        """Start group-owned child work, forwarding every keyword to its body."""
         if not callable(function):
             raise TypeError("A parallel body must be callable")
         self._require_managed()

@@ -38,6 +38,7 @@ data class PythonSourceBlock(
     val canInsert: Boolean = false,
     val insertRejection: String? = null,
     val imageResults: List<PythonSourceImageResult> = emptyList(),
+    val canReturn: Boolean = false,
 )
 
 /** A recognized group's fresh entry match, available only under its allowed branch. */
@@ -81,6 +82,7 @@ sealed interface PythonSourceImageCondition {
 
 /** Insert-time values that produce ordinary Python expressions, never a second saved program. */
 sealed interface PythonSourceValue {
+    data object NoneLiteral : PythonSourceValue
     data class BooleanLiteral(val value: Boolean) : PythonSourceValue
     data class IntegerLiteral(val value: Long) : PythonSourceValue
     data class DecimalLiteral(val value: Double) : PythonSourceValue
@@ -91,7 +93,13 @@ sealed interface PythonSourceValue {
     data class ImageWait(val targetId: String, val timeoutSeconds: Double, val threshold: Int? = null) : PythonSourceValue
     data class ImagesCheck(val condition: PythonSourceImageCondition) : PythonSourceValue
     data class ImagesWait(val condition: PythonSourceImageCondition, val timeoutSeconds: Double) : PythonSourceValue
+    data class FunctionCall(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceValue
 }
+
+data class PythonSourceParameter(val name: String, val defaultValue: PythonSourceValue? = null)
+
+/** Ordered arguments: a null name is positional, otherwise it is a Python keyword. */
+data class PythonSourceArgument(val value: PythonSourceValue, val name: String? = null)
 
 /** Values for bundled templates, never arbitrary generated source or evaluated expressions. */
 sealed interface PythonSourceTemplate {
@@ -126,13 +134,14 @@ sealed interface PythonSourceTemplate {
     ) : PythonSourceTemplate
     data class ExecutionGroup(val label: String, val policy: String) : PythonSourceTemplate
     data object CancellationHandler : PythonSourceTemplate
-    data class Parallel(val name: String, val label: String) : PythonSourceTemplate
+    data class Parallel(val name: String, val label: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
     data object StopMacro : PythonSourceTemplate
     data class TapGroupResult(val binding: String, val alias: String? = null) : PythonSourceTemplate
     data class Repeat(val count: Int) : PythonSourceTemplate
-    data class Function(val name: String) : PythonSourceTemplate
-    data class Call(val name: String) : PythonSourceTemplate
-    data class StartRoutine(val name: String, val label: String) : PythonSourceTemplate
+    data class Function(val name: String, val parameters: List<PythonSourceParameter> = emptyList()) : PythonSourceTemplate
+    data class Call(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
+    data class Return(val value: PythonSourceValue? = null) : PythonSourceTemplate
+    data class StartRoutine(val name: String, val label: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
 }
 
 sealed interface PythonSourceStructureRequest {
@@ -330,6 +339,7 @@ private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = Python
         PythonSourceImageResult(it.getString("binding"), it.getString("target_id"), it.nullableString("label"),
             it.nullableString("alias"))
     } ?: emptyList(),
+    canReturn = optBoolean("can_return", false),
 )
 
 private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
@@ -361,33 +371,67 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         PythonSourceTemplate.CancellationHandler -> put("kind", "cancellation_handler")
         is PythonSourceTemplate.Parallel -> put("kind", "parallel")
             .put("name", template.name).put("label", template.label)
+            .apply { if (template.arguments.isNotEmpty()) put("arguments", PythonSourceValueSerializer().arguments(template.arguments)) }
         PythonSourceTemplate.StopMacro -> put("kind", "stop_macro")
         is PythonSourceTemplate.TapGroupResult -> put("kind", "tap_group_result").put("binding", template.binding)
             .apply { template.alias?.let { put("alias", it) } }
         is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
         is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)
+            .apply {
+                if (template.parameters.isNotEmpty()) {
+                    require(template.parameters.size <= 64) { "A visual function accepts at most 64 parameters." }
+                    val values = PythonSourceValueSerializer()
+                    put("parameters", JSONArray(template.parameters.map { parameter ->
+                        JSONObject().put("name", parameter.name).apply {
+                            parameter.defaultValue?.let { put("default", values.serialize(it)) }
+                        }
+                    }))
+                }
+            }
         is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)
+            .apply { if (template.arguments.isNotEmpty()) put("arguments", PythonSourceValueSerializer(63).arguments(template.arguments, 2)) }
+        is PythonSourceTemplate.Return -> put("kind", "return")
+            .apply { template.value?.let { put("value", it.toJson()) } }
         is PythonSourceTemplate.StartRoutine -> put("kind", "start_routine")
             .put("name", template.name).put("label", template.label)
+            .apply { if (template.arguments.isNotEmpty()) put("arguments", PythonSourceValueSerializer().arguments(template.arguments)) }
     }
 }
 
-private fun PythonSourceValue.toJson(): JSONObject = JSONObject().apply {
-    when (val value = this@toJson) {
-        is PythonSourceValue.BooleanLiteral -> put("kind", "bool").put("value", value.value)
-        is PythonSourceValue.IntegerLiteral -> put("kind", "int").put("value", value.value)
-        is PythonSourceValue.DecimalLiteral -> put("kind", "decimal").put("value", value.value)
-        is PythonSourceValue.TextLiteral -> put("kind", "text").put("value", value.value)
-        is PythonSourceValue.Reference -> put("kind", "reference").put("name", value.name)
-        is PythonSourceValue.Setting -> put("kind", "setting").put("key", value.key)
-        is PythonSourceValue.ImageCheck -> put("kind", "image_check").put("target_id", value.targetId)
-            .apply { value.threshold?.let { put("threshold", it) } }
-        is PythonSourceValue.ImageWait -> put("kind", "image_wait").put("target_id", value.targetId)
-            .put("timeout_seconds", value.timeoutSeconds)
-            .apply { value.threshold?.let { put("threshold", it) } }
-        is PythonSourceValue.ImagesCheck -> put("kind", "images_check").put("condition", value.condition.toJson())
-        is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
-            .put("timeout_seconds", value.timeoutSeconds)
+private fun PythonSourceValue.toJson(): JSONObject = PythonSourceValueSerializer().serialize(this)
+
+/** Only typed insert-time expressions are bounded; authored Python is never restricted here. */
+private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) {
+    fun arguments(arguments: List<PythonSourceArgument>, depth: Int = 1): JSONArray {
+        require(arguments.size <= 64) { "A visual call accepts at most 64 arguments." }
+        return JSONArray(arguments.map { argument ->
+            JSONObject().put("value", serialize(argument.value, depth)).apply {
+                argument.name?.let { put("name", it) }
+            }
+        })
+    }
+
+    fun serialize(value: PythonSourceValue, depth: Int = 1): JSONObject = JSONObject().apply {
+        require(depth <= 8 && remainingNodes-- > 0) { "The visual value is too deeply nested or large." }
+        when (value) {
+            PythonSourceValue.NoneLiteral -> put("kind", "none")
+            is PythonSourceValue.BooleanLiteral -> put("kind", "bool").put("value", value.value)
+            is PythonSourceValue.IntegerLiteral -> put("kind", "int").put("value", value.value)
+            is PythonSourceValue.DecimalLiteral -> put("kind", "decimal").put("value", value.value)
+            is PythonSourceValue.TextLiteral -> put("kind", "text").put("value", value.value)
+            is PythonSourceValue.Reference -> put("kind", "reference").put("name", value.name)
+            is PythonSourceValue.Setting -> put("kind", "setting").put("key", value.key)
+            is PythonSourceValue.ImageCheck -> put("kind", "image_check").put("target_id", value.targetId)
+                .apply { value.threshold?.let { put("threshold", it) } }
+            is PythonSourceValue.ImageWait -> put("kind", "image_wait").put("target_id", value.targetId)
+                .put("timeout_seconds", value.timeoutSeconds)
+                .apply { value.threshold?.let { put("threshold", it) } }
+            is PythonSourceValue.ImagesCheck -> put("kind", "images_check").put("condition", value.condition.toJson())
+            is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
+                .put("timeout_seconds", value.timeoutSeconds)
+            is PythonSourceValue.FunctionCall -> put("kind", "function_call").put("name", value.name)
+                .apply { if (value.arguments.isNotEmpty()) put("arguments", arguments(value.arguments, depth + 1)) }
+        }
     }
 }
 

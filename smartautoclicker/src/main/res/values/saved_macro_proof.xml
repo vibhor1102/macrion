@@ -23,6 +23,8 @@
     <string name="saved_macro_proof_target_defaults_notice" translatable="false">Opens a prepared test of target defaults and per-use overrides. Reports applied thresholds and taps Ready into Done. No manual authoring required.</string>
     <string name="saved_macro_proof_combined" translatable="false">Run ready-made combined-conditions proof</string>
     <string name="saved_macro_proof_combined_notice" translatable="false">Checks nested All/Any/Not on one captured screen per retry, follows one timeout for absent Ready + Done, then taps a fresh Ready match into Done. No manual authoring required.</string>
+    <string name="saved_macro_proof_functions" translatable="false">Run ready-made reusable-functions proof</string>
+    <string name="saved_macro_proof_functions_notice" translatable="false">Two routines reuse one function with different arguments and retained values. Also checks defaults, returned values and owned parallel work, then taps Ready into Done. No manual authoring required.</string>
     <string name="saved_macro_proof_edit_target" translatable="false">Edit image target</string>
     <string name="saved_macro_proof_target_id" translatable="false">Target ID: %1$s</string>
     <string name="saved_macro_proof_target_name" translatable="false">Display name</string>

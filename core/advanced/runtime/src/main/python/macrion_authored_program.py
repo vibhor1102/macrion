@@ -72,10 +72,10 @@ class _Macro:
         self._settings = dict(settings)
         self._output = output
 
-    def start_routine(self, name, function, *args, **kwargs):
+    def start_routine(self, name, function, /, *args, **kwargs):
         return self._runtime.start_routine(name, self._body(function), *args, **kwargs)
 
-    def parallel(self, name, function, *args, **kwargs):
+    def parallel(self, name, function, /, *args, **kwargs):
         return self._runtime.parallel(name, self._body(function), *args, **kwargs)
 
     def execution_group(self, name, policy="wait", entry_check=None):

@@ -38,6 +38,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(expected, result["status"], result)
         return result
 
+    def test_peer_and_owned_child_receive_keywords_named_like_launch_metadata(self):
+        runtime = self.runtime()
+        received = []
+
+        def receive(name, function):
+            received.append((name, function))
+
+        def parent():
+            with runtime.execution_group("Owned work"):
+                runtime.parallel("Child label", receive, name="child argument", function="child value")
+
+        runtime.start_routine("Peer label", receive, name="peer argument", function="peer value")
+        runtime.start_routine("Parent label", parent)
+        self.finish(runtime)
+        self.assertCountEqual([
+            ("peer argument", "peer value"), ("child argument", "child value"),
+        ], received)
+
     def test_completed_peer_does_not_stop_watcher_and_stop_ends_both(self):
         runtime = self.runtime()
         watcher_started = threading.Event()

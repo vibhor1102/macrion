@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal proof controls, not approved production UI. -->
+    <string name="function_authoring_proof_return" translatable="false">Return from function</string>
+    <string name="function_authoring_proof_return_value" translatable="false">Return a value</string>
+    <string name="function_authoring_proof_return_notice" translatable="false">End the current function and return this value to its caller. Without a value, the function returns None.</string>
+    <string name="function_authoring_proof_none" translatable="false">None</string>
+    <string name="function_authoring_proof_none_notice" translatable="false">The Python value None represents no value.</string>
+    <string name="function_authoring_proof_call_value" translatable="false">Function result</string>
+    <string name="function_authoring_proof_call_notice" translatable="false">Call this function now and use its returned value. Its arguments can include variables, settings, observations or other function results.</string>
+    <string name="function_authoring_proof_parameters" translatable="false">Function parameters</string>
+    <string name="function_authoring_proof_parameters_notice" translatable="false">Leave empty for a function with no parameters. Required parameters come first; optional parameters follow with a literal default.</string>
+    <string name="function_authoring_proof_parameter_number" translatable="false">Parameter %1$d</string>
+    <string name="function_authoring_proof_parameter_name" translatable="false">Parameter name</string>
+    <string name="function_authoring_proof_has_default" translatable="false">Provide a default value</string>
+    <string name="function_authoring_proof_add_parameter" translatable="false">Add parameter</string>
+    <string name="function_authoring_proof_remove_parameter" translatable="false">Remove parameter</string>
+    <string name="function_authoring_proof_parameters_invalid" translatable="false">Use unique Python names and valid literal defaults. Required parameters must come before parameters with defaults. Up to 64 parameters are supported by this proof form.</string>
+    <string name="function_authoring_proof_arguments" translatable="false">Arguments</string>
+    <string name="function_authoring_proof_arguments_notice" translatable="false">Arguments are evaluated in the listed order. Positional arguments come first, followed by named arguments. Leave empty for a call with no arguments.</string>
+    <string name="function_authoring_proof_argument_number" translatable="false">Argument %1$d</string>
+    <string name="function_authoring_proof_named_argument" translatable="false">Pass by parameter name</string>
+    <string name="function_authoring_proof_add_argument" translatable="false">Add argument</string>
+    <string name="function_authoring_proof_remove_argument" translatable="false">Remove argument</string>
+    <string name="function_authoring_proof_arguments_invalid" translatable="false">Complete the argument values and use unique Python parameter names. Positional arguments must come first. Nested value forms are limited to 8 levels and 64 nodes.</string>
+</resources>

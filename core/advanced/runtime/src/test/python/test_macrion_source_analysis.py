@@ -284,6 +284,184 @@ class SourceAnalysisTests(unittest.TestCase):
                 self.assert_structure_applied("", result)
                 self.assertEqual("value = " + expression + "\n", result["analysis"]["source"])
 
+    def test_function_parameters_and_literal_defaults_preserve_source_and_normalize_identifiers(self):
+        source = "# 😀 unchanged\r\nvalue  =  3  # retain\r\n"
+        parameters = [
+            {"name": "K"}, {"name": "empty", "default": {"kind": "none"}},
+            {"name": "enabled", "default": {"kind": "bool", "value": False}},
+            {"name": "count", "default": {"kind": "int", "value": -7}},
+            {"name": "ratio", "default": {"kind": "decimal", "value": 2}},
+            {"name": "text", "default": {"kind": "text", "value": "'); evil(); #\n🙂"}},
+        ]
+        result = self.insert(source, template={"kind": "function", "name": "battle", "parameters": parameters})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "def battle(K, empty=None, enabled=False, count=-7, ratio=2.0, text=" +
+                         repr(parameters[-1]["default"]["value"]) + "):\r\n    pass\r\n", result["analysis"]["source"])
+        self.assertTrue(result["analysis"]["statements"][1]["blocks"][0]["can_return"])
+
+    def test_function_defaults_are_ordinary_expressions_and_analysis_never_evaluates_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "never-run"
+            source = "def create_marker():\n    __import__('pathlib').Path(" + repr(str(marker)) + ").touch()\n"
+            template = {"kind": "function", "name": "battle", "parameters": [
+                {"name": "chosen", "default": {"kind": "setting", "key": "battle_count"}},
+                {"name": "result", "default": {"kind": "function_call", "name": "create_marker"}},
+            ]}
+            result = self.insert(source, template=template)
+            self.assert_structure_applied(source, result)
+            self.assertEqual(source + "def battle(chosen=macro.setting('battle_count'), result=create_marker()):\n    pass\n",
+                             result["analysis"]["source"])
+            self.assertFalse(marker.exists())
+
+    def test_function_calls_nested_values_and_launch_arguments_generate_regular_python(self):
+        arguments = [
+            {"value": {"kind": "function_call", "name": "choose", "arguments": [
+                {"value": {"kind": "setting", "key": "count"}},
+                {"name": "fallback", "value": {"kind": "none"}},
+            ]}},
+            {"name": "K", "value": {"kind": "reference", "name": "observed"}},
+            {"name": "name", "value": {"kind": "text", "value": "'); evil(); #\n🙂"}},
+            {"name": "function", "value": {"kind": "bool", "value": True}},
+        ]
+        expected = "choose(macro.setting('count'), fallback=None), K=observed, name=" + repr(arguments[2]["value"]["value"]) + ", function=True"
+        value = {"kind": "function_call", "name": "battle", "arguments": arguments}
+        cases = (
+            ({"kind": "call", "name": "battle", "arguments": arguments}, "battle(" + expected + ")"),
+            ({"kind": "assign", "name": "result", "value": value}, "result = battle(" + expected + ")"),
+            ({"kind": "report_value", "value": value}, "macro.report(battle(" + expected + "))"),
+            ({"kind": "value_if", "value": value, "include_else": False}, "if battle(" + expected + "):\n    pass"),
+            ({"kind": "start_routine", "name": "battle", "label": "Battle", "arguments": arguments},
+             "macro.start_routine('Battle', battle, " + expected + ")"),
+            ({"kind": "parallel", "name": "battle", "label": "Attack", "arguments": arguments},
+             "macro.parallel('Attack', battle, " + expected + ")"),
+        )
+        for template, generated in cases:
+            with self.subTest(template=template):
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                self.assertEqual(generated + "\n", result["analysis"]["source"])
+
+    def test_function_argument_validation_rejects_ambiguous_order_names_and_unknown_fields(self):
+        literal = {"kind": "int", "value": 7}
+        invalid = (
+            None, "arguments", {}, [None], [{"value": literal, "name": None}],
+            [{"value": literal, "name": "x"}, {"value": literal}],
+            [{"value": literal, "name": "K"}, {"value": literal, "name": "K"}],
+            [{"value": literal, "name": "if"}], [{"value": literal, "name": "ｍａｃｒｏ"}],
+            [{"value": literal, "name": "x); evil(); #"}], [{"name": "x"}],
+            [{"value": literal, "source": "evil()"}], [{"value": {"kind": "none", "value": None}}],
+            [{"value": {"kind": "function_call", "name": "obj.method"}}],
+            [{"value": {"kind": "function_call", "name": "macro"}}],
+        )
+        source = "# exact\nvalue  =  3\n"
+        for arguments in invalid:
+            for kind in ("call", "start_routine", "parallel"):
+                template = {"kind": kind, "name": "battle", "arguments": arguments}
+                if kind != "call":
+                    template["label"] = "Battle"
+                with self.subTest(arguments=arguments, kind=kind):
+                    self.assert_rejected(source, self.insert(source, template=template))
+
+    def test_function_parameter_validation_rejects_duplicate_names_misordered_defaults_and_code(self):
+        invalid = (
+            None, "parameters", {}, [None], [{"name": "x", "default": None}],
+            [{"name": "K"}, {"name": "K"}],
+            [{"name": "x", "default": {"kind": "none"}}, {"name": "required"}],
+            [{"name": "if"}], [{"name": "ｍａｃｒｏ"}], [{"name": "x); evil(); #"}],
+            [{"name": "x", "type": "int"}], [{"default": {"kind": "int", "value": 7}}],
+            [{"name": "x", "default": {"kind": "code", "source": "evil()"}}],
+        )
+        source = "# retained\npass\n"
+        for parameters in invalid:
+            with self.subTest(parameters=parameters):
+                self.assert_rejected(source, self.insert(source, template={"kind": "function", "name": "battle", "parameters": parameters}))
+
+    def test_return_context_follows_sync_functions_and_resets_for_nested_classes_and_async_functions(self):
+        source = ("def battle():\n"
+                  "    if True:\n        pass\n    else:\n        pass\n"
+                  "    try:\n        pass\n    except Exception:\n        pass\n    finally:\n        pass\n"
+                  "    class Nested:\n        if True:\n            pass\n        def method(self):\n            pass\n"
+                  "    async def async_nested():\n        pass\n"
+                  "    match 1:\n        case 1:\n            pass\n")
+        analysis = self.analyze(source)
+        body = analysis["statements"][0]["blocks"][0]
+        self.assertFalse(analysis["root_block"]["can_return"])
+        self.assertTrue(body["can_return"])
+        for statement in body["statements"][:2]:
+            for block in statement["blocks"]:
+                self.assertTrue(block["can_return"])
+                self.assert_structure_applied(source, self.insert(source, block["id"], {"kind": "return"}))
+        nested_class = body["statements"][2]["blocks"][0]
+        self.assertFalse(nested_class["can_return"])
+        self.assertFalse(nested_class["statements"][0]["blocks"][0]["can_return"])
+        self.assertTrue(nested_class["statements"][1]["blocks"][0]["can_return"])
+        async_body = body["statements"][3]["blocks"][0]
+        self.assertFalse(async_body["can_return"])
+        self.assertTrue(body["statements"][4]["blocks"][0]["can_return"])
+        for block in (analysis["root_block"], nested_class, nested_class["statements"][0]["blocks"][0], async_body):
+            self.assert_rejected(source, self.insert(source, block["id"], {"kind": "return", "value": {"kind": "none"}}))
+
+    def test_return_supports_bare_none_and_nested_call_values_without_reformatting(self):
+        source = "# 😀 keep\r\ndef battle():\r\n\tpass  # unchanged\r\n"
+        cases = (
+            ({"kind": "return"}, "return"),
+            ({"kind": "return", "value": {"kind": "none"}}, "return None"),
+            ({"kind": "return", "value": {"kind": "function_call", "name": "choose", "arguments": [
+                {"value": {"kind": "setting", "key": "count"}}]}}, "return choose(macro.setting('count'))"),
+        )
+        for template, generated in cases:
+            with self.subTest(template=template):
+                result = self.insert(source, "statement/0/body", template)
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source + "\t" + generated + "\r\n", result["analysis"]["source"])
+        self.assert_rejected(source, self.insert(source, "statement/0/body", {"kind": "return", "value": None}))
+
+    def test_function_values_and_lists_enforce_exact_bounded_input_limits(self):
+        leaf = {"kind": "none"}
+        valid_depth = leaf
+        for _ in range(7):
+            valid_depth = {"kind": "function_call", "name": "choose", "arguments": [{"value": valid_depth}]}
+        self.assert_structure_applied("", self.insert("", template={"kind": "assign", "name": "result", "value": valid_depth}))
+        too_deep = {"kind": "function_call", "name": "choose", "arguments": [{"value": valid_depth}]}
+        self.assert_rejected("", self.insert("", template={"kind": "assign", "name": "result", "value": too_deep}))
+        for count in (63, 64, 65):
+            arguments = [{"value": leaf} for _ in range(count)]
+            result = self.insert("", template={"kind": "call", "name": "choose", "arguments": arguments})
+            if count == 63:
+                self.assert_structure_applied("", result)
+            else:
+                self.assert_rejected("", result)
+            launched = self.insert("", template={"kind": "parallel", "name": "choose", "label": "Choose", "arguments": arguments})
+            if count <= 64:
+                self.assert_structure_applied("", launched)
+            else:
+                self.assert_rejected("", launched)
+        for count in (64, 65):
+            parameters = [{"name": "p" + str(index), "default": leaf} for index in range(count)]
+            result = self.insert("", template={"kind": "function", "name": "choose", "parameters": parameters})
+            if count == 64:
+                self.assert_structure_applied("", result)
+            else:
+                self.assert_rejected("", result)
+
+    def test_existing_zero_argument_source_and_unrestricted_handwritten_python_remain_preserved(self):
+        for template, generated in (
+            ({"kind": "function", "name": "battle", "parameters": []}, "def battle():\n    pass\n"),
+            ({"kind": "call", "name": "battle", "arguments": []}, "battle()\n"),
+            ({"kind": "start_routine", "name": "battle", "label": "Battle", "arguments": []}, "macro.start_routine('Battle', battle)\n"),
+            ({"kind": "parallel", "name": "battle", "label": "Battle", "arguments": []}, "macro.parallel('Battle', battle)\n"),
+            ({"kind": "assign", "name": "result", "value": {"kind": "function_call", "name": "battle"}}, "result = battle()\n"),
+        ):
+            result = self.insert("", template=template)
+            self.assert_structure_applied("", result)
+            self.assertEqual(generated, result["analysis"]["source"])
+        source = ("class Gameplay:\n    def run(self, /, *args, chosen=None, **kwargs):\n"
+                  "        return lambda x: (x, args, kwargs)\n"
+                  "async def watcher():\n    return 7\n")
+        result = self.insert(source)
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "macro.report('Added')\n", result["analysis"]["source"])
+
     def test_shared_detection_values_keep_immediate_and_waited_checks_on_the_existing_api(self):
         cases = (
             ({"kind": "image_check", "target_id": "ready"}, "macro.detect_image('ready')"),

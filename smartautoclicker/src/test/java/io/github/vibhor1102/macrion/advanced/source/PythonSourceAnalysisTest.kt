@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 74)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 83)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -403,6 +403,123 @@ class PythonSourceAnalysisTest {
                 assertTrue(expected.message.orEmpty().isNotEmpty())
             }
         }
+    }
+
+    @Test
+    fun `function transport preserves optional fields and forwards ordered typed arguments`() = runTest {
+        val nested = PythonSourceValue.FunctionCall("choose", listOf(
+            PythonSourceArgument(PythonSourceValue.NoneLiteral),
+            PythonSourceArgument(PythonSourceValue.Setting("count"), "fallback"),
+        ))
+        val arguments = listOf(
+            PythonSourceArgument(PythonSourceValue.TextLiteral("'); evil(); #\n🙂")),
+            PythonSourceArgument(nested, "name"),
+        )
+        val templates = listOf(
+            PythonSourceTemplate.Function("battle"),
+            PythonSourceTemplate.Call("battle"),
+            PythonSourceTemplate.StartRoutine("battle", "Battle"),
+            PythonSourceTemplate.Parallel("battle", "Attack"),
+            PythonSourceTemplate.Function("battle", listOf(
+                PythonSourceParameter("required"),
+                PythonSourceParameter("optional", PythonSourceValue.NoneLiteral),
+                PythonSourceParameter("selected", nested),
+            )),
+            PythonSourceTemplate.Call("battle", arguments),
+            PythonSourceTemplate.StartRoutine("battle", "Battle", arguments),
+            PythonSourceTemplate.Parallel("battle", "Attack", arguments),
+            PythonSourceTemplate.Return(),
+            PythonSourceTemplate.Return(PythonSourceValue.NoneLiteral),
+            PythonSourceTemplate.Return(nested),
+            PythonSourceTemplate.Assign("result", nested),
+        )
+        var calls = 0
+        fun assertNested(value: JSONObject) {
+            assertEquals("function_call", value.getString("kind"))
+            assertEquals("choose", value.getString("name"))
+            val args = value.getJSONArray("arguments")
+            assertFalse(args.getJSONObject(0).has("name"))
+            assertEquals(setOf("kind"), args.getJSONObject(0).getJSONObject("value").keys().asSequence().toSet())
+            assertEquals("none", args.getJSONObject(0).getJSONObject("value").getString("kind"))
+            assertEquals("fallback", args.getJSONObject(1).getString("name"))
+            assertEquals("count", args.getJSONObject(1).getJSONObject("value").getString("key"))
+        }
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, inputs ->
+            assertEquals("apply_structure", function)
+            val template = JSONObject(inputs.last()).getJSONObject("template")
+            when (calls++) {
+                0, 1 -> assertEquals(setOf("kind", "name"), template.keys().asSequence().toSet())
+                2, 3 -> assertEquals(setOf("kind", "name", "label"), template.keys().asSequence().toSet())
+                4 -> {
+                    val parameters = template.getJSONArray("parameters")
+                    assertEquals(3, parameters.length())
+                    assertFalse(parameters.getJSONObject(0).has("default"))
+                    assertEquals("none", parameters.getJSONObject(1).getJSONObject("default").getString("kind"))
+                    assertNested(parameters.getJSONObject(2).getJSONObject("default"))
+                }
+                5, 6, 7 -> {
+                    val args = template.getJSONArray("arguments")
+                    assertEquals(2, args.length())
+                    assertFalse(args.getJSONObject(0).has("name"))
+                    assertEquals("'); evil(); #\n🙂", args.getJSONObject(0).getJSONObject("value").getString("value"))
+                    assertEquals("name", args.getJSONObject(1).getString("name"))
+                    assertNested(args.getJSONObject(1).getJSONObject("value"))
+                }
+                8 -> assertEquals(setOf("kind"), template.keys().asSequence().toSet())
+                9 -> assertEquals("none", template.getJSONObject("value").getString("kind"))
+                10, 11 -> assertNested(template.getJSONObject("value"))
+            }
+            JSONObject().put("applied", false).put("analysis", analysisJson("# exact\n"))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure("# exact\n", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `recursive function value transport rejects deep large and cyclic editor inputs`() = runTest {
+        var deep: PythonSourceValue = PythonSourceValue.NoneLiteral
+        repeat(8) { deep = PythonSourceValue.FunctionCall("choose", listOf(PythonSourceArgument(deep))) }
+        val cyclicArguments = mutableListOf<PythonSourceArgument>()
+        val cyclic = PythonSourceValue.FunctionCall("choose", cyclicArguments)
+        cyclicArguments.add(PythonSourceArgument(cyclic))
+        val invalid = listOf(
+            PythonSourceTemplate.Assign("result", deep),
+            PythonSourceTemplate.Assign("result", cyclic),
+            PythonSourceTemplate.Call("choose", List(64) { PythonSourceArgument(PythonSourceValue.NoneLiteral) }),
+            PythonSourceTemplate.Parallel("choose", "Choose", List(65) { PythonSourceArgument(PythonSourceValue.NoneLiteral) }),
+            PythonSourceTemplate.Function("choose", List(65) { PythonSourceParameter("p$it") }),
+        )
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            throw AssertionError("Invalid editor inputs must not reach Python")
+        }, UnconfinedTestDispatcher(testScheduler))
+        invalid.forEach { template ->
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null, template))
+                throw AssertionError("Expected input validation rejection")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `block return capability defaults false and transports parser owned function context`() = runTest {
+        val source = "def battle():\n    pass\n"
+        val body = JSONObject().put("id", "statement/0/body").put("label", "Body")
+            .put("can_return", true).put("statements", JSONArray())
+        val statement = statementJson("statement/0", "FunctionDef", "def battle():", source.length)
+            .put("blocks", JSONArray().put(body))
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson(source).put("statements", JSONArray().put(statement)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val analysis = analyzer.analyze(source)
+        assertFalse(analysis.rootBlock!!.canReturn)
+        assertTrue(analysis.statements.single().blocks.single().canReturn)
     }
 
     @Test
