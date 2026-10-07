@@ -119,11 +119,15 @@ private enum class ProofTemplate(val label: Int) {
     IF(R.string.source_structure_proof_if),
     IMAGE_IF(R.string.source_structure_proof_image_if),
     IMAGE_GROUP(R.string.source_structure_proof_image_group),
+    GROUP(R.string.source_structure_proof_group),
+    CANCELLATION_HANDLER(R.string.source_structure_proof_cancellation_handler),
     TAP_RESULT(R.string.source_structure_proof_tap_result),
     REPEAT(R.string.source_structure_proof_repeat),
     FUNCTION(R.string.source_structure_proof_function),
     CALL(R.string.source_structure_proof_call),
     START_ROUTINE(R.string.source_structure_proof_start_routine),
+    PARALLEL(R.string.source_structure_proof_parallel),
+    STOP_MACRO(R.string.source_structure_proof_stop_macro),
 }
 
 private enum class ProofExecutionPolicy(val value: String, val label: Int) {
@@ -167,6 +171,9 @@ private fun InsertDialog(
         ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank()) {
             PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId)
         } else null
+        ProofTemplate.GROUP -> groupLabel.takeIf(String::isNotBlank)
+            ?.let { PythonSourceTemplate.ExecutionGroup(it, policy.value) }
+        ProofTemplate.CANCELLATION_HANDLER -> PythonSourceTemplate.CancellationHandler
         ProofTemplate.TAP_RESULT -> selection.block.imageResults.firstOrNull { it.binding == resultBinding }
             ?.let { PythonSourceTemplate.TapGroupResult(it.binding) }
         ProofTemplate.REPEAT -> countValue?.let { PythonSourceTemplate.Repeat(it) }
@@ -175,6 +182,10 @@ private fun InsertDialog(
         ProofTemplate.START_ROUTINE -> if (name.isNotBlank() && label.isNotBlank()) {
             PythonSourceTemplate.StartRoutine(name, label)
         } else null
+        ProofTemplate.PARALLEL -> if (name.isNotBlank() && label.isNotBlank()) {
+            PythonSourceTemplate.Parallel(name, label)
+        } else null
+        ProofTemplate.STOP_MACRO -> PythonSourceTemplate.StopMacro
     }
 
     AlertDialog(
@@ -248,14 +259,36 @@ private fun InsertDialog(
                             }
                         }
                     }
+                    ProofTemplate.GROUP -> {
+                        ProofField(groupLabel, { groupLabel = it }, R.string.source_structure_proof_group_label, groupLabel.isBlank())
+                        Text(stringResource(R.string.source_structure_proof_plain_group_notice), style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.source_structure_proof_nested_group_notice), style = MaterialTheme.typography.bodySmall)
+                        ProofExecutionPolicy.entries.forEach { option ->
+                            TextButton(enabled = policy != option, onClick = { policy = option }) {
+                                Text(stringResource(option.label))
+                            }
+                        }
+                        Text(stringResource(policy.label), style = MaterialTheme.typography.labelMedium)
+                    }
+                    ProofTemplate.CANCELLATION_HANDLER -> Text(
+                        stringResource(R.string.source_structure_proof_cancellation_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    ProofTemplate.STOP_MACRO -> Text(
+                        stringResource(R.string.source_structure_proof_stop_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     ProofTemplate.REPEAT -> {
                         ProofField(count, { count = it }, R.string.source_structure_proof_count, countValue == null)
                         if (countValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_count))
                     }
-                    ProofTemplate.FUNCTION, ProofTemplate.CALL, ProofTemplate.START_ROUTINE -> {
+                    ProofTemplate.FUNCTION, ProofTemplate.CALL, ProofTemplate.START_ROUTINE, ProofTemplate.PARALLEL -> {
                         ProofField(name, { name = it }, R.string.source_structure_proof_function_name, name.isBlank())
-                        if (chosen == ProofTemplate.START_ROUTINE) {
+                        if (chosen == ProofTemplate.START_ROUTINE || chosen == ProofTemplate.PARALLEL) {
                             ProofField(label, { label = it }, R.string.source_structure_proof_routine_label, label.isBlank())
+                        }
+                        if (chosen == ProofTemplate.PARALLEL) {
+                            Text(stringResource(R.string.source_structure_proof_parallel_notice), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

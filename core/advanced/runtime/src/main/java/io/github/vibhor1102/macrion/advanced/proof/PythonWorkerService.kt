@@ -166,16 +166,24 @@ class PythonWorkerService : Service() {
                     else -> PythonWorkerProofProtocol.PYTHON_MODULE
                 }
                 val sample = Python.getInstance().getModule(module)
-                if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED) {
-                    sample.callAttr("run_source", source, snapshot, output, run.capabilities)
+                val authoredStopped = if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED) {
+                    val result = sample.callAttr("run_source", source, snapshot, output, run.capabilities)
+                    result.callAttr("get", "status").toString() == "stopped"
                 } else if (program == PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP) {
                     sample.callAttr("run_sample", program, output, run.capabilities)
+                    false
                 } else {
                     sample.callAttr("run_sample", program, output)
+                    false
                 }
                 postReply(
-                    run, PythonWorkerProofProtocol.COMPLETED,
-                    if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED) "Python macro completed" else "Python sample completed",
+                    run,
+                    if (authoredStopped) PythonWorkerProofProtocol.RUN_STOPPED else PythonWorkerProofProtocol.COMPLETED,
+                    when {
+                        authoredStopped -> "Python macro stopped"
+                        program == PythonWorkerProofProtocol.PROGRAM_AUTHORED -> "Python macro completed"
+                        else -> "Python sample completed"
+                    },
                     terminal = true,
                 )
             } catch (error: PyException) {

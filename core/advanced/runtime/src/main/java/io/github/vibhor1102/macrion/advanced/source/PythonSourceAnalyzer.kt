@@ -81,6 +81,10 @@ sealed interface PythonSourceTemplate {
         val includeElse: Boolean = true,
     ) : PythonSourceTemplate
     data class ImageExecutionGroup(val label: String, val policy: String, val targetId: String) : PythonSourceTemplate
+    data class ExecutionGroup(val label: String, val policy: String) : PythonSourceTemplate
+    data object CancellationHandler : PythonSourceTemplate
+    data class Parallel(val name: String, val label: String) : PythonSourceTemplate
+    data object StopMacro : PythonSourceTemplate
     data class TapGroupResult(val binding: String) : PythonSourceTemplate
     data class Repeat(val count: Int) : PythonSourceTemplate
     data class Function(val name: String) : PythonSourceTemplate
@@ -296,6 +300,12 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("include_else", template.includeElse)
         is PythonSourceTemplate.ImageExecutionGroup -> put("kind", "image_execution_group")
             .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
+        is PythonSourceTemplate.ExecutionGroup -> put("kind", "execution_group")
+            .put("label", template.label).put("policy", template.policy)
+        PythonSourceTemplate.CancellationHandler -> put("kind", "cancellation_handler")
+        is PythonSourceTemplate.Parallel -> put("kind", "parallel")
+            .put("name", template.name).put("label", template.label)
+        PythonSourceTemplate.StopMacro -> put("kind", "stop_macro")
         is PythonSourceTemplate.TapGroupResult -> put("kind", "tap_group_result").put("binding", template.binding)
         is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
         is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)

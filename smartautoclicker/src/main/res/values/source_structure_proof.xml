@@ -12,6 +12,10 @@
     <string name="source_structure_proof_if" translatable="false">If / Else</string>
     <string name="source_structure_proof_image_if" translatable="false">Wait for image</string>
     <string name="source_structure_proof_image_group" translatable="false">Screen-linked group</string>
+    <string name="source_structure_proof_group" translatable="false">Execution group</string>
+    <string name="source_structure_proof_cancellation_handler" translatable="false">Handle cancellation</string>
+    <string name="source_structure_proof_plain_group_notice" translatable="false">Run the Body after obtaining an execution turn. This group has no screen entry check.</string>
+    <string name="source_structure_proof_cancellation_notice" translatable="false">Put an execution group in the Try body. Its cancellation unwinds the group and nested calls before entering the cancellation branch. Stop Macro and execution errors follow their own paths.</string>
     <string name="source_structure_proof_tap_result" translatable="false">Tap fresh match</string>
     <string name="source_structure_proof_group_label" translatable="false">Execution group name</string>
     <string name="source_structure_proof_group_notice" translatable="false">Recheck this image after getting an execution turn. Add actions inside the allowed branch; Else handles an image that disappeared.</string>
@@ -26,6 +30,10 @@
     <string name="source_structure_proof_function" translatable="false">Define function</string>
     <string name="source_structure_proof_call" translatable="false">Call function</string>
     <string name="source_structure_proof_start_routine" translatable="false">Start routine</string>
+    <string name="source_structure_proof_parallel" translatable="false">Launch owned work</string>
+    <string name="source_structure_proof_parallel_notice" translatable="false">Call this within an active execution group. The selected function runs alongside the caller; the group waits for it and cancels it when cancelled. Use Start routine for an independent peer.</string>
+    <string name="source_structure_proof_stop_macro" translatable="false">Stop Macro</string>
+    <string name="source_structure_proof_stop_notice" translatable="false">End the whole run, including its routines and owned work. The loaded overlay remains available for a fresh Play.</string>
     <string name="source_structure_proof_text" translatable="false">Report text</string>
     <string name="source_structure_proof_seconds" translatable="false">Delay in seconds</string>
     <string name="source_structure_proof_condition" translatable="false">Condition is true</string>

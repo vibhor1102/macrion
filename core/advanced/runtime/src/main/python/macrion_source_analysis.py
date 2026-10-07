@@ -619,15 +619,24 @@ def _template_source(template, tree, block):
     if kind == "delay":
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"
-    if kind == "image_execution_group":
-        require_keys({"label", "policy", "target_id"})
+    if kind in ("execution_group", "image_execution_group"):
+        require_keys({"label", "policy", "target_id"} if kind == "image_execution_group" else {"label", "policy"})
         policy = text("policy")
         if policy not in ("wait", "cancel", "concurrent"):
             raise ValueError("Choose Wait, Cancel, or Concurrent execution.")
         binding = _unique_name("_macrion_group_", tree)
-        return ("with macro.execution_group(" + repr(text("label", nonempty=True)) + ", policy=" + repr(policy) +
+        group = "with macro.execution_group(" + repr(text("label", nonempty=True)) + ", policy=" + repr(policy)
+        if kind == "execution_group":
+            return group + ") as " + binding + ":\n    pass"
+        return (group +
                 ", entry_check=lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) + ")) as " +
                 binding + ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
+    if kind == "cancellation_handler":
+        require_keys(set())
+        return "try:\n    pass\nexcept macro.GroupCancelled:\n    pass"
+    if kind == "stop_macro":
+        require_keys(set())
+        return "macro.stop_macro()"
     if kind == "tap_group_result":
         require_keys({"binding"})
         binding = identifier("binding")
@@ -664,9 +673,9 @@ def _template_source(template, tree, block):
     if kind == "call":
         require_keys({"name"})
         return identifier() + "()"
-    if kind == "start_routine":
+    if kind in ("start_routine", "parallel"):
         require_keys({"name", "label"})
-        return "macro.start_routine(" + repr(text("label", nonempty=True)) + ", " + identifier() + ")"
+        return "macro." + kind + "(" + repr(text("label", nonempty=True)) + ", " + identifier() + ")"
     raise ValueError("This visual step is not supported by this proof.")
 
 

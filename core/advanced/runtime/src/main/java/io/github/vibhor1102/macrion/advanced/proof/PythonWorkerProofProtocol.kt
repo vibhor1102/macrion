@@ -29,6 +29,7 @@ object PythonWorkerProofProtocol {
     const val ERROR = 104
     const val CAPABILITY_REQUEST = 105
     const val CAPABILITY_CANCEL = 106
+    const val RUN_STOPPED = 107
 
     const val SESSION_ID = "session_id"
     const val PROGRAM = "program"

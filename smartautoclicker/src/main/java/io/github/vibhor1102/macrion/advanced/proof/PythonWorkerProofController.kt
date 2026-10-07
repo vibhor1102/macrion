@@ -208,6 +208,11 @@ internal class PythonWorkerProofController(
                 PythonWorkerProofStatus.COMPLETED,
                 text.ifBlank { "Python program completed." },
             )
+            PythonWorkerProofProtocol.RUN_STOPPED -> if (session.runSent) retire(
+                session,
+                PythonWorkerProofStatus.STOPPED,
+                text.ifBlank { "Python macro stopped." },
+            )
             PythonWorkerProofProtocol.ERROR -> retire(
                 session,
                 PythonWorkerProofStatus.ERROR,

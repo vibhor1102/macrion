@@ -19,6 +19,10 @@ FRESH_MATCH_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/fresh-match.py"
 ).read_text(encoding="utf-8")
+RECOVERY_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/cancellation-recovery.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -201,6 +205,56 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual(["Ready disappeared before execution; activation skipped"], output.messages)
         self.assertEqual([], output.errors)
         self.assertEqual(2, len(bridge.requests))
+
+    def test_prepared_recovery_cancels_owned_work_retains_progress_and_stops_the_watcher(self):
+        tapped = False
+
+        def reply(operation, payload):
+            nonlocal tapped
+            if operation == "detect_image":
+                self.assertIn(payload["target"], ("ready", "done"))
+                self.assertEqual(payload["target"] == "done", tapped)
+                return {"match": {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200}}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload)
+            tapped = True
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(RECOVERY_SOURCE, Bridge(reply), {
+            "id": "recovery-proof", "revision": 1, "name": "Cancellation recovery proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("stopped", result["status"])
+        self.assertEqual({"Independent watcher": "stopped", "Battle": "completed", "Recovery": "stopped"},
+                         {item["name"]: item["status"] for item in result["routines"]})
+        self.assertEqual([], output.errors)
+        self.assertCountEqual([
+            "Battle cancellation handled; progress retained: 1",
+            "Owned attack loop drained before recovery",
+            "Battle resumed with retained progress",
+            "Recovery proof passed: progress retained; Ready -> Done; stopping watcher",
+        ], output.messages)
+        self.assertEqual("Recovery proof passed: progress retained; Ready -> Done; stopping watcher",
+                         output.messages[-1])
+        self.assertEqual(["detect_image", "tap", "detect_image"],
+                         [operation for operation, _ in bridge.requests])
+        analysis = json.loads(analyze_source(RECOVERY_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
+    def test_prepared_recovery_clear_entry_failure_stops_peers_without_reporting_success(self):
+        result, output, bridge = self.run_program(RECOVERY_SOURCE, Bridge(), {
+            "id": "recovery-proof", "revision": 1, "name": "Cancellation recovery proof",
+            "targets": ["ready", "done"], "settings": {},
+        })
+        self.assertEqual("error", result["status"])
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("Ready was absent at recovery admission", output.errors[0])
+        self.assertEqual([("detect_image", {"target": "ready"})], bridge.requests)
+        self.assertFalse(any(message.startswith("Recovery proof passed") for message in output.messages))
+        statuses = {item["name"]: item["status"] for item in result["routines"]}
+        self.assertEqual("error", statuses["Recovery"])
+        self.assertEqual("stopped", statuses["Independent watcher"])
+        self.assertIn(statuses["Battle"], ("stopped", "cancelled"))
 
     def test_later_setting_reads_update_while_copied_local_stays(self):
         values = iter((1, 4))

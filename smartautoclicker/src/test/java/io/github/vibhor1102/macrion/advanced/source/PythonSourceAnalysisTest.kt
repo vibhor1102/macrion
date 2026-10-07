@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 46)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 53)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -113,9 +113,13 @@ class PythonSourceAnalysisTest {
             PythonSourceTemplate.StartRoutine("battle", "Battle watcher"),
             PythonSourceTemplate.ImageExecutionGroup("Ready action", "cancel", "target:🙂"),
             PythonSourceTemplate.TapGroupResult("_macrion_group_1"),
+            PythonSourceTemplate.ExecutionGroup("Battle actions", "concurrent"),
+            PythonSourceTemplate.CancellationHandler,
+            PythonSourceTemplate.Parallel("attack", "Owned attack loop"),
+            PythonSourceTemplate.StopMacro,
         )
         val kinds = listOf("report", "delay", "if", "image_if", "repeat", "function", "call", "start_routine",
-            "image_execution_group", "tap_group_result")
+            "image_execution_group", "tap_group_result", "execution_group", "cancellation_handler", "parallel", "stop_macro")
         var calls = 0
         val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
             assertEquals("apply_structure", function)
@@ -154,6 +158,17 @@ class PythonSourceAnalysisTest {
                     assertEquals("target:🙂", template.getString("target_id"))
                 }
                 9 -> assertEquals("_macrion_group_1", template.getString("binding"))
+                10 -> {
+                    assertEquals(setOf("kind", "label", "policy"), template.keys().asSequence().toSet())
+                    assertEquals("Battle actions", template.getString("label"))
+                    assertEquals("concurrent", template.getString("policy"))
+                }
+                11, 13 -> assertEquals(setOf("kind"), template.keys().asSequence().toSet())
+                12 -> {
+                    assertEquals(setOf("kind", "name", "label"), template.keys().asSequence().toSet())
+                    assertEquals("attack", template.getString("name"))
+                    assertEquals("Owned attack loop", template.getString("label"))
+                }
             }
             JSONObject().put("applied", false).put("analysis", analysisJson(source))
                 .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()

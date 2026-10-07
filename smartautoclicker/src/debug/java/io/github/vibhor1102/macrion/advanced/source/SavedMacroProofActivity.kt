@@ -132,6 +132,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_fresh_match)) }
                                 Text(stringResource(R.string.saved_macro_proof_fresh_match_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createRecoveryProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_recovery)) }
+                                Text(stringResource(R.string.saved_macro_proof_recovery_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -379,7 +385,11 @@ internal class SavedMacroProofViewModel(
     }
 
     /** Run a separate prepared specimen without requiring manual diagnostic authoring. */
-    fun createFreshMatchProof() {
+    fun createFreshMatchProof() = createPreparedProof("Fresh match proof", "fresh-match.py")
+
+    fun createRecoveryProof() = createPreparedProof("Cancellation recovery proof", "cancellation-recovery.py")
+
+    private fun createPreparedProof(name: String, assetName: String) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
         if (busy || state.isApplying) return
@@ -398,9 +408,9 @@ internal class SavedMacroProofViewModel(
                 }
                 val created = withContext(Dispatchers.IO) {
                     val application = getApplication<Application>()
-                    val source = application.assets.open("advanced-proofs/fresh-match.py")
+                    val source = application.assets.open("advanced-proofs/$assetName")
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    store.create(sampleDraft(application).copy(name = "Fresh match proof", source = source))
+                    store.create(sampleDraft(application).copy(name = name, source = source))
                 }
                 val summaries = withContext(Dispatchers.IO) { store.list() }
                 showDocument(created, summaries)
@@ -409,7 +419,7 @@ internal class SavedMacroProofViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                message = "Unable to prepare the fresh-match proof: ${error.message}"
+                message = "Unable to prepare this proof: ${error.message}"
             } finally { saving = false }
         }
     }

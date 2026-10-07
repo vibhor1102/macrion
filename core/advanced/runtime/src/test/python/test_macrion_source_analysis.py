@@ -139,6 +139,124 @@ class SourceAnalysisTests(unittest.TestCase):
                 )
                 self.assertEqual(["With"], [statement["kind"] for statement in result["analysis"]["statements"]])
 
+    def test_execution_group_templates_do_not_require_a_screen_condition_or_guard(self):
+        for policy in ("wait", "cancel", "concurrent"):
+            with self.subTest(policy=policy):
+                template = {"kind": "execution_group", "label": "Battle actions", "policy": policy}
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                self.assertEqual("with macro.execution_group('Battle actions', policy=" + repr(policy) +
+                                 ") as _macrion_group_1:\n    pass\n", result["analysis"]["source"])
+                group = result["analysis"]["statements"][0]
+                self.assertEqual("With", group["kind"])
+                self.assertEqual(["Pass"], [child["kind"] for child in group["blocks"][0]["statements"]])
+                self.assertEqual([], group["blocks"][0]["image_results"])
+                self.assert_rejected(result["analysis"]["source"], self.insert(
+                    result["analysis"]["source"], "statement/0/body",
+                    {"kind": "tap_group_result", "binding": "_macrion_group_1"}))
+
+    def test_plain_and_screen_groups_share_fresh_names_without_overwriting_authored_identifiers(self):
+        source = ("_macrion_group_1 = 99\n"
+                  "def existing(_ｍａｃｒｉｏｎ_ｇｒｏｕｐ_２):\n    pass\n")
+        plain = self.insert(source, template={"kind": "execution_group", "label": "Outer", "policy": "wait"})
+        self.assert_structure_applied(source, plain)
+        self.assertIn("as _macrion_group_3:", plain["analysis"]["source"])
+        nested = self.insert(plain["analysis"]["source"], "statement/2/body", {
+            "kind": "image_execution_group", "label": "Inner", "policy": "wait", "target_id": "ready"})
+        self.assert_structure_applied(plain["analysis"]["source"], nested)
+        self.assertIn("as _macrion_group_4:", nested["analysis"]["source"])
+        next_group = self.insert(nested["analysis"]["source"], template={
+            "kind": "execution_group", "label": "Next", "policy": "concurrent"})
+        self.assert_structure_applied(nested["analysis"]["source"], next_group)
+        self.assertIn("as _macrion_group_5:", next_group["analysis"]["source"])
+
+    def test_cancellation_handler_projects_nested_try_and_only_the_group_cancellation_exception(self):
+        source = "def battle():\n    if True:\n        pass  # retained\n"
+        result = self.insert(source, "statement/0/body/0/body", {"kind": "cancellation_handler"})
+        self.assert_structure_applied(source, result)
+        expected = source + "        try:\n            pass\n        except macro.GroupCancelled:\n            pass\n"
+        self.assertEqual(expected, result["analysis"]["source"])
+        branch = result["analysis"]["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        handler = branch["statements"][1]
+        self.assertEqual("Try", handler["kind"])
+        self.assertEqual(["Body", "Except macro.GroupCancelled"], [block["label"] for block in handler["blocks"]])
+        self.assertEqual(["statement/0/body/0/body/1/body", "statement/0/body/0/body/1/handler/0"],
+                         [block["id"] for block in handler["blocks"]])
+        for block in handler["blocks"]:
+            with self.subTest(block=block["id"]):
+                inserted = self.insert(expected, block["id"], {"kind": "report", "text": "Recovery"})
+                self.assert_structure_applied(expected, inserted)
+                self.assertEqual(1, inserted["analysis"]["source"].count("macro.report('Recovery')"))
+        nested = self.insert(expected, handler["blocks"][0]["id"], {"kind": "cancellation_handler"})
+        self.assert_structure_applied(expected, nested)
+        self.assertEqual(2, nested["analysis"]["source"].count("except macro.GroupCancelled:"))
+
+    def test_parallel_template_uses_a_function_reference_with_normalized_identifier_and_literal_label(self):
+        source = "# Keep the author's function and formatting.\ndef K():\n    pass\n"
+        label = "Attack ' loop\n🙂; evil()"
+        result = self.insert(source, template={"kind": "parallel", "name": "Ｋ", "label": label})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "macro.parallel(" + repr(label) + ", K)\n", result["analysis"]["source"])
+        self.assertEqual(label, result["analysis"]["statements"][-1]["fields"][0]["display_value"])
+        # Like Call and Start routine, insertion does not speculate about runtime scope or function lookup.
+        missing = self.insert("", template={"kind": "parallel", "name": "later_function", "label": "Owned work"})
+        self.assert_structure_applied("", missing)
+        self.assertEqual("macro.parallel('Owned work', later_function)\n", missing["analysis"]["source"])
+
+    def test_stop_macro_template_can_be_inserted_in_nested_control_flow_without_return_or_exit(self):
+        source = "def watcher():\n    if True:\n        pass\n    else:\n        pass\n"
+        result = self.insert(source, "statement/0/body/0/orelse", {"kind": "stop_macro"})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "        macro.stop_macro()\n", result["analysis"]["source"])
+        stop = result["analysis"]["statements"][0]["blocks"][0]["statements"][0]["blocks"][1]["statements"][-1]
+        self.assertEqual("Expr", stop["kind"])
+        self.assertEqual([], stop["fields"])
+        global_stop = self.insert("", template={"kind": "stop_macro"})
+        self.assert_structure_applied("", global_stop)
+        self.assertEqual("macro.stop_macro()\n", global_stop["analysis"]["source"])
+
+    def test_lifecycle_templates_preserve_surrounding_comments_crlf_tabs_and_unicode(self):
+        source = "# 😀 café\r\ndef battle():\r\n\tmacro.report('keep')"
+        templates = (
+            ({"kind": "execution_group", "label": "'); evil(); # 😀", "policy": "wait"},
+             "with macro.execution_group(\"'); evil(); # 😀\", policy='wait') as _macrion_group_1:\n    pass"),
+            ({"kind": "cancellation_handler"}, "try:\n    pass\nexcept macro.GroupCancelled:\n    pass"),
+            ({"kind": "parallel", "name": "battle", "label": "Attack"}, "macro.parallel('Attack', battle)"),
+            ({"kind": "stop_macro"}, "macro.stop_macro()"),
+        )
+        for template, generated in templates:
+            with self.subTest(template=template):
+                result = self.insert(source, "statement/0/body", template)
+                self.assert_structure_applied(source, result)
+                indented = "\r\n".join("\t" + line.replace("    ", "\t", 1) for line in generated.split("\n"))
+                self.assertEqual(source + "\r\n" + indented + "\r\n", result["analysis"]["source"])
+                self.assertEqual(utf16_length(source), result["source_patch"]["span"]["start"])
+
+    def test_lifecycle_templates_reject_unexpected_fields_invalid_policy_and_identifier_injection(self):
+        templates = (
+            {"kind": "execution_group", "label": "Battle", "policy": "priority"},
+            {"kind": "execution_group", "label": "Battle", "policy": "wait'); evil(); #"},
+            {"kind": "execution_group", "label": "Battle", "policy": True},
+            {"kind": "execution_group", "label": "", "policy": "wait"},
+            {"kind": "execution_group", "label": 3, "policy": "wait"},
+            {"kind": "execution_group", "label": "Battle", "policy": "wait", "target_id": "ready"},
+            {"kind": "execution_group", "label": "Battle"},
+            {"kind": "cancellation_handler", "exception": "BaseException"},
+            {"kind": "cancellation_handler", "source": "evil()"},
+            {"kind": "stop_macro", "target": "other"},
+            {"kind": "parallel", "name": "battle(); evil()", "label": "Attack"},
+            {"kind": "parallel", "name": "macro", "label": "Attack"},
+            {"kind": "parallel", "name": "ｍａｃｒｏ", "label": "Attack"},
+            {"kind": "parallel", "name": "if", "label": "Attack"},
+            {"kind": "parallel", "name": "battle", "label": ""},
+            {"kind": "parallel", "name": "battle", "label": False},
+            {"kind": "parallel", "name": "battle", "label": "Attack", "detached": True},
+        )
+        source = "# Remains exact.\nraise RuntimeError('must never execute')\n"
+        for template in templates:
+            with self.subTest(template=template):
+                self.assert_rejected(source, self.insert(source, template=template))
+
     def test_fresh_group_names_do_not_overwrite_authored_normalized_identifiers(self):
         source = ("_macrion_group_1 = 99\nfrom package import thing as _macrion_group_2\n"
                   "def existing(_ｍａｃｒｉｏｎ_ｇｒｏｕｐ_３):\n    pass\n")

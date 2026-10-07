@@ -110,6 +110,7 @@ class PythonWorkerProofControllerTest {
 
         oldWorker.reply(PythonWorkerProofProtocol.OUTPUT, text = "stale output")
         oldWorker.reply(PythonWorkerProofProtocol.COMPLETED, text = "stale completion")
+        oldWorker.reply(PythonWorkerProofProtocol.RUN_STOPPED, text = "stale authored Stop")
         oldWorker.reply(PythonWorkerProofProtocol.ERROR, text = "stale error")
         oldWorker.reply(PythonWorkerProofProtocol.READY, pid = WORKER_PID)
         drainMessages()
@@ -257,6 +258,78 @@ class PythonWorkerProofControllerTest {
         assertEquals(1, callCount)
         assertTrue(newWorker.capabilityResults.isEmpty())
         assertEquals(PythonWorkerProofStatus.RUNNING, controller.state.value.status)
+    }
+
+    @Test
+    fun `authored Stop drains host work releases the worker and cannot stop its replacement`() {
+        val physicalFinish = CompletableDeferred<Unit>()
+        var callCount = 0
+        controller.close()
+        controller = PythonWorkerProofController(context, PythonWorkerCapabilityExecutor { _, _ ->
+            callCount++
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { physicalFinish.await() }
+            }
+        })
+        controller.runAuthored("macro.stop_macro()\n", "{}")
+        val oldWorker = connectWorker()
+        oldWorker.reply(PythonWorkerProofProtocol.READY, pid = WORKER_PID)
+        drainMessages()
+        oldWorker.request(1, "pending physical action")
+        drainMessages()
+        dispatcher.scheduler.runCurrent()
+
+        oldWorker.reply(PythonWorkerProofProtocol.RUN_STOPPED, text = "Python macro stopped")
+        finishCleanup()
+        assertEquals(PythonWorkerProofStatus.STOPPING, controller.state.value.status)
+        assertTrue(context.bindings.single().unbound)
+        assertTrue(oldWorker.commands.contains(PythonWorkerProofProtocol.STOP))
+        assertFalse(ShadowProcess.wasKilled(HOST_PID))
+        assertTrue(controller.state.value.events.contains("Python macro stopped"))
+
+        controller.runAuthored("macro.stop_macro()\n", "{}")
+        assertEquals(1, context.bindings.size)
+        oldWorker.request(2, "request after authored Stop")
+        oldWorker.reply(PythonWorkerProofProtocol.COMPLETED, text = "late completion")
+        finishCleanup()
+        assertEquals(1, callCount)
+        assertTrue(oldWorker.capabilityResults.isEmpty())
+        assertEquals(PythonWorkerProofStatus.STOPPING, controller.state.value.status)
+
+        physicalFinish.complete(Unit)
+        dispatcher.scheduler.runCurrent()
+        finishCleanup()
+        assertEquals(PythonWorkerProofStatus.STOPPED, controller.state.value.status)
+
+        val replacement = startRunning(PythonWorkerProofProtocol.PROGRAM_STUCK, NEXT_WORKER_PID)
+        assertNotEquals(oldWorker.sessionId, replacement.sessionId)
+        val replacementState = controller.state.value
+        oldWorker.reply(PythonWorkerProofProtocol.RUN_STOPPED, text = "old authored Stop")
+        finishCleanup()
+        assertEquals(replacementState, controller.state.value)
+        assertFalse(ShadowProcess.wasKilled(NEXT_WORKER_PID))
+    }
+
+    @Test
+    fun `authored Stop reply before READY and RUN cannot end the run`() {
+        controller.runAuthored("macro.stop_macro()\n", "{}")
+        val worker = connectWorker()
+        val startingState = controller.state.value
+        worker.reply(PythonWorkerProofProtocol.RUN_STOPPED, text = "premature authored Stop")
+        finishCleanup()
+        assertEquals(startingState, controller.state.value)
+        assertFalse(context.bindings.single().unbound)
+
+        worker.reply(PythonWorkerProofProtocol.READY, pid = WORKER_PID)
+        drainMessages()
+        assertEquals(PythonWorkerProofStatus.RUNNING, controller.state.value.status)
+        assertTrue(worker.commands.contains(PythonWorkerProofProtocol.RUN))
+        worker.reply(PythonWorkerProofProtocol.RUN_STOPPED)
+        finishCleanup()
+        assertEquals(PythonWorkerProofStatus.STOPPED, controller.state.value.status)
+        assertTrue(context.bindings.single().unbound)
     }
 
     private fun assertTerminalReplyAllowsRestart(reply: Int, outcome: PythonWorkerProofStatus) {
