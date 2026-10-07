@@ -144,7 +144,7 @@ class Runner:
 
 
 def device_step(phone, runner, label, arguments, timeout, success):
-    # One transport retry only; never disguise an actual package-manager failure.
+    # One retry for a lost ADB response; never disguise a package-manager failure.
     for attempt in range(2):
         phone.wait()
         code, log = runner.run(f"{label}-{attempt + 1}", phone.command(*arguments),
@@ -152,12 +152,25 @@ def device_step(phone, runner, label, arguments, timeout, success):
         output = log.read_text(errors="replace")
         if code == 0 and success(output):
             return output
-        transport_error = (any(fragment in output.lower() for fragment in (
+        lowered = output.lower()
+        package_failure = re.search(r"failure\s*\[|install_failed_", lowered) is not None
+        transport_error = any(fragment in lowered for fragment in (
             "device offline", "device not found", "no devices/emulators found",
             "connection reset", "connection closed", "closed", "broken pipe",
             "transport error", "failed to read", "failed to write",
-        )) or re.search(r"device .+ not found", output.lower())) and "failure [" not in output.lower()
-        if attempt == 0 and (transport_error or code == 124) and not phone.online():
+        )) or re.search(r"device .+ not found", lowered)
+        empty_reply = code == 255 and not output.strip()
+        bare_install_failure = False
+        if arguments and arguments[0] == "install":
+            failure_line = f"adb: failed to install {arguments[-1]}:"
+            bare_install_failure = code != 0 and output.strip() in (
+                failure_line, f"Performing Streamed Install\n{failure_line}",
+            )
+        if attempt == 0 and not package_failure and (
+            transport_error or empty_reply or bare_install_failure
+            or (code == 124 and not phone.online())
+        ):
+            print(f"{label}: ADB response lost; retrying once…", flush=True)
             continue
         sys.stderr.write(output)
         raise Failure(f"{label} failed; full output: {log}", code or 1)
