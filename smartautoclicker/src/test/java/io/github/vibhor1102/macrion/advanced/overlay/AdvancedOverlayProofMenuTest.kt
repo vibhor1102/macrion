@@ -62,6 +62,22 @@ class AdvancedOverlayProofMenuTest {
     }
 
     @Test
+    fun `a pending settings save blocks Play but leaves Stop and Close available`() {
+        state.value = state.value.copy(settingsSaving = true)
+        click(runButtonId())
+        assertEquals(0, playCalls)
+        state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.RUNNING))
+        click(runButtonId())
+        click(closeButtonId())
+        assertEquals(1, stopCalls)
+        assertEquals(1, closeCalls)
+        assertEquals(0, playCalls)
+        state.value = state.value.copy(settingsSaving = false, run = PythonWorkerProofState())
+        click(runButtonId())
+        assertEquals(1, playCalls)
+    }
+
+    @Test
     fun `Stop reaches the host for every active run state`() {
         for (status in listOf(PythonWorkerProofStatus.STARTING, PythonWorkerProofStatus.RUNNING, PythonWorkerProofStatus.STOPPING)) {
             state.value = state.value.copy(run = PythonWorkerProofState(status = status))

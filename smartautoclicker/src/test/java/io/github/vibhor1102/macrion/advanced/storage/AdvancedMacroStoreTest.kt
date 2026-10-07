@@ -198,6 +198,32 @@ class AdvancedMacroStoreTest {
     }
 
     @Test
+    fun `all primitive setting values survive reopening while authored declarations stay fixed`() {
+        val defaults = listOf(
+            AdvancedSettingDeclaration("toggle", "Toggle", bool(false)),
+            AdvancedSettingDeclaration("count", "Count", AdvancedSettingValue.IntegerValue(1)),
+            AdvancedSettingDeclaration("delay", "Delay", AdvancedSettingValue.DecimalValue(0.5)),
+            AdvancedSettingDeclaration("message", "Message", AdvancedSettingValue.TextValue("Original")),
+        )
+        val created = store.create(draft().copy(settings = defaults))
+        val selected = mapOf(
+            "toggle" to bool(true),
+            "count" to AdvancedSettingValue.IntegerValue(9_007_199_254_740_993L),
+            "delay" to AdvancedSettingValue.DecimalValue(0.25),
+            "message" to AdvancedSettingValue.TextValue("  Updated\n🍃"),
+        )
+        store.updateChosenValues(created.id, selected)
+        val reopenedStore = AdvancedMacroStore(root)
+        val loaded = reopenedStore.snapshot(created.id)
+        assertEquals(1L, loaded.revision)
+        assertEquals(defaults, loaded.draft.settings)
+        assertEquals(selected, loaded.settingValues())
+        for (declaration in created.draft.settings) {
+            assertEquals(selected[declaration.key], reopenedStore.readSetting(created.id, declaration))
+        }
+    }
+
+    @Test
     fun `missing owned assets and unsupported manifests are errors rather than empty content`() {
         val missingAsset = store.create(draft())
         assertTrue(File(root, "${missingAsset.id}/revision-1/images/ready.bin").delete())

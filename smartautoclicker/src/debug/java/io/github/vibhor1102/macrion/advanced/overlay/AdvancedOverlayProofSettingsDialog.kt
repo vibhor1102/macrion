@@ -18,12 +18,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -32,6 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+import io.github.vibhor1102.macrion.advanced.storage.advancedSettingInputChanges
+import io.github.vibhor1102.macrion.advanced.storage.advancedSettingInputText
+import io.github.vibhor1102.macrion.advanced.storage.parseAdvancedSettingInput
+import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
 import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -39,7 +49,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import kotlinx.coroutines.flow.StateFlow
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 
-/** Saves the exposed value immediately; opening or dismissing this dialog does not stop a run. */
+/** Typed drafts become live values only on Save; opening or dismissing does not stop a run. */
 internal class AdvancedOverlayProofSettingsDialog(
     private val state: StateFlow<OverlayMacroProofState>,
     private val onSettingsUpdated: (Map<String, AdvancedSettingValue>) -> Unit,
@@ -66,17 +76,18 @@ internal class AdvancedOverlayProofSettingsDialog(
     @Composable
     private fun SettingsContent() {
         val current by state.collectAsStateWithLifecycle()
-        val declaration = current.settings.firstOrNull { it.key == SETTLE_SECONDS }
-        val chosenValue = current.chosenValues[SETTLE_SECONDS] ?: declaration?.defaultValue
-        val seconds = when (chosenValue) {
-            is AdvancedSettingValue.IntegerValue -> chosenValue.value.toString()
-            is AdvancedSettingValue.DecimalValue -> chosenValue.value.toString()
-            else -> null
+        var inputs by remember(current.macroId, current.settings) { mutableStateOf(emptyMap<String, String>()) }
+        val changes = advancedSettingInputChanges(current.settings, current.chosenValues, inputs)
+        val canUpdate = current.isLoaded && !current.settingsSaving && current.run.status != PythonWorkerProofStatus.STARTING
+        LaunchedEffect(current.chosenValues, current.settingsSaving) {
+            // A successful save clears matching drafts. Failed saves and unrelated
+            // updates leave unfinished input in place for correction or retry.
+            if (!current.settingsSaving) inputs = inputs.filter { (key, text) ->
+                val declaration = current.settings.firstOrNull { it.key == key }
+                declaration != null && parseAdvancedSettingInput(declaration.defaultValue, text) !=
+                    (current.chosenValues[key] ?: declaration.defaultValue)
+            }
         }
-        val canUpdate = current.isLoaded && (
-            declaration?.defaultValue is AdvancedSettingValue.IntegerValue ||
-                declaration?.defaultValue is AdvancedSettingValue.DecimalValue
-        )
 
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
@@ -88,34 +99,47 @@ internal class AdvancedOverlayProofSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(stringResource(R.string.overlay_macro_proof_settings), style = MaterialTheme.typography.titleLarge)
-                Text(
-                    if (seconds == null) stringResource(R.string.overlay_macro_proof_setting_missing)
-                    else stringResource(R.string.overlay_macro_proof_setting_value, seconds),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
                 Text(stringResource(R.string.overlay_macro_proof_live_read), style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { setSeconds(0L) }, enabled = canUpdate) {
-                        Text(stringResource(R.string.overlay_macro_proof_use_zero))
-                    }
-                    Button(onClick = { setSeconds(4L) }, enabled = canUpdate) {
-                        Text(stringResource(R.string.overlay_macro_proof_use_four))
+                if (current.settings.isEmpty()) Text(stringResource(R.string.overlay_macro_proof_no_settings))
+                current.settings.forEach { declaration ->
+                    val value = current.chosenValues[declaration.key] ?: declaration.defaultValue
+                    val input = inputs[declaration.key] ?: advancedSettingInputText(value)
+                    when (declaration.defaultValue) {
+                        is AdvancedSettingValue.BooleanValue -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(declaration.name, modifier = Modifier.weight(1f))
+                            Switch(checked = input == "true", enabled = canUpdate,
+                                onCheckedChange = { inputs = inputs + (declaration.key to it.toString()) })
+                        }
+                        else -> OutlinedTextField(
+                            value = input,
+                            onValueChange = { inputs = inputs + (declaration.key to it) },
+                            label = { Text(declaration.name) },
+                            enabled = canUpdate,
+                            isError = parseAdvancedSettingInput(declaration.defaultValue, input) == null,
+                            supportingText = {
+                                Text(stringResource(when (declaration.defaultValue) {
+                                    is AdvancedSettingValue.IntegerValue -> R.string.overlay_macro_proof_integer_input
+                                    is AdvancedSettingValue.DecimalValue -> R.string.overlay_macro_proof_decimal_input
+                                    else -> R.string.overlay_macro_proof_text_input
+                                }))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = declaration.defaultValue !is AdvancedSettingValue.TextValue,
+                        )
                     }
                 }
-                TextButton(onClick = ::back) { Text(stringResource(android.R.string.ok)) }
+                current.settingsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Button(onClick = { changes?.takeIf { it.isNotEmpty() }?.let(onSettingsUpdated) },
+                    enabled = canUpdate && changes?.isNotEmpty() == true) {
+                    Text(stringResource(if (current.settingsSaving)
+                        R.string.overlay_macro_proof_saving_settings else R.string.overlay_macro_proof_save_settings))
+                }
+                TextButton(onClick = ::back) { Text(stringResource(R.string.overlay_macro_proof_close_settings)) }
             }
         }
-    }
-
-    private fun setSeconds(seconds: Long) {
-        val current = state.value
-        if (!current.isLoaded) return
-        val value = when (current.settings.firstOrNull { it.key == SETTLE_SECONDS }?.defaultValue) {
-            is AdvancedSettingValue.IntegerValue -> AdvancedSettingValue.IntegerValue(seconds)
-            is AdvancedSettingValue.DecimalValue -> AdvancedSettingValue.DecimalValue(seconds.toDouble())
-            else -> return
-        }
-        onSettingsUpdated(current.chosenValues + (SETTLE_SECONDS to value))
     }
 
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
@@ -134,7 +158,4 @@ internal class AdvancedOverlayProofSettingsDialog(
         return false
     }
 
-    private companion object {
-        const val SETTLE_SECONDS = "settle_seconds"
-    }
 }

@@ -144,6 +144,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_wait_result)) }
                                 Text(stringResource(R.string.saved_macro_proof_wait_result_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createTypedSettingsProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_typed_settings)) }
+                                Text(stringResource(R.string.saved_macro_proof_typed_settings_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -398,7 +404,14 @@ internal class SavedMacroProofViewModel(
 
     fun createWaitResultProof() = createPreparedProof("Named wait result proof", "wait-results.py")
 
-    private fun createPreparedProof(name: String, assetName: String) {
+    fun createTypedSettingsProof() = createPreparedProof("Typed live settings proof", "live-settings.py", listOf(
+        AdvancedSettingDeclaration("battle_count", "Battle count", AdvancedSettingValue.IntegerValue(1)),
+        AdvancedSettingDeclaration("settle_seconds", "Delay before tapping (seconds)", AdvancedSettingValue.DecimalValue(0.5)),
+        AdvancedSettingDeclaration("proof_message", "Report message", AdvancedSettingValue.TextValue("Original")),
+        AdvancedSettingDeclaration("continue_run", "Continue proof", AdvancedSettingValue.BooleanValue(false)),
+    ))
+
+    private fun createPreparedProof(name: String, assetName: String, settings: List<AdvancedSettingDeclaration>? = null) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
         if (busy || state.isApplying) return
@@ -419,7 +432,8 @@ internal class SavedMacroProofViewModel(
                     val application = getApplication<Application>()
                     val source = application.assets.open("advanced-proofs/$assetName")
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    store.create(sampleDraft(application).copy(name = name, source = source))
+                    val draft = sampleDraft(application)
+                    store.create(draft.copy(name = name, source = source, settings = settings ?: draft.settings))
                 }
                 val summaries = withContext(Dispatchers.IO) { store.list() }
                 showDocument(created, summaries)

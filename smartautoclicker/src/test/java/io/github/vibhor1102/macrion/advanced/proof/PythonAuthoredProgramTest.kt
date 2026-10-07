@@ -38,7 +38,7 @@ class PythonAuthoredProgramTest {
             assertEquals("CPython authored-program tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 runtime:\n$output", output.contains("CPython 3.14"))
             val count = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the authored-program contract suite, found $count tests:\n$output", count >= 23)
+            assertTrue("Expected the authored-program contract suite, found $count tests:\n$output", count >= 25)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()

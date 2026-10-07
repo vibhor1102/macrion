@@ -27,6 +27,10 @@ WAIT_RESULT_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/wait-results.py"
 ).read_text(encoding="utf-8")
+LIVE_SETTINGS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/live-settings.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -353,6 +357,81 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual(["10"], output.messages)
         self.assertEqual(["detect_image", "detect_image", "tap"],
                          [operation for operation, _ in bridge.requests])
+
+    def test_prepared_live_settings_reads_new_typed_values_without_rewriting_copied_locals(self):
+        defaults = {"battle_count": 1, "settle_seconds": 0.5, "proof_message": "Original", "continue_run": False}
+        selected = dict(defaults)
+        gate_reads = 0
+        ready_checks = 0
+        tapped = False
+
+        def reply(operation, payload):
+            nonlocal gate_reads, ready_checks, tapped
+            if operation == "read_setting":
+                key = payload["key"]
+                if key == "continue_run":
+                    gate_reads += 1
+                    if gate_reads == 2:
+                        selected.update(battle_count=2, settle_seconds=0.25, proof_message="Updated", continue_run=True)
+                return {"value": selected[key]}
+            if operation == "detect_image":
+                if payload["target"] == "ready":
+                    ready_checks += 1
+                    # The panel initially covers Ready; waiting must allow its close.
+                    return {"match": None if ready_checks == 1 else {
+                        "x": 42 if ready_checks == 2 else 64, "y": 67, "frameWidth": 100, "frameHeight": 200}}
+                self.assertEqual("done", payload["target"])
+                self.assertTrue(tapped)
+                return {"match": {"x": 64, "y": 67, "frameWidth": 100, "frameHeight": 200}}
+            self.assertEqual("tap", operation)
+            self.assertEqual({"x": 64.0, "y": 67.0}, payload)
+            tapped = True
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(LIVE_SETTINGS_SOURCE, Bridge(reply), {
+            "id": "live-settings-proof", "revision": 1, "name": "Typed live settings proof",
+            "targets": ["ready", "done"], "settings": defaults,
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual([
+            "Copied settings: count=1; delay=0.5; message=Original; continue=False",
+            "Edit toolbar Settings, enable Continue proof, save changes and close Settings.",
+            "Later reads: count=2; delay=0.25; message=Updated",
+            "Copied locals retained: count=1; delay=0.5; message=Original; continue=False",
+            "Updated",
+            "Live settings proof passed: later reads updated; copied locals retained; Ready -> Done",
+        ], output.messages)
+        self.assertEqual(defaults, {"battle_count": 1, "settle_seconds": 0.5, "proof_message": "Original", "continue_run": False})
+        self.assertEqual(2, gate_reads)
+        self.assertEqual(3, ready_checks)
+        self.assertEqual(1, sum(operation == "tap" for operation, _ in bridge.requests))
+        analysis = json.loads(analyze_source(LIVE_SETTINGS_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
+    def test_prepared_live_settings_contains_a_wrong_type_as_a_run_error(self):
+        defaults = {"battle_count": 1, "settle_seconds": 0.5, "proof_message": "Original", "continue_run": False}
+        gate_reads = 0
+
+        def reply(operation, payload):
+            nonlocal gate_reads
+            self.assertEqual("read_setting", operation)
+            key = payload["key"]
+            if key == "continue_run":
+                gate_reads += 1
+                if gate_reads == 2:
+                    return {"value": "incorrect Boolean type"}
+            return {"value": defaults[key]}
+
+        result, output, bridge = self.run_program(LIVE_SETTINGS_SOURCE, Bridge(reply), {
+            "id": "live-settings-proof", "revision": 1, "name": "Typed live settings proof",
+            "targets": ["ready", "done"], "settings": defaults,
+        })
+        self.assertEqual("error", result["status"])
+        self.assertEqual(1, len(output.errors))
+        self.assertIn("invalid value for setting 'continue_run'", output.errors[0])
+        self.assertEqual(5, len(bridge.requests))
+        self.assertFalse(any(message.startswith("Live settings proof passed") for message in output.messages))
 
     def test_later_setting_reads_update_while_copied_local_stays(self):
         values = iter((1, 4))

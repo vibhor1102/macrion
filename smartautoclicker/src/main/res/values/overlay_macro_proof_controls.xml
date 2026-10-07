@@ -6,9 +6,12 @@
     <string name="overlay_macro_proof_settings" translatable="false">Macro settings</string>
     <string name="overlay_macro_proof_close" translatable="false">Close loaded macro</string>
     <string name="overlay_macro_proof_move" translatable="false">Move toolbar</string>
-    <string name="overlay_macro_proof_setting_value" translatable="false">settle_seconds: %1$s seconds</string>
-    <string name="overlay_macro_proof_setting_missing" translatable="false">This macro has no numeric settle_seconds setting.</string>
     <string name="overlay_macro_proof_live_read" translatable="false">Saved values apply to later reads. An action already underway keeps its original value.</string>
-    <string name="overlay_macro_proof_use_zero" translatable="false">Use 0 seconds</string>
-    <string name="overlay_macro_proof_use_four" translatable="false">Use 4 seconds</string>
+    <string name="overlay_macro_proof_no_settings" translatable="false">This macro has no declared settings.</string>
+    <string name="overlay_macro_proof_integer_input" translatable="false">Enter a whole number.</string>
+    <string name="overlay_macro_proof_decimal_input" translatable="false">Enter a finite decimal number.</string>
+    <string name="overlay_macro_proof_text_input" translatable="false">Text is saved exactly as entered.</string>
+    <string name="overlay_macro_proof_save_settings" translatable="false">Save changes</string>
+    <string name="overlay_macro_proof_saving_settings" translatable="false">Saving…</string>
+    <string name="overlay_macro_proof_close_settings" translatable="false">Close settings</string>
 </resources>

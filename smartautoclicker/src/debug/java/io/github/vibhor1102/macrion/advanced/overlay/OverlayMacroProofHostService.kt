@@ -140,6 +140,7 @@ internal class OverlayMacroProofHostService : Service() {
             phase = OverlayMacroProofPhase.LOADING,
             macroId = macroId,
             run = PythonWorkerProofState(),
+            settingsSaving = false, settingsError = null,
             targetAreaValid = true,
             events = listOf("Loading capture and the saved macro's live overlay."),
         )
@@ -258,8 +259,11 @@ internal class OverlayMacroProofHostService : Service() {
     @MainThread
     fun updateChosenValues(values: Map<String, AdvancedSettingValue>) {
         val session = active?.takeIf { !it.closing } ?: return
+        if (!state.value.isLoaded || state.value.settingsSaving || values.isEmpty() ||
+            session.coordinator.state.value.worker.status == PythonWorkerProofStatus.STARTING) return
         val detached = values.toMap()
-        scope.launch {
+        mutableState.value = mutableState.value.copy(settingsSaving = true, settingsError = null)
+        session.settingsUpdate = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 withContext(Dispatchers.IO) { session.store.updateChosenValues(session.macroId, detached) }
                 if (active === session && !session.closing) {
@@ -269,9 +273,17 @@ internal class OverlayMacroProofHostService : Service() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (active === session && !session.closing) event("Unable to save macro settings: ${error.message}")
+                if (active === session && !session.closing) {
+                    mutableState.value = mutableState.value.copy(settingsError = "Unable to save macro settings: ${error.message}")
+                    event("Unable to save macro settings: ${error.message}")
+                }
+            } finally {
+                if (active === session && !session.closing) {
+                    mutableState.value = mutableState.value.copy(settingsSaving = false)
+                }
             }
         }
+        session.settingsUpdate?.start()
     }
 
     @MainThread
@@ -356,6 +368,9 @@ internal class OverlayMacroProofHostService : Service() {
         session.cleanup = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 withContext(NonCancellable) {
+                    // A committed user save belongs to this loaded session. Blocking disk I/O
+                    // cannot be abandoned by cancelling its coroutine during Close.
+                    session.settingsUpdate?.join()
                     session.preparation?.cancelAndJoin()
                     session.coordinator.close()
                     session.observation?.cancelAndJoin()
@@ -378,6 +393,7 @@ internal class OverlayMacroProofHostService : Service() {
                         mutableState.value = mutableState.value.copy(
                             phase = if (session.error == null) OverlayMacroProofPhase.EMPTY else OverlayMacroProofPhase.ERROR,
                             run = session.coordinator.state.value.worker,
+                            settingsSaving = false,
                         )
                         event("Worker, capture and overlay released; another scenario can load.")
                     }
@@ -450,6 +466,7 @@ internal class OverlayMacroProofHostService : Service() {
         var observation: Job? = null
         var accessibilityObservation: Job? = null
         var cleanup: Job? = null
+        var settingsUpdate: Job? = null
         var closing = false
         var error: String? = null
         val orientationListener: (android.content.Context) -> Unit = {

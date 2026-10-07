@@ -15,11 +15,13 @@ internal data class OverlayMacroProofState(
     val revision: Long? = null,
     val settings: List<AdvancedSettingDeclaration> = emptyList(),
     val chosenValues: Map<String, AdvancedSettingValue> = emptyMap(),
+    val settingsSaving: Boolean = false,
+    val settingsError: String? = null,
     val events: List<String> = emptyList(),
     val targetVisible: Boolean = true,
     val targetAreaValid: Boolean = false,
 ) {
     val isLoaded: Boolean get() = phase == OverlayMacroProofPhase.LOADED
     val isRunning: Boolean get() = run.isActive
-    val canPlay: Boolean get() = isLoaded && !isRunning && targetVisible && targetAreaValid
+    val canPlay: Boolean get() = isLoaded && !isRunning && !settingsSaving && targetVisible && targetAreaValid
 }
