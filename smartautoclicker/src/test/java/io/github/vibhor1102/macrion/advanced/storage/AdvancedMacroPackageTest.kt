@@ -1,0 +1,333 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.vibhor1102.macrion.advanced.storage
+
+import android.app.Application
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class AdvancedMacroPackageTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    private lateinit var root: File
+    private lateinit var store: AdvancedMacroStore
+
+    @Before
+    fun setUp() {
+        root = temporaryFolder.newFolder("advanced-macros")
+        store = AdvancedMacroStore(root)
+    }
+
+    @Test
+    fun `portable package retains exact drafts assets defaults and chosen values with fresh identity`() {
+        val original = store.create(draft(), chosenValues())
+        val saved = store.save(original.id, original.draft.copy(name = "Café battle 🍃"), 1)
+        val packageBytes = export(saved.id)
+        val entries = unzip(packageBytes)
+        assertEquals(setOf("manifest.json", "program.py", "images/ready.bin", "images/reward.bin"), entries.keys)
+        assertArrayEquals(saved.draft.source.toByteArray(Charsets.UTF_8), entries.getValue("program.py"))
+
+        val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+        assertEquals("macrion-advanced-macro", manifest.getString("format"))
+        assertEquals(1, manifest.getInt("packageVersion"))
+        assertFalse(manifest.has("id"))
+        assertFalse(manifest.has("revision"))
+        assertEquals(chosenValues().keys, manifest.getJSONObject("chosenValues").keys().asSequence().toSet())
+
+        val imported = store.importPackage(ByteArrayInputStream(packageBytes))
+        assertNotEquals(saved.id, imported.id)
+        assertEquals(1L, imported.revision)
+        assertEquals(saved.draft.name, imported.draft.name)
+        assertEquals(saved.draft.source, imported.draft.source)
+        assertEquals(saved.draft.settings, imported.draft.settings)
+        assertEquals(saved.chosenValues, imported.chosenValues)
+        assertEquals(saved.settingValues(), imported.settingValues())
+        saved.draft.imageTargets.zip(imported.draft.imageTargets).forEach { (expected, actual) ->
+            assertEquals(expected.id, actual.id)
+            assertEquals(expected.name, actual.name)
+            assertArrayEquals(expected.encodedImage, actual.encodedImage)
+        }
+        val reopened = AdvancedMacroStore(root).load(imported.id)
+        assertEquals(imported.draft.source, reopened.draft.source)
+        assertEquals(imported.chosenValues, reopened.chosenValues)
+        assertEquals(2L, store.load(saved.id).revision)
+    }
+
+    @Test
+    fun `repeated imports are independent owned copies including mutable asset bytes`() {
+        val original = store.create(draft(), chosenValues())
+        val bytes = export(original.id)
+        val first = store.importPackage(ByteArrayInputStream(bytes))
+        val second = store.importPackage(ByteArrayInputStream(bytes))
+        assertEquals(3, setOf(original.id, first.id, second.id).size)
+
+        first.draft.imageTargets.first().encodedImage.fill(0)
+        store.save(first.id, first.draft.copy(name = "Edited copy", source = "changed program"), 1)
+        store.updateChosenValues(first.id, mapOf("enabled" to AdvancedSettingValue.BooleanValue(true)))
+
+        for (id in listOf(original.id, second.id)) {
+            val unchanged = store.load(id)
+            assertEquals(draft().name, unchanged.draft.name)
+            assertEquals(draft().source, unchanged.draft.source)
+            assertArrayEquals(draft().imageTargets.first().encodedImage, unchanged.draft.imageTargets.first().encodedImage)
+            assertEquals(chosenValues(), unchanged.chosenValues)
+            assertEquals(1L, unchanged.revision)
+        }
+    }
+
+    @Test
+    fun `backup preserves historical chosen values after a declaration is removed or changes type`() {
+        val original = store.create(draft(), chosenValues())
+        val changedDeclarations = original.draft.settings
+            .filterNot { it.key == "enabled" }
+            .map { declaration ->
+                if (declaration.key == "count") declaration.copy(defaultValue = AdvancedSettingValue.TextValue("many"))
+                else declaration
+            }
+        store.save(original.id, original.draft.copy(settings = changedDeclarations), 1)
+
+        val restored = store.importPackage(ByteArrayInputStream(export(original.id)))
+        assertEquals(chosenValues(), restored.chosenValues)
+        assertFalse(restored.settingValues().containsKey("enabled"))
+        assertEquals(AdvancedSettingValue.TextValue("many"), restored.settingValues()["count"])
+
+        // Restoring the old declaration makes its previously selected value available again.
+        val restoredDeclarations = store.save(restored.id, restored.draft.copy(settings = draft().settings), 1)
+        assertEquals(chosenValues(), restoredDeclarations.settingValues())
+        assertEquals(AdvancedSettingValue.BooleanValue(false), restoredDeclarations.settingValues()["enabled"])
+    }
+
+    @Test
+    fun `export and import leave caller owned streams open on success and failure`() {
+        val original = store.create(draft(), chosenValues())
+        val output = TrackingOutput()
+        store.exportPackage(original.id, output)
+        assertFalse(output.closed)
+        val input = TrackingInput(output.toByteArray())
+        store.importPackage(input)
+        assertFalse(input.closed)
+
+        val failedInput = TrackingInput(byteArrayOf(1, 2, 3))
+        assertThrows(AdvancedMacroStorageException::class.java) { store.importPackage(failedInput) }
+        assertFalse(failedInput.closed)
+        val failedOutput = TrackingOutput()
+        assertThrows(AdvancedMacroStorageException::class.java) { store.exportPackage("invalid", failedOutput) }
+        assertFalse(failedOutput.closed)
+    }
+
+    @Test
+    fun `malformed and truncated archives cannot publish partial macros`() {
+        val bytes = seedPackage()
+        val entries = unzip(bytes)
+        val centralDirectory = findSignature(bytes, byteArrayOf(0x50, 0x4b, 0x01, 0x02))
+        assertTrue(centralDirectory > 0)
+        val endRecord = findSignature(bytes, byteArrayOf(0x50, 0x4b, 0x05, 0x06))
+        assertTrue(endRecord > centralDirectory)
+        listOf(
+            "not a ZIP" to "not an archive".toByteArray(),
+            "truncated payload" to bytes.copyOf(40),
+            "missing central directory" to bytes.copyOf(centralDirectory),
+            "missing end record" to bytes.copyOf(endRecord),
+            "invalid JSON" to zip(entries + ("manifest.json" to "{".toByteArray())),
+            "missing manifest" to zip(entries - "manifest.json"),
+            "missing source" to zip(entries - "program.py"),
+            "missing image" to zip(entries - "images/ready.bin"),
+        ).forEach { (description, malformed) -> assertImportRejected(description, malformed) }
+    }
+
+    @Test
+    fun `unsupported metadata and duplicate declarations are rejected without changing existing macros`() {
+        val entries = unzip(seedPackage())
+        listOf<Pair<String, (JSONObject) -> Unit>>(
+            "wrong format" to { it.put("format", "another-application") },
+            "unsupported version" to { it.put("packageVersion", 2) },
+            "missing package version" to { it.remove("packageVersion") },
+            "missing chosen values" to { it.remove("chosenValues") },
+            "duplicate target" to {
+                val targets = it.getJSONArray("imageTargets")
+                targets.put(JSONObject(targets.getJSONObject(0).toString()))
+            },
+            "duplicate setting" to {
+                val settings = it.getJSONArray("settings")
+                settings.put(JSONObject(settings.getJSONObject(0).toString()))
+            },
+            "invalid target key" to { it.getJSONArray("imageTargets").getJSONObject(0).put("id", "../escape") },
+            "unsupported value type" to { it.getJSONObject("chosenValues").getJSONObject("enabled").put("type", "function") },
+        ).forEach { (description, change) ->
+            val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+            change(manifest)
+            assertImportRejected(description, zip(entries + ("manifest.json" to manifest.toString().toByteArray(Charsets.UTF_8))))
+        }
+    }
+
+    @Test
+    fun `duplicate unexpected and escaping ZIP paths are refused before touching storage`() {
+        val entries = unzip(seedPackage())
+        listOf("../escape", "/escape", "images/../escape", "images\\ready.bin", "unexpected.bin").forEach { path ->
+            assertImportRejected(path, zip(entries + (path to byteArrayOf(9))))
+        }
+        val duplicate = replaceAscii(zip(entries + ("another.py" to byteArrayOf(9))), "another.py", "program.py")
+        assertImportRejected("duplicate program entry", duplicate)
+        assertFalse(File(root.parentFile, "escape").exists())
+    }
+
+    @Test
+    fun `oversized compressed source assets and metadata are refused without storing a copy`() {
+        val entries = unzip(seedPackage())
+        assertImportRejected("source size", zip(entries + ("program.py" to ByteArray(512 * 1024 + 1) { 'x'.code.toByte() })))
+        assertImportRejected("single image size", zip(entries + ("images/ready.bin" to ByteArray(4 * 1024 * 1024 + 1))))
+        val metadata = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+            .put("padding", "x".repeat(514 * 1024))
+        assertImportRejected("metadata size", zip(entries + ("manifest.json" to metadata.toString().toByteArray(Charsets.UTF_8))))
+
+        val totalImageEntries = entries.filterKeys { !it.startsWith("images/") }.toMutableMap()
+        val totalManifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+        val targets = JSONArray()
+        repeat(5) { index ->
+            val id = "image_$index"
+            targets.put(JSONObject().put("id", id).put("name", "Image $index"))
+            totalImageEntries["images/$id.bin"] = ByteArray(if (index < 4) 4 * 1024 * 1024 else 1)
+        }
+        totalManifest.put("imageTargets", targets)
+        totalImageEntries["manifest.json"] = totalManifest.toString().toByteArray(Charsets.UTF_8)
+        assertImportRejected("total image size", zip(totalImageEntries))
+    }
+
+    @Test
+    fun `publication failure after a valid import preserves existing macros and removes partial copy`() {
+        val bytes = seedPackage()
+        val summaries = store.list()
+        val files = storageTree()
+        val failingStore = AdvancedMacroStore(root) { throw IOException("Simulated publication interruption") }
+        assertThrows(AdvancedMacroStorageException::class.java) { failingStore.importPackage(ByteArrayInputStream(bytes)) }
+        assertEquals(summaries, store.list())
+        assertEquals(files, storageTree())
+        assertEquals(1L, store.importPackage(ByteArrayInputStream(bytes)).revision)
+    }
+
+    private fun seedPackage(): ByteArray = export(store.create(draft(), chosenValues()).id)
+
+    private fun export(id: String): ByteArray = ByteArrayOutputStream().also { store.exportPackage(id, it) }.toByteArray()
+
+    private fun assertImportRejected(description: String, bytes: ByteArray) {
+        val summaries = store.list()
+        val files = storageTree()
+        assertThrows(description, AdvancedMacroStorageException::class.java) {
+            store.importPackage(ByteArrayInputStream(bytes))
+        }
+        assertEquals("$description changed the macro list", summaries, store.list())
+        assertEquals("$description left changed or partial files", files, storageTree())
+    }
+
+    private fun storageTree(): Map<String, List<Byte>?> = root.walkTopDown().associate { file ->
+        file.relativeTo(root).path to if (file.isFile) file.readBytes().toList() else null
+    }
+
+    private fun zip(entries: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { buffer ->
+        ZipOutputStream(buffer).use { output ->
+            entries.forEach { (name, bytes) ->
+                output.putNextEntry(ZipEntry(name))
+                output.write(bytes)
+                output.closeEntry()
+            }
+        }
+    }.toByteArray()
+
+    private fun unzip(bytes: ByteArray): Map<String, ByteArray> = linkedMapOf<String, ByteArray>().also { entries ->
+        ZipInputStream(ByteArrayInputStream(bytes)).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                entries[entry.name] = input.readBytes()
+                input.closeEntry()
+            }
+        }
+    }
+
+    private fun findSignature(bytes: ByteArray, signature: ByteArray): Int =
+        (0..bytes.size - signature.size).firstOrNull { offset ->
+            signature.indices.all { bytes[offset + it] == signature[it] }
+        } ?: -1
+
+    private fun replaceAscii(bytes: ByteArray, from: String, to: String): ByteArray {
+        require(from.length == to.length)
+        val before = from.toByteArray(Charsets.US_ASCII)
+        val after = to.toByteArray(Charsets.US_ASCII)
+        val result = bytes.copyOf()
+        var replacements = 0
+        for (offset in 0..result.size - before.size) {
+            if (before.indices.all { result[offset + it] == before[it] }) {
+                after.copyInto(result, offset)
+                replacements++
+            }
+        }
+        assertEquals("Both ZIP filename headers must be changed", 2, replacements)
+        return result
+    }
+
+    private fun draft() = AdvancedMacroDraft(
+        name = "Battle",
+        source = "# unchanged café 🍃\r\n\r\nif unfinished(\n    # draft\r\n",
+        imageTargets = listOf(
+            AdvancedImageTarget("ready", "Ready", byteArrayOf(0, 1, -1, 37)),
+            AdvancedImageTarget("reward", "Récompense", byteArrayOf(9, 8, 7, 6)),
+        ),
+        settings = listOf(
+            AdvancedSettingDeclaration("enabled", "Enabled", AdvancedSettingValue.BooleanValue(true)),
+            AdvancedSettingDeclaration("count", "Battle count", AdvancedSettingValue.IntegerValue(10)),
+            AdvancedSettingDeclaration("delay", "Delay", AdvancedSettingValue.DecimalValue(0.75)),
+            AdvancedSettingDeclaration("text", "Reusable text", AdvancedSettingValue.TextValue("default café")),
+        ),
+    )
+
+    private fun chosenValues(): Map<String, AdvancedSettingValue> = linkedMapOf(
+        "enabled" to AdvancedSettingValue.BooleanValue(false),
+        "count" to AdvancedSettingValue.IntegerValue(4_294_967_300),
+        "delay" to AdvancedSettingValue.DecimalValue(1.25),
+        "text" to AdvancedSettingValue.TextValue("chosen 🍃\r\nline"),
+    )
+
+    private class TrackingOutput : ByteArrayOutputStream() {
+        var closed = false
+            private set
+
+        override fun close() {
+            closed = true
+            super.close()
+        }
+    }
+
+    private class TrackingInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
+        var closed = false
+            private set
+
+        override fun close() {
+            closed = true
+            super.close()
+        }
+    }
+}

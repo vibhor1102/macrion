@@ -5,6 +5,7 @@
     <string name="saved_macro_proof_loading" translatable="false">Loading saved macro…</string>
     <string name="saved_macro_proof_retry" translatable="false">Retry loading</string>
     <string name="saved_macro_proof_revision" translatable="false">Saved revision: %1$d</string>
+    <string name="saved_macro_proof_identity" translatable="false">Macro ID: %1$s</string>
     <string name="saved_macro_proof_unsaved" translatable="false">Draft changes have not been saved.</string>
     <string name="saved_macro_proof_saved" translatable="false">Draft matches the saved program.</string>
     <string name="saved_macro_proof_open_run" translatable="false">Save and open run screen</string>
@@ -21,4 +22,12 @@
     <string name="saved_macro_proof_setting_saved" translatable="false">Setting saved. Later reads will use the new value.</string>
     <string name="saved_macro_proof_zero_delay" translatable="false">Use 0 seconds</string>
     <string name="saved_macro_proof_four_delay" translatable="false">Use 4 seconds</string>
+    <string name="saved_macro_proof_package_title" translatable="false">Portable macro package</string>
+    <string name="saved_macro_proof_package_notice" translatable="false">Backup and sharing use the same saved Python, owned images, defaults and chosen settings. Import always creates a new independent copy.</string>
+    <string name="saved_macro_proof_export" translatable="false">Export saved macro</string>
+    <string name="saved_macro_proof_import" translatable="false">Import as a new copy</string>
+    <string name="saved_macro_proof_save_before_transfer" translatable="false">Save the draft before exporting, importing or selecting another macro. Unfinished Python drafts can also be saved and exported.</string>
+    <string name="saved_macro_proof_transferring" translatable="false">File selection or package transfer in progress…</string>
+    <string name="saved_macro_proof_library" translatable="false">Saved macros</string>
+    <string name="saved_macro_proof_library_item" translatable="false">%1$s · %2$s · revision %3$d</string>
 </resources>

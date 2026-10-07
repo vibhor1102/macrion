@@ -5,12 +5,15 @@
 package io.github.vibhor1102.macrion.advanced.source
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.Keep
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.R
@@ -55,11 +59,13 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroSummary
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingDeclaration
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +75,12 @@ import kotlinx.coroutines.withContext
 /** Joins the architecture proofs; this is an internal diagnostic authoring surface. */
 class SavedMacroProofActivity : ComponentActivity() {
     private val viewModel: SavedMacroProofViewModel by viewModels()
+    private val exportPackage = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
+        viewModel.exportPackage(it)
+    }
+    private val importPackage = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        viewModel.importPackage(it)
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,7 +113,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                         Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(stringResource(R.string.saved_macro_proof_loading))
                             viewModel.message?.let { Text(it) }
-                            if (!viewModel.loading) TextButton(onClick = viewModel::load) {
+                            if (!viewModel.loading) TextButton(onClick = { viewModel.load() }) {
                                 Text(stringResource(R.string.saved_macro_proof_retry))
                             }
                         }
@@ -115,6 +127,8 @@ class SavedMacroProofActivity : ComponentActivity() {
                             item { Text(stringResource(R.string.saved_macro_proof_notice)) }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
+                                Text(viewModel.document?.draft?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                                Text(stringResource(R.string.saved_macro_proof_identity, viewModel.document?.id.orEmpty()))
                                 Text(stringResource(if (dirty) R.string.saved_macro_proof_unsaved else R.string.saved_macro_proof_saved))
                                 viewModel.message?.let { Text(it) }
                                 state.message?.let { Text(it) }
@@ -122,17 +136,17 @@ class SavedMacroProofActivity : ComponentActivity() {
                             item {
                                 Button(
                                     onClick = { viewModel.save(runAfter = true) },
-                                    enabled = !viewModel.saving && state.canEditStructure,
+                                    enabled = !viewModel.busy && state.canEditStructure,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_open_run)) }
                                 OutlinedButton(
                                     onClick = { viewModel.save(runAfter = true, overlay = true) },
-                                    enabled = !viewModel.saving && state.canEditStructure,
+                                    enabled = !viewModel.busy && state.canEditStructure,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.overlay_macro_proof_open)) }
                                 OutlinedButton(
                                     onClick = { viewModel.save(runAfter = false) },
-                                    enabled = dirty && !viewModel.saving && !state.isApplying,
+                                    enabled = dirty && !viewModel.busy && !state.isApplying,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_save_draft)) }
                             }
@@ -152,17 +166,55 @@ class SavedMacroProofActivity : ComponentActivity() {
                             }
                             if (structure) item {
                                 if (state.analysis?.valid != true) Text(stringResource(R.string.source_editor_proof_invalid))
-                                else SourceStatements(state.analysis?.statements.orEmpty(), state.canEditStructure && !viewModel.saving) { field ->
+                                else SourceStatements(state.analysis?.statements.orEmpty(), state.canEditStructure && !viewModel.busy) { field ->
                                     state.analysis?.revision?.let { selected = LiteralSelection(it, field) }
                                 }
                             } else item {
                                 OutlinedTextField(
                                     value = state.source, onValueChange = editor::setSource,
                                     label = { Text(stringResource(R.string.source_editor_proof_source)) },
-                                    enabled = !viewModel.saving, modifier = Modifier.fillMaxWidth(),
+                                    enabled = !viewModel.busy, modifier = Modifier.fillMaxWidth(),
                                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                     minLines = 12,
                                 )
+                            }
+                            item {
+                                Text(stringResource(R.string.saved_macro_proof_package_title), style = MaterialTheme.typography.titleSmall)
+                                Text(stringResource(R.string.saved_macro_proof_package_notice))
+                                OutlinedButton(
+                                    onClick = {
+                                        if (viewModel.beginPackageExport()) {
+                                            try { exportPackage.launch("advanced-macro.macrion.zip") }
+                                            catch (error: ActivityNotFoundException) { viewModel.packagePickerUnavailable(error) }
+                                        }
+                                    },
+                                    enabled = !dirty && !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_export)) }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (viewModel.beginPackageImport()) {
+                                            try { importPackage.launch(arrayOf("*/*")) }
+                                            catch (error: ActivityNotFoundException) { viewModel.packagePickerUnavailable(error) }
+                                        }
+                                    },
+                                    enabled = !dirty && !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_import)) }
+                                if (dirty) Text(stringResource(R.string.saved_macro_proof_save_before_transfer))
+                                if (viewModel.transferring) Text(stringResource(R.string.saved_macro_proof_transferring))
+                            }
+                            item {
+                                Text(stringResource(R.string.saved_macro_proof_library), style = MaterialTheme.typography.titleSmall)
+                                viewModel.macros.forEach { macro ->
+                                    TextButton(
+                                        onClick = { selected = null; viewModel.load(macro.id) },
+                                        enabled = macro.id != viewModel.document?.id && !dirty && !viewModel.busy && !state.isApplying,
+                                    ) {
+                                        Text(stringResource(R.string.saved_macro_proof_library_item,
+                                            macro.name, macro.id.take(8), macro.revision))
+                                    }
+                                }
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_assets), style = MaterialTheme.typography.titleSmall)
@@ -170,7 +222,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 Text(stringResource(R.string.saved_macro_proof_setting_notice))
                             }
                             item {
-                                TextButton(onClick = { editor.setSource(SAVED_SAMPLE_SOURCE) }, enabled = !viewModel.saving) {
+                                TextButton(onClick = { editor.setSource(SAVED_SAMPLE_SOURCE) }, enabled = !viewModel.busy) {
                                     Text(stringResource(R.string.saved_macro_proof_reset))
                                 }
                             }
@@ -191,7 +243,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     },
                                     confirmButton = {
                                         TextButton(
-                                            enabled = !viewModel.saving && state.canEditStructure && state.analysis?.revision == selection.revision,
+                                            enabled = !viewModel.busy && state.canEditStructure && state.analysis?.revision == selection.revision,
                                             onClick = { editor.applyLiteral(selection.field, replacement); selected = null },
                                         ) { Text(stringResource(R.string.source_editor_proof_apply)) }
                                     },
@@ -209,7 +261,10 @@ class SavedMacroProofActivity : ComponentActivity() {
 }
 
 @Keep
-internal class SavedMacroProofViewModel(application: Application) : AndroidViewModel(application) {
+internal class SavedMacroProofViewModel(
+    application: Application,
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(application) {
     private val store = AdvancedMacroStore(File(application.filesDir, "advanced-macros-alpha"))
     var editor by mutableStateOf<SourceEditorProofController?>(null)
         private set
@@ -219,31 +274,37 @@ internal class SavedMacroProofViewModel(application: Application) : AndroidViewM
         private set
     var saving by mutableStateOf(false)
         private set
+    var transferring by mutableStateOf(savedState.get<String>(TRANSFER_KIND) != null)
+        private set
+    var macros by mutableStateOf<List<AdvancedMacroSummary>>(emptyList())
+        private set
     var message by mutableStateOf<String?>(null)
         private set
     var launchId by mutableStateOf<String?>(null)
         private set
     var launchWithOverlay by mutableStateOf(false)
         private set
+    val busy: Boolean get() = loading || saving || transferring
+    private val dirty: Boolean get() = editor?.state?.value?.source != document?.draft?.source
 
-    init { load() }
+    // Android can restore a file-picker result into a new host process. Wait for that result
+    // before loading an editor so an initial sample load cannot replace an imported document.
+    init { if (!transferring) load() }
 
-    fun load() {
-        if (loading || saving) return
+    fun load(id: String? = null, preserveMessage: Boolean = false) {
+        if (busy || (id != null && (dirty || editor?.state?.value?.isApplying == true))) return
+        val selectedId = id ?: savedState.get<String>(SELECTED_ID)
         loading = true
-        message = null
+        if (!preserveMessage) message = null
         viewModelScope.launch {
             try {
                 val loaded = withContext(Dispatchers.IO) {
-                    store.list().firstOrNull { it.name == SAMPLE_NAME }?.let { store.load(it.id) }
+                    selectedId?.let(store::load)
+                        ?: store.list().firstOrNull { it.name == SAMPLE_NAME }?.let { store.load(it.id) }
                         ?: store.create(sampleDraft(getApplication()))
                 }
-                document = loaded
-                editor?.close()
-                editor = SourceEditorProofController(
-                    PythonSourceAnalyzer(getApplication<Application>()), viewModelScope, loaded.draft.source,
-                    onSourceSaved = {}, // This diagnostic has an explicit Save Draft transaction.
-                )
+                val summaries = withContext(Dispatchers.IO) { store.list() }
+                showDocument(loaded, summaries)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -255,7 +316,7 @@ internal class SavedMacroProofViewModel(application: Application) : AndroidViewM
     fun save(runAfter: Boolean, overlay: Boolean = false) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
-        if (saving || (runAfter && !state.canEditStructure)) return
+        if (busy || state.isApplying || (runAfter && !state.canEditStructure)) return
         saving = true
         message = null
         viewModelScope.launch {
@@ -265,6 +326,7 @@ internal class SavedMacroProofViewModel(application: Application) : AndroidViewM
                     else store.save(current.id, current.draft.copy(source = state.source), current.revision)
                 }
                 document = saved
+                macros = withContext(Dispatchers.IO) { store.list() }
                 message = "Saved revision ${saved.revision}."
                 if (runAfter) {
                     launchWithOverlay = overlay
@@ -278,9 +340,104 @@ internal class SavedMacroProofViewModel(application: Application) : AndroidViewM
         }
     }
 
+    /** Keep the selected saved document stable while the system file picker is open. */
+    fun beginPackageExport(): Boolean = beginPackageTransfer(EXPORT)
+
+    fun beginPackageImport(): Boolean = beginPackageTransfer(IMPORT)
+
+    private fun beginPackageTransfer(kind: String): Boolean {
+        if (busy || dirty || document == null || editor?.state?.value?.isApplying == true) return false
+        savedState[TRANSFER_KIND] = kind
+        savedState[TRANSFER_MACRO_ID] = document?.id
+        transferring = true
+        message = null
+        return true
+    }
+
+    fun exportPackage(uri: Uri?) {
+        if (savedState.get<String>(TRANSFER_KIND) != EXPORT) return
+        val id = savedState.get<String>(TRANSFER_MACRO_ID)
+        consumePackagePickerResult()
+        if (uri == null) { finishPackageTransfer(); return }
+        if (id == null) { finishPackageTransfer(); return }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    (resolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open the selected file"))
+                        .use { store.exportPackage(id, it) }
+                }
+                message = "Exported the saved macro, owned images and chosen settings."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message = "Unable to export this macro: ${error.message}"
+            } finally { finishPackageTransfer() }
+        }
+    }
+
+    fun importPackage(uri: Uri?) {
+        if (savedState.get<String>(TRANSFER_KIND) != IMPORT) return
+        consumePackagePickerResult()
+        if (uri == null) { finishPackageTransfer(); return }
+        viewModelScope.launch {
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    (resolver.openInputStream(uri) ?: throw IOException("Cannot open the selected file"))
+                        .use { store.importPackage(it) }
+                }
+                val summaries = withContext(Dispatchers.IO) { store.list() }
+                showDocument(imported, summaries)
+                message = "Imported a new independent macro copy. The original is unchanged."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message = "Unable to import this macro: ${error.message}"
+            } finally { finishPackageTransfer() }
+        }
+    }
+
+    fun packagePickerUnavailable(error: ActivityNotFoundException) {
+        message = "Unable to open the file picker: ${error.message}"
+        finishPackageTransfer()
+    }
+
+    private fun finishPackageTransfer() {
+        consumePackagePickerResult()
+        transferring = false
+        if (editor == null) load(preserveMessage = true)
+    }
+
+    private fun consumePackagePickerResult() {
+        // Persist only an outstanding external result. If the process dies during file I/O,
+        // the new editor must load normally rather than wait for an already consumed result.
+        savedState.remove<String>(TRANSFER_KIND)
+        savedState.remove<String>(TRANSFER_MACRO_ID)
+    }
+
+    private fun showDocument(loaded: AdvancedMacroDocument, summaries: List<AdvancedMacroSummary>) {
+        document = loaded
+        savedState[SELECTED_ID] = loaded.id
+        macros = summaries
+        editor?.close()
+        editor = SourceEditorProofController(
+            PythonSourceAnalyzer(getApplication<Application>()), viewModelScope, loaded.draft.source,
+            onSourceSaved = {}, // This diagnostic has an explicit Save Draft transaction.
+        )
+    }
+
     fun consumeLaunch() { launchId = null }
 
     override fun onCleared() { editor?.close() }
+
+    private companion object {
+        const val SELECTED_ID = "saved_macro_selected_id"
+        const val TRANSFER_KIND = "saved_macro_transfer_kind"
+        const val TRANSFER_MACRO_ID = "saved_macro_transfer_id"
+        const val EXPORT = "export"
+        const val IMPORT = "import"
+    }
 }
 
 private const val SAMPLE_NAME = "Saved screen proof"

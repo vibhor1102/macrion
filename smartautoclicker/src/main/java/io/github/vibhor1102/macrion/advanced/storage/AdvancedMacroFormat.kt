@@ -1,0 +1,165 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.vibhor1102.macrion.advanced.storage
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Shared validation and metadata for stored revisions and portable macro packages. */
+internal object AdvancedMacroFormat {
+    const val FORMAT_VERSION = 1
+    const val MANIFEST_FILE = "manifest.json"
+    const val SOURCE_FILE = "program.py"
+    const val MAX_SOURCE_BYTES = 512 * 1024
+    const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+    const val MAX_TOTAL_IMAGE_BYTES = 16L * 1024 * 1024
+    const val MAX_METADATA_BYTES = 256 * 1024
+    private val KEY_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
+
+    fun encodeDraftMetadata(draft: AdvancedMacroDraft): JSONObject =
+        JSONObject().put("name", draft.name)
+            .put("imageTargets", JSONArray().also { images ->
+                draft.imageTargets.forEach { target ->
+                    images.put(JSONObject().put("id", target.id).put("name", target.name))
+                }
+            })
+            .put("settings", JSONArray().also { settings ->
+                draft.settings.forEach { setting ->
+                    settings.put(JSONObject().put("key", setting.key).put("name", setting.name)
+                        .put("defaultValue", encodeValue(setting.defaultValue)))
+                }
+            })
+
+    fun decodeSettings(json: JSONArray): List<AdvancedSettingDeclaration> {
+        require(json.length() <= 128) { "Too many macro settings" }
+        return (0 until json.length()).map { index ->
+            val setting = json.getJSONObject(index)
+            AdvancedSettingDeclaration(
+                key = string(setting, "key"),
+                name = string(setting, "name"),
+                defaultValue = decodeValue(setting.getJSONObject("defaultValue")),
+            )
+        }
+    }
+
+    fun encodeValues(values: Map<String, AdvancedSettingValue>): JSONObject = JSONObject().also { json ->
+        values.forEach { (key, value) -> json.put(key, encodeValue(value)) }
+    }
+
+    fun decodeValues(json: JSONObject): Map<String, AdvancedSettingValue> =
+        json.keys().asSequence().associateWith { key ->
+            validateKey(key)
+            decodeValue(json.getJSONObject(key))
+        }.also(::validatePersistedValues)
+
+    private fun encodeValue(value: AdvancedSettingValue): JSONObject = JSONObject().apply {
+        when (value) {
+            is AdvancedSettingValue.BooleanValue -> put("type", "boolean").put("value", value.value)
+            is AdvancedSettingValue.IntegerValue -> put("type", "integer").put("value", value.value)
+            is AdvancedSettingValue.DecimalValue -> put("type", "decimal").put("value", value.value)
+            is AdvancedSettingValue.TextValue -> put("type", "text").put("value", value.value)
+        }
+    }
+
+    private fun decodeValue(json: JSONObject): AdvancedSettingValue {
+        // JSONObject's convenience getters coerce strings and truncate decimal integers. Imported
+        // metadata must retain the declared type rather than quietly changing an author's value.
+        val value = json.get("value")
+        return when (string(json, "type")) {
+            "boolean" -> {
+                require(value is Boolean) { "Invalid boolean setting value" }
+                AdvancedSettingValue.BooleanValue(value)
+            }
+            "integer" -> {
+                require(value is Int || value is Long) { "Invalid integer setting value" }
+                AdvancedSettingValue.IntegerValue((value as Number).toLong())
+            }
+            "decimal" -> {
+                require(value is Number) { "Invalid decimal setting value" }
+                AdvancedSettingValue.DecimalValue(value.toDouble())
+            }
+            "text" -> {
+                require(value is String) { "Invalid text setting value" }
+                AdvancedSettingValue.TextValue(value)
+            }
+            else -> throw AdvancedMacroStorageException("Unsupported macro setting type")
+        }.also(::validateValue)
+    }
+
+    fun validateDraft(draft: AdvancedMacroDraft) {
+        require(draft.name.isNotBlank() && draft.name.length <= 160) { "A macro needs a name of at most 160 characters" }
+        require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
+        require(draft.imageTargets.size <= 64 && draft.settings.size <= 128) { "Too many macro targets or settings" }
+        require(draft.imageTargets.map { it.id }.distinct().size == draft.imageTargets.size) { "Duplicate image target IDs" }
+        require(draft.settings.map { it.key }.distinct().size == draft.settings.size) { "Duplicate setting keys" }
+        var totalImageBytes = 0L
+        draft.imageTargets.forEach { target ->
+            validateKey(target.id)
+            require(target.name.isNotBlank() && target.name.length <= 160) { "Invalid image target name" }
+            require(target.encodedImage.isNotEmpty() && target.encodedImage.size <= MAX_IMAGE_BYTES) { "Invalid image asset size" }
+            totalImageBytes += target.encodedImage.size
+        }
+        require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
+        draft.settings.forEach { setting ->
+            validateKey(setting.key)
+            require(setting.name.isNotBlank() && setting.name.length <= 160) { "Invalid setting name" }
+            validateValue(setting.defaultValue)
+        }
+        require(encodeDraftMetadata(draft).toString().toByteArray(Charsets.UTF_8).size <= MAX_METADATA_BYTES) {
+            "Macro metadata is too large"
+        }
+    }
+
+    /** Historical removed/type-changed chosen values remain saved, but inactive for setting reads. */
+    fun validatePersistedValues(values: Map<String, AdvancedSettingValue>) {
+        values.forEach { (key, value) ->
+            validateKey(key)
+            validateValue(value)
+        }
+        require(encodeValues(values).toString().toByteArray(Charsets.UTF_8).size <= MAX_METADATA_BYTES) {
+            "Macro settings metadata is too large"
+        }
+    }
+
+    fun validateChosenValues(draft: AdvancedMacroDraft, values: Map<String, AdvancedSettingValue>) {
+        validatePersistedValues(values)
+        val declarations = draft.settings.associateBy { it.key }
+        values.forEach { (key, value) ->
+            val declaration = declarations[key] ?: throw IllegalArgumentException("Unknown macro setting: $key")
+            require(value.matchesTypeOf(declaration.defaultValue)) { "Wrong value type for macro setting: $key" }
+        }
+    }
+
+    private fun validateValue(value: AdvancedSettingValue) {
+        when (value) {
+            is AdvancedSettingValue.DecimalValue -> require(value.value.isFinite()) { "A setting number must be finite" }
+            is AdvancedSettingValue.TextValue -> require(value.value.toByteArray(Charsets.UTF_8).size <= 8 * 1024) { "Setting text is too large" }
+            else -> Unit
+        }
+    }
+
+    fun validateKey(key: String) {
+        require(KEY_PATTERN.matches(key)) { "Invalid target or setting key: $key" }
+    }
+
+    fun string(json: JSONObject, key: String): String {
+        val value = json.get(key)
+        require(value is String) { "Invalid macro metadata text: $key" }
+        return value
+    }
+
+    fun readBounded(input: InputStream, limit: Int): ByteArray {
+        val result = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) return result.toByteArray()
+            require(result.size().toLong() + count <= limit) { "Macro file is too large" }
+            result.write(buffer, 0, count)
+        }
+    }
+}

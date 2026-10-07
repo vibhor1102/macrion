@@ -5,14 +5,24 @@
 package io.github.vibhor1102.macrion.advanced.storage
 
 import androidx.core.util.AtomicFile
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import org.json.JSONArray
 import org.json.JSONObject
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.FORMAT_VERSION
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.MANIFEST_FILE
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.MAX_IMAGE_BYTES
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.MAX_METADATA_BYTES
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.MAX_SOURCE_BYTES
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.MAX_TOTAL_IMAGE_BYTES
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.SOURCE_FILE
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.readBounded
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.validateChosenValues
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.validateDraft
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.validateKey
 
 /**
  * Small host-process store for the Advanced alpha. Call on an I/O dispatcher.
@@ -38,13 +48,20 @@ class AdvancedMacroStore internal constructor(
         val ownedValues = chosenValues.toMap()
         validateDraft(ownedDraft)
         validateChosenValues(ownedDraft, ownedValues)
+        createOwned(ownedDraft, ownedValues)
+    }
+
+    private fun createOwned(
+        ownedDraft: AdvancedMacroDraft,
+        ownedValues: Map<String, AdvancedSettingValue>,
+    ): AdvancedMacroDocument {
         val id = UUID.randomUUID().toString()
         val directory = macroDirectory(id)
         ensureDirectory(directory)
         try {
             writeAtomic(File(directory, VALUES_FILE), encodeValues(ownedValues).toString())
             publish(directory, id, 1, ownedDraft)
-            readDocument(id)
+            return readDocument(id)
         } catch (failure: Exception) {
             directory.deleteRecursively()
             throw failure
@@ -94,11 +111,26 @@ class AdvancedMacroStore internal constructor(
     fun duplicate(id: String, name: String): AdvancedMacroDocument = operation {
         val original = readDocument(id)
         // Rewrites owned bytes into a new macro directory. No shared paths are retained.
-        create(original.draft.copy(name = name), original.chosenValues.filterKeys { key ->
-            original.draft.settings.any { it.key == key }
-        }.filter { (key, value) ->
-            value.matchesTypeOf(original.draft.settings.first { it.key == key }.defaultValue)
-        })
+        val draft = original.draft.copy(name = name)
+        validateDraft(draft)
+        AdvancedMacroFormat.validatePersistedValues(original.chosenValues)
+        createOwned(draft, original.chosenValues)
+    }
+
+    /** Exports the exact saved source, owned assets and chosen values; leaves [output] open. */
+    fun exportPackage(id: String, output: OutputStream) = checked {
+        // Load one detached revision under the lock, then let a document provider stream freely.
+        AdvancedMacroPackage.write(load(id), output)
+    }
+
+    /**
+     * Validates the entire package before publishing a new independently owned macro at revision 1.
+     * Historical chosen values are retained exactly, including inactive keys/types. Leaves [input]
+     * open, and never executes or normalizes the imported Python source.
+     */
+    fun importPackage(input: InputStream): AdvancedMacroDocument = checked {
+        val imported = AdvancedMacroPackage.read(input)
+        operation { createOwned(imported.draft, imported.chosenValues) }
     }
 
     fun list(): List<AdvancedMacroSummary> = operation {
@@ -134,21 +166,11 @@ class AdvancedMacroStore internal constructor(
                 encodedImage = readBytes(imageFile, MAX_IMAGE_BYTES),
             )
         }
-        val settingArray = manifest.getJSONArray("settings")
-        require(settingArray.length() <= 128) { "Too many macro settings" }
-        val settings = (0 until settingArray.length()).map { index ->
-            val setting = settingArray.getJSONObject(index)
-            AdvancedSettingDeclaration(
-                key = setting.getString("key"),
-                name = setting.getString("name"),
-                defaultValue = decodeValue(setting.getJSONObject("defaultValue")),
-            )
-        }
         val draft = AdvancedMacroDraft(
             name = manifest.getString("name"),
             source = readBytes(File(revisionDirectory, SOURCE_FILE), MAX_SOURCE_BYTES).toString(Charsets.UTF_8),
             imageTargets = images,
-            settings = settings,
+            settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
         )
         validateDraft(draft)
         return AdvancedMacroDocument(id, revision, draft, readValues(directory))
@@ -201,19 +223,8 @@ class AdvancedMacroStore internal constructor(
     }
 
     private fun encodeManifest(id: String, revision: Long, draft: AdvancedMacroDraft): JSONObject =
-        JSONObject().put("formatVersion", FORMAT_VERSION).put("id", id).put("revision", revision)
-            .put("name", draft.name)
-            .put("imageTargets", JSONArray().also { images ->
-                draft.imageTargets.forEach { target ->
-                    images.put(JSONObject().put("id", target.id).put("name", target.name))
-                }
-            })
-            .put("settings", JSONArray().also { settings ->
-                draft.settings.forEach { setting ->
-                    settings.put(JSONObject().put("key", setting.key).put("name", setting.name)
-                        .put("defaultValue", encodeValue(setting.defaultValue)))
-                }
-            })
+        AdvancedMacroFormat.encodeDraftMetadata(draft)
+            .put("formatVersion", FORMAT_VERSION).put("id", id).put("revision", revision)
 
     private fun readRevision(directory: File): Long {
         val pointer = readAtomic(File(directory, POINTER_FILE))
@@ -224,85 +235,20 @@ class AdvancedMacroStore internal constructor(
     private fun readValues(directory: File): Map<String, AdvancedSettingValue> {
         val json = readAtomic(File(directory, VALUES_FILE))
         require(json.getInt("formatVersion") == FORMAT_VERSION) { "Unsupported macro settings format" }
-        val values = json.getJSONObject("values")
-        return values.keys().asSequence().associateWith { key ->
-            validateKey(key)
-            decodeValue(values.getJSONObject(key))
-        }
+        return AdvancedMacroFormat.decodeValues(json.getJSONObject("values"))
     }
 
     private fun encodeValues(values: Map<String, AdvancedSettingValue>): JSONObject =
-        JSONObject().put("formatVersion", FORMAT_VERSION).put("values", JSONObject().also { json ->
-            values.forEach { (key, value) -> json.put(key, encodeValue(value)) }
-        })
-
-    private fun encodeValue(value: AdvancedSettingValue): JSONObject = JSONObject().apply {
-        when (value) {
-            is AdvancedSettingValue.BooleanValue -> put("type", "boolean").put("value", value.value)
-            is AdvancedSettingValue.IntegerValue -> put("type", "integer").put("value", value.value)
-            is AdvancedSettingValue.DecimalValue -> put("type", "decimal").put("value", value.value)
-            is AdvancedSettingValue.TextValue -> put("type", "text").put("value", value.value)
-        }
-    }
-
-    private fun decodeValue(json: JSONObject): AdvancedSettingValue = when (json.getString("type")) {
-        "boolean" -> AdvancedSettingValue.BooleanValue(json.getBoolean("value"))
-        "integer" -> AdvancedSettingValue.IntegerValue(json.getLong("value"))
-        "decimal" -> AdvancedSettingValue.DecimalValue(json.getDouble("value"))
-        "text" -> AdvancedSettingValue.TextValue(json.getString("value"))
-        else -> throw AdvancedMacroStorageException("Unsupported macro setting type")
-    }.also(::validateValue)
-
-    private fun validateDraft(draft: AdvancedMacroDraft) {
-        require(draft.name.isNotBlank() && draft.name.length <= 160) { "A macro needs a name of at most 160 characters" }
-        require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
-        require(draft.imageTargets.size <= 64 && draft.settings.size <= 128) { "Too many macro targets or settings" }
-        require(draft.imageTargets.map { it.id }.distinct().size == draft.imageTargets.size) { "Duplicate image target IDs" }
-        require(draft.settings.map { it.key }.distinct().size == draft.settings.size) { "Duplicate setting keys" }
-        var totalImageBytes = 0L
-        draft.imageTargets.forEach { target ->
-            validateKey(target.id)
-            require(target.name.isNotBlank() && target.name.length <= 160) { "Invalid image target name" }
-            require(target.encodedImage.isNotEmpty() && target.encodedImage.size <= MAX_IMAGE_BYTES) { "Invalid image asset size" }
-            totalImageBytes += target.encodedImage.size
-        }
-        require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
-        draft.settings.forEach { setting ->
-            validateKey(setting.key)
-            require(setting.name.isNotBlank() && setting.name.length <= 160) { "Invalid setting name" }
-            validateValue(setting.defaultValue)
-        }
-    }
+        JSONObject().put("formatVersion", FORMAT_VERSION).put("values", AdvancedMacroFormat.encodeValues(values))
 
     private fun detach(draft: AdvancedMacroDraft): AdvancedMacroDraft = draft.copy(
         imageTargets = draft.imageTargets.map { it.copy(encodedImage = it.encodedImage.copyOf()) },
         settings = draft.settings.toList(),
     )
 
-    private fun validateChosenValues(draft: AdvancedMacroDraft, values: Map<String, AdvancedSettingValue>) {
-        val declarations = draft.settings.associateBy { it.key }
-        values.forEach { (key, value) ->
-            val declaration = declarations[key] ?: throw IllegalArgumentException("Unknown macro setting: $key")
-            validateValue(value)
-            require(value.matchesTypeOf(declaration.defaultValue)) { "Wrong value type for macro setting: $key" }
-        }
-    }
-
-    private fun validateValue(value: AdvancedSettingValue) {
-        when (value) {
-            is AdvancedSettingValue.DecimalValue -> require(value.value.isFinite()) { "A setting number must be finite" }
-            is AdvancedSettingValue.TextValue -> require(value.value.toByteArray(Charsets.UTF_8).size <= 8 * 1024) { "Setting text is too large" }
-            else -> Unit
-        }
-    }
-
     private fun macroDirectory(id: String): File {
         require(ID_PATTERN.matches(id)) { "Invalid macro ID" }
         return File(rootDirectory, id)
-    }
-
-    private fun validateKey(key: String) {
-        require(KEY_PATTERN.matches(key)) { "Invalid target or setting key: $key" }
     }
 
     private fun revisionDirectory(directory: File, revision: Long) = File(directory, "revision-$revision")
@@ -340,17 +286,6 @@ class AdvancedMacroStore internal constructor(
         return file.inputStream().use { input -> readBounded(input, limit) }
     }
 
-    private fun readBounded(input: InputStream, limit: Int): ByteArray {
-        val result = ByteArrayOutputStream()
-        val buffer = ByteArray(8 * 1024)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) return result.toByteArray()
-            require(result.size().toLong() + count <= limit) { "Macro file is too large" }
-            result.write(buffer, 0, count)
-        }
-    }
-
     private fun writeSynced(file: File, bytes: ByteArray) {
         file.outputStream().use { output ->
             output.write(bytes)
@@ -358,30 +293,22 @@ class AdvancedMacroStore internal constructor(
         }
     }
 
-    private fun <T> operation(block: () -> T): T = synchronized(lock) {
-        try {
-            block()
-        } catch (failure: AdvancedMacroRevisionConflictException) {
-            throw failure
-        } catch (failure: AdvancedMacroStorageException) {
-            throw failure
-        } catch (failure: Exception) {
-            throw AdvancedMacroStorageException(failure.message ?: "Cannot access the saved macro", failure)
-        }
+    private fun <T> operation(block: () -> T): T = synchronized(lock) { checked(block) }
+
+    private fun <T> checked(block: () -> T): T = try {
+        block()
+    } catch (failure: AdvancedMacroRevisionConflictException) {
+        throw failure
+    } catch (failure: AdvancedMacroStorageException) {
+        throw failure
+    } catch (failure: Exception) {
+        throw AdvancedMacroStorageException(failure.message ?: "Cannot access the saved macro", failure)
     }
 
     companion object {
-        private const val FORMAT_VERSION = 1
         private const val POINTER_FILE = "current.json"
         private const val VALUES_FILE = "values.json"
-        private const val MANIFEST_FILE = "manifest.json"
-        private const val SOURCE_FILE = "program.py"
-        private const val MAX_SOURCE_BYTES = 512 * 1024
-        private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
-        private const val MAX_TOTAL_IMAGE_BYTES = 16L * 1024 * 1024
-        private const val MAX_METADATA_BYTES = 256 * 1024
         private val ID_PATTERN = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
-        private val KEY_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
         private val locks = ConcurrentHashMap<String, Any>()
     }
 }
