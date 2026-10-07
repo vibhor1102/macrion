@@ -110,7 +110,8 @@ Kotlin daemons: currently build logic uses Gradle's embedded Kotlin 2.4.0 while
 the Android project uses 2.4.10. The Node.js backend has no Kotlin daemon.
 
 The default worker limit remains six; `--workers 4` is available for reduced
-concurrency. Build/configuration caches and ARM64-only output remain enabled.
+concurrency. The build cache and ARM64-only output remain enabled. Configuration
+caching is disabled while Chaquopy's task inputs cannot be serialized by Gradle.
 Java bytecode still targets 21. Native debug settings, Kotlin line information,
 and Compose trace markers remain available in both modes.
 
