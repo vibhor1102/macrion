@@ -30,7 +30,7 @@ import io.github.vibhor1102.macrion.core.ui.R as UiR
 internal class AdvancedOverlayProofMenu(
     private val state: StateFlow<OverlayMacroProofState>,
     private val onPlay: () -> Unit,
-    private val onStop: () -> Unit,
+    private val onStopRun: () -> Unit,
     private val onSettingsUpdated: (Map<String, AdvancedSettingValue>) -> Unit,
     private val onClose: () -> Unit,
     private val onAttached: (Boolean) -> Unit = {},
@@ -127,12 +127,12 @@ internal class AdvancedOverlayProofMenu(
         val current = state.value
         when (viewId) {
             runButtonId -> if (current.isLoaded) {
-                if (current.isRunning) onStop() else if (current.canPlay) onPlay()
+                if (current.isRunning) onStopRun() else if (current.canPlay) onPlay()
             }
             settingsButtonId -> if (current.isLoaded) {
                 overlayManager.navigateTo(
                     context,
-                    AdvancedOverlayProofSettingsDialog(state, onSettingsUpdated, onStop),
+                    AdvancedOverlayProofSettingsDialog(state, onSettingsUpdated, onStopRun),
                 )
             }
             closeButtonId -> onClose()
@@ -144,7 +144,7 @@ internal class AdvancedOverlayProofMenu(
         when (keyEvent.action) {
             KeyEvent.ACTION_DOWN -> if (state.value.isRunning) {
                 stopKeyHandled = true
-                onStop()
+                onStopRun()
                 return true
             }
             KeyEvent.ACTION_UP -> if (stopKeyHandled) {

@@ -192,7 +192,7 @@ internal class OverlayMacroProofHostService : Service() {
                 overlays.navigateTo(overlayContext, AdvancedOverlayProofMenu(
                     state = state,
                     onPlay = ::play,
-                    onStop = ::stopRun,
+                    onStopRun = ::stopRun,
                     onSettingsUpdated = ::updateChosenValues,
                     onClose = ::close,
                     onAttached = { attached ->

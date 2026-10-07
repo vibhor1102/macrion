@@ -43,7 +43,7 @@ import io.github.vibhor1102.macrion.core.ui.R as UiR
 internal class AdvancedOverlayProofSettingsDialog(
     private val state: StateFlow<OverlayMacroProofState>,
     private val onSettingsUpdated: (Map<String, AdvancedSettingValue>) -> Unit,
-    private val onStop: () -> Unit,
+    private val onStopRun: () -> Unit,
 ) : OverlayDialog(UiR.style.AppTheme) {
 
     private var stopKeyHandled = false
@@ -123,7 +123,7 @@ internal class AdvancedOverlayProofSettingsDialog(
         when (keyEvent.action) {
             KeyEvent.ACTION_DOWN -> if (state.value.isRunning) {
                 stopKeyHandled = true
-                onStop()
+                onStopRun()
                 return true
             }
             KeyEvent.ACTION_UP -> if (stopKeyHandled) {

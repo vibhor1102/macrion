@@ -2,26 +2,40 @@
 package io.github.vibhor1102.macrion.advanced.overlay
 
 import android.app.Application
+import android.view.KeyEvent
+import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofState
+import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** The overlay base debounces clicks across all controls; these controls must bypass that shared guard. */
+/** Exercise the diagnostic's control callbacks without Android window creation or capture. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AdvancedOverlayProofMenuTest {
+    private val state = MutableStateFlow(OverlayMacroProofState(
+        phase = OverlayMacroProofPhase.LOADED,
+        targetAreaValid = true,
+    ))
+    private var playCalls = 0
+    private var stopCalls = 0
+    private var closeCalls = 0
     private val menu = AdvancedOverlayProofMenu(
-        state = MutableStateFlow(OverlayMacroProofState()),
-        onPlay = {},
-        onStop = {},
+        state = state,
+        onPlay = {
+            playCalls++
+            state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.STARTING))
+        },
+        onStopRun = { stopCalls++ },
         onSettingsUpdated = { _: Map<String, AdvancedSettingValue> -> },
-        onClose = {},
+        onClose = { closeCalls++ },
     )
 
     @Test
@@ -34,6 +48,53 @@ class AdvancedOverlayProofMenuTest {
     fun `Settings and Move keep normal shared debounce`() {
         assertTrue(shouldDebounce(settingsButtonId()))
         assertTrue(shouldDebounce(OverlaysR.id.btn_move))
+    }
+
+    @Test
+    fun `run button dispatches Play then Stop to the host callback`() {
+        click(runButtonId())
+        assertEquals(1, playCalls)
+        assertEquals(PythonWorkerProofStatus.STARTING, state.value.run.status)
+
+        click(runButtonId())
+        assertEquals(1, stopCalls)
+        assertEquals(1, playCalls)
+    }
+
+    @Test
+    fun `Stop reaches the host for every active run state`() {
+        for (status in listOf(PythonWorkerProofStatus.STARTING, PythonWorkerProofStatus.RUNNING, PythonWorkerProofStatus.STOPPING)) {
+            state.value = state.value.copy(run = PythonWorkerProofState(status = status))
+            click(runButtonId())
+        }
+        assertEquals(3, stopCalls)
+        assertEquals(0, playCalls)
+    }
+
+    @Test
+    fun `Close dispatches its host callback during a run`() {
+        state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.RUNNING))
+        click(closeButtonId())
+        assertEquals(1, closeCalls)
+        assertEquals(0, stopCalls)
+    }
+
+    @Test
+    fun `Stop key reaches host callback from toolbar and settings dialog`() {
+        state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.RUNNING))
+        val settings = AdvancedOverlayProofSettingsDialog(state, {}, { stopCalls++ })
+        for (overlay in listOf(menu, settings)) {
+            val onKeyEvent = overlay.javaClass.getDeclaredMethod("onKeyEvent", KeyEvent::class.java)
+                .apply { isAccessible = true }
+            assertTrue(onKeyEvent.invoke(overlay, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
+            assertTrue(onKeyEvent.invoke(overlay, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
+        }
+        assertEquals(2, stopCalls)
+    }
+
+    private fun click(viewId: Int) {
+        menu.javaClass.getDeclaredMethod("onMenuItemClicked", Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(menu, viewId)
     }
 
     private fun shouldDebounce(viewId: Int): Boolean {
