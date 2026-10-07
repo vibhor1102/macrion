@@ -60,6 +60,11 @@ internal class AdvancedOverlayProofMenu(
 
     override fun onTuckedDismiss() = onClose()
 
+    // Play, Stop and Close already reject duplicate requests in the host. A rapid Stop must
+    // reach it even if Play (or another toolbar control) just consumed the shared debounce.
+    override fun shouldDebounceMenuItemClick(viewId: Int): Boolean =
+        viewId != runButtonId && viewId != closeButtonId
+
     override fun onCreate() {
         super.onCreate()
         updateControls(state.value)

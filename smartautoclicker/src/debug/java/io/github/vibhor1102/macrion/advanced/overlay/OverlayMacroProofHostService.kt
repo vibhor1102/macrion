@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.os.Binder
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -218,6 +219,7 @@ internal class OverlayMacroProofHostService : Service() {
 
     @MainThread
     fun play() {
+        Log.d(TAG, "Play requested: phase=${state.value.phase}, run=${state.value.run.status}")
         val session = active ?: return
         if (!state.value.canPlay || session.closing) return
         session.coordinator.play()
@@ -225,6 +227,7 @@ internal class OverlayMacroProofHostService : Service() {
 
     @MainThread
     fun stopRun() {
+        Log.d(TAG, "Stop requested: phase=${state.value.phase}, run=${state.value.run.status}")
         active?.takeIf { !it.closing }?.coordinator?.stop()
     }
 
@@ -273,6 +276,7 @@ internal class OverlayMacroProofHostService : Service() {
 
     @MainThread
     fun close() {
+        Log.d(TAG, "Close requested: phase=${state.value.phase}, run=${state.value.run.status}")
         active?.let { session ->
             if (!session.closing) finish(session, null)
             else if (session.cleanup?.isActive != true) beginCleanup(session)
@@ -361,9 +365,7 @@ internal class OverlayMacroProofHostService : Service() {
                             "The loaded overlay's accessibility context is unavailable."
                         })
                     }
-                    check(withTimeoutOrNull(OVERLAY_STOP_TIMEOUT_MS) {
-                        overlays.backStackTopFlow.first { overlays.isEmpty() }
-                    } != null) { "The live overlay has not confirmed removal." }
+                    overlays.awaitEmptyForProof(OVERLAY_STOP_TIMEOUT_MS)
                     withContext(nativeDispatcher) { recorder.stopProjection() }
                     displayConfig.removeOrientationListener(session.orientationListener)
                     displayConfig.stopMonitoring()
@@ -403,6 +405,7 @@ internal class OverlayMacroProofHostService : Service() {
     }
 
     private fun event(message: String) {
+        Log.d(TAG, message)
         mutableState.value = mutableState.value.copy(events = (mutableState.value.events + message).takeLast(MAX_EVENTS))
     }
 
@@ -455,6 +458,7 @@ internal class OverlayMacroProofHostService : Service() {
     }
 
     private companion object {
+        const val TAG = "AdvancedOverlayProof"
         const val CHANNEL_ID = "advanced_overlay_proof"
         const val NOTIFICATION_ID = 2
         const val CAPTURE_START_TIMEOUT_MS = 2_000L
