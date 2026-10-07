@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 37)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 46)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -111,8 +111,11 @@ class PythonSourceAnalysisTest {
             PythonSourceTemplate.Function("battle"),
             PythonSourceTemplate.Call("battle"),
             PythonSourceTemplate.StartRoutine("battle", "Battle watcher"),
+            PythonSourceTemplate.ImageExecutionGroup("Ready action", "cancel", "target:🙂"),
+            PythonSourceTemplate.TapGroupResult("_macrion_group_1"),
         )
-        val kinds = listOf("report", "delay", "if", "image_if", "repeat", "function", "call", "start_routine")
+        val kinds = listOf("report", "delay", "if", "image_if", "repeat", "function", "call", "start_routine",
+            "image_execution_group", "tap_group_result")
         var calls = 0
         val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
             assertEquals("apply_structure", function)
@@ -145,6 +148,12 @@ class PythonSourceAnalysisTest {
                     assertEquals("battle", template.getString("name"))
                     assertEquals("Battle watcher", template.getString("label"))
                 }
+                8 -> {
+                    assertEquals("Ready action", template.getString("label"))
+                    assertEquals("cancel", template.getString("policy"))
+                    assertEquals("target:🙂", template.getString("target_id"))
+                }
+                9 -> assertEquals("_macrion_group_1", template.getString("binding"))
             }
             JSONObject().put("applied", false).put("analysis", analysisJson(source))
                 .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
@@ -159,6 +168,35 @@ class PythonSourceAnalysisTest {
             assertEquals("Fixture rejection", result.rejection)
         }
         assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `JSON block metadata transports scoped image matches and preserves optional labels`() = runTest {
+        val source = "# Parser fixture, never executed\n"
+        val allowed = JSONObject().put("id", "statement:0/body:0/body").put("label", "Body")
+            .put("statements", JSONArray()).put("image_results", JSONArray()
+                .put(JSONObject().put("binding", "_macrion_group_1").put("target_id", "ready:🙂").put("label", "Ready action"))
+                .put(JSONObject().put("binding", "K").put("target_id", "popup").put("label", JSONObject.NULL))
+                .put(JSONObject().put("binding", "legacy").put("target_id", "older")))
+        val guard = statementJson("statement:0/body:0", "If", "Allowed branch", source.length)
+            .put("blocks", JSONArray().put(allowed))
+        val body = JSONObject().put("id", "statement:0/body").put("label", "Body")
+            .put("statements", JSONArray().put(guard)).put("image_results", JSONArray())
+        val group = statementJson("statement:0", "With", "Screen-linked group", source.length)
+            .put("blocks", JSONArray().put(body))
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson(source).put("statements", JSONArray().put(group)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+
+        val analysis = analyzer.analyze(source)
+        assertTrue(analysis.rootBlock!!.imageResults.isEmpty())
+        val groupBody = analysis.statements.single().blocks.single()
+        assertTrue(groupBody.imageResults.isEmpty())
+        assertEquals(listOf(
+            PythonSourceImageResult("_macrion_group_1", "ready:🙂", "Ready action"),
+            PythonSourceImageResult("K", "popup"),
+            PythonSourceImageResult("legacy", "older"),
+        ), groupBody.statements.single().blocks.single().imageResults)
     }
 
     @Test

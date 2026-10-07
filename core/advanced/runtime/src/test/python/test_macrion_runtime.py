@@ -453,7 +453,7 @@ class RuntimeTests(unittest.TestCase):
 
         def fresh_condition():
             outcome["checks"] += 1
-            return screen["visible"]
+            return {"x": 12, "y": 34} if screen["visible"] else None
 
         def response():
             self.await_signal(runtime, holder_started, "Navigation did not start")
@@ -463,6 +463,7 @@ class RuntimeTests(unittest.TestCase):
                     outcome["actions"] += 1
                     runtime.action("stale tap")
                 else:
+                    self.assertIsNone(group.entry_result)
                     outcome["skipped"] = True
 
         runtime.start_routine("navigation", holder)
@@ -485,6 +486,7 @@ class RuntimeTests(unittest.TestCase):
 
             with runtime.execution_group("response", entry_check=fresh) as group:
                 self.assertTrue(group.allowed)
+                self.assertIs(True, group.entry_result)
                 runtime.action("navigate", fn=lambda: target.update(visible=False))
                 runtime.action("follow authored sequence")
             result.update(original=original, checks=checks)
@@ -494,6 +496,158 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual({"visible": True}, result["original"])
         self.assertEqual([True], result["checks"])
         self.assertFalse(target["visible"])
+
+    def test_waiting_group_retains_fresh_match_for_tap_without_rewriting_ordinary_local(self):
+        holder_started = threading.Event()
+        queued = threading.Event()
+        navigation_finished = threading.Event()
+        old_match = {"x": 12, "y": 34}
+        fresh_match = {"x": 56, "y": 78}
+        screen = {"match": old_match}
+        checks = []
+        taps = []
+        observations = []
+
+        def events(event):
+            if event["type"] == "group_waiting" and event.get("group") == "response":
+                queued.set()
+
+        runtime = self.runtime(events)
+
+        def holder():
+            with runtime.execution_group("navigation") as group:
+                self.assertTrue(group.allowed)
+                holder_started.set()
+                self.await_signal(runtime, queued, "Response did not queue")
+                self.assertEqual([], checks, "Entry check ran before acquiring its turn")
+                screen["match"] = fresh_match
+                navigation_finished.set()
+
+        def fresh_condition():
+            self.assertTrue(navigation_finished.is_set(), "Entry check raced navigation")
+            checks.append(screen["match"])
+            return screen["match"]
+
+        def response():
+            self.await_signal(runtime, holder_started, "Navigation did not start")
+            original = runtime.check(lambda: screen["match"])
+            context = runtime.execution_group("response", entry_check=fresh_condition)
+            self.assertIsNone(context.entry_result)
+            with context as group:
+                self.assertTrue(group.allowed)
+                self.assertIs(fresh_match, group.entry_result)
+                runtime.action(
+                    "tap fresh match",
+                    fn=lambda: taps.append((group.entry_result["x"], group.entry_result["y"])),
+                )
+                observations.append(original)
+
+        runtime.start_routine("navigation", holder)
+        runtime.start_routine("response", response)
+        self.finish(runtime)
+        self.assertEqual([fresh_match], checks)
+        self.assertEqual([(56, 78)], taps)
+        self.assertEqual([old_match], observations)
+        self.assertIs(old_match, observations[0], "Rechecking rewrote the author's ordinary local")
+
+    def test_unchecked_and_boolean_groups_keep_distinct_entry_results(self):
+        runtime = self.runtime()
+
+        def routine():
+            with runtime.execution_group("unchecked") as group:
+                self.assertTrue(group.allowed)
+                self.assertIsNone(group.entry_result)
+            for value in (False, True):
+                with runtime.execution_group("boolean", entry_check=lambda: value) as group:
+                    self.assertIs(value, group.allowed)
+                    self.assertIs(value, group.entry_result)
+
+        runtime.start_routine("routine", routine)
+        self.finish(runtime)
+
+    def test_entry_check_error_propagates_without_entering_success_or_absent_branch(self):
+        runtime = self.runtime()
+        outcomes = []
+
+        def missing_asset():
+            raise FileNotFoundError("entry target image is missing")
+
+        def routine():
+            context = runtime.execution_group("invalid target", entry_check=missing_asset)
+            try:
+                with context as group:
+                    outcomes.append("success" if group.allowed else "absent")
+            except FileNotFoundError as error:
+                self.assertEqual("entry target image is missing", str(error))
+                outcomes.append("handled error")
+            self.assertIsNone(context.entry_result)
+            self.assertFalse(context.allowed)
+            self.assertTrue(context.closed)
+            with runtime.execution_group("next group") as group:
+                self.assertTrue(group.allowed)
+                runtime.action("continue", fn=lambda: outcomes.append("continued"))
+
+        runtime.start_routine("routine", routine)
+        self.finish(runtime)
+        self.assertEqual(["handled error", "continued"], outcomes)
+
+    def test_entry_check_cancellation_propagates_without_entering_success_or_absent_branch(self):
+        checking = threading.Event()
+        outcomes = []
+        contexts = []
+        runtime = self.runtime()
+
+        def blocked_check():
+            checking.set()
+            return runtime.wait_for(lambda: False, timeout=5)
+
+        def victim():
+            context = runtime.execution_group("victim", entry_check=blocked_check)
+            contexts.append(context)
+            try:
+                with context as group:
+                    outcomes.append("success" if group.allowed else "absent")
+            except GroupCancelled:
+                outcomes.append("cancelled")
+
+        def recovery():
+            self.await_signal(runtime, checking, "Entry check did not start")
+            with runtime.execution_group("recovery", policy="cancel") as group:
+                self.assertTrue(group.allowed)
+
+        runtime.start_routine("victim", victim)
+        runtime.start_routine("recovery", recovery)
+        self.finish(runtime)
+        self.assertEqual(["cancelled"], outcomes)
+        self.assertIsNone(contexts[0].entry_result)
+        self.assertFalse(contexts[0].allowed)
+        self.assertTrue(contexts[0].closed)
+
+    def test_stop_during_entry_check_cannot_publish_a_false_or_success_result(self):
+        checking = threading.Event()
+        outcomes = []
+        contexts = []
+        runtime = self.runtime()
+
+        def blocked_check():
+            checking.set()
+            return runtime.wait_for(lambda: False, timeout=5)
+
+        def routine():
+            context = runtime.execution_group("response", entry_check=blocked_check)
+            contexts.append(context)
+            with context as group:
+                outcomes.append("success" if group.allowed else "absent")
+
+        handle = runtime.start_routine("routine", routine)
+        self.assertTrue(checking.wait(2), "Entry check did not start")
+        runtime.stop_macro()
+        self.finish(runtime, "stopped")
+        self.assertEqual("stopped", handle.status)
+        self.assertEqual([], outcomes)
+        self.assertIsNone(contexts[0].entry_result)
+        self.assertFalse(contexts[0].allowed)
+        self.assertTrue(contexts[0].closed)
 
     def test_reentering_group_context_fails_without_leaking_the_execution_turn(self):
         runtime = self.runtime()

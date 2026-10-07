@@ -11,6 +11,17 @@
     <string name="source_structure_proof_delay" translatable="false">Delay</string>
     <string name="source_structure_proof_if" translatable="false">If / Else</string>
     <string name="source_structure_proof_image_if" translatable="false">Wait for image</string>
+    <string name="source_structure_proof_image_group" translatable="false">Screen-linked group</string>
+    <string name="source_structure_proof_tap_result" translatable="false">Tap fresh match</string>
+    <string name="source_structure_proof_group_label" translatable="false">Execution group name</string>
+    <string name="source_structure_proof_group_notice" translatable="false">Recheck this image after getting an execution turn. Add actions inside the allowed branch; Else handles an image that disappeared.</string>
+    <string name="source_structure_proof_nested_group_notice" translatable="false">Nested groups share their parent\'s execution turn.</string>
+    <string name="source_structure_proof_policy_wait" translatable="false">Wait for running execution</string>
+    <string name="source_structure_proof_policy_cancel" translatable="false">Cancel running execution</string>
+    <string name="source_structure_proof_policy_concurrent" translatable="false">Run concurrently</string>
+    <string name="source_structure_proof_tap_notice" translatable="false">Tap the position found by the selected group\'s entry check.</string>
+    <string name="source_structure_proof_no_group_result" translatable="false">Add this step inside a screen-linked group\'s allowed branch, after its image check.</string>
+    <string name="source_structure_proof_match_label" translatable="false">%1$s · %2$s</string>
     <string name="source_structure_proof_repeat" translatable="false">Repeat</string>
     <string name="source_structure_proof_function" translatable="false">Define function</string>
     <string name="source_structure_proof_call" translatable="false">Call function</string>

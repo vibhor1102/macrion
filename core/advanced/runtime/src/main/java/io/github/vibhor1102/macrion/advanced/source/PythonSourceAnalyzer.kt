@@ -37,6 +37,14 @@ data class PythonSourceBlock(
     val id: String = "",
     val canInsert: Boolean = false,
     val insertRejection: String? = null,
+    val imageResults: List<PythonSourceImageResult> = emptyList(),
+)
+
+/** A recognized group's fresh entry match, available only under its allowed branch. */
+data class PythonSourceImageResult(
+    val binding: String,
+    val targetId: String,
+    val label: String? = null,
 )
 
 data class PythonSourceStatement(
@@ -72,6 +80,8 @@ sealed interface PythonSourceTemplate {
         val timeoutSeconds: Double,
         val includeElse: Boolean = true,
     ) : PythonSourceTemplate
+    data class ImageExecutionGroup(val label: String, val policy: String, val targetId: String) : PythonSourceTemplate
+    data class TapGroupResult(val binding: String) : PythonSourceTemplate
     data class Repeat(val count: Int) : PythonSourceTemplate
     data class Function(val name: String) : PythonSourceTemplate
     data class Call(val name: String) : PythonSourceTemplate
@@ -269,6 +279,9 @@ private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = Python
     id = optString("id", ""),
     canInsert = optBoolean("can_insert", false),
     insertRejection = nullableString("insert_rejection"),
+    imageResults = optJSONArray("image_results")?.mapObjects {
+        PythonSourceImageResult(it.getString("binding"), it.getString("target_id"), it.nullableString("label"))
+    } ?: emptyList(),
 )
 
 private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
@@ -281,6 +294,9 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceTemplate.ImageIf -> put("kind", "image_if")
             .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
             .put("include_else", template.includeElse)
+        is PythonSourceTemplate.ImageExecutionGroup -> put("kind", "image_execution_group")
+            .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
+        is PythonSourceTemplate.TapGroupResult -> put("kind", "tap_group_result").put("binding", template.binding)
         is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
         is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)
         is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)

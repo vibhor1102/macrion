@@ -124,6 +124,150 @@ class SourceAnalysisTests(unittest.TestCase):
         image = self.insert("", template=templates[1][0])["analysis"]["source"]
         self.assertEqual("if macro.wait_for(lambda: macro.detect_image('Ready button'), timeout=3):\n    pass\n", image)
 
+    def test_image_execution_group_template_uses_one_with_and_a_fresh_match_guard(self):
+        for policy in ("wait", "cancel", "concurrent"):
+            with self.subTest(policy=policy):
+                template = {"kind": "image_execution_group", "label": "Ready action", "policy": policy,
+                            "target_id": "Ready button"}
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                self.assertEqual(
+                    "with macro.execution_group('Ready action', policy=" + repr(policy) +
+                    ", entry_check=lambda: macro.detect_image('Ready button')) as _macrion_group_1:\n"
+                    "    if _macrion_group_1.allowed:\n        pass\n    else:\n        pass\n",
+                    result["analysis"]["source"],
+                )
+                self.assertEqual(["With"], [statement["kind"] for statement in result["analysis"]["statements"]])
+
+    def test_fresh_group_names_do_not_overwrite_authored_normalized_identifiers(self):
+        source = ("_macrion_group_1 = 99\nfrom package import thing as _macrion_group_2\n"
+                  "def existing(_ｍａｃｒｉｏｎ_ｇｒｏｕｐ_３):\n    pass\n")
+        template = {"kind": "image_execution_group", "label": "Ready", "policy": "wait", "target_id": "ready"}
+        result = self.insert(source, template=template)
+        self.assert_structure_applied(source, result)
+        self.assertIn("as _macrion_group_4:", result["analysis"]["source"])
+        second = self.insert(result["analysis"]["source"], template=template)
+        self.assert_structure_applied(result["analysis"]["source"], second)
+        self.assertIn("as _macrion_group_5:", second["analysis"]["source"])
+
+    def test_group_image_result_is_exposed_only_under_allowed_body_and_inherits_normal_blocks(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n"
+                  "        for index in range(2):\n"
+                  "            if macro.detect_image('extra'):\n                pass\n"
+                  "            else:\n                pass\n"
+                  "    else:\n        pass\n")
+        analysis = self.analyze(source)
+        expected = [{"binding": "group", "target_id": "ready", "label": "Ready"}]
+        self.assertEqual([], analysis["root_block"]["image_results"])
+        group_body = analysis["statements"][0]["blocks"][0]
+        self.assertEqual([], group_body["image_results"])
+        condition = group_body["statements"][0]
+        allowed, denied = condition["blocks"]
+        self.assertEqual(expected, allowed["image_results"])
+        self.assertEqual([], denied["image_results"])
+        loop_body = allowed["statements"][0]["blocks"][0]
+        self.assertEqual(expected, loop_body["image_results"])
+        for child in loop_body["statements"][0]["blocks"]:
+            self.assertEqual(expected, child["image_results"])
+
+    def test_group_matches_do_not_cross_function_async_function_or_class_definition_scopes(self):
+        source = ("with macro.execution_group(name='Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n"
+                  "        def nested():\n            if group.allowed:\n                pass\n"
+                  "        async def async_nested():\n            if group.allowed:\n                pass\n"
+                  "        class Nested:\n            if group.allowed:\n                pass\n")
+        allowed = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual([{"binding": "group", "target_id": "ready", "label": "Ready"}], allowed["image_results"])
+        for definition in allowed["statements"]:
+            definition_body = definition["blocks"][0]
+            self.assertEqual([], definition_body["image_results"])
+            self.assertEqual([], definition_body["statements"][0]["blocks"][0]["image_results"])
+
+    def test_nested_image_groups_offer_both_active_results_and_optional_labels(self):
+        source = ("with macro.execution_group('Outer', entry_check=lambda: macro.detect_image('ready')) as outer:\n"
+                  "    if outer.allowed:\n"
+                  "        with macro.execution_group(label, entry_check=lambda: macro.detect_image('popup')) as inner:\n"
+                  "            if inner.allowed:\n                pass\n            else:\n                pass\n")
+        outer = {"binding": "outer", "target_id": "ready", "label": "Outer"}
+        inner = {"binding": "inner", "target_id": "popup", "label": None}
+        outer_body = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        inner_with_body = outer_body["statements"][0]["blocks"][0]
+        self.assertEqual([outer], inner_with_body["image_results"])
+        allowed, denied = inner_with_body["statements"][0]["blocks"]
+        self.assertEqual([outer, inner], allowed["image_results"])
+        self.assertEqual([outer], denied["image_results"])
+
+    def test_tap_group_result_generates_only_a_reference_to_the_current_entry_match(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        pass\n    else:\n        pass\n")
+        block_id = "statement/0/body/0/body"
+        result = self.insert(source, block_id, {"kind": "tap_group_result", "binding": "group"})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("        pass\n", "        pass\n        macro.tap(group.entry_result['x'], group.entry_result['y'])\n", 1),
+                         result["analysis"]["source"])
+        self.assertEqual(1, result["analysis"]["source"].count("detect_image"))
+
+    def test_tap_group_result_rejects_missing_unguarded_else_and_stale_bindings(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        pass\n    else:\n        pass\n")
+        template = {"kind": "tap_group_result", "binding": "group"}
+        for block_id in ("statement", "statement/0/body", "statement/0/body/0/orelse"):
+            with self.subTest(block_id=block_id):
+                self.assert_rejected(source, self.insert(source, block_id, template))
+        self.assert_rejected(source, self.insert(source, "statement/0/body/0/body", {**template, "binding": "missing"}))
+        self.assert_rejected(source, self.insert(source, "statement/0/body/0/body", template, revision="stale"))
+        changed = source.replace("if group.allowed:", "if True:")
+        self.assert_rejected(changed, self.insert(changed, "statement/0/body/0/body", template))
+
+    def test_group_result_recognition_rejects_ambiguous_checks_guards_and_overwrites(self):
+        expressions = (
+            "macro.execution_group('Ready', entry_check=lambda value: macro.detect_image('ready'))",
+            "macro.execution_group('Ready', entry_check=lambda: macro.detect_image(target))",
+            "macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready', threshold=0.8))",
+            "macro.execution_group('Ready', entry_check=lambda: custom.detect_image('ready'))",
+            "macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready'), **options)",
+            "macro.execution_group('Ready', policy='unknown', entry_check=lambda: macro.detect_image('ready'))",
+            "other.execution_group('Ready', entry_check=lambda: macro.detect_image('ready'))",
+        )
+        template = {"kind": "tap_group_result", "binding": "group"}
+        for expression in expressions:
+            with self.subTest(expression=expression):
+                source = "with " + expression + " as group:\n    if group.allowed:\n        pass\n"
+                body = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                self.assertEqual([], body["image_results"])
+                self.assert_rejected(source, self.insert(source, body["id"], template))
+        for guard in ("not group.allowed", "group.allowed and ready", "group.allowed == True"):
+            with self.subTest(guard=guard):
+                source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                          "    if " + guard + ":\n        pass\n")
+                self.assert_rejected(source, self.insert(source, "statement/0/body/0/body", template))
+        for overwrite in ("group = other", "group.entry_result = other", "del group", "import package as group"):
+            with self.subTest(overwrite=overwrite):
+                source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                          "    " + overwrite + "\n    if group.allowed:\n        pass\n")
+                self.assert_rejected(source, self.insert(source, "statement/0/body/1/body", template))
+
+    def test_group_and_tap_templates_preserve_unicode_and_reject_identifier_or_policy_injection(self):
+        template = {"kind": "image_execution_group", "label": "'); evil(); # 😀", "policy": "wait",
+                    "target_id": "'); evil(); # ready"}
+        result = self.insert("", template=template)
+        self.assert_structure_applied("", result)
+        allowed = result["analysis"]["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual([{"binding": "_macrion_group_1", "target_id": template["target_id"], "label": template["label"]}],
+                         allowed["image_results"])
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as K:\n"
+                  "    if K.allowed:\n        pass\n")
+        normalized = self.insert(source, "statement/0/body/0/body", {"kind": "tap_group_result", "binding": "Ｋ"})
+        self.assert_structure_applied(source, normalized)
+        self.assertIn("macro.tap(K.entry_result['x'], K.entry_result['y'])", normalized["analysis"]["source"])
+        for binding in ("group.entry_result", "K); evil(); #", "macro", "if", "bad name", "Ｋ\nraise RuntimeError()"):
+            with self.subTest(binding=binding):
+                self.assert_rejected(source, self.insert(source, "statement/0/body/0/body", {"kind": "tap_group_result", "binding": binding}))
+        for overrides in ({"policy": "wait'); evil(); #"}, {"label": ""}, {"target_id": ""}, {"binding": "custom"}):
+            with self.subTest(overrides=overrides):
+                self.assert_rejected("", self.insert("", template={**template, **overrides}))
+
     def test_source_patch_and_generated_suite_indentation_preserve_crlf_tabs_and_unicode(self):
         source = "# 😀 café\r\ndef battle():\r\n\tmacro.report('keep')"
         result = self.insert(source, "statement/0/body", {"kind": "repeat", "count": 2})

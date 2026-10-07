@@ -40,7 +40,7 @@ class PythonRoutineRuntimeTest {
             assertEquals("CPython runtime tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 runtime:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full runtime contract suite, found $testCount tests:\n$output", testCount >= 24)
+            assertTrue("Expected the full runtime contract suite, found $testCount tests:\n$output", testCount >= 29)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()

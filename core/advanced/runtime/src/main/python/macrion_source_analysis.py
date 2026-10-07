@@ -249,11 +249,90 @@ def _statement_metadata(node, positions, tokens):
     }
 
 
+def _image_group_result(node):
+    """Recognize an exact fresh image entry check without evaluating authored code."""
+    if not isinstance(node, ast.With) or len(node.items) != 1:
+        return None
+    item = node.items[0]
+    call = item.context_expr
+    if not isinstance(item.optional_vars, ast.Name) or item.optional_vars.id == "macro" or \
+            not _macro_call(call, "execution_group") or len(call.args) > 1 or \
+            any(isinstance(argument, ast.Starred) for argument in call.args):
+        return None
+    keywords = {argument.arg: argument.value for argument in call.keywords}
+    if len(keywords) != len(call.keywords) or set(keywords) - {"name", "policy", "entry_check"} or \
+            (call.args and "name" in keywords):
+        return None
+    policy = keywords.get("policy")
+    if policy is not None and (not isinstance(policy, ast.Constant) or policy.value not in ("wait", "cancel", "concurrent")):
+        return None
+    check = keywords.get("entry_check")
+    if not isinstance(check, ast.Lambda) or check.args.posonlyargs or check.args.args or \
+            check.args.kwonlyargs or check.args.vararg or check.args.kwarg:
+        return None
+    detection = check.body
+    if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or detection.keywords:
+        return None
+    target = detection.args[0]
+    if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
+        return None
+    binding = item.optional_vars.id
+    # A handwritten reassignment can make a syntactic `binding.allowed` refer to
+    # a different object. Be conservative rather than offer an obsolete match.
+    if any(binding in _written_names(child) for child in node.body):
+        return None
+    label = call.args[0] if call.args else keywords.get("name")
+    return {"binding": binding, "target_id": target.value,
+            "label": label.value if isinstance(label, ast.Constant) and isinstance(label.value, str) else None}
+
+
+def _macro_call(node, method):
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and \
+        node.func.attr == method and isinstance(node.func.value, ast.Name) and node.func.value.id == "macro"
+
+
+def _written_names(node):
+    """Conservative explicit writes; nested function/class bodies own their scopes."""
+    names = set()
+
+    def visit(current):
+        if isinstance(current, (ast.Name, ast.Attribute, ast.Subscript)) and \
+                isinstance(current.ctx, (ast.Store, ast.Del)):
+            root = current
+            while isinstance(root, (ast.Attribute, ast.Subscript)):
+                root = root.value
+            if isinstance(root, ast.Name):
+                names.add(root.id)
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(current.name)
+            # Defaults/decorators execute in the surrounding scope; their bodies do not.
+            for attribute, value in ast.iter_fields(current):
+                if attribute == "body":
+                    continue
+                for child in value if isinstance(value, list) else [value]:
+                    if isinstance(child, ast.AST):
+                        visit(child)
+            return
+        if isinstance(current, ast.alias):
+            names.add(current.asname or current.name.split(".", 1)[0])
+        elif isinstance(current, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and current.name:
+            names.add(current.name)
+        elif isinstance(current, ast.MatchMapping) and current.rest:
+            names.add(current.rest)
+        for child in ast.iter_child_nodes(current):
+            visit(child)
+
+    visit(node)
+    return names
+
+
 def _structure(tree, positions):
     """Map parser-owned list identities; no arbitrary source span is accepted."""
     blocks = {}
 
-    def visit(nodes, identity, is_module=False):
+    def visit(nodes, identity, is_module=False, groups=None, image_results=None):
+        groups = groups or {}
+        image_results = image_results or {}
         reason = None
         indent = ""
         if not is_module:
@@ -267,18 +346,37 @@ def _structure(tree, positions):
                 if not indent or indent.strip(" \t\f"):
                     reason = "Inline suites need the Python editor in this proof."
         blocks[identity] = {"id": identity, "nodes": nodes, "module": is_module,
-                            "indent": indent, "insert_rejection": reason}
+                            "indent": indent, "insert_rejection": reason,
+                            "image_results": list(image_results.values())}
         for index, node in enumerate(nodes):
             statement_id = identity + "/" + str(index)
+            child_groups = groups
+            child_results = image_results
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                child_groups = {}
+                child_results = {}
             if getattr(node, "body", None):
-                visit(node.body, statement_id + "/body")
+                body_groups = child_groups
+                body_results = child_results
+                result = _image_group_result(node)
+                if result is not None:
+                    body_groups = {**child_groups, result["binding"]: result}
+                if isinstance(node, ast.If) and isinstance(node.test, ast.Attribute) and \
+                        node.test.attr == "allowed" and isinstance(node.test.value, ast.Name):
+                    result = child_groups.get(node.test.value.id)
+                    if result is not None:
+                        body_results = {**child_results, result["binding"]: result}
+                visit(node.body, statement_id + "/body", groups=body_groups, image_results=body_results)
             for handler_index, handler in enumerate(getattr(node, "handlers", ())):
-                visit(handler.body, statement_id + "/handler/" + str(handler_index))
+                visit(handler.body, statement_id + "/handler/" + str(handler_index),
+                      groups=child_groups, image_results=child_results)
             for attribute in ("orelse", "finalbody"):
                 if getattr(node, attribute, None):
-                    visit(getattr(node, attribute), statement_id + "/" + attribute)
+                    visit(getattr(node, attribute), statement_id + "/" + attribute,
+                          groups=child_groups, image_results=child_results)
             for case_index, case in enumerate(getattr(node, "cases", ())):
-                visit(case.body, statement_id + "/case/" + str(case_index))
+                visit(case.body, statement_id + "/case/" + str(case_index),
+                      groups=child_groups, image_results=child_results)
 
     visit(tree.body, "statement", is_module=True)
     return blocks
@@ -286,7 +384,7 @@ def _structure(tree, positions):
 
 def _block_metadata(block):
     return {"id": block["id"], "can_insert": block["insert_rejection"] is None,
-            "insert_rejection": block["insert_rejection"]}
+            "insert_rejection": block["insert_rejection"], "image_results": block["image_results"]}
 
 
 def _statements(nodes, path, positions, tokens, structure):
@@ -343,7 +441,7 @@ def _analyze(source):
         "diagnostics": [],
         "statements": [],
         "root_block": {"id": "statement", "label": "Program", "can_insert": False,
-                       "insert_rejection": "Fix the Python draft before adding a visual step."},
+                       "insert_rejection": "Fix the Python draft before adding a visual step.", "image_results": []},
     }
     try:
         tree = ast.parse(source, filename=_FILENAME, mode="exec")
@@ -476,10 +574,18 @@ def _authored_names(tree):
             names.add(node.name)
         elif isinstance(node, ast.MatchMapping) and node.rest:
             names.add(node.rest)
-    return names
+    return {unicodedata.normalize("NFKC", name) for name in names}
 
 
-def _template_source(template, tree):
+def _unique_name(prefix, tree):
+    existing = _authored_names(tree)
+    index = 1
+    while prefix + str(index) in existing:
+        index += 1
+    return prefix + str(index)
+
+
+def _template_source(template, tree, block):
     """Only trusted templates produce code. Strings are always Python literals."""
     if not isinstance(template, dict):
         raise ValueError("Select a supported visual step.")
@@ -500,10 +606,10 @@ def _template_source(template, tree):
             raise ValueError("Enter a finite nonnegative number for " + key + ".")
         return repr(value)
 
-    def identifier():
-        name = unicodedata.normalize("NFKC", text("name", nonempty=True))
+    def identifier(key="name"):
+        name = unicodedata.normalize("NFKC", text(key, nonempty=True))
         if not name.isidentifier() or keyword.iskeyword(name) or name == "macro":
-            raise ValueError("Choose a Python function name; macro is reserved.")
+            raise ValueError("Choose a Python identifier; macro is reserved.")
         return name
 
     kind = template.get("kind")
@@ -513,6 +619,21 @@ def _template_source(template, tree):
     if kind == "delay":
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"
+    if kind == "image_execution_group":
+        require_keys({"label", "policy", "target_id"})
+        policy = text("policy")
+        if policy not in ("wait", "cancel", "concurrent"):
+            raise ValueError("Choose Wait, Cancel, or Concurrent execution.")
+        binding = _unique_name("_macrion_group_", tree)
+        return ("with macro.execution_group(" + repr(text("label", nonempty=True)) + ", policy=" + repr(policy) +
+                ", entry_check=lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) + ")) as " +
+                binding + ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
+    if kind == "tap_group_result":
+        require_keys({"binding"})
+        binding = identifier("binding")
+        if not any(result["binding"] == binding for result in block["image_results"]):
+            raise ValueError("This fresh group result is not available in the selected source block.")
+        return "macro.tap(" + binding + ".entry_result['x'], " + binding + ".entry_result['y'])"
     if kind in ("if", "image_if"):
         if kind == "if":
             require_keys({"condition", "include_else"})
@@ -533,11 +654,7 @@ def _template_source(template, tree):
         count = template.get("count")
         if type(count) is not int or count < 0:
             raise ValueError("Enter a nonnegative whole repeat count.")
-        existing = _authored_names(tree)
-        index = 1
-        while "_macrion_repeat_" + str(index) in existing:
-            index += 1
-        return "for _macrion_repeat_" + str(index) + " in range(" + str(count) + "):\n    pass"
+        return "for " + _unique_name("_macrion_repeat_", tree) + " in range(" + str(count) + "):\n    pass"
     if kind == "function":
         require_keys({"name"})
         name = identifier()
@@ -609,7 +726,7 @@ def apply_structure(source, request_json):
                 start, reason = _before_location(nodes[insertion_index], positions)
                 if reason:
                     return reject(reason)
-            code = _template_source(request.get("template"), tree)
+            code = _template_source(request.get("template"), tree, block)
             generated = ast.parse(code, filename=_FILENAME, mode="exec").body
             if len(generated) != 1:
                 return reject("The visual step did not generate exactly one statement.")

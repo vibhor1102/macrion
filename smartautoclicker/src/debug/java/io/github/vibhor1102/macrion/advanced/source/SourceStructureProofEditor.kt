@@ -118,10 +118,18 @@ private enum class ProofTemplate(val label: Int) {
     DELAY(R.string.source_structure_proof_delay),
     IF(R.string.source_structure_proof_if),
     IMAGE_IF(R.string.source_structure_proof_image_if),
+    IMAGE_GROUP(R.string.source_structure_proof_image_group),
+    TAP_RESULT(R.string.source_structure_proof_tap_result),
     REPEAT(R.string.source_structure_proof_repeat),
     FUNCTION(R.string.source_structure_proof_function),
     CALL(R.string.source_structure_proof_call),
     START_ROUTINE(R.string.source_structure_proof_start_routine),
+}
+
+private enum class ProofExecutionPolicy(val value: String, val label: Int) {
+    WAIT("wait", R.string.source_structure_proof_policy_wait),
+    CANCEL("cancel", R.string.source_structure_proof_policy_cancel),
+    CONCURRENT("concurrent", R.string.source_structure_proof_policy_concurrent),
 }
 
 @Composable
@@ -142,6 +150,9 @@ private fun InsertDialog(
     var count by remember { mutableStateOf("2") }
     var name by remember { mutableStateOf("routine") }
     var label by remember { mutableStateOf("Parallel routine") }
+    var groupLabel by remember { mutableStateOf("Screen actions") }
+    var policy by remember { mutableStateOf(ProofExecutionPolicy.WAIT) }
+    var resultBinding by remember { mutableStateOf(selection.block.imageResults.firstOrNull()?.binding) }
 
     val delayValue = delay.nonnegativeDouble()
     val timeoutValue = timeout.nonnegativeDouble()
@@ -153,6 +164,11 @@ private fun InsertDialog(
         ProofTemplate.IMAGE_IF -> if (targetId.isNotBlank() && timeoutValue != null) {
             PythonSourceTemplate.ImageIf(targetId, timeoutValue, includeElse)
         } else null
+        ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank()) {
+            PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId)
+        } else null
+        ProofTemplate.TAP_RESULT -> selection.block.imageResults.firstOrNull { it.binding == resultBinding }
+            ?.let { PythonSourceTemplate.TapGroupResult(it.binding) }
         ProofTemplate.REPEAT -> countValue?.let { PythonSourceTemplate.Repeat(it) }
         ProofTemplate.FUNCTION -> name.takeIf(String::isNotBlank)?.let { PythonSourceTemplate.Function(it) }
         ProofTemplate.CALL -> name.takeIf(String::isNotBlank)?.let { PythonSourceTemplate.Call(it) }
@@ -192,7 +208,7 @@ private fun InsertDialog(
                     ProofTemplate.IF -> ProofCheck(
                         condition, { condition = it }, R.string.source_structure_proof_condition,
                     )
-                    ProofTemplate.IMAGE_IF -> {
+                    ProofTemplate.IMAGE_IF, ProofTemplate.IMAGE_GROUP -> {
                         if (imageTargets.isEmpty()) {
                             ProofField(targetId, { targetId = it }, R.string.source_structure_proof_target_id, targetId.isBlank())
                             Text(stringResource(R.string.source_structure_proof_target_manual), style = MaterialTheme.typography.bodySmall)
@@ -204,8 +220,33 @@ private fun InsertDialog(
                                 }
                             }
                         }
-                        ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
-                        if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
+                        if (chosen == ProofTemplate.IMAGE_IF) {
+                            ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
+                            if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
+                        } else {
+                            ProofField(groupLabel, { groupLabel = it }, R.string.source_structure_proof_group_label, groupLabel.isBlank())
+                            Text(stringResource(R.string.source_structure_proof_group_notice), style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.source_structure_proof_nested_group_notice), style = MaterialTheme.typography.bodySmall)
+                            ProofExecutionPolicy.entries.forEach { option ->
+                                TextButton(enabled = policy != option, onClick = { policy = option }) {
+                                    Text(stringResource(option.label))
+                                }
+                            }
+                            Text(stringResource(policy.label), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    ProofTemplate.TAP_RESULT -> {
+                        Text(stringResource(R.string.source_structure_proof_tap_notice), style = MaterialTheme.typography.bodySmall)
+                        if (selection.block.imageResults.isEmpty()) {
+                            Text(stringResource(R.string.source_structure_proof_no_group_result))
+                        } else {
+                            selection.block.imageResults.forEach { result ->
+                                val targetName = imageTargets.firstOrNull { it.first == result.targetId }?.second ?: result.targetId
+                                TextButton(enabled = resultBinding != result.binding, onClick = { resultBinding = result.binding }) {
+                                    Text(stringResource(R.string.source_structure_proof_match_label, targetName, result.label ?: result.binding))
+                                }
+                            }
+                        }
                     }
                     ProofTemplate.REPEAT -> {
                         ProofField(count, { count = it }, R.string.source_structure_proof_count, countValue == null)

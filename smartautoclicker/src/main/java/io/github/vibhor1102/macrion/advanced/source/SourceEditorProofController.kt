@@ -127,6 +127,12 @@ internal class SourceEditorProofController(
             )
             return
         }
+        if (template is PythonSourceTemplate.TapGroupResult &&
+            block.imageResults.none { it.binding == template.binding }
+        ) {
+            mutableState.value = current.copy(message = "This fresh group result is not available here.")
+            return
+        }
         applyStructure(
             current,
             PythonSourceStructureRequest.Insert(analysis.revision, block.id, beforeStatementId, template),

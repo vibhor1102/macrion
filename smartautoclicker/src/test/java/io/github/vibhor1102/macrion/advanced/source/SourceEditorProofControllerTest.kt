@@ -209,6 +209,63 @@ class SourceEditorProofControllerTest {
     }
 
     @Test
+    fun `fresh match tap insertion requires the selected current block to expose its binding`() = runTest {
+        val original = "macro.report('ready')\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(original)
+            val root = initial.rootBlock!!.copy(imageResults = listOf(PythonSourceImageResult("group", "ready", "Ready action")))
+            proof.service.analyses.single().result.complete(initial.copy(rootBlock = root))
+            runCurrent()
+
+            val tap = PythonSourceTemplate.TapGroupResult("group")
+            proof.controller.insertStatement(root, tap)
+            runCurrent()
+            assertEquals(PythonSourceStructureRequest.Insert(initial.revision, root.id, null, tap),
+                proof.service.structures.single().request)
+            proof.service.structures.single().result.complete(
+                PythonSourceStructureResult(false, initial.copy(rootBlock = root), "Fixture rejection", null),
+            )
+            runCurrent()
+
+            proof.controller.insertStatement(root, PythonSourceTemplate.TapGroupResult("missing"))
+            proof.controller.insertStatement(root.copy(), tap)
+            runCurrent()
+            assertEquals(1, proof.service.structures.size)
+            assertEquals(original, proof.state.source)
+            assertTrue(proof.saved.isEmpty())
+        }
+    }
+
+    @Test
+    fun `code editing revokes a previously available fresh match before analysis completes`() = runTest {
+        val original = "macro.report('ready')\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(original)
+            val root = initial.rootBlock!!.copy(imageResults = listOf(PythonSourceImageResult("group", "ready")))
+            proof.service.analyses.single().result.complete(initial.copy(rootBlock = root))
+            runCurrent()
+
+            val draft = "# guard removed in Python\n" + original
+            proof.controller.setSource(draft)
+            proof.controller.insertStatement(root, PythonSourceTemplate.TapGroupResult("group"))
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertEquals(draft, proof.state.source)
+            assertNull(proof.state.analysis)
+
+            val next = structuralAnalysis(draft)
+            proof.service.analyses.last().result.complete(next)
+            runCurrent()
+            proof.controller.insertStatement(next.rootBlock!!, PythonSourceTemplate.TapGroupResult("group"))
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
     fun `deleting the last nested statement accepts the exact replacement with pass`() = runTest {
         val original = "def battle():\n    macro.report('ready')\n# stay\n"
         withEditor(original) { proof ->

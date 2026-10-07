@@ -82,6 +82,7 @@ class _ExecutionGroup(AbstractContextManager):
         self.name = name
         self.policy = policy
         self.entry_check = entry_check
+        self.entry_result = None
         self.allowed = False
         self.token = None
         self.children = []
@@ -106,9 +107,11 @@ class _ExecutionGroup(AbstractContextManager):
             if self.owns_turn:
                 runtime._acquire_group(self)
             runtime.checkpoint()
-            self.allowed = (
-                True if self.entry_check is None else bool(runtime.check(self.entry_check))
-            )
+            if self.entry_check is None:
+                self.allowed = True
+            else:
+                self.entry_result = runtime.check(self.entry_check)
+                self.allowed = bool(self.entry_result)
             runtime._emit(
                 "group_started" if self.allowed else "group_skipped",
                 group=self.name,
@@ -222,7 +225,12 @@ class Runtime:
         return handle
 
     def execution_group(self, name, policy="wait", entry_check=None):
-        """Get a group context; explicitly guard its body with group.allowed."""
+        """Guard the body with allowed and use entry_result for its fresh match.
+
+        The entry check runs once after admission, preserving its return value
+        without rewriting earlier observations. Without a check, allowed is
+        True and entry_result remains None.
+        """
         self._check_callback()
         return _ExecutionGroup(self, name, policy, entry_check)
 
