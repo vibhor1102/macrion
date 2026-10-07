@@ -73,7 +73,8 @@ class LocalServiceLaunchStateTest {
                 every { dumb.isRunning } returns MutableStateFlow(false)
                 every { dumb.isInitialized() } returns false
                 val overlays = mockk<OverlayManager>(relaxed = true)
-                every { overlays.isEmpty() } returns true
+                var overlayEmpty = true
+                every { overlays.isEmpty() } answers { overlayEmpty }
                 every { overlays.isStackHidden } returns MutableStateFlow(false)
                 every { overlays.backStackTopFlow } returns emptyFlow()
                 var startedCount = 0
@@ -101,8 +102,12 @@ class LocalServiceLaunchStateTest {
                     assertTrue(ScreenProofReservation.tryAcquire(owner))
                     assertFalse(service.launchSmartScenario(-1, Intent(), smartScenario))
                     assertFalse(service.launchDumbScenario(dumbScenario))
-                    // The ordinary idle Stop path must also leave the proof's shared recorder alone.
+                    // A loaded Advanced overlay makes the shared stack nonempty; legacy Stop and
+                    // replacement still must not close its windows or capture while it owns the lease.
+                    overlayEmpty = false
                     service.stopScenario()
+                    service.replaceDumbScenario(dumbScenario)
+                    service.replaceSmartScenario(-1, Intent(), smartScenario)
                     dispatcher.scheduler.runCurrent()
                     assertFalse(service.isStarted)
                     assertNull(service.getSmartScenarioId())
@@ -113,10 +118,13 @@ class LocalServiceLaunchStateTest {
                         processingCalls.startScreenRecord(any(), any())
                         processingCalls.stopScreenRecord()
                         dumb.init(any())
+                        dumb.release()
                         overlays.navigateTo(any(), any(), any())
+                        overlays.closeAll(any())
                     }
 
                     ScreenProofReservation.release(owner)
+                    overlayEmpty = true
                     assertTrue(if (startSmart) service.launchSmartScenario(-1, Intent(), smartScenario)
                         else service.launchDumbScenario(dumbScenario))
                     assertTrue(service.isStarted)

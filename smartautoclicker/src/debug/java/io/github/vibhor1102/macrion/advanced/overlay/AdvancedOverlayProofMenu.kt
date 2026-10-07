@@ -1,0 +1,152 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.vibhor1102.macrion.advanced.overlay
+
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
+import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
+import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
+import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
+import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
+import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.github.vibhor1102.macrion.core.ui.R as UiR
+
+/** Small architecture diagnostic; the controlled target screen owns detailed run feedback. */
+internal class AdvancedOverlayProofMenu(
+    private val state: StateFlow<OverlayMacroProofState>,
+    private val onPlay: () -> Unit,
+    private val onStop: () -> Unit,
+    private val onSettingsUpdated: (Map<String, AdvancedSettingValue>) -> Unit,
+    private val onClose: () -> Unit,
+    private val onAttached: (Boolean) -> Unit = {},
+    private val onDisposed: () -> Unit = {},
+) : OverlayMenu(theme = UiR.style.AppTheme) {
+
+    private val runButtonId = View.generateViewId()
+    private val settingsButtonId = View.generateViewId()
+    private val closeButtonId = View.generateViewId()
+    private lateinit var menuView: ViewGroup
+    private var stopKeyHandled = false
+    private val attachmentHandler = Handler(Looper.getMainLooper())
+    private var disposed = false
+    private var attachmentReported = false
+    private val attachmentCheck = Runnable { reportAttachment(menuView.isAttachedToWindow) }
+    private val attachmentListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) {
+            attachmentHandler.post { if (!disposed) reportAttachment(true) }
+        }
+
+        override fun onViewDetachedFromWindow(view: View) {
+            attachmentHandler.post { if (!disposed) reportAttachment(false) }
+        }
+    }
+
+    override val isDragToDismissEnabled: Boolean = true
+
+    override fun onTuckedDismiss() = onClose()
+
+    override fun onCreate() {
+        super.onCreate()
+        updateControls(state.value)
+        // View.post never runs for a menu whose WindowManager.addView failed.
+        attachmentHandler.postDelayed(attachmentCheck, 1_000L)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                state.collect(::updateControls)
+            }
+        }
+    }
+
+    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup =
+        createOverlayMenuLayout(
+            context = context,
+            buttons = listOf(
+                OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow, R.string.overlay_macro_proof_play),
+                OverlayMenuButton(settingsButtonId, UiR.drawable.ic_settings_filled, R.string.overlay_macro_proof_settings),
+                OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
+                OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
+            ),
+        ).also {
+            menuView = it
+            it.addOnAttachStateChangeListener(attachmentListener)
+        }
+
+    private fun reportAttachment(attached: Boolean) {
+        if (disposed || attached && attachmentReported) return
+        attachmentReported = attached
+        if (attached) attachmentHandler.removeCallbacks(attachmentCheck)
+        onAttached(attached)
+    }
+
+    override fun onDestroy() {
+        disposed = true
+        attachmentHandler.removeCallbacksAndMessages(null)
+        menuView.removeOnAttachStateChangeListener(attachmentListener)
+        super.onDestroy()
+        onDisposed()
+    }
+
+    private fun updateControls(current: OverlayMacroProofState) {
+        val runButton = menuView.findOverlayView<OverlayMenuButtonView>(runButtonId)
+        runButton.setImageResource(if (current.isRunning) UiR.drawable.ic_stop else UiR.drawable.ic_play_arrow)
+        runButton.contentDescription = context.getString(
+            if (current.isRunning) R.string.overlay_macro_proof_stop else R.string.overlay_macro_proof_play,
+        )
+        setMenuItemViewEnabled(
+            runButton,
+            current.isLoaded && (current.canPlay || current.isRunning),
+        )
+        setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded)
+        setMenuItemViewEnabled(
+            menuView.findOverlayView(closeButtonId),
+            current.phase != OverlayMacroProofPhase.EMPTY,
+        )
+    }
+
+    override fun onMenuItemClicked(viewId: Int) {
+        val current = state.value
+        when (viewId) {
+            runButtonId -> if (current.isLoaded) {
+                if (current.isRunning) onStop() else if (current.canPlay) onPlay()
+            }
+            settingsButtonId -> if (current.isLoaded) {
+                overlayManager.navigateTo(
+                    context,
+                    AdvancedOverlayProofSettingsDialog(state, onSettingsUpdated, onStop),
+                )
+            }
+            closeButtonId -> onClose()
+        }
+    }
+
+    override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
+        if (!keyEvent.isStopScenarioKey()) return false
+        when (keyEvent.action) {
+            KeyEvent.ACTION_DOWN -> if (state.value.isRunning) {
+                stopKeyHandled = true
+                onStop()
+                return true
+            }
+            KeyEvent.ACTION_UP -> if (stopKeyHandled) {
+                stopKeyHandled = false
+                return true
+            }
+        }
+        return false
+    }
+}

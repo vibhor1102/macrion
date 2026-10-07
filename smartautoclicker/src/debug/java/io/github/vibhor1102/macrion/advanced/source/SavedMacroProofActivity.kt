@@ -48,6 +48,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.screenProofPattern
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
@@ -79,8 +80,9 @@ class SavedMacroProofActivity : ComponentActivity() {
             var selected by remember { mutableStateOf<LiteralSelection?>(null) }
             LaunchedEffect(viewModel.launchId) {
                 viewModel.launchId?.let { id ->
+                    val activity = if (viewModel.launchWithOverlay) OverlayMacroProofActivity::class.java else ScreenProofActivity::class.java
                     viewModel.consumeLaunch()
-                    startActivity(Intent(this@SavedMacroProofActivity, ScreenProofActivity::class.java)
+                    startActivity(Intent(this@SavedMacroProofActivity, activity)
                         .putExtra(ScreenProofActivity.EXTRA_MACRO_ID, id))
                 }
             }
@@ -123,6 +125,11 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     enabled = !viewModel.saving && state.canEditStructure,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_open_run)) }
+                                OutlinedButton(
+                                    onClick = { viewModel.save(runAfter = true, overlay = true) },
+                                    enabled = !viewModel.saving && state.canEditStructure,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.overlay_macro_proof_open)) }
                                 OutlinedButton(
                                     onClick = { viewModel.save(runAfter = false) },
                                     enabled = dirty && !viewModel.saving && !state.isApplying,
@@ -216,6 +223,8 @@ internal class SavedMacroProofViewModel(application: Application) : AndroidViewM
         private set
     var launchId by mutableStateOf<String?>(null)
         private set
+    var launchWithOverlay by mutableStateOf(false)
+        private set
 
     init { load() }
 
@@ -243,7 +252,7 @@ internal class SavedMacroProofViewModel(application: Application) : AndroidViewM
         }
     }
 
-    fun save(runAfter: Boolean) {
+    fun save(runAfter: Boolean, overlay: Boolean = false) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
         if (saving || (runAfter && !state.canEditStructure)) return
@@ -257,7 +266,10 @@ internal class SavedMacroProofViewModel(application: Application) : AndroidViewM
                 }
                 document = saved
                 message = "Saved revision ${saved.revision}."
-                if (runAfter) launchId = saved.id
+                if (runAfter) {
+                    launchWithOverlay = overlay
+                    launchId = saved.id
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

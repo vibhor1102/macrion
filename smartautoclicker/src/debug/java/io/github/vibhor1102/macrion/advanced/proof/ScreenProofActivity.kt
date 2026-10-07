@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -264,22 +263,9 @@ class ScreenProofActivity : ComponentActivity() {
 
     private suspend fun refreshSavedDocument(id: String) {
         val document = withContext(Dispatchers.IO) { store.snapshot(id) }
-        val images = withContext(Dispatchers.IO) {
-            listOf("ready", "done").map { targetId ->
-                val bytes = document.draft.imageTargets.first { it.id == targetId }.encodedImage
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                check(bounds.outWidth > 0 && bounds.outHeight > 0 &&
-                    bounds.outWidth.toLong() * bounds.outHeight <= 4L * 1024 * 1024
-                ) { "The saved target is invalid or too large for the screen proof." }
-                checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                    BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })) {
-                    "The saved target cannot be decoded."
-                }
-            }
-        }
-        readyBitmap = images[0]
-        doneBitmap = images[1]
+        val images = withContext(Dispatchers.IO) { decodeScreenProofImages(document) }
+        readyBitmap = images.first
+        doneBitmap = images.second
         savedDocument = document
         settingText = (document.settingValues()["settle_seconds"] as? AdvancedSettingValue.DecimalValue)?.value?.toString() ?: "2"
     }

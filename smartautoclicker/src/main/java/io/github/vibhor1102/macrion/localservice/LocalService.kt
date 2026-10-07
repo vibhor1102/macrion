@@ -131,6 +131,8 @@ class LocalService(
     internal val isStarted: Boolean
         get() = state.isStarted
 
+    override fun getOverlayContext(): Context = context
+
     override fun isSmartScreenRecordActive(): Boolean =
         state.isStarted && state.isSmartLoaded && smartProcessingRepository.isScreenRecordActive()
 
@@ -270,6 +272,7 @@ class LocalService(
         )
 
     override fun stopScenario() {
+        if (ScreenProofReservation.isReserved() && !state.isStarted) return
         CrashDiagnostics.record(CrashDiagnostics.Event.SCENARIO_STOP_REQUESTED)
         serviceScope.launch { scenarioChangeMutex.withLock { stopAndWait() } }
     }
@@ -319,6 +322,7 @@ class LocalService(
     }
 
     private suspend fun stopAndWait(): Boolean {
+        if (ScreenProofReservation.isReserved() && !state.isStarted) return false
         if (isCleanForFreshLaunch()) return true
         state = state.copy(isStarted = false, isSmartLoaded = false)
         scenarioSwitcherOpeningJob?.cancel()
@@ -384,6 +388,7 @@ class LocalService(
     }
 
     private fun play() {
+        if (!state.isStarted) return
         serviceScope.launch {
             if (state.isSmartLoaded && !smartProcessingRepository.isDetectionActive()) {
                 if (shouldStartPaywall()) startPaywall()
@@ -419,6 +424,7 @@ class LocalService(
     }
 
     private fun pause() {
+        if (!state.isStarted) return
         serviceScope.launch {
             when {
                 dumbEngine.isRunning.value -> dumbEngine.stopDumbScenario()
@@ -484,10 +490,12 @@ class LocalService(
     }
 
     private fun hideMenu() {
+        if (!state.isStarted) return
         overlayManager.hideAll()
     }
 
     private fun showMenu() {
+        if (!state.isStarted) return
         overlayManager.restoreVisibility()
     }
 

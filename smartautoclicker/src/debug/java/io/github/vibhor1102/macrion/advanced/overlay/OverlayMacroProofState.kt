@@ -1,0 +1,25 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.overlay
+
+import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofState
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingDeclaration
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+
+internal enum class OverlayMacroProofPhase { EMPTY, LOADING, LOADED, CLOSING, ERROR }
+
+internal data class OverlayMacroProofState(
+    val phase: OverlayMacroProofPhase = OverlayMacroProofPhase.EMPTY,
+    val run: PythonWorkerProofState = PythonWorkerProofState(),
+    val macroName: String = "",
+    val macroId: String? = null,
+    val revision: Long? = null,
+    val settings: List<AdvancedSettingDeclaration> = emptyList(),
+    val chosenValues: Map<String, AdvancedSettingValue> = emptyMap(),
+    val events: List<String> = emptyList(),
+    val targetVisible: Boolean = true,
+    val targetAreaValid: Boolean = false,
+) {
+    val isLoaded: Boolean get() = phase == OverlayMacroProofPhase.LOADED
+    val isRunning: Boolean get() = run.isActive
+    val canPlay: Boolean get() = isLoaded && !isRunning && targetVisible && targetAreaValid
+}

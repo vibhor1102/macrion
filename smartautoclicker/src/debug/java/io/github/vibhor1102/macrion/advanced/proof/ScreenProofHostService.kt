@@ -44,8 +44,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
-import org.json.JSONArray
-import org.json.JSONObject
 
 /** Host capabilities for a controlled foreground target. Authored Python executes only in the worker. */
 @AndroidEntryPoint
@@ -124,7 +122,7 @@ internal class ScreenProofHostService : Service() {
                 val declaration = declarations[key] ?: throw IllegalArgumentException("Unknown macro setting: $key")
                 checkNotNull(store).readSetting(frozen.id, declaration)
             }
-            session.snapshotJson = frozen?.workerMetadataJson()
+            session.snapshotJson = frozen?.screenProofWorkerMetadataJson()
             session.capabilities = ScreenProofCapabilities(
                 recorder, actions, nativeDispatcher, readyBitmap, doneBitmap, targetArea, dimensions,
                 ownedImageTargets = frozen?.draft?.imageTargets,
@@ -340,16 +338,6 @@ internal class ScreenProofHostService : Service() {
             }
         }
     }
-
-    /** Metadata describes only this Play's declarations; chosen values are requested live from the host. */
-    private fun AdvancedMacroDocument.workerMetadataJson(): String = JSONObject()
-        .put("id", id).put("revision", revision).put("name", draft.name)
-        .put("targets", JSONArray(draft.imageTargets.map { it.id }))
-        .put("settings", JSONObject().also { values ->
-            draft.settings.forEach { declaration ->
-                values.put(declaration.key, declaration.defaultValue.asScreenProofJsonValue())
-            }
-        }).toString()
 
     private companion object {
         const val CHANNEL_ID = "advanced_screen_proof"

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Internal architecture proof controls. -->
+<resources>
+    <string name="overlay_macro_proof_play" translatable="false">Play macro run</string>
+    <string name="overlay_macro_proof_stop" translatable="false">Stop macro run</string>
+    <string name="overlay_macro_proof_settings" translatable="false">Macro settings</string>
+    <string name="overlay_macro_proof_close" translatable="false">Close loaded macro</string>
+    <string name="overlay_macro_proof_move" translatable="false">Move toolbar</string>
+    <string name="overlay_macro_proof_setting_value" translatable="false">settle_seconds: %1$s seconds</string>
+    <string name="overlay_macro_proof_setting_missing" translatable="false">This macro has no numeric settle_seconds setting.</string>
+    <string name="overlay_macro_proof_live_read" translatable="false">Saved values apply to later reads. An action already underway keeps its original value.</string>
+    <string name="overlay_macro_proof_use_zero" translatable="false">Use 0 seconds</string>
+    <string name="overlay_macro_proof_use_four" translatable="false">Use 4 seconds</string>
+</resources>

@@ -18,10 +18,14 @@
 package io.github.vibhor1102.macrion.core.common.accessibility.domain
 
 import android.content.Intent
+import android.content.Context
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 
 interface LocalAccessibilityService {
+
+    /** Accessibility windows must use this service's WindowManager token. */
+    fun getOverlayContext(): Context
 
     fun isScenarioRunning(): Boolean
     fun isSmartScreenRecordActive(): Boolean

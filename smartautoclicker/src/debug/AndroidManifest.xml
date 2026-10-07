@@ -3,6 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity
+            android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity"
+            android:exported="false" />
+        <service
+            android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofHostService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <activity
             android:name="io.github.vibhor1102.macrion.advanced.source.SavedMacroProofActivity"
             android:exported="false" />
         <activity

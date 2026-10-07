@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overlay_macro_proof_open" translatable="false">Save and open overlay proof</string>
+    <string name="overlay_macro_proof_title" translatable="false">Advanced overlay proof</string>
+    <string name="overlay_macro_proof_notice" translatable="false">Load capture, then use Play, Stop and Settings on the draggable toolbar. Completion and Stop keep it loaded. Close releases the session. Keep the toolbar clear of this target.</string>
+    <string name="overlay_macro_proof_load" translatable="false">Load overlay</string>
+    <string name="overlay_macro_proof_phase" translatable="false">Session: %1$s · Run: %2$s</string>
+    <string name="overlay_macro_proof_other_macro" translatable="false">Another macro owns the loaded overlay. Close it before loading this proof.</string>
+</resources>
