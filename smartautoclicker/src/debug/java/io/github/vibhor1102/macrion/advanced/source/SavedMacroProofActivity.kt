@@ -206,6 +206,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 ) { Text(stringResource(R.string.saved_macro_proof_functions)) }
                                 Text(stringResource(R.string.saved_macro_proof_functions_notice))
                                 OutlinedButton(
+                                    onClick = { selected = null; viewModel.createProgressLoopsProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.progress_loop_saved_proof_create)) }
+                                Text(stringResource(R.string.progress_loop_saved_proof_create_notice))
+                                OutlinedButton(
                                     onClick = { selected = null; viewModel.createMovingTargetProof(capturedDisplaySize()) },
                                     enabled = !viewModel.busy && !state.isApplying,
                                     modifier = Modifier.fillMaxWidth(),
@@ -923,6 +929,13 @@ internal class SavedMacroProofViewModel(
 
     fun createFunctionReuseProof() = createPreparedProof("Reusable functions proof", "function-reuse.py", settings = emptyList())
 
+    fun createProgressLoopsProof() = createPreparedProof(
+        "Progress and loops proof", "progress-loops.py", settings = listOf(
+            AdvancedSettingDeclaration("round_limit", "Round limit", AdvancedSettingValue.IntegerValue(3)),
+            AdvancedSettingDeclaration("round_delay", "Round delay (seconds)", AdvancedSettingValue.DecimalValue(2.0)),
+        ), localOnly = true,
+    )
+
     fun createMovingTargetProof(dimensions: Point) = createPreparedProof(
         "Moving image target proof", "moving-target.py", settings = emptyList(), movingDimensions = Point(dimensions),
     )
@@ -955,6 +968,7 @@ internal class SavedMacroProofViewModel(
         generalDimensions: Point? = null,
         colorDimensions: Point? = null,
         textDimensions: Point? = null,
+        localOnly: Boolean = false,
     ) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
@@ -976,7 +990,7 @@ internal class SavedMacroProofViewModel(
                     val application = getApplication<Application>()
                     val source = application.assets.open("advanced-proofs/$assetName")
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val draft = sampleDraft(application)
+                    val draft = if (localOnly) AdvancedMacroDraft(name, source, emptyList()) else sampleDraft(application)
                     val targets = textDimensions?.let { textConditionImageTargets(application, it) }
                         ?: colorDimensions?.let { colorConditionImageTargets(application, it) }
                         ?: generalDimensions?.let { generalGestureTargets(application, it) }
@@ -1020,7 +1034,7 @@ internal class SavedMacroProofViewModel(
                 showDocument(created, summaries)
                 launchWithOverlay = true
                 launchMovingTarget = movingDimensions != null
-                launchGeneralOverlay = generalDimensions != null || colorDimensions != null || textDimensions != null
+                launchGeneralOverlay = localOnly || generalDimensions != null || colorDimensions != null || textDimensions != null
                 launchId = created.id
             } catch (cancelled: CancellationException) {
                 throw cancelled

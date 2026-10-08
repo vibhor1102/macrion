@@ -26,6 +26,14 @@ _NON_EDITABLE_STRING_NODES = (ast.JoinedStr,)
 if hasattr(ast, "TemplateStr"):
     _NON_EDITABLE_STRING_NODES += (ast.TemplateStr,)
 
+_BINARY_OPERATORS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/",
+                     ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "**"}
+_COMPARISON_OPERATORS = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=",
+                         ast.Gt: ">", ast.GtE: ">=", ast.Is: "is", ast.IsNot: "is not",
+                         ast.In: "in", ast.NotIn: "not in"}
+_UNARY_OPERATORS = {ast.Not: "not", ast.UAdd: "+", ast.USub: "-"}
+_BINARY_OPERATOR_NAMES = set(_BINARY_OPERATORS.values()) | set(_COMPARISON_OPERATORS.values()) | {"and", "or"}
+
 
 class _Positions:
     """Translate CPython UTF-8 AST columns to exact Kotlin UTF-16 offsets."""
@@ -437,11 +445,200 @@ def _written_names(node):
     return names
 
 
+def _project_screen_condition(node):
+    """Recognize a complete named screen predicate without evaluating its lambda."""
+    screen = _macro_call(node, "check_screen")
+    if not (screen or _macro_call(node, "check_images")) or len(node.args) != 2 or node.keywords:
+        raise ValueError("Not a supported screen condition")
+    targets, predicate = node.args
+    if not isinstance(targets, ast.Dict) or not targets.keys or len(targets.keys) > 64 or \
+            not isinstance(predicate, ast.Lambda):
+        raise ValueError("Not a supported screen condition")
+    args = predicate.args
+    if args.posonlyargs or len(args.args) != 1 or args.defaults or args.kwonlyargs or args.vararg or args.kwarg:
+        raise ValueError("Not a supported screen predicate")
+    bindings = {}
+    for key, options in zip(targets.keys, targets.values):
+        if not isinstance(key, ast.Constant) or type(key.value) is not str or not key.value or \
+                key.value in bindings or not isinstance(options, ast.Dict):
+            raise ValueError("Not a supported named screen target")
+        fields = {}
+        for name, value in zip(options.keys, options.values):
+            if not isinstance(name, ast.Constant) or type(name.value) is not str or name.value in fields:
+                raise ValueError("Not a supported screen target field")
+            fields[name.value] = value
+        required = {"kind", "target"} if screen else {"target"}
+        if not required <= set(fields):
+            raise ValueError("Missing screen target fields")
+        kind = fields.get("kind")
+        if screen and (not isinstance(kind, ast.Constant) or kind.value not in ("image", "color", "text")):
+            raise ValueError("Unsupported screen target kind")
+        kind = kind.value if screen else "image"
+        target = fields["target"]
+        if not isinstance(target, ast.Constant) or type(target.value) is not str or not target.value:
+            raise ValueError("Unsupported target identifier")
+        options = _project_detection_options({name: value for name, value in fields.items() if name not in required}, kind == "text")
+        bindings[key.value] = {"kind": kind, "alias": key.value, "target_id": target.value, **options}
+    used = set()
+    remaining = [64]
+
+    def visit(expression, depth=1):
+        remaining[0] -= 1
+        if depth > 8 or remaining[0] < 0:
+            raise ValueError("The screen condition is too deeply nested or large")
+        if isinstance(expression, ast.Subscript) and isinstance(expression.value, ast.Name) and \
+                expression.value.id == args.args[0].arg and isinstance(expression.slice, ast.Constant):
+            alias = expression.slice.value
+            if type(alias) is not str or alias not in bindings or alias in used:
+                raise ValueError("Each screen alias must be used exactly once")
+            used.add(alias)
+            return bindings[alias]
+        if isinstance(expression, ast.UnaryOp) and isinstance(expression.op, ast.Not):
+            return {"kind": "not", "child": visit(expression.operand, depth + 1)}
+        if isinstance(expression, ast.BoolOp) and isinstance(expression.op, (ast.And, ast.Or)):
+            return {"kind": "all" if isinstance(expression.op, ast.And) else "any",
+                    "children": [visit(child, depth + 1) for child in expression.values]}
+        raise ValueError("Unsupported screen predicate")
+
+    result = visit(predicate.body)
+    if used != set(bindings):
+        raise ValueError("The screen predicate must reference every named target")
+    _screen_source(result)  # Apply the same bounds and option rules as visual insertion.
+    return result
+
+
+def _project_detection_options(fields, text=False):
+    if not _literal_detection_options(fields, text):
+        raise ValueError("Only supported literal detection overrides can be projected")
+    result = {}
+    for key, node in fields.items():
+        if key == "region":
+            result[key] = {name.value: value.value for name, value in zip(node.keys, node.values)}
+        else:
+            result[key] = node.value
+    return result
+
+
+def _project_value(node, budget=None, depth=1):
+    """Project ordinary supported expressions as data; never resolve names or call code."""
+    budget = [64] if budget is None else budget
+    budget[0] -= 1
+    if depth > 8 or budget[0] < 0:
+        raise ValueError("The visual value is too deeply nested or large")
+    literal_kind = _literal_kind(node)
+    if literal_kind is not None:
+        value = node.operand.value if isinstance(node, ast.UnaryOp) else node.value
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            value = -value
+        kind = {"none": "none", "boolean": "bool", "integer": "int", "float": "decimal", "string": "text"}[literal_kind]
+        if kind == "int" and not -9223372036854775808 <= value <= 9223372036854775807:
+            raise ValueError("This integer needs the Python editor")
+        if kind == "decimal" and not math.isfinite(value):
+            raise ValueError("This decimal needs the Python editor")
+        return {"kind": kind} if kind == "none" else {"kind": kind, "value": value}
+    if isinstance(node, ast.Name):
+        return {"kind": "reference", "name": _identifier(node.id)}
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPERATORS:
+        return {"kind": "binary", "operator": _BINARY_OPERATORS[type(node.op)],
+                "left": _project_value(node.left, budget, depth + 1),
+                "right": _project_value(node.right, budget, depth + 1)}
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPERATORS:
+        return {"kind": "unary", "operator": _UNARY_OPERATORS[type(node.op)],
+                "operand": _project_value(node.operand, budget, depth + 1)}
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in _COMPARISON_OPERATORS:
+        # A chained comparison is deliberately not decomposed: its middle value
+        # must be evaluated once, and Binary cannot describe that contract.
+        return {"kind": "binary", "operator": _COMPARISON_OPERATORS[type(node.ops[0])],
+                "left": _project_value(node.left, budget, depth + 1),
+                "right": _project_value(node.comparators[0], budget, depth + 1)}
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
+        values = [_project_value(child, budget, depth + 1) for child in node.values]
+        operator = "and" if isinstance(node.op, ast.And) else "or"
+        # Right association follows n-ary short-circuit evaluation directly,
+        # without relying on compiler flattening of same-operator groups.
+        result = values[-1]
+        for left in reversed(values[:-1]):
+            result = {"kind": "binary", "operator": operator, "left": left, "right": result}
+        return result
+    if not isinstance(node, ast.Call):
+        raise ValueError("This expression needs the Python editor")
+    keywords = {}
+    for option in node.keywords:
+        if option.arg is None or option.arg in keywords:
+            raise ValueError("Unpacking or duplicate call keywords need the Python editor")
+        keywords[option.arg] = option.value
+    if _macro_call(node, "setting") and len(node.args) == 1 and not keywords and \
+            isinstance(node.args[0], ast.Constant) and type(node.args[0].value) is str and node.args[0].value:
+        return {"kind": "setting", "key": node.args[0].value}
+    for method, kind in (("detect_image", "image_check"), ("detect_color", "color_check"), ("detect_text", "text_check")):
+        if _macro_call(node, method) and len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and \
+                type(node.args[0].value) is str and node.args[0].value:
+            return {"kind": kind, "target_id": node.args[0].value,
+                    **_project_detection_options(keywords, kind == "text_check")}
+    if _macro_call(node, "check_images") or _macro_call(node, "check_screen"):
+        return {"kind": "images_check", "condition": _project_screen_condition(node)}
+    if _macro_call(node, "wait_for") and len(node.args) == 1 and set(keywords) == {"timeout"}:
+        predicate = node.args[0]
+        if not isinstance(predicate, ast.Lambda):
+            raise ValueError("A supported detection wait needs a lambda")
+        args = predicate.args
+        if args.posonlyargs or args.args or args.defaults or args.kwonlyargs or args.vararg or args.kwarg:
+            raise ValueError("A detection wait lambda must not take arguments")
+        # Lambda/call/timeout syntax is one typed Wait value. Its implementation
+        # details must not consume the surrounding expression's value-node budget.
+        detection = _project_value(predicate.body, depth=1)
+        timeout = _project_value(keywords["timeout"], depth=1)
+        if detection["kind"] not in ("image_check", "color_check", "text_check", "images_check") or \
+                timeout["kind"] not in ("int", "decimal") or timeout["value"] < 0:
+            raise ValueError("This detection wait needs the Python editor")
+        return {**detection, "kind": detection["kind"].replace("_check", "_wait"),
+                "timeout_seconds": timeout["value"]}
+    if isinstance(node.func, ast.Name):
+        name = _identifier(node.func.id)
+        arguments = [{"value": _project_value(argument, budget, depth + 1)} for argument in node.args]
+        arguments.extend({"name": _identifier(name), "value": _project_value(value, budget, depth + 1)}
+                         for name, value in keywords.items())
+        return {"kind": "function_call", "name": name, "arguments": arguments}
+    raise ValueError("This call needs the Python editor")
+
+
+def _expression_fields(statement, statement_id, positions, tokens):
+    candidates = []
+    if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+        candidates.append(("value", statement.value))
+    elif isinstance(statement, (ast.If, ast.While)):
+        candidates.append(("test", statement.test))
+    elif isinstance(statement, ast.Return) and statement.value is not None:
+        candidates.append(("value", statement.value))
+    elif isinstance(statement, ast.For) and isinstance(statement.iter, ast.Call) and \
+            isinstance(statement.iter.func, ast.Name) and statement.iter.func.id == "range" and \
+            len(statement.iter.args) == 1 and not statement.iter.keywords:
+        candidates.append(("count", statement.iter.args[0]))
+    fields = []
+    for path, node in candidates:
+        span = positions.span(node)
+        if any(kind == tokenize.COMMENT and start < span["end"] and end > span["start"]
+               for kind, start, end in tokens):
+            continue
+        # Replacing a deliberately laid-out multiline expression would erase its
+        # layout. Keep those expressions in source/literal editing for this alpha.
+        if "\n" in positions.text(span) or "\r" in positions.text(span):
+            continue
+        try:
+            value = _project_value(node)
+            _value_source(value)  # Validate the complete folded value's depth/node budget too.
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            continue
+        fields.append({"id": statement_id + "/expression/" + path, "span": span,
+                       "source_text": positions.text(span), "value": value})
+    return fields
+
+
 def _structure(tree, positions):
     """Map parser-owned list identities; no arbitrary source span is accepted."""
     blocks = {}
 
-    def visit(nodes, identity, is_module=False, groups=None, image_results=None, can_return=False):
+    def visit(nodes, identity, is_module=False, groups=None, image_results=None, can_return=False, in_loop=False):
         groups = groups or {}
         image_results = image_results or {}
         reason = None
@@ -458,7 +655,8 @@ def _structure(tree, positions):
                     reason = "Inline suites need the Python editor in this proof."
         blocks[identity] = {"id": identity, "nodes": nodes, "module": is_module,
                             "indent": indent, "insert_rejection": reason,
-                            "image_results": list(image_results.values()), "can_return": can_return}
+                            "image_results": list(image_results.values()), "can_return": can_return,
+                            "can_break": in_loop, "can_continue": in_loop}
         for index, node in enumerate(nodes):
             statement_id = identity + "/" + str(index)
             child_groups = groups
@@ -480,18 +678,20 @@ def _structure(tree, positions):
                             (result["binding"], result.get("alias")): result for result in results}}
                 body_can_return = True if isinstance(node, ast.FunctionDef) else \
                     False if isinstance(node, (ast.AsyncFunctionDef, ast.ClassDef)) else can_return
+                body_in_loop = False if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else \
+                    True if isinstance(node, (ast.For, ast.AsyncFor, ast.While)) else in_loop
                 visit(node.body, statement_id + "/body", groups=body_groups, image_results=body_results,
-                      can_return=body_can_return)
+                      can_return=body_can_return, in_loop=body_in_loop)
             for handler_index, handler in enumerate(getattr(node, "handlers", ())):
                 visit(handler.body, statement_id + "/handler/" + str(handler_index),
-                      groups=child_groups, image_results=child_results, can_return=can_return)
+                      groups=child_groups, image_results=child_results, can_return=can_return, in_loop=in_loop)
             for attribute in ("orelse", "finalbody"):
                 if getattr(node, attribute, None):
                     visit(getattr(node, attribute), statement_id + "/" + attribute,
-                          groups=child_groups, image_results=child_results, can_return=can_return)
+                          groups=child_groups, image_results=child_results, can_return=can_return, in_loop=in_loop)
             for case_index, case in enumerate(getattr(node, "cases", ())):
                 visit(case.body, statement_id + "/case/" + str(case_index),
-                      groups=child_groups, image_results=child_results, can_return=can_return)
+                      groups=child_groups, image_results=child_results, can_return=can_return, in_loop=in_loop)
 
     visit(tree.body, "statement", is_module=True)
     return blocks
@@ -500,7 +700,8 @@ def _structure(tree, positions):
 def _block_metadata(block):
     return {"id": block["id"], "can_insert": block["insert_rejection"] is None,
             "insert_rejection": block["insert_rejection"], "image_results": block["image_results"],
-            "can_return": block["can_return"]}
+            "can_return": block["can_return"], "can_break": block["can_break"],
+            "can_continue": block["can_continue"]}
 
 
 def _statements(nodes, path, positions, tokens, structure):
@@ -542,6 +743,7 @@ def _statements(nodes, path, positions, tokens, structure):
             "title": _title(node, positions),
             "span": positions.span(node),
             "fields": _literal_fields(node, identity, positions, tokens),
+            "expressions": _expression_fields(node, identity, positions, tokens),
             "blocks": blocks,
             **_statement_metadata(node, positions, tokens),
         })
@@ -558,7 +760,7 @@ def _analyze(source):
         "statements": [],
         "root_block": {"id": "statement", "label": "Program", "can_insert": False,
                        "insert_rejection": "Fix the Python draft before adding a visual step.", "image_results": [],
-                       "can_return": False},
+                       "can_return": False, "can_break": False, "can_continue": False},
     }
     try:
         tree = ast.parse(source, filename=_FILENAME, mode="exec")
@@ -589,6 +791,39 @@ def _fields(analysis):
             for block in statement["blocks"]:
                 yield from from_statements(block["statements"])
     return from_statements(analysis["statements"])
+
+
+def _expressions(analysis):
+    def from_statements(statements):
+        for statement in statements:
+            yield from statement["expressions"]
+            for block in statement["blocks"]:
+                yield from from_statements(block["statements"])
+    return from_statements(analysis["statements"])
+
+
+def _replace_expression_tree(tree, positions, span, replacement):
+    class ReplaceExpression(ast.NodeTransformer):
+        def __init__(self):
+            self.replaced = 0
+
+        def visit(self, node):
+            if isinstance(node, ast.expr) and positions.span(node) == span:
+                self.replaced += 1
+                return copy.deepcopy(replacement)
+            return super().visit(node)
+
+    operation = ReplaceExpression()
+    result = operation.visit(tree)
+    if operation.replaced != 1:
+        raise ValueError("The selected expression no longer has one exact source location")
+    return result
+
+
+def _same_expression_value(left, right):
+    # Decimal signed zero compares equal in ordinary dict equality. JSON preserves
+    # that distinction, while sorted keys tolerate ordinary transport key ordering.
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
 
 
 def _matches_single_literal_edit(source, changed, selected_span, replacement_node):
@@ -860,6 +1095,7 @@ def _value_source(value, budget=None, depth=1):
         "text_check": {"target_id"}, "text_wait": {"target_id", "timeout_seconds"},
         "images_wait": {"condition", "timeout_seconds"},
         "function_call": {"name"},
+        "binary": {"left", "operator", "right"}, "unary": {"operator", "operand"},
     }.get(kind)
     optional = {"threshold", "region"} if kind in ("image_check", "image_wait", "color_check", "color_wait") else \
         {"min_similarity", "region"} if kind in ("text_check", "text_wait") else \
@@ -868,6 +1104,20 @@ def _value_source(value, budget=None, depth=1):
         raise ValueError("The visual value fields are invalid.")
     if kind == "none":
         return "None"
+    if kind == "binary":
+        operator = value["operator"]
+        if not isinstance(operator, str) or operator not in _BINARY_OPERATOR_NAMES:
+            raise ValueError("Choose a supported Python binary operator.")
+        left = _value_source(value["left"], budget, depth + 1)
+        right = _value_source(value["right"], budget, depth + 1)
+        # Operand parentheses also protect negative literals on the left of **.
+        # Ordinary and/or syntax retains Python short-circuiting and operand values.
+        return "((" + left + ") " + operator + " (" + right + "))"
+    if kind == "unary":
+        operator = value["operator"]
+        if not isinstance(operator, str) or operator not in _UNARY_OPERATORS.values():
+            raise ValueError("Choose a supported Python unary operator.")
+        return "(" + operator + " (" + _value_source(value["operand"], budget, depth + 1) + "))"
     if kind == "function_call":
         return _identifier(value["name"]) + "(" + _arguments_source(value.get("arguments", []), budget, depth + 1) + ")"
     if kind in ("bool", "int", "decimal", "text"):
@@ -879,6 +1129,10 @@ def _value_source(value, budget=None, depth=1):
         if kind == "decimal":
             # JSONObject may serialize an integral Double as a JSON integer.
             # The explicit kind preserves decimal intent without accepting bool.
+            # Its negative zero is the one exact string spelling allowed here;
+            # JSONObject would otherwise serialize -0.0 as integer -0.
+            if literal == "-0.0":
+                literal = -0.0
             if type(literal) not in (int, float):
                 raise ValueError("Enter a finite decimal value.")
             try:
@@ -1027,6 +1281,17 @@ def _template_source(template, tree, block):
         if type(count) is not int or count < 0:
             raise ValueError("Enter a nonnegative whole repeat count.")
         return "for " + _unique_name("_macrion_repeat_", tree) + " in range(" + str(count) + "):\n    pass"
+    if kind == "repeat_value":
+        require_keys({"count"})
+        return "for " + _unique_name("_macrion_repeat_", tree) + " in range(" + _value_source(template["count"]) + "):\n    pass"
+    if kind == "while":
+        require_keys({"value"})
+        return "while " + _value_source(template["value"]) + ":\n    pass"
+    if kind in ("break", "continue"):
+        require_keys(set())
+        if not block["can_" + kind]:
+            raise ValueError(kind.capitalize() + " is available inside an enclosing loop body.")
+        return kind
     if kind == "function":
         require_keys({"name"}, {"parameters"})
         name = identifier()
@@ -1060,7 +1325,7 @@ def _indent_unit(structure):
 
 
 def apply_structure(source, request_json):
-    """Apply exactly one parser-owned insert/delete, never executing authored code."""
+    """Apply one parser-owned insert, delete or expression edit without executing code."""
     original = _analyze(source)
 
     def reject(message):
@@ -1121,6 +1386,21 @@ def apply_structure(source, request_json):
             if start > 0 and source[start - 1] not in "\r\n":
                 replacement = newline + replacement
             end = start
+        elif operation == "replace_expression":
+            field = next((field for field in _expressions(original) if field["id"] == request.get("field_id")), None)
+            if field is None:
+                return reject("The selected supported expression no longer exists.")
+            replacement = _value_source(request.get("value"))
+            replacement_node = ast.parse(replacement, filename=_FILENAME, mode="eval").body
+            start = positions.python_index(field["span"]["start"])
+            end = positions.python_index(field["span"]["end"])
+            projected_replacement = _project_value(replacement_node)
+            if _same_expression_value(field["value"], projected_replacement):
+                # An unchanged value leaves every original parenthesis and space
+                # intact, including n-ary Boolean syntax and call keyword order.
+                replacement = source[start:end]
+                replacement_node = ast.parse(replacement.strip(), filename=_FILENAME, mode="eval").body
+            expected = _replace_expression_tree(expected, positions, field["span"], replacement_node)
         elif operation == "delete":
             identity = request.get("statement_id")
             if not isinstance(identity, str):
@@ -1143,7 +1423,7 @@ def apply_structure(source, request_json):
             else:
                 del expected_nodes[index]
         else:
-            return reject("Choose an insert or delete structural edit.")
+            return reject("Choose an insert, delete, or supported expression edit.")
 
         changed = source[:start] + replacement + source[end:]
         candidate = _analyze(changed)

@@ -48,6 +48,7 @@ internal fun SourceStructureProofEditor(
 ) {
     var insertion by remember { mutableStateOf<InsertSelection?>(null) }
     var deletion by remember { mutableStateOf<DeleteSelection?>(null) }
+    var expression by remember { mutableStateOf<ExpressionSelection?>(null) }
     val analysis = state.analysis
     val canChange = canEdit && state.canEditStructure
 
@@ -63,7 +64,24 @@ internal fun SourceStructureProofEditor(
                 insertion = InsertSelection(analysis.revision, block, beforeId)
             },
             onDelete = { statement -> deletion = DeleteSelection(analysis.revision, statement) },
+            onEditExpression = { field -> expression = ExpressionSelection(analysis.revision, field) },
         )
+    }
+
+    expression?.let { selection ->
+        key(selection) {
+            ExpressionDialog(
+                selection, imageTargets, colorTargets, textTargets, settings,
+                canApply = canChange && analysis?.revision == selection.revision,
+                onDismiss = { expression = null },
+                onApply = { value ->
+                    if (canChange && analysis?.revision == selection.revision) {
+                        editor.replaceExpression(selection.field, value)
+                        expression = null
+                    }
+                },
+            )
+        }
     }
 
     insertion?.let { selection ->
@@ -125,6 +143,42 @@ private data class InsertSelection(
 
 private data class DeleteSelection(val revision: String, val statement: PythonSourceStatement)
 
+private data class ExpressionSelection(val revision: String, val field: PythonSourceExpression)
+
+@Composable
+private fun ExpressionDialog(
+    selection: ExpressionSelection,
+    imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
+    textTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    canApply: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (PythonSourceValue) -> Unit,
+) {
+    var draft by remember { mutableStateOf(selection.field.value.toProofDraft()) }
+    val value = draft.toValue()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.control_flow_authoring_proof_edit_expression)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(selection.field.sourceText, style = MaterialTheme.typography.bodySmall)
+                ProofValueEditor(draft, { draft = it }, imageTargets, colorTargets, textTargets, settings)
+                if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = canApply && value != null, onClick = { value?.let(onApply) }) {
+                Text(stringResource(R.string.source_editor_proof_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.source_editor_proof_cancel)) }
+        },
+    )
+}
+
 private enum class ProofTemplate(val label: Int) {
     REPORT(R.string.source_structure_proof_report),
     DELAY(R.string.source_structure_proof_delay),
@@ -143,6 +197,9 @@ private enum class ProofTemplate(val label: Int) {
     CANCELLATION_HANDLER(R.string.source_structure_proof_cancellation_handler),
     TAP_RESULT(R.string.source_structure_proof_tap_result),
     REPEAT(R.string.source_structure_proof_repeat),
+    WHILE(R.string.control_flow_authoring_proof_while),
+    BREAK(R.string.control_flow_authoring_proof_break),
+    CONTINUE(R.string.control_flow_authoring_proof_continue),
     FUNCTION(R.string.source_structure_proof_function),
     CALL(R.string.source_structure_proof_call),
     RETURN(R.string.function_authoring_proof_return),
@@ -184,7 +241,6 @@ private fun InsertDialog(
     var timeout by remember { mutableStateOf("5") }
     var threshold by remember { mutableStateOf("") }
     var region by remember { mutableStateOf(ProofRegionDraft()) }
-    var count by remember { mutableStateOf("2") }
     var name by remember { mutableStateOf("routine") }
     var parameters by remember { mutableStateOf(emptyList<ProofParameterDraft>()) }
     var arguments by remember { mutableStateOf(emptyList<ProofArgumentDraft>()) }
@@ -218,6 +274,8 @@ private fun InsertDialog(
     var swipeDurationEnabled by remember { mutableStateOf(false) }
     var tapDurationDraft by remember { mutableStateOf(coordinateDraft("1").copy(kind = ProofValueKind.DECIMAL, decimal = "0.08")) }
     var swipeDurationDraft by remember { mutableStateOf(coordinateDraft("1").copy(kind = ProofValueKind.DECIMAL, decimal = "0.3")) }
+    var repeatDraft by remember { mutableStateOf(coordinateDraft("2")) }
+    var whileDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.BOOLEAN)) }
 
     val delayValue = delay.nonnegativeDouble()
     val timeoutValue = timeout.nonnegativeDouble()
@@ -225,7 +283,6 @@ private fun InsertDialog(
     val thresholdValid = threshold.isBlank() || thresholdValue != null
     val similarityValue = minSimilarity.textSimilarityOverride()
     val similarityValid = minSimilarity.isBlank() || similarityValue != null
-    val countValue = count.toIntOrNull()?.takeIf { it >= 0 }
     val tapDrafts = listOf(xDraft, yDraft) + if (tapDurationEnabled) listOf(tapDurationDraft) else emptyList()
     val swipeDrafts = listOf(xDraft, yDraft, endXDraft, endYDraft) +
         if (swipeDurationEnabled) listOf(swipeDurationDraft) else emptyList()
@@ -270,7 +327,10 @@ private fun InsertDialog(
         ProofTemplate.TAP_RESULT -> selection.block.imageResults.firstOrNull {
             it.binding == resultBinding && it.alias == resultAlias
         }?.takeIf { tapDurationValid }?.let { PythonSourceTemplate.TapGroupResult(it.binding, it.alias, tapDuration) }
-        ProofTemplate.REPEAT -> countValue?.let { PythonSourceTemplate.Repeat(it) }
+        ProofTemplate.REPEAT -> repeatDraft.toValue()?.let { PythonSourceTemplate.RepeatValue(it) }
+        ProofTemplate.WHILE -> whileDraft.toValue()?.let { PythonSourceTemplate.While(it) }
+        ProofTemplate.BREAK -> PythonSourceTemplate.Break.takeIf { selection.block.canBreak }
+        ProofTemplate.CONTINUE -> PythonSourceTemplate.Continue.takeIf { selection.block.canContinue }
         ProofTemplate.FUNCTION -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
             parameters.toParameters()?.let { PythonSourceTemplate.Function(functionName, it) }
         }
@@ -305,7 +365,14 @@ private fun InsertDialog(
             ) {
                 Text(stringResource(R.string.source_structure_proof_destination, selection.block.label))
                 Text(stringResource(R.string.source_structure_proof_template_notice), style = MaterialTheme.typography.bodySmall)
-                ProofTemplate.entries.filter { it != ProofTemplate.RETURN || selection.block.canReturn }
+                ProofTemplate.entries.filter {
+                    when (it) {
+                        ProofTemplate.RETURN -> selection.block.canReturn
+                        ProofTemplate.BREAK -> selection.block.canBreak
+                        ProofTemplate.CONTINUE -> selection.block.canContinue
+                        else -> true
+                    }
+                }
                     .chunked(2).forEach { options ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         options.forEach { option ->
@@ -472,9 +539,17 @@ private fun InsertDialog(
                             R.string.gesture_authoring_proof_tap_duration_notice)
                     }
                     ProofTemplate.REPEAT -> {
-                        ProofField(count, { count = it }, R.string.source_structure_proof_count, countValue == null)
-                        if (countValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_count))
+                        Text(stringResource(R.string.control_flow_authoring_proof_repeat_notice), style = MaterialTheme.typography.bodySmall)
+                        ProofValueEditor(repeatDraft, { repeatDraft = it }, imageTargets, colorTargets, textTargets, settings)
                     }
+                    ProofTemplate.WHILE -> {
+                        Text(stringResource(R.string.control_flow_authoring_proof_while_notice), style = MaterialTheme.typography.bodySmall)
+                        ProofValueEditor(whileDraft, { whileDraft = it }, imageTargets, colorTargets, textTargets, settings)
+                    }
+                    ProofTemplate.BREAK -> Text(stringResource(R.string.control_flow_authoring_proof_break_notice),
+                        style = MaterialTheme.typography.bodySmall)
+                    ProofTemplate.CONTINUE -> Text(stringResource(R.string.control_flow_authoring_proof_continue_notice),
+                        style = MaterialTheme.typography.bodySmall)
                     ProofTemplate.FUNCTION, ProofTemplate.CALL, ProofTemplate.START_ROUTINE, ProofTemplate.PARALLEL -> {
                         ProofField(name, { name = it }, R.string.source_structure_proof_function_name,
                             !name.isPythonProofIdentifier())
@@ -532,6 +607,10 @@ private enum class ProofValueKind(val label: Int) {
     IMAGES_CHECK(R.string.combined_condition_proof_check),
     IMAGES_WAIT(R.string.combined_condition_proof_wait),
     FUNCTION_CALL(R.string.function_authoring_proof_call_value),
+    ARITHMETIC(R.string.control_flow_authoring_proof_arithmetic),
+    COMPARISON(R.string.control_flow_authoring_proof_comparison),
+    LOGIC(R.string.control_flow_authoring_proof_logic),
+    UNARY(R.string.control_flow_authoring_proof_unary),
 }
 
 private val proofDefaultValueKinds = setOf(ProofValueKind.NONE, ProofValueKind.BOOLEAN, ProofValueKind.INTEGER,
@@ -556,14 +635,33 @@ private data class ProofValueDraft(
     val imagesCondition: ProofImagesConditionDraft = defaultImagesCondition(emptyList()),
     val functionName: String = "routine",
     val arguments: List<ProofArgumentDraft> = emptyList(),
+    val operator: String = "+",
+    val left: ProofValueDraft? = null,
+    val right: ProofValueDraft? = null,
+    val operand: ProofValueDraft? = null,
 ) {
-    val nodeCount: Int get() = 1 + if (kind == ProofValueKind.FUNCTION_CALL)
-        arguments.sumOf { it.value.nodeCount } else 0
-    val depth: Int get() = 1 + if (kind == ProofValueKind.FUNCTION_CALL)
-        (arguments.maxOfOrNull { it.value.depth } ?: 0) else 0
+    private val children: List<ProofValueDraft> get() = when (kind) {
+        ProofValueKind.FUNCTION_CALL -> arguments.map { it.value }
+        ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> listOfNotNull(left, right)
+        ProofValueKind.UNARY -> listOfNotNull(operand)
+        else -> emptyList()
+    }
+    val nodeCount: Int get() = 1 + children.sumOf { it.nodeCount }
+    val depth: Int get() = 1 + (children.maxOfOrNull { it.depth } ?: 0)
 
     fun withinBounds(): Boolean = nodeCount <= 64 && depth <= 8 &&
         (kind != ProofValueKind.FUNCTION_CALL || arguments.size <= 64)
+
+    fun changeKind(next: ProofValueKind): ProofValueDraft {
+        val options = proofOperators(next)
+        return copy(
+            kind = next,
+            operator = operator.takeIf { old -> options.any { it.value == old } } ?: options.firstOrNull()?.value.orEmpty(),
+            left = left ?: if (next.isBinaryKind()) ProofValueDraft(kind = ProofValueKind.INTEGER) else null,
+            right = right ?: if (next.isBinaryKind()) ProofValueDraft(kind = ProofValueKind.INTEGER) else null,
+            operand = operand ?: if (next == ProofValueKind.UNARY) ProofValueDraft(kind = ProofValueKind.BOOLEAN) else null,
+        )
+    }
 
     fun toValue(): PythonSourceValue? {
         if (!withinBounds()) return null
@@ -599,8 +697,115 @@ private data class ProofValueDraft(
             ProofValueKind.FUNCTION_CALL -> functionName.takeIf { it.isPythonProofIdentifier() }?.let { name ->
                 arguments.toArguments()?.let { PythonSourceValue.FunctionCall(name, it) }
             }
+            ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> {
+                val l = left?.toValue()
+                val r = right?.toValue()
+                if (l == null || r == null || proofOperators(kind).none { it.value == operator }) null
+                else PythonSourceValue.Binary(l, operator, r)
+            }
+            ProofValueKind.UNARY -> operand?.toValue()?.takeIf { proofOperators(kind).any { it.value == operator } }
+                ?.let { PythonSourceValue.Unary(operator, it) }
         }
     }
+}
+
+private fun ProofValueKind.isBinaryKind(): Boolean =
+    this in setOf(ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC)
+
+private data class ProofOperator(val value: String, val label: Int)
+
+private fun proofOperators(kind: ProofValueKind): List<ProofOperator> = when (kind) {
+    ProofValueKind.ARITHMETIC -> listOf(
+        ProofOperator("+", R.string.control_flow_authoring_proof_add),
+        ProofOperator("-", R.string.control_flow_authoring_proof_subtract),
+        ProofOperator("*", R.string.control_flow_authoring_proof_multiply),
+        ProofOperator("/", R.string.control_flow_authoring_proof_divide),
+        ProofOperator("//", R.string.control_flow_authoring_proof_floor_divide),
+        ProofOperator("%", R.string.control_flow_authoring_proof_remainder),
+        ProofOperator("**", R.string.control_flow_authoring_proof_power),
+    )
+    ProofValueKind.COMPARISON -> listOf(
+        ProofOperator("==", R.string.control_flow_authoring_proof_equal),
+        ProofOperator("!=", R.string.control_flow_authoring_proof_not_equal),
+        ProofOperator("<", R.string.control_flow_authoring_proof_less),
+        ProofOperator("<=", R.string.control_flow_authoring_proof_less_equal),
+        ProofOperator(">", R.string.control_flow_authoring_proof_greater),
+        ProofOperator(">=", R.string.control_flow_authoring_proof_greater_equal),
+        ProofOperator("is", R.string.control_flow_authoring_proof_is),
+        ProofOperator("is not", R.string.control_flow_authoring_proof_is_not),
+        ProofOperator("in", R.string.control_flow_authoring_proof_in),
+        ProofOperator("not in", R.string.control_flow_authoring_proof_not_in),
+    )
+    ProofValueKind.LOGIC -> listOf(
+        ProofOperator("and", R.string.control_flow_authoring_proof_and),
+        ProofOperator("or", R.string.control_flow_authoring_proof_or),
+    )
+    ProofValueKind.UNARY -> listOf(
+        ProofOperator("not", R.string.control_flow_authoring_proof_not),
+        ProofOperator("+", R.string.control_flow_authoring_proof_positive),
+        ProofOperator("-", R.string.control_flow_authoring_proof_negative),
+    )
+    else -> emptyList()
+}
+
+private fun PythonSourceRegion?.toProofDraft(): ProofRegionDraft = this?.let {
+    ProofRegionDraft(true, it.left.toString(), it.top.toString(), it.right.toString(), it.bottom.toString())
+} ?: ProofRegionDraft()
+
+private fun PythonSourceImageCondition.toProofDraft(): ProofImagesConditionDraft = when (this) {
+    is PythonSourceImageCondition.Image -> ProofImagesConditionDraft(
+        kind = ProofImagesConditionKind.IMAGE, alias = alias, targetId = targetId,
+        threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceImageCondition.Color -> ProofImagesConditionDraft(
+        kind = ProofImagesConditionKind.COLOR, alias = alias, targetId = targetId,
+        threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceImageCondition.Text -> ProofImagesConditionDraft(
+        kind = ProofImagesConditionKind.TEXT, alias = alias, targetId = targetId,
+        minSimilarity = minSimilarity?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceImageCondition.All -> ProofImagesConditionDraft(
+        kind = ProofImagesConditionKind.ALL, children = children.map { it.toProofDraft() })
+    is PythonSourceImageCondition.Any -> ProofImagesConditionDraft(
+        kind = ProofImagesConditionKind.ANY, children = children.map { it.toProofDraft() })
+    is PythonSourceImageCondition.Not -> ProofImagesConditionDraft(
+        kind = ProofImagesConditionKind.NOT, children = listOf(child.toProofDraft()))
+}
+
+/** Re-open the disposable projection using the same form fields as insertion. */
+private fun PythonSourceValue.toProofDraft(): ProofValueDraft = when (this) {
+    PythonSourceValue.NoneLiteral -> ProofValueDraft(kind = ProofValueKind.NONE)
+    is PythonSourceValue.BooleanLiteral -> ProofValueDraft(kind = ProofValueKind.BOOLEAN, boolean = value)
+    is PythonSourceValue.IntegerLiteral -> ProofValueDraft(kind = ProofValueKind.INTEGER, integer = value.toString())
+    is PythonSourceValue.DecimalLiteral -> ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = value.toString())
+    is PythonSourceValue.TextLiteral -> ProofValueDraft(kind = ProofValueKind.TEXT, text = value)
+    is PythonSourceValue.Reference -> ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = name)
+    is PythonSourceValue.Setting -> ProofValueDraft(kind = ProofValueKind.SETTING, settingKey = key)
+    is PythonSourceValue.ImageCheck -> ProofValueDraft(kind = ProofValueKind.IMAGE_CHECK, targetId = targetId,
+        threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceValue.ImageWait -> ProofValueDraft(kind = ProofValueKind.IMAGE_WAIT, targetId = targetId,
+        timeout = timeoutSeconds.toString(), threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceValue.ColorCheck -> ProofValueDraft(kind = ProofValueKind.COLOR_CHECK, colorTargetId = targetId,
+        threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceValue.ColorWait -> ProofValueDraft(kind = ProofValueKind.COLOR_WAIT, colorTargetId = targetId,
+        timeout = timeoutSeconds.toString(), threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceValue.TextCheck -> ProofValueDraft(kind = ProofValueKind.TEXT_CHECK, textTargetId = targetId,
+        minSimilarity = minSimilarity?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceValue.TextWait -> ProofValueDraft(kind = ProofValueKind.TEXT_WAIT, textTargetId = targetId,
+        timeout = timeoutSeconds.toString(), minSimilarity = minSimilarity?.toString().orEmpty(), region = region.toProofDraft())
+    is PythonSourceValue.ImagesCheck -> ProofValueDraft(kind = ProofValueKind.IMAGES_CHECK, imagesCondition = condition.toProofDraft())
+    is PythonSourceValue.ImagesWait -> ProofValueDraft(kind = ProofValueKind.IMAGES_WAIT,
+        imagesCondition = condition.toProofDraft(), timeout = timeoutSeconds.toString())
+    is PythonSourceValue.FunctionCall -> ProofValueDraft(kind = ProofValueKind.FUNCTION_CALL, functionName = name,
+        arguments = arguments.map { ProofArgumentDraft(value = it.value.toProofDraft(), named = it.name != null,
+            name = it.name.orEmpty()) })
+    is PythonSourceValue.Binary -> ProofValueDraft(
+        kind = when (operator) {
+            "and", "or" -> ProofValueKind.LOGIC
+            "==", "!=", "<", "<=", ">", ">=", "is", "is not", "in", "not in" -> ProofValueKind.COMPARISON
+            else -> ProofValueKind.ARITHMETIC
+        },
+        operator = operator, left = left.toProofDraft(), right = right.toProofDraft(),
+    )
+    is PythonSourceValue.Unary -> ProofValueDraft(kind = ProofValueKind.UNARY, operator = operator, operand = operand.toProofDraft())
 }
 
 private fun List<ProofValueDraft>.gestureValuesWithinBounds(): Boolean =
@@ -662,7 +867,7 @@ private fun ProofValueEditor(
     ProofValueKind.entries.filter { !literalOnly || it in proofDefaultValueKinds }.chunked(2).forEach { options ->
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             options.forEach { option ->
-                val replacement = draft.copy(kind = option,
+                val replacement = draft.changeKind(option).copy(
                     colorTargetId = draft.colorTargetId.ifBlank { colorTargets.firstOrNull()?.first.orEmpty() },
                     textTargetId = draft.textTargetId.ifBlank { textTargets.firstOrNull()?.first.orEmpty() },
                     imagesCondition = if ((colorTargets.isNotEmpty() || textTargets.isNotEmpty()) &&
@@ -748,6 +953,46 @@ private fun ProofValueEditor(
             ProofArgumentsEditor(draft.arguments, { onChange(draft.copy(arguments = it)) }, imageTargets, colorTargets, textTargets, settings,
                 canReplace = { canReplace(draft.copy(arguments = it)) })
             Text(stringResource(R.string.function_authoring_proof_call_notice), style = MaterialTheme.typography.bodySmall)
+        }
+        ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC, ProofValueKind.UNARY -> {
+            proofOperators(draft.kind).chunked(2).forEach { options ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEach { option ->
+                        TextButton(enabled = draft.operator != option.value,
+                            onClick = { onChange(draft.copy(operator = option.value)) }) {
+                            Text(stringResource(option.label))
+                        }
+                    }
+                }
+            }
+            proofOperators(draft.kind).firstOrNull { it.value == draft.operator }?.let {
+                Text(stringResource(it.label), style = MaterialTheme.typography.labelMedium)
+            }
+            if (draft.kind == ProofValueKind.UNARY) {
+                draft.operand?.let { operand ->
+                    ProofNestedForm {
+                        Text(stringResource(R.string.control_flow_authoring_proof_operand), style = MaterialTheme.typography.titleSmall)
+                        ProofValueEditor(operand, { onChange(draft.copy(operand = it)) },
+                            imageTargets, colorTargets, textTargets, settings,
+                            canReplace = { canReplace(draft.copy(operand = it)) })
+                    }
+                }
+            } else {
+                listOf(draft.left to R.string.control_flow_authoring_proof_left,
+                    draft.right to R.string.control_flow_authoring_proof_right).forEachIndexed { index, (operand, label) ->
+                    operand?.let {
+                        fun replacing(next: ProofValueDraft) = if (index == 0) draft.copy(left = next) else draft.copy(right = next)
+                        ProofNestedForm {
+                            Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+                            ProofValueEditor(operand, { onChange(replacing(it)) },
+                                imageTargets, colorTargets, textTargets, settings,
+                                canReplace = { canReplace(replacing(it)) })
+                        }
+                    }
+                }
+            }
+            Text(stringResource(R.string.control_flow_authoring_proof_expression_limits, draft.nodeCount, draft.depth),
+                style = MaterialTheme.typography.bodySmall)
         }
     }
     if (draft.toValue() == null) {

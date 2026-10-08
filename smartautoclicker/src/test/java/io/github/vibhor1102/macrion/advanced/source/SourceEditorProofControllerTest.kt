@@ -464,6 +464,139 @@ class SourceEditorProofControllerTest {
         }
     }
 
+    @Test
+    fun `replacing a nested expression binds its current field and preserves comments and line endings`() = runTest {
+        val original = "# 🙂 keep\r\ndef battle():\r\n    attempts = 2 + 3  # retain\r\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val field = expression(original, "2 + 3")
+            val initial = expressionAnalysis(original, field, nested = true)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val replacement = PythonSourceValue.Binary(PythonSourceValue.Reference("attempts"), "+",
+                PythonSourceValue.IntegerLiteral(1))
+            proof.controller.replaceExpression(field, replacement)
+            runCurrent()
+            val request = proof.service.structures.single()
+            assertEquals(original, request.source)
+            assertEquals(PythonSourceStructureRequest.ReplaceExpression(initial.revision, field.id, replacement), request.request)
+            assertTrue(proof.saved.isEmpty())
+
+            val replacementText = "(attempts + 1)"
+            val edited = original.replaceRange(field.span.start, field.span.end, replacementText)
+            val projected = expressionAnalysis(edited, expression(edited, replacementText), nested = true)
+            request.result.complete(PythonSourceStructureResult(true, projected, null,
+                PythonSourceTextPatch(field.span, field.sourceText, replacementText)))
+            runCurrent()
+            assertEquals(edited, proof.state.source)
+            assertEquals(projected, proof.state.analysis)
+            assertEquals(listOf(edited), proof.saved)
+        }
+    }
+
+    @Test
+    fun `expression copies invalid spans and invalid typing cannot authorize a replacement`() = runTest {
+        val original = "attempts = 2 + 3\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val field = expression(original, "2 + 3")
+            val invalidField = field.copy(id = "invalid", span = PythonSourceSpan(0, original.length + 1))
+            val initial = expressionAnalysis(original, field).let { current ->
+                current.copy(statements = listOf(current.statements.single().copy(expressions = listOf(field, invalidField))))
+            }
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val value = PythonSourceValue.IntegerLiteral(9)
+            proof.controller.replaceExpression(field.copy(), value)
+            proof.controller.replaceExpression(invalidField, value)
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertTrue(proof.saved.isEmpty())
+
+            val draft = "attempts = (\n"
+            proof.controller.setSource(draft)
+            proof.controller.replaceExpression(field, value)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(draft, valid = false))
+            runCurrent()
+            proof.controller.replaceExpression(field, value)
+            assertTrue(proof.service.structures.isEmpty())
+            assertEquals(draft, proof.state.source)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
+    fun `expression service cannot replace an unrelated exact range or overwrite newer typing`() = runTest {
+        val original = "attempts = 2 + 3\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val field = expression(original, "2 + 3")
+            val initial = expressionAnalysis(original, field)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val value = PythonSourceValue.IntegerLiteral(9)
+            proof.controller.replaceExpression(field, value)
+            runCurrent()
+            val wrong = original.replaceRange(0, "attempts".length, "score")
+            proof.service.structures.single().result.complete(PythonSourceStructureResult(true, analysis(wrong), null,
+                PythonSourceTextPatch(PythonSourceSpan(0, "attempts".length), "attempts", "score")))
+            runCurrent()
+            assertEquals(original, proof.state.source)
+            assertTrue(proof.saved.isEmpty())
+
+            proof.controller.replaceExpression(field, value)
+            runCurrent()
+            val pending = proof.service.structures.last()
+            val draft = "# new\nattempts = 7\n"
+            proof.controller.setSource(draft)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(draft))
+            runCurrent()
+            val current = proof.state
+            val edited = original.replaceRange(field.span.start, field.span.end, "9")
+            pending.result.complete(PythonSourceStructureResult(true, analysis(edited), null,
+                PythonSourceTextPatch(field.span, field.sourceText, "9")))
+            runCurrent()
+            assertEquals(current, proof.state)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
+    fun `break and continue require loop authority from the current block`() = runTest {
+        val original = "macro.report('ready')\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = structuralAnalysis(original)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val root = initial.rootBlock!!
+            proof.controller.insertStatement(root, PythonSourceTemplate.Break)
+            proof.controller.insertStatement(root, PythonSourceTemplate.Continue)
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+
+            proof.controller.setSource("while True:\n    pass\n")
+            runCurrent()
+            val loop = structuralAnalysis(proof.state.source).let { it.copy(rootBlock = it.rootBlock!!.copy(canBreak = true, canContinue = true)) }
+            val loopRoot = loop.rootBlock!!
+            proof.service.analyses.last().result.complete(loop)
+            runCurrent()
+            proof.controller.insertStatement(loopRoot, PythonSourceTemplate.Break)
+            runCurrent()
+            val request = proof.service.structures.single()
+            assertEquals(PythonSourceStructureRequest.Insert(loop.revision, loopRoot.id, null, PythonSourceTemplate.Break),
+                request.request)
+            request.result.complete(PythonSourceStructureResult(false, loop, "Fixture rejection", null))
+            runCurrent()
+            proof.controller.insertStatement(loopRoot, PythonSourceTemplate.Continue)
+            runCurrent()
+            assertEquals(PythonSourceStructureRequest.Insert(loop.revision, loopRoot.id, null, PythonSourceTemplate.Continue),
+                proof.service.structures.last().request)
+        }
+    }
+
     private suspend fun TestScope.withEditor(source: String, block: suspend (Proof) -> Unit) {
         val proof = Proof(this, source)
         try {
@@ -562,6 +695,22 @@ class SourceEditorProofControllerTest {
         val start = source.indexOf(text)
         require(start >= 0)
         return PythonSourceLiteral("literal:$start", "integer", PythonSourceSpan(start, start + text.length), text, text)
+    }
+
+    private fun expression(source: String, text: String): PythonSourceExpression {
+        val start = source.indexOf(text)
+        require(start >= 0)
+        return PythonSourceExpression("expression:$start", PythonSourceSpan(start, start + text.length), text,
+            PythonSourceValue.Binary(PythonSourceValue.IntegerLiteral(2), "+", PythonSourceValue.IntegerLiteral(3)))
+    }
+
+    private fun expressionAnalysis(source: String, field: PythonSourceExpression, nested: Boolean = false): PythonSourceAnalysis {
+        val current = analysis(source, nested = nested)
+        val statement = current.statements.single()
+        val projected = if (nested) statement.copy(blocks = statement.blocks.map { block ->
+            block.copy(statements = block.statements.map { it.copy(expressions = listOf(field)) })
+        }) else statement.copy(expressions = listOf(field))
+        return current.copy(statements = listOf(projected))
     }
 
     private fun analysis(

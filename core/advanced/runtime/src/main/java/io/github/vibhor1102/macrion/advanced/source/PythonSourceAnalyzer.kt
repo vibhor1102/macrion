@@ -31,6 +31,14 @@ data class PythonSourceLiteral(
     val displayValue: String,
 )
 
+/** One fully recognized expression, replaced only at its parser-owned source span. */
+data class PythonSourceExpression(
+    val id: String,
+    val span: PythonSourceSpan,
+    val sourceText: String,
+    val value: PythonSourceValue,
+)
+
 data class PythonSourceBlock(
     val label: String,
     val statements: List<PythonSourceStatement>,
@@ -39,6 +47,8 @@ data class PythonSourceBlock(
     val insertRejection: String? = null,
     val imageResults: List<PythonSourceImageResult> = emptyList(),
     val canReturn: Boolean = false,
+    val canBreak: Boolean = false,
+    val canContinue: Boolean = false,
 )
 
 /** A recognized group's fresh entry match, available only under its allowed branch. */
@@ -60,6 +70,7 @@ data class PythonSourceStatement(
     val deleteRejection: String? = null,
     val canInsertBefore: Boolean = false,
     val insertBeforeRejection: String? = null,
+    val expressions: List<PythonSourceExpression> = emptyList(),
 )
 
 /** The complete source remains authoritative, including invalid drafts. */
@@ -151,6 +162,8 @@ sealed interface PythonSourceValue {
     data class ImagesCheck(val condition: PythonSourceImageCondition) : PythonSourceValue
     data class ImagesWait(val condition: PythonSourceImageCondition, val timeoutSeconds: Double) : PythonSourceValue
     data class FunctionCall(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceValue
+    data class Binary(val left: PythonSourceValue, val operator: String, val right: PythonSourceValue) : PythonSourceValue
+    data class Unary(val operator: String, val operand: PythonSourceValue) : PythonSourceValue
 }
 
 data class PythonSourceParameter(val name: String, val defaultValue: PythonSourceValue? = null)
@@ -241,6 +254,10 @@ sealed interface PythonSourceTemplate {
         val duration: PythonSourceValue? = null,
     ) : PythonSourceTemplate
     data class Repeat(val count: Int) : PythonSourceTemplate
+    data class RepeatValue(val count: PythonSourceValue) : PythonSourceTemplate
+    data class While(val value: PythonSourceValue) : PythonSourceTemplate
+    data object Break : PythonSourceTemplate
+    data object Continue : PythonSourceTemplate
     data class Function(val name: String, val parameters: List<PythonSourceParameter> = emptyList()) : PythonSourceTemplate
     data class Call(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
     data class Return(val value: PythonSourceValue? = null) : PythonSourceTemplate
@@ -260,6 +277,12 @@ sealed interface PythonSourceStructureRequest {
     data class Delete(
         override val revision: String,
         val statementId: String,
+    ) : PythonSourceStructureRequest
+
+    data class ReplaceExpression(
+        override val revision: String,
+        val fieldId: String,
+        val value: PythonSourceValue,
     ) : PythonSourceStructureRequest
 }
 
@@ -354,6 +377,11 @@ class PythonSourceAnalyzer(
                     put("operation", "delete")
                     put("statement_id", request.statementId)
                 }
+                is PythonSourceStructureRequest.ReplaceExpression -> {
+                    put("operation", "replace_expression")
+                    put("field_id", request.fieldId)
+                    put("value", request.value.toJson())
+                }
             }
         }
         val result = JSONObject(backend.call("apply_structure", listOf(source, serialized.toString())))
@@ -430,6 +458,10 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
     deleteRejection = nullableString("delete_rejection"),
     canInsertBefore = optBoolean("can_insert_before", false),
     insertBeforeRejection = nullableString("insert_before_rejection"),
+    expressions = optJSONArray("expressions")?.mapObjects {
+        PythonSourceExpression(it.getString("id"), it.getJSONObject("span").toSpan(),
+            it.getString("source_text"), PythonSourceValueParser().parse(it.getJSONObject("value")))
+    } ?: emptyList(),
 )
 
 private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = PythonSourceBlock(
@@ -443,6 +475,8 @@ private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = Python
             it.nullableString("alias"))
     } ?: emptyList(),
     canReturn = optBoolean("can_return", false),
+    canBreak = optBoolean("can_break", false),
+    canContinue = optBoolean("can_continue", false),
 )
 
 private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
@@ -513,6 +547,10 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .apply { template.alias?.let { put("alias", it) } }
             .apply { template.duration?.let { put("duration", it.toJson()) } }
         is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
+        is PythonSourceTemplate.RepeatValue -> put("kind", "repeat_value").put("count", template.count.toJson())
+        is PythonSourceTemplate.While -> put("kind", "while").put("value", template.value.toJson())
+        PythonSourceTemplate.Break -> put("kind", "break")
+        PythonSourceTemplate.Continue -> put("kind", "continue")
         is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)
             .apply {
                 if (template.parameters.isNotEmpty()) {
@@ -537,6 +575,71 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
 
 private fun PythonSourceValue.toJson(): JSONObject = PythonSourceValueSerializer().serialize(this)
 
+private val binaryValueOperators = setOf("+", "-", "*", "/", "//", "%", "**", "and", "or",
+    "==", "!=", "<", "<=", ">", ">=", "is", "is not", "in", "not in")
+private val unaryValueOperators = setOf("not", "+", "-")
+
+/** The parser projects the same bounded transient values accepted by visual insertion. */
+private class PythonSourceValueParser(private var remainingNodes: Int = 64) {
+    fun parse(value: JSONObject, depth: Int = 1): PythonSourceValue {
+        require(depth <= 8 && remainingNodes-- > 0) { "The projected visual value is too deeply nested or large." }
+        val threshold = value.nullableInt("threshold")
+        val similarity = value.nullableInt("min_similarity")
+        val region = if (value.isNull("region")) null else value.getJSONObject("region").let {
+            PythonSourceRegion(it.getInt("left"), it.getInt("top"), it.getInt("right"), it.getInt("bottom"))
+        }
+        return when (value.getString("kind")) {
+            "none" -> PythonSourceValue.NoneLiteral
+            "bool" -> PythonSourceValue.BooleanLiteral(value.getBoolean("value"))
+            "int" -> PythonSourceValue.IntegerLiteral(value.getLong("value"))
+            "decimal" -> PythonSourceValue.DecimalLiteral(value.getDouble("value").also {
+                require(it.isFinite()) { "The projected decimal must be finite." }
+            })
+            "text" -> PythonSourceValue.TextLiteral(value.getString("value"))
+            "reference" -> PythonSourceValue.Reference(value.getString("name"))
+            "setting" -> PythonSourceValue.Setting(value.getString("key"))
+            "image_check" -> PythonSourceValue.ImageCheck(value.getString("target_id"), threshold, region)
+            "image_wait" -> PythonSourceValue.ImageWait(value.getString("target_id"), value.getDouble("timeout_seconds"), threshold, region)
+            "color_check" -> PythonSourceValue.ColorCheck(value.getString("target_id"), threshold, region)
+            "color_wait" -> PythonSourceValue.ColorWait(value.getString("target_id"), value.getDouble("timeout_seconds"), threshold, region)
+            "text_check" -> PythonSourceValue.TextCheck(value.getString("target_id"), similarity, region)
+            "text_wait" -> PythonSourceValue.TextWait(value.getString("target_id"), value.getDouble("timeout_seconds"), similarity, region)
+            "images_check" -> PythonSourceValue.ImagesCheck(value.getJSONObject("condition").toImageCondition())
+            "images_wait" -> PythonSourceValue.ImagesWait(value.getJSONObject("condition").toImageCondition(), value.getDouble("timeout_seconds"))
+            "function_call" -> PythonSourceValue.FunctionCall(value.getString("name"),
+                value.optJSONArray("arguments")?.mapObjects {
+                    PythonSourceArgument(parse(it.getJSONObject("value"), depth + 1), it.nullableString("name"))
+                } ?: emptyList())
+            "binary" -> PythonSourceValue.Binary(parse(value.getJSONObject("left"), depth + 1),
+                value.getString("operator").also { require(it in binaryValueOperators) },
+                parse(value.getJSONObject("right"), depth + 1))
+            "unary" -> PythonSourceValue.Unary(value.getString("operator").also { require(it in unaryValueOperators) },
+                parse(value.getJSONObject("operand"), depth + 1))
+            else -> throw IllegalArgumentException("Unsupported projected visual value.")
+        }
+    }
+}
+
+private fun JSONObject.toImageCondition(): PythonSourceImageCondition {
+    var remainingNodes = 64
+    fun visit(value: JSONObject, depth: Int): PythonSourceImageCondition {
+        require(depth <= 8 && remainingNodes-- > 0) { "The projected screen condition is too deeply nested or large." }
+        val region = if (value.isNull("region")) null else value.getJSONObject("region").let {
+            PythonSourceRegion(it.getInt("left"), it.getInt("top"), it.getInt("right"), it.getInt("bottom"))
+        }
+        return when (value.getString("kind")) {
+            "image" -> PythonSourceImageCondition.Image(value.getString("alias"), value.getString("target_id"), value.nullableInt("threshold"), region)
+            "color" -> PythonSourceImageCondition.Color(value.getString("alias"), value.getString("target_id"), value.nullableInt("threshold"), region)
+            "text" -> PythonSourceImageCondition.Text(value.getString("alias"), value.getString("target_id"), value.nullableInt("min_similarity"), region)
+            "all" -> PythonSourceImageCondition.All(value.getJSONArray("children").mapObjects { visit(it, depth + 1) })
+            "any" -> PythonSourceImageCondition.Any(value.getJSONArray("children").mapObjects { visit(it, depth + 1) })
+            "not" -> PythonSourceImageCondition.Not(visit(value.getJSONObject("child"), depth + 1))
+            else -> throw IllegalArgumentException("Unsupported projected screen condition.")
+        }
+    }
+    return visit(this, 1)
+}
+
 /** Only typed insert-time expressions are bounded; authored Python is never restricted here. */
 private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) {
     fun arguments(arguments: List<PythonSourceArgument>, depth: Int = 1): JSONArray {
@@ -554,7 +657,12 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
             PythonSourceValue.NoneLiteral -> put("kind", "none")
             is PythonSourceValue.BooleanLiteral -> put("kind", "bool").put("value", value.value)
             is PythonSourceValue.IntegerLiteral -> put("kind", "int").put("value", value.value)
-            is PythonSourceValue.DecimalLiteral -> put("kind", "decimal").put("value", value.value)
+            is PythonSourceValue.DecimalLiteral -> {
+                // JSONObject can write -0.0 as -0, which Python would decode as
+                // integer zero. This one exact decimal spelling retains its sign
+                // without adding a value node or changing the public value model.
+                put("kind", "decimal").put("value", if (value.value.toRawBits() == Long.MIN_VALUE) "-0.0" else value.value)
+            }
             is PythonSourceValue.TextLiteral -> put("kind", "text").put("value", value.value)
             is PythonSourceValue.Reference -> put("kind", "reference").put("name", value.name)
             is PythonSourceValue.Setting -> put("kind", "setting").put("key", value.key)
@@ -584,6 +692,15 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 .put("timeout_seconds", value.timeoutSeconds)
             is PythonSourceValue.FunctionCall -> put("kind", "function_call").put("name", value.name)
                 .apply { if (value.arguments.isNotEmpty()) put("arguments", arguments(value.arguments, depth + 1)) }
+            is PythonSourceValue.Binary -> {
+                require(value.operator in binaryValueOperators) { "Choose a supported Python binary operator." }
+                put("kind", "binary").put("operator", value.operator)
+                    .put("left", serialize(value.left, depth + 1)).put("right", serialize(value.right, depth + 1))
+            }
+            is PythonSourceValue.Unary -> {
+                require(value.operator in unaryValueOperators) { "Choose a supported Python unary operator." }
+                put("kind", "unary").put("operator", value.operator).put("operand", serialize(value.operand, depth + 1))
+            }
         }
     }
 }

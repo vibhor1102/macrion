@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 88)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 122)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -1030,6 +1030,109 @@ class PythonSourceAnalysisTest {
         assertEquals(edited, result.analysis.source)
         assertEquals(PythonSourceTextPatch(PythonSourceSpan(offset, source.length), removed, ""), result.sourcePatch)
         assertNull(result.rejection)
+    }
+
+    @Test
+    fun `expression projection parses typed operands and loop capabilities with exact source spans`() = runTest {
+        val source = "# 🙂\r\nx = remaining > 0\r\n"
+        val text = "remaining > 0"
+        val span = PythonSourceSpan(source.indexOf(text), source.indexOf(text) + text.length)
+        val value = JSONObject().put("kind", "binary").put("operator", ">")
+            .put("left", JSONObject().put("kind", "reference").put("name", "remaining"))
+            .put("right", JSONObject().put("kind", "int").put("value", 0))
+        val expression = JSONObject().put("id", "statement/0/expression/value")
+            .put("span", JSONObject().put("start", span.start).put("end", span.end))
+            .put("source_text", text).put("value", value)
+        val body = JSONObject().put("id", "statement/0/body").put("label", "Body")
+            .put("can_break", true).put("can_continue", true).put("statements", JSONArray())
+        val statement = statementJson("statement/0", "Assign", "x = remaining > 0", source.length)
+            .put("expressions", JSONArray().put(expression)).put("blocks", JSONArray().put(body))
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson(source).put("statements", JSONArray().put(statement)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val analysis = analyzer.analyze(source)
+        assertEquals(PythonSourceExpression("statement/0/expression/value", span, text,
+            PythonSourceValue.Binary(PythonSourceValue.Reference("remaining"), ">", PythonSourceValue.IntegerLiteral(0))),
+            analysis.statements.single().expressions.single())
+        assertTrue(analysis.statements.single().blocks.single().canBreak)
+        assertTrue(analysis.statements.single().blocks.single().canContinue)
+        assertFalse(analysis.rootBlock!!.canBreak)
+        assertFalse(analysis.rootBlock!!.canContinue)
+    }
+
+    @Test
+    fun `control flow templates and expression replacement transport only typed values and exact patch`() = runTest {
+        val source = "x = count\n"
+        val value = PythonSourceValue.Binary(PythonSourceValue.Setting("rounds"), "+",
+            PythonSourceValue.Unary("-", PythonSourceValue.IntegerLiteral(2)))
+        val templates = listOf(PythonSourceTemplate.RepeatValue(value), PythonSourceTemplate.While(value),
+            PythonSourceTemplate.Break, PythonSourceTemplate.Continue)
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            val request = JSONObject(arguments.last())
+            assertEquals("revision", request.getString("revision"))
+            if (calls < templates.size) {
+                assertEquals("insert", request.getString("operation"))
+                val template = request.getJSONObject("template")
+                assertEquals(listOf("repeat_value", "while", "break", "continue")[calls], template.getString("kind"))
+                if (calls < 2) {
+                    val serialized = template.getJSONObject(if (calls == 0) "count" else "value")
+                    assertEquals("binary", serialized.getString("kind"))
+                    assertEquals("+", serialized.getString("operator"))
+                    assertEquals("rounds", serialized.getJSONObject("left").getString("key"))
+                    assertEquals("-", serialized.getJSONObject("right").getString("operator"))
+                }
+            } else {
+                assertEquals("replace_expression", request.getString("operation"))
+                assertEquals("statement/0/expression/value", request.getString("field_id"))
+                assertEquals("binary", request.getJSONObject("value").getString("kind"))
+                assertFalse(request.has("span")) // The current trusted parser owns the range.
+            }
+            calls++
+            JSONObject().put("applied", true).put("analysis", analysisJson("x = 2\n"))
+                .put("rejection", JSONObject.NULL).put("source_patch", JSONObject()
+                    .put("span", JSONObject().put("start", 4).put("end", 9))
+                    .put("expected_text", "count").put("replacement_text", "2")).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach {
+            assertTrue(analyzer.applyStructure(source, PythonSourceStructureRequest.Insert("revision", "statement", null, it)).applied)
+        }
+        val result = analyzer.applyStructure(source,
+            PythonSourceStructureRequest.ReplaceExpression("revision", "statement/0/expression/value", value))
+        assertEquals(PythonSourceTextPatch(PythonSourceSpan(4, 9), "count", "2"), result.sourcePatch)
+        assertEquals(5, calls)
+    }
+
+    @Test
+    fun `decimal negative zero keeps its sign at exact value depth and node boundaries`() = runTest {
+        var nested: PythonSourceValue = PythonSourceValue.DecimalLiteral(-0.0)
+        repeat(7) { nested = PythonSourceValue.Unary("+", nested) }
+        val wide = PythonSourceValue.FunctionCall("choose", List(63) {
+            PythonSourceArgument(PythonSourceValue.DecimalLiteral(if (it == 62) -0.0 else 0.0))
+        })
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, arguments ->
+            val value = JSONObject(arguments.last()).getJSONObject("value")
+            if (calls == 0) {
+                var child = value
+                repeat(7) { child = child.getJSONObject("operand") }
+                assertEquals("decimal", child.getString("kind"))
+                assertEquals("-0.0", child.getString("value"))
+            } else {
+                val args = value.getJSONArray("arguments")
+                assertEquals(63, args.length())
+                assertEquals("-0.0", args.getJSONObject(62).getJSONObject("value").getString("value"))
+            }
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson("x = -0.0\n"))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        listOf(nested, wide).forEach {
+            analyzer.applyStructure("x = -0.0\n", PythonSourceStructureRequest.ReplaceExpression("revision", "expression", it))
+        }
+        assertEquals(2, calls)
     }
 
     private fun analysisJson(source: String): JSONObject = JSONObject()

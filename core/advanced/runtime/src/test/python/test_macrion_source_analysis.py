@@ -3,7 +3,9 @@
 
 """Trusted tests of source projection and edits; authored snippets are never run."""
 
+import ast
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -26,6 +28,11 @@ def fields_in(analysis):
         yield from statement["fields"]
 
 
+def expressions_in(analysis):
+    for statement in statements_in(analysis["statements"]):
+        yield from statement["expressions"]
+
+
 def utf16_length(text):
     return len(text.encode("utf-16-le")) // 2
 
@@ -36,6 +43,17 @@ def source_at(source, span):
 
 
 class SourceAnalysisTests(unittest.TestCase):
+    def expression(self, analysis, text):
+        matches = [field for field in expressions_in(analysis) if field["source_text"] == text]
+        self.assertEqual(1, len(matches), f"Expected one supported expression {text!r}, found {matches!r}")
+        return matches[0]
+
+    def replace_expression(self, source, field, value, **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "replace_expression",
+                   "field_id": field["id"], "value": value}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
     def analyze(self, source):
         result = json.loads(analyzer.analyze_source(source))
         self.assertEqual(source, result["source"])
@@ -1991,6 +2009,298 @@ class SourceAnalysisTests(unittest.TestCase):
         self.assertTrue(result["applied"], result["rejection"])
         self.assertEqual("x = (-1) ** 2\n", result["analysis"]["source"])
         self.assertTrue(result["analysis"]["valid"])
+
+    def test_arithmetic_comparison_and_unary_values_use_ordinary_python_semantics(self):
+        # Only this trusted test's generated expressions are evaluated. The shipped
+        # source analyzer never evaluates any authored program or projected value.
+        left = {"kind": "int", "value": 6}
+        right = {"kind": "int", "value": 4}
+        expected = {"+": 10, "-": 2, "*": 24, "/": 1.5, "//": 1, "%": 2, "**": 1296,
+                    "==": False, "!=": True, "<": False, "<=": False, ">": True, ">=": True,
+                    "and": 4, "or": 6}
+        for operator, value in expected.items():
+            with self.subTest(operator=operator):
+                typed = {"kind": "binary", "operator": operator, "left": left, "right": right}
+                result = self.insert("", template={"kind": "assign", "name": "answer", "value": typed})
+                self.assert_structure_applied("", result)
+                expression = ast.parse(result["analysis"]["source"]).body[0].value
+                self.assertEqual(value, eval(compile(ast.Expression(expression), "<trusted-value-test>", "eval"), {}))
+        for operator, expected_value in (("+", 6), ("-", -6), ("not", False)):
+            value = {"kind": "unary", "operator": operator, "operand": left}
+            self.assertEqual(expected_value, eval(analyzer._value_source(value), {}))
+        for operator, expected_value in (("is", True), ("is not", False)):
+            value = {"kind": "binary", "operator": operator, "left": {"kind": "none"}, "right": {"kind": "none"}}
+            self.assertEqual(expected_value, eval(analyzer._value_source(value), {}))
+        for operator, expected_value in (("in", True), ("not in", False)):
+            value = {"kind": "binary", "operator": operator,
+                     "left": {"kind": "text", "value": "a"}, "right": {"kind": "text", "value": "game"}}
+            self.assertEqual(expected_value, eval(analyzer._value_source(value), {}))
+
+    def test_nested_arithmetic_preserves_power_precedence_and_negative_operands(self):
+        integer = lambda value: {"kind": "int", "value": value}
+        cases = [
+            ({"kind": "binary", "operator": "**", "left": integer(-2), "right": integer(2)}, 4),
+            ({"kind": "unary", "operator": "-", "operand": {
+                "kind": "binary", "operator": "**", "left": integer(2), "right": integer(2)}}, -4),
+            ({"kind": "binary", "operator": "*", "left": {
+                "kind": "binary", "operator": "+", "left": integer(2), "right": integer(3)}, "right": integer(4)}, 20),
+            ({"kind": "binary", "operator": "**", "left": integer(2), "right": {
+                "kind": "binary", "operator": "**", "left": integer(3), "right": integer(2)}}, 512),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                generated = analyzer._value_source(value)
+                self.assertEqual(expected, eval(generated, {}))
+                source = "answer = -1 ** 2  # retain\n"
+                field = self.expression(self.analyze(source), "-1 ** 2")
+                result = self.replace_expression(source, field, value)
+                self.assert_structure_applied(source, result)
+                self.assertTrue(result["analysis"]["source"].endswith("  # retain\n"))
+                self.assertEqual(expected, eval(result["source_patch"]["replacement_text"], {}))
+
+    def test_boolean_values_short_circuit_without_coercing_the_selected_operand(self):
+        calls = []
+        def forbidden():
+            calls.append("forbidden")
+            raise AssertionError("A short-circuited operand must not run")
+        for operator, left in (("and", 0), ("or", "already")):
+            typed = {"kind": "binary", "operator": operator,
+                     "left": {"kind": "int", "value": left} if type(left) is int else {"kind": "text", "value": left},
+                     "right": {"kind": "function_call", "name": "forbidden"}}
+            self.assertEqual(left, eval(analyzer._value_source(typed), {"forbidden": forbidden}))
+        self.assertEqual([], calls)
+
+    def test_nary_boolean_projection_keeps_one_truth_check_per_original_operand(self):
+        class TruthProbe:
+            def __init__(self, truth):
+                self.truth = truth
+                self.calls = 0
+            def __bool__(self):
+                self.calls += 1
+                return self.truth
+        for operator, truth in (("and", False), ("or", True)):
+            source = "value = a  " + operator + "  b  " + operator + "  c\n"
+            field = self.expression(self.analyze(source), source[8:-1])
+            self.assertEqual(operator, field["value"]["right"]["operator"])
+            probe = TruthProbe(truth)
+            result = eval(analyzer._value_source(field["value"]), {"a": probe, "b": 2, "c": 3})
+            self.assertIs(probe, result)
+            self.assertEqual(1, probe.calls)
+            unchanged = self.replace_expression(source, field, field["value"])
+            self.assert_structure_applied(source, unchanged)
+            self.assertEqual(source, unchanged["analysis"]["source"])
+        # CPython can flatten adjacent same-operator groups at compilation even
+        # when their AST remains nested. Compare against actual Python semantics
+        # instead of assuming an extra truth check from the AST's shape.
+        for text, truth in (("(a and b) and c", False), ("(a or b) or c", True),
+                            ("(a and b) or c", False), ("(a or b) and c", True)):
+            with self.subTest(text=text):
+                source = "value = " + text + "\n"
+                field = self.expression(self.analyze(source), text)
+                original_probe = TruthProbe(truth)
+                projected_probe = TruthProbe(truth)
+                original_result = eval(text, {"a": original_probe, "b": 2, "c": 3})
+                projected_result = eval(analyzer._value_source(field["value"]),
+                                        {"a": projected_probe, "b": 2, "c": 3})
+                if original_result is original_probe:
+                    self.assertIs(projected_probe, projected_result)
+                else:
+                    self.assertEqual(original_result, projected_result)
+                self.assertEqual(original_probe.calls, projected_probe.calls)
+
+    def test_supported_expression_roots_project_assignments_tests_returns_and_repeat_counts(self):
+        source = ("count = macro.setting('rounds') + 1\n"
+                  "remaining: int = count\n"
+                  "def battle():\n"
+                  "    while remaining > 0:\n"
+                  "        if macro.detect_text('ready') and not blocked:\n"
+                  "            return choose(remaining, fallback=None)\n"
+                  "    for index in range(count + 2):\n        pass\n")
+        analysis = self.analyze(source)
+        self.assertTrue(analysis["valid"])
+        fields = list(expressions_in(analysis))
+        self.assertEqual(6, len(fields))
+        self.assertEqual(["value", "value", "test", "test", "value", "count"],
+                         [field["id"].rsplit("/", 1)[1] for field in fields])
+        self.assertEqual("binary", fields[0]["value"]["kind"])
+        self.assertEqual("setting", fields[0]["value"]["left"]["kind"])
+        self.assertEqual("text_check", fields[3]["value"]["left"]["kind"])
+        self.assertEqual("function_call", fields[4]["value"]["kind"])
+
+    def test_expression_replacement_preserves_exact_surrounding_unicode_crlf_tabs_and_comments(self):
+        source = "# 🙂 retained\r\ndef battle():\r\n\tcount  =  left + 2  # note\r\n\treturn count\r\n"
+        field = self.expression(self.analyze(source), "left + 2")
+        value = {"kind": "binary", "operator": "*", "left": {"kind": "reference", "name": "left"},
+                 "right": {"kind": "int", "value": 3}}
+        result = self.replace_expression(source, field, value)
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("left + 2", "((left) * (3))"), result["analysis"]["source"])
+        revised = self.expression(result["analysis"], "((left) * (3))"[1:-1])
+        # AST locations omit outer parentheses; the source-preserving patch owns
+        # exactly the parsed expression, while surrounding parentheses stay put.
+        self.assertEqual("binary", revised["value"]["kind"])
+        self.assertEqual("*", revised["value"]["operator"])
+
+    def test_unchanged_expression_edits_preserve_authored_parentheses_and_spacing(self):
+        sources = ("x = (a  +  (b * c))\n", "x = choose(  1, fallback = None )\n",
+                   "x = macro.detect_image('ready', region={'left': 0, 'top': 0, 'right': 9, 'bottom': 8}, threshold=3)\n")
+        for source in sources:
+            with self.subTest(source=source):
+                field = next(expressions_in(self.analyze(source)))
+                result = self.replace_expression(source, field, field["value"])
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source, result["analysis"]["source"])
+
+    def test_comment_bearing_multiline_and_unsupported_expressions_keep_literal_and_code_fallback(self):
+        sources = ("x = (a +\n     2)\n", "x = (a +  # keep meaning\n     2)\n",
+                   "x = (1 < choose() < 3)\n", "x = [1, 2]\n", "x = obj.method(2)\n",
+                   "x = lambda: 2\n", "x = macro\n", "x = 9223372036854775808\n",
+                   "x = -9223372036854775809\n", "x = 1e999\n")
+        for source in sources:
+            with self.subTest(source=source):
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"])
+                self.assertEqual([], list(expressions_in(analysis)))
+                self.assertEqual(source, analysis["source"])
+                if source != "x = macro\n":
+                    self.assertTrue(list(fields_in(analysis)), "Existing supported literals must remain editable")
+        minimum = self.analyze("x = -9223372036854775808\n")
+        self.assertEqual(-9223372036854775808, next(expressions_in(minimum))["value"]["value"])
+
+    def test_while_repeat_and_loop_control_templates_use_scoped_ordinary_python(self):
+        value = {"kind": "binary", "operator": ">", "left": {"kind": "reference", "name": "remaining"},
+                 "right": {"kind": "int", "value": 0}}
+        while_result = self.insert("", template={"kind": "while", "value": value})
+        self.assert_structure_applied("", while_result)
+        self.assertEqual("while ((remaining) > (0)):\n    pass\n", while_result["analysis"]["source"])
+        for control in ("break", "continue"):
+            source = while_result["analysis"]["source"]
+            result = self.insert(source, "statement/0/body", {"kind": control})
+            self.assert_structure_applied(source, result)
+            self.assertTrue(result["analysis"]["source"].endswith("    " + control + "\n"))
+            self.assert_rejected("", self.insert("", template={"kind": control}))
+        count = {"kind": "binary", "operator": "+", "left": {"kind": "setting", "key": "rounds"},
+                 "right": {"kind": "int", "value": 2}}
+        repeated = self.insert("# retain\n", template={"kind": "repeat_value", "count": count})
+        self.assert_structure_applied("# retain\n", repeated)
+        self.assertIn("in range(((macro.setting('rounds')) + (2))):", repeated["analysis"]["source"])
+        field = next(expressions_in(repeated["analysis"]))
+        updated = self.replace_expression(repeated["analysis"]["source"], field, {"kind": "reference", "name": "count"})
+        self.assert_structure_applied(repeated["analysis"]["source"], updated)
+        argument = ast.parse(updated["analysis"]["source"]).body[0].iter.args[0]
+        self.assertIsInstance(argument, ast.Name)
+        self.assertEqual("count", argument.id)
+
+    def test_loop_control_scope_resets_for_functions_classes_and_loop_else_inherits_only_outer_loop(self):
+        source = ("while active:\n"
+                  "    if ready:\n        pass\n"
+                  "    def nested():\n        pass\n"
+                  "    async def async_nested():\n        pass\n"
+                  "    class Nested:\n        pass\n"
+                  "    for i in range(2):\n        pass\n    else:\n        pass\n"
+                  "else:\n    pass\n")
+        analysis = self.analyze(source)
+        outer = analysis["statements"][0]
+        body, outer_else = outer["blocks"]
+        self.assertTrue(body["can_break"] and body["can_continue"])
+        self.assertFalse(outer_else["can_break"] or outer_else["can_continue"])
+        self.assertTrue(body["statements"][0]["blocks"][0]["can_break"])
+        for index in (1, 2, 3):
+            nested = body["statements"][index]["blocks"][0]
+            self.assertFalse(nested["can_break"] or nested["can_continue"])
+            self.assert_rejected(source, self.insert(source, nested["id"], {"kind": "break"}))
+        inner_else = body["statements"][4]["blocks"][1]
+        self.assertTrue(inner_else["can_break"])
+        self.assert_structure_applied(source, self.insert(source, inner_else["id"], {"kind": "break"}))
+        self.assert_rejected(source, self.insert(source, outer_else["id"], {"kind": "continue"}))
+
+    def test_loop_controls_inherit_try_if_and_match_blocks_but_compile_rejects_except_star_exit(self):
+        source = "while active:\n    try:\n        if ready:\n            pass\n    except Exception:\n        pass\n"
+        analysis = self.analyze(source)
+        inner_if = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertTrue(inner_if["can_continue"])
+        self.assert_structure_applied(source, self.insert(source, inner_if["id"], {"kind": "continue"}))
+        forbidden = "while active:\n    try:\n        pass\n    except* Exception:\n        pass\n"
+        handler = self.analyze(forbidden)["statements"][0]["blocks"][0]["statements"][0]["blocks"][1]
+        self.assert_rejected(forbidden, self.insert(forbidden, handler["id"], {"kind": "break"}))
+
+    def test_expression_edits_reject_stale_invalid_and_literal_field_id_requests_unchanged(self):
+        source = "x = left + 2\n"
+        field = self.expression(self.analyze(source), "left + 2")
+        value = {"kind": "int", "value": 4}
+        self.assert_rejected(source, self.replace_expression(source, field, value, revision="stale"))
+        self.assert_rejected(source, self.replace_expression(source, field, value, field_id="statement/9/expression/value"))
+        self.assert_rejected(source, self.replace_expression(source, field, value,
+                            field_id=self.field(self.analyze(source), "2")["id"]))
+        invalid = "x = (\n"
+        self.assert_rejected(invalid, self.replace_expression(invalid, field, value))
+
+    def test_operator_value_bounds_and_unknown_fields_reject_without_altering_the_program(self):
+        leaf = {"kind": "reference", "name": "ready"}
+        value = leaf
+        for _ in range(7):
+            value = {"kind": "unary", "operator": "not", "operand": value}
+        accepted = self.insert("", template={"kind": "while", "value": value})
+        self.assert_structure_applied("", accepted)
+        self.assertEqual(1, len(list(expressions_in(accepted["analysis"]))))
+        oversized = {"kind": "unary", "operator": "not", "operand": value}
+        invalid = [oversized, {"kind": "unary", "operator": "~", "operand": leaf},
+                   {"kind": "binary", "operator": "; evil()", "left": leaf, "right": leaf},
+                   {"kind": "binary", "operator": "+", "left": leaf, "right": leaf, "source": "evil()"}]
+        source = "x = ready\n"
+        field = self.expression(self.analyze(source), "ready")
+        for value in invalid:
+            with self.subTest(value=value):
+                self.assert_rejected(source, self.replace_expression(source, field, value))
+        self.assert_rejected("", self.insert("", template={"kind": "break", "label": "unexpected"}))
+        self.assert_rejected("", self.insert("", template={"kind": "repeat_value", "count": "evil()"}))
+
+    def test_detection_wait_and_screen_values_roundtrip_without_running_detection(self):
+        region = {"left": 0, "top": 3, "right": 9, "bottom": 10}
+        values = [
+            {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 2.5, "threshold": 4, "region": region},
+            {"kind": "color_check", "target_id": "red", "region": region},
+            {"kind": "text_check", "target_id": "start", "min_similarity": 90},
+            {"kind": "images_wait", "timeout_seconds": 5.0, "condition": {"kind": "all", "children": [
+                {"kind": "image", "alias": "ready", "target_id": "ready"},
+                {"kind": "not", "child": {"kind": "text", "alias": "done", "target_id": "done", "region": region}},
+            ]}},
+        ]
+        for value in values:
+            with self.subTest(value=value):
+                inserted = self.insert("", template={"kind": "assign", "name": "observed", "value": value})
+                self.assert_structure_applied("", inserted)
+                field = next(expressions_in(inserted["analysis"]))
+                self.assertEqual(value, field["value"])
+                result = self.replace_expression(inserted["analysis"]["source"], field, field["value"])
+                self.assert_structure_applied(inserted["analysis"]["source"], result)
+                self.assertEqual(inserted["analysis"]["source"], result["analysis"]["source"])
+
+    def test_signed_decimal_zero_remains_distinct_through_expression_editing(self):
+        source = "value = -0.0\n"
+        field = self.expression(self.analyze(source), "-0.0")
+        self.assertEqual(-1.0, math.copysign(1.0, field["value"]["value"]))
+        normalized = {"kind": "unary", "operator": "-", "operand": {"kind": "decimal", "value": 0.0}}
+        same = self.replace_expression(source, field, normalized)
+        self.assert_structure_applied(source, same)
+        self.assertEqual(source, same["analysis"]["source"])
+        transported = self.replace_expression(source, field, {"kind": "decimal", "value": "-0.0"})
+        self.assert_structure_applied(source, transported)
+        self.assertEqual(source, transported["analysis"]["source"])
+        changed = self.replace_expression(source, field, {"kind": "decimal", "value": 0.0})
+        self.assert_structure_applied(source, changed)
+        self.assertEqual("value = 0.0\n", changed["analysis"]["source"])
+        self.assertEqual(1.0, math.copysign(1.0, eval(changed["source_patch"]["replacement_text"], {})))
+
+    def test_expression_analysis_and_replacement_never_execute_authored_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "must-not-exist"
+            source = "def create_marker():\n    open(" + repr(str(marker)) + ", 'w').write('bad')\nx = create_marker()\n"
+            field = self.expression(self.analyze(source), "create_marker()")
+            value = {"kind": "binary", "operator": "+", "left": field["value"], "right": {"kind": "int", "value": 1}}
+            result = self.replace_expression(source, field, value)
+            self.assert_structure_applied(source, result)
+            self.assertFalse(marker.exists())
 
     def test_invalid_or_nonliteral_replacement_leaves_the_original_program_intact(self):
         source = "delay = 3\n"

@@ -133,10 +133,36 @@ internal class SourceEditorProofController(
             mutableState.value = current.copy(message = "This fresh group result is not available here.")
             return
         }
+        if ((template == PythonSourceTemplate.Break && !block.canBreak) ||
+            (template == PythonSourceTemplate.Continue && !block.canContinue)
+        ) {
+            mutableState.value = current.copy(message = "This loop control is not available here.")
+            return
+        }
         applyStructure(
             current,
             PythonSourceStructureRequest.Insert(analysis.revision, block.id, beforeStatementId, template),
             "Inserted a step into the Python source.",
+        )
+    }
+
+    fun replaceExpression(field: PythonSourceExpression, value: PythonSourceValue) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        if (!current.canEditStructure || analysis == null || !analysis.statements.containsExpression(field) ||
+            field.id.isEmpty() || field.span.start < 0 || field.span.end < field.span.start ||
+            field.span.end > current.source.length ||
+            current.source.substring(field.span.start, field.span.end) != field.sourceText
+        ) {
+            mutableState.value = current.copy(message = "This expression is no longer available for structural editing.")
+            return
+        }
+        applyStructure(
+            current,
+            PythonSourceStructureRequest.ReplaceExpression(analysis.revision, field.id, value),
+            "Updated the selected expression in the Python source.",
+            expectedExpression = field,
         )
     }
 
@@ -163,6 +189,7 @@ internal class SourceEditorProofController(
         current: SourceEditorProofState,
         request: PythonSourceStructureRequest,
         successMessage: String,
+        expectedExpression: PythonSourceExpression? = null,
     ) {
         val operation = ++generation
         val source = current.source
@@ -171,7 +198,10 @@ internal class SourceEditorProofController(
             try {
                 val result = service.applyStructure(source, request)
                 if (!isCurrent(operation, source)) return@launch
-                if (!result.applied || !result.analysis.valid || !result.hasExactSourcePatch(source)) {
+                if (!result.applied || !result.analysis.valid || !result.hasExactSourcePatch(source) ||
+                    (expectedExpression != null && (result.sourcePatch?.span != expectedExpression.span ||
+                        result.sourcePatch?.expectedText != expectedExpression.sourceText))
+                ) {
                     mutableState.value = mutableState.value.copy(
                         isApplying = false,
                         message = result.rejection ?: "The change did not return one valid, exact source edit.",
@@ -256,6 +286,10 @@ internal class SourceEditorProofController(
 
 private fun List<PythonSourceStatement>.containsLiteral(field: PythonSourceLiteral): Boolean = any { statement ->
     field in statement.fields || statement.blocks.any { it.statements.containsLiteral(field) }
+}
+
+private fun List<PythonSourceStatement>.containsExpression(field: PythonSourceExpression): Boolean = any { statement ->
+    statement.expressions.any { it === field } || statement.blocks.any { it.statements.containsExpression(field) }
 }
 
 private fun PythonSourceAnalysis.containsBlock(block: PythonSourceBlock): Boolean =

@@ -61,6 +61,10 @@ MIXED_TEXT_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/mixed-text.py"
 ).read_text(encoding="utf-8")
+PROGRESS_LOOPS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/progress-loops.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -101,6 +105,135 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def run_progress_proof(self, selected, after_report=None):
+        """Bound the real managed run and stop cooperative peers on failure."""
+        events = []
+        round_sleeps = []
+        runtimes = []
+        results = []
+        failures = []
+
+        class ObservedRuntime(macrion_authored_program.Runtime):
+            def __init__(self, on_event=None):
+                def observe(event):
+                    events.append(event)
+                    if on_event is not None:
+                        on_event(event)
+                super().__init__(on_event=observe)
+                runtimes.append(self)
+
+            def sleep(self, seconds):
+                # Observe the ordinary local passed to sleep without replacing
+                # cancellation, waiting or the passage of real time.
+                if threading.current_thread().name == "Macrion-Counted battle" and seconds < 0.01:
+                    round_sleeps.append(seconds)
+                return super().sleep(seconds)
+
+        class ObservedOutput(Output):
+            def write(self, message):
+                super().write(message)
+                if after_report is not None:
+                    after_report(message)
+
+        def reply(operation, payload):
+            self.assertEqual("read_setting", operation, "This proof must not capture or inject screen input")
+            self.assertEqual({"key": payload["key"]}, payload)
+            self.assertIn(payload["key"], ("round_limit", "round_delay"))
+            return {"value": selected[payload["key"]]}
+
+        output = ObservedOutput()
+        bridge = Bridge(reply)
+        snapshot = {
+            "id": "progress-loops-proof", "revision": 1, "name": "Progress and loops proof",
+            "targets": [], "settings": {"round_limit": 3, "round_delay": 2.0},
+        }
+
+        def execute():
+            try:
+                results.append(run_source(PROGRESS_LOOPS_SOURCE, json.dumps(snapshot), output, bridge))
+            except BaseException as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=execute, daemon=True)
+        with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+            thread.start()
+            try:
+                thread.join(3)
+                self.assertFalse(thread.is_alive(), f"The progress proof did not finish: {output.errors}")
+            finally:
+                if thread.is_alive() and runtimes:
+                    runtimes[0].stop_macro()
+                thread.join(1)
+
+        self.assertFalse(thread.is_alive(), "The test must drain its managed peers even after failure")
+        self.assertEqual([], failures)
+        self.assertEqual([], output.errors)
+        self.assertEqual("stopped", results[0]["status"])
+        self.assertEqual({"Counted battle": "completed", "Planned recovery": "stopped"},
+                         {item["name"]: item["status"] for item in results[0]["routines"]})
+        self.assertEqual("Progress and loops proof passed; stopping the macro", output.messages[-1])
+        battle_finished = next(event for event in events if event["type"] == "routine_finished"
+                               and event["name"] == "Counted battle")
+        stopped = next(event for event in events if event["type"] == "macro_stopped")
+        self.assertLess(battle_finished["seq"], stopped["seq"], "Stop must follow the completed battle join")
+        return output, bridge, events, round_sleeps
+
+    def test_prepared_progress_counts_only_completed_rounds_and_drains_cancelled_child_before_recovery(self):
+        output, bridge, events, sleeps = self.run_progress_proof({"round_limit": 3, "round_delay": 0.001})
+        self.assertEqual([
+            "Completed rounds: 1; helper points: 8",
+            "Completed rounds: 2; helper points: 8",
+            "Completed rounds: 3; helper points: 8",
+        ], [message for message in output.messages if message.startswith("Completed rounds:")])
+        self.assertEqual(1, output.messages.count("Cancellation handled; completed rounds retained: 1"))
+        self.assertIn("Battle complete: 3 rounds", output.messages)
+        self.assertEqual([0.001] * 3, sleeps)
+        cancelled = [event for event in events if event["type"] == "group_cancelled"]
+        self.assertEqual(["One round"], [event["group"] for event in cancelled])
+        child = next(event for event in events if event["type"] == "child_finished")
+        self.assertEqual("Interrupted round child", child["name"])
+        self.assertEqual("cancelled", child["status"])
+        recovery = next(event for event in events if event["type"] == "group_started"
+                        and event["group"] == "One planned recovery")
+        self.assertLess(child["seq"], cancelled[0]["seq"])
+        self.assertLess(cancelled[0]["seq"], recovery["seq"])
+        self.assertEqual(3, sum(payload["key"] == "round_delay" for _, payload in bridge.requests))
+
+    def test_prepared_progress_live_limit_extends_next_conditions_without_changing_a_copied_delay(self):
+        selected = {"round_limit": 3, "round_delay": 0.001}
+
+        def edit_settings(message):
+            if message == "Round 1: captured delay 0.001 seconds":
+                selected["round_delay"] = 0.002
+            if message == "Completed rounds: 1; helper points: 8":
+                selected["round_limit"] = 5
+
+        output, bridge, events, sleeps = self.run_progress_proof(selected, after_report=edit_settings)
+        self.assertEqual([
+            f"Completed rounds: {count}; helper points: 8" for count in range(1, 6)
+        ], [message for message in output.messages if message.startswith("Completed rounds:")])
+        self.assertEqual([0.001] + [0.002] * 4, sleeps,
+                         "The current round keeps its copied delay; later rounds read the saved edit")
+        self.assertEqual(["Round 1: captured delay 0.001 seconds"] + [
+            f"Round {count}: captured delay 0.002 seconds" for count in range(2, 6)
+        ], [message for message in output.messages if message.startswith("Round ")])
+        self.assertIn("Battle complete: 5 rounds", output.messages)
+        self.assertEqual(5, sum(payload["key"] == "round_delay" for _, payload in bridge.requests))
+        self.assertEqual(1, sum(event["type"] == "group_cancelled" for event in events))
+
+    def test_prepared_progress_low_limits_end_both_peers_without_waiting_for_an_unreachable_interruption(self):
+        for limit in (0, 1):
+            with self.subTest(limit=limit):
+                output, bridge, events, sleeps = self.run_progress_proof({
+                    "round_limit": limit, "round_delay": 0.001,
+                })
+                self.assertIn(f"Battle complete: {limit} rounds", output.messages)
+                self.assertIn("Recovery skipped: the chosen limit ended the battle before round 2", output.messages)
+                self.assertEqual([0.001] * limit, sleeps)
+                self.assertEqual(limit, sum(message.startswith("Completed rounds:") for message in output.messages))
+                self.assertFalse(any(event["type"] in ("child_started", "group_cancelled") for event in events))
+                self.assertEqual(limit, sum(payload["key"] == "round_delay" for _, payload in bridge.requests))
+
     def test_prepared_mixed_text_shares_frames_skips_stale_entry_and_taps_fresh_text(self):
         phase = "ready"
         ready_checks = 0

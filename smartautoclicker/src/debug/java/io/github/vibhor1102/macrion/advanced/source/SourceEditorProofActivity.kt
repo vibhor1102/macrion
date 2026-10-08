@@ -193,6 +193,7 @@ internal fun SourceStatements(
     parentBlock: PythonSourceBlock? = null,
     onInsert: ((PythonSourceBlock, String?) -> Unit)? = null,
     onDelete: ((PythonSourceStatement) -> Unit)? = null,
+    onEditExpression: ((PythonSourceExpression) -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         statements.forEach { statement ->
@@ -212,7 +213,8 @@ internal fun SourceStatements(
                     }
                 }
                 statement.deleteRejection?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                val expandable = statement.blocks.isNotEmpty() || statement.fields.isNotEmpty()
+                val expandable = statement.blocks.isNotEmpty() || statement.fields.isNotEmpty() ||
+                    statement.expressions.isNotEmpty()
                 if (expandable) {
                     val description = stringResource(
                         if (expanded) R.string.source_editor_proof_collapse else R.string.source_editor_proof_expand,
@@ -234,14 +236,23 @@ internal fun SourceStatements(
                             .padding(start = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        statement.fields.forEach { field ->
+                        if (onEditExpression != null) statement.expressions.forEach { field ->
+                            TextButton(enabled = canEdit, onClick = { onEditExpression(field) }) {
+                                Text(stringResource(R.string.control_flow_authoring_proof_expression_field, field.sourceText))
+                            }
+                        }
+                        statement.fields.filter { literal ->
+                            onEditExpression == null || statement.expressions.none {
+                                literal.span.start >= it.span.start && literal.span.end <= it.span.end
+                            }
+                        }.forEach { field ->
                             TextButton(enabled = canEdit, onClick = { onEdit(field) }) {
                                 Text("${field.kind}: ${field.sourceText}")
                             }
                         }
                         statement.blocks.forEach { block ->
                             Text(block.label, style = MaterialTheme.typography.labelMedium)
-                            SourceStatements(block.statements, canEdit, onEdit, block, onInsert, onDelete)
+                            SourceStatements(block.statements, canEdit, onEdit, block, onInsert, onDelete, onEditExpression)
                         }
                     }
                 }
