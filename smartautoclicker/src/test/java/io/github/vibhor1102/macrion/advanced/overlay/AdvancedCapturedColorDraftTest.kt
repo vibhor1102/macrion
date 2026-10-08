@@ -10,6 +10,7 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingDeclaration
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedTextTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -23,11 +24,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class)
 class AdvancedCapturedColorDraftTest {
     @Test
-    fun `sampling adds only metadata while retaining latest source settings and image assets`() {
+    fun `sampling retains latest source settings image assets and text targets`() {
         val source = "# later editor change\nmacro.report('latest source')\n"
         val images = listOf(AdvancedImageTarget("image", "Image", byteArrayOf(1, 2, 3)))
         val settings = listOf(AdvancedSettingDeclaration("enabled", "Enabled", AdvancedSettingValue.BooleanValue(true)))
-        val draft = AdvancedMacroDraft("Current name", source, images, settings)
+        val texts = listOf(AdvancedTextTarget("text", "Text", "Ready", 1080, 2400))
+        val draft = AdvancedMacroDraft("Current name", source, images, settings, textTargets = texts)
         val crop = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
         try {
             val result = draft.withCapturedColorTarget("color", "Color", crop, 1080, 2400, AdvancedScreenRect(12, 30, 15, 32))
@@ -35,11 +37,64 @@ class AdvancedCapturedColorDraftTest {
             assertEquals("Current name", result.name)
             assertSame(images, result.imageTargets)
             assertSame(settings, result.settings)
+            assertSame(texts, result.textTargets)
             assertEquals(AdvancedColorTarget("color", "Color", 0x00FFFF, 1080, 2400,
                 AdvancedScreenRect(12, 30, 15, 32)), result.colorTargets.single())
             assertEquals(emptyList<AdvancedColorTarget>(), draft.colorTargets)
             assertFalse(crop.isRecycled)
         } finally { crop.recycle() }
+    }
+
+    @Test
+    fun `a text key collision leaves source text targets and sampled crop unchanged`() {
+        val source = "# text workflow\nmacro.report('retained source')\n"
+        val texts = listOf(AdvancedTextTarget("text", "Text", "Continue", 1080, 2400))
+        val draft = AdvancedMacroDraft("Macro", source, textTargets = texts)
+        val crop = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                draft.withCapturedColorTarget("text", "Color", crop, 1080, 2400, AdvancedScreenRect(2, 3, 4, 5))
+            }
+            assertEquals(source, draft.source)
+            assertSame(texts, draft.textTargets)
+            assertEquals(emptyList<AdvancedColorTarget>(), draft.colorTargets)
+            assertFalse(crop.isRecycled)
+            for (y in 0 until crop.height) {
+                for (x in 0 until crop.width) assertEquals(Color.MAGENTA, crop.getPixel(x, y))
+            }
+        } finally { crop.recycle() }
+    }
+
+    @Test
+    fun `both capture guards enforce the latest target namespace without changing the draft`() {
+        val source = "# changed during capture\nmacro.report('latest')\n"
+        val images = listOf(AdvancedImageTarget("image", "Image", byteArrayOf(1, 2, 3)))
+        val colors = listOf(AdvancedColorTarget("color", "Color", 0x010203, 1080, 2400,
+            AdvancedScreenRect(0, 0, 2, 2)))
+        val texts = listOf(AdvancedTextTarget("text", "Text", "Continue", 1080, 2400))
+        val settings = listOf(AdvancedSettingDeclaration("enabled", "Enabled", AdvancedSettingValue.BooleanValue(false)))
+        val draft = AdvancedMacroDraft("Latest", source, images, settings, colors, texts)
+
+        for (colorCapture in listOf(false, true)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                draft.requireCapturedTargetKeyAvailable("text", colorCapture)
+            }
+            draft.requireCapturedTargetKeyAvailable("new", colorCapture)
+        }
+        draft.requireCapturedTargetKeyAvailable("image", colorCapture = false)
+        draft.requireCapturedTargetKeyAvailable("color", colorCapture = true)
+        assertThrows(IllegalArgumentException::class.java) {
+            draft.requireCapturedTargetKeyAvailable("image", colorCapture = true)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            draft.requireCapturedTargetKeyAvailable("color", colorCapture = false)
+        }
+
+        assertEquals(source, draft.source)
+        assertSame(images, draft.imageTargets)
+        assertSame(colors, draft.colorTargets)
+        assertSame(texts, draft.textTargets)
+        assertSame(settings, draft.settings)
     }
 
     @Test

@@ -516,11 +516,71 @@ class PythonSourceAnalysisTest {
     }
 
     @Test
+    fun `text detection transport preserves similarity and omits inherited image threshold fields`() = runTest {
+        val source = "# exact text draft\r\n"
+        val region = PythonSourceRegion(2, 3, Int.MAX_VALUE, Int.MAX_VALUE)
+        val target = "label:🙂'\n"
+        val templates = listOf(null, 80, 95).flatMap { similarity ->
+            val selected = if (similarity == null) null else region
+            listOf(
+                PythonSourceTemplate.Assign("observed", PythonSourceValue.TextCheck(target, similarity, selected)),
+                PythonSourceTemplate.Assign("observed", PythonSourceValue.TextWait(target, 5.5, similarity, selected)),
+                PythonSourceTemplate.TextIf(target, 5.5, false, similarity, selected),
+                PythonSourceTemplate.TextExecutionGroup("Text action", "cancel", target, similarity, selected),
+            )
+        }
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            val fields = if (template.has("value")) template.getJSONObject("value") else template
+            assertEquals(listOf("text_check", "text_wait", "text_if", "text_execution_group")[calls % 4], fields.getString("kind"))
+            assertEquals(target, fields.getString("target_id"))
+            val expectedKeys = mutableSetOf("kind", "target_id")
+            if (calls % 4 in 1..2) {
+                expectedKeys.add("timeout_seconds")
+                assertEquals(5.5, fields.getDouble("timeout_seconds"), 0.0)
+            }
+            if (calls % 4 == 2) {
+                expectedKeys.add("include_else")
+                assertFalse(fields.getBoolean("include_else"))
+            }
+            if (calls % 4 == 3) {
+                expectedKeys.addAll(listOf("label", "policy"))
+                assertEquals("Text action", fields.getString("label"))
+                assertEquals("cancel", fields.getString("policy"))
+            }
+            if (calls >= 4) {
+                expectedKeys.addAll(listOf("min_similarity", "region"))
+                assertEquals(if (calls < 8) 80 else 95, fields.getInt("min_similarity"))
+                val bounds = fields.getJSONObject("region")
+                assertEquals(2, bounds.getInt("left"))
+                assertEquals(3, bounds.getInt("top"))
+                assertEquals(Int.MAX_VALUE, bounds.getInt("right"))
+                assertEquals(Int.MAX_VALUE, bounds.getInt("bottom"))
+            }
+            assertEquals(expectedKeys, fields.keys().asSequence().toSet())
+            assertFalse(fields.has("threshold"))
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure(source, PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
     fun `mixed conditions retain leaf kinds in the existing combined form transport`() = runTest {
         val region = PythonSourceRegion(1, 2, 20, 30)
         val condition = PythonSourceImageCondition.All(listOf(
             PythonSourceImageCondition.Image("ready", "ready image"),
             PythonSourceImageCondition.Not(PythonSourceImageCondition.Color("green:🙂", "green color", 20, region)),
+            PythonSourceImageCondition.Text("label:🙂", "start text", 80, region),
         ))
         val templates = listOf(
             PythonSourceTemplate.Assign("observed", PythonSourceValue.ImagesCheck(condition)),
@@ -546,8 +606,16 @@ class PythonSourceAnalysisTest {
             assertEquals("green color", color.getString("target_id"))
             assertEquals(20, color.getInt("threshold"))
             assertEquals(20, color.getJSONObject("region").getInt("right"))
+            val text = children.getJSONObject(2)
+            assertEquals(setOf("kind", "alias", "target_id", "min_similarity", "region"), text.keys().asSequence().toSet())
+            assertEquals("text", text.getString("kind"))
+            assertEquals("label:🙂", text.getString("alias"))
+            assertEquals("start text", text.getString("target_id"))
+            assertEquals(80, text.getInt("min_similarity"))
+            assertEquals(20, text.getJSONObject("region").getInt("right"))
             assertFalse(fields.has("threshold"))
             assertFalse(fields.has("region"))
+            assertFalse(fields.has("min_similarity"))
             JSONObject().put("applied", false).put("analysis", analysisJson(""))
                 .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
         }, UnconfinedTestDispatcher(testScheduler))
@@ -765,7 +833,12 @@ class PythonSourceAnalysisTest {
             PythonSourceImageCondition.Color("green", ""),
             PythonSourceImageCondition.Color("green", "target:green", 0),
             PythonSourceImageCondition.Color("green", "target:green", 21),
+            PythonSourceImageCondition.Text("", "target:label"),
+            PythonSourceImageCondition.Text("label", ""),
+            PythonSourceImageCondition.Text("label", "target:label", 79),
+            PythonSourceImageCondition.Text("label", "target:label", 96),
             PythonSourceImageCondition.All(listOf(image, PythonSourceImageCondition.Color("ready", "target:green"))),
+            PythonSourceImageCondition.All(listOf(image, PythonSourceImageCondition.Text("ready", "target:label"))),
             tooDeep,
             PythonSourceImageCondition.All(List(64) { PythonSourceImageCondition.Image("image$it", "target:ready") }),
         )

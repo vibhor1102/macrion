@@ -145,6 +145,12 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.color_screen_playground_open))
                             }
+                            OutlinedButton(onClick = {
+                                startActivity(Intent(this@GeneralMacroOverlayActivity, TextScreenPlaygroundActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.text_screen_playground_open))
+                            }
                             if (ownsSession) TextButton(onClick = { host?.close() }) {
                                 Text(stringResource(R.string.overlay_macro_proof_close))
                             }

@@ -4,6 +4,8 @@
  */
 package io.github.vibhor1102.macrion.advanced.storage
 
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
+
 /** Authored content. Source is retained even when it is not currently valid Python. */
 data class AdvancedMacroDraft(
     val name: String,
@@ -11,6 +13,7 @@ data class AdvancedMacroDraft(
     val imageTargets: List<AdvancedImageTarget> = emptyList(),
     val settings: List<AdvancedSettingDeclaration> = emptyList(),
     val colorTargets: List<AdvancedColorTarget> = emptyList(),
+    val textTargets: List<AdvancedTextTarget> = emptyList(),
 )
 
 /** Image bytes belong to this macro, rather than a shared or externally referenced file. */
@@ -43,6 +46,48 @@ data class AdvancedColorTarget(
         const val DEFAULT_THRESHOLD = 5
         const val MIN_THRESHOLD = 1
         const val MAX_THRESHOLD = 20
+    }
+}
+
+/** Recognized text searched in an optional region of the macro's exact reference display. */
+data class AdvancedTextTarget(
+    val id: String,
+    val name: String,
+    val text: String,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val area: AdvancedScreenRect? = null,
+    val alphabet: OCRAlphabet = OCRAlphabet.LATIN,
+    val minSimilarity: Int = DEFAULT_MIN_SIMILARITY,
+) {
+    companion object {
+        const val MAX_TEXT_LENGTH = 512
+        const val DEFAULT_MIN_SIMILARITY = 90
+        // Native recognition prunes below 80 and can stop its text-window search at 95.
+        const val MIN_SIMILARITY = 80
+        const val MAX_SIMILARITY = 95
+    }
+}
+
+/** Forms and persistence share text limits, alphabet selection and exact reference coordinates. */
+fun validateAdvancedTextTarget(target: AdvancedTextTarget) {
+    AdvancedMacroFormat.validateKey(target.id)
+    require(target.name.isNotBlank() && target.name.length <= 160) { "Invalid text target name" }
+    require(target.text.isNotBlank() && target.text.length <= AdvancedTextTarget.MAX_TEXT_LENGTH &&
+        '\u0000' !in target.text) {
+        "A text target needs nonblank text of at most ${AdvancedTextTarget.MAX_TEXT_LENGTH} characters without NUL"
+    }
+    require(target.frameWidth > 0 && target.frameHeight > 0) {
+        "Text reference frame dimensions must be positive"
+    }
+    target.area?.let { area ->
+        require(area.left >= 0 && area.top >= 0 && area.right <= target.frameWidth &&
+            area.bottom <= target.frameHeight && area.left < area.right && area.top < area.bottom) {
+            "The text area must be a nonempty rectangle inside its reference frame"
+        }
+    }
+    require(target.minSimilarity in AdvancedTextTarget.MIN_SIMILARITY..AdvancedTextTarget.MAX_SIMILARITY) {
+        "Text similarity must be between ${AdvancedTextTarget.MIN_SIMILARITY} and ${AdvancedTextTarget.MAX_SIMILARITY}"
     }
 }
 

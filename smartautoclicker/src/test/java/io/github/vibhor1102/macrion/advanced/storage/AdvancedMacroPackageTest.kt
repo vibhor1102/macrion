@@ -5,6 +5,7 @@
 package io.github.vibhor1102.macrion.advanced.storage
 
 import android.app.Application
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -263,6 +264,165 @@ class AdvancedMacroPackageTest {
     }
 
     @Test
+    fun `text only packages retain exact text areas alphabets defaults and choices in independent copies`() {
+        val bounded = textTarget().copy(text = "पुनः प्रयास", alphabet = OCRAlphabet.DEVANAGARI, minSimilarity = 80)
+        val fullFrame = textTarget("full_text").copy(area = null, minSimilarity = 95)
+        val authored = draft().copy(imageTargets = emptyList(), textTargets = listOf(bounded, fullFrame))
+        val original = store.create(authored, chosenValues())
+        val bytes = export(original.id)
+        val entries = unzip(bytes)
+        assertEquals(setOf("manifest.json", "program.py"), entries.keys)
+        assertArrayEquals(authored.source.toByteArray(Charsets.UTF_8), entries.getValue("program.py"))
+        val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+        val texts = manifest.getJSONArray("textTargets")
+        assertEquals("DEVANAGARI", texts.getJSONObject(0).getString("alphabet"))
+        assertEquals(80, texts.getJSONObject(0).getInt("minSimilarity"))
+        assertFalse(texts.getJSONObject(1).has("area"))
+
+        val imported = store.importPackage(ByteArrayInputStream(bytes))
+        val second = store.importPackage(ByteArrayInputStream(bytes))
+        val oldRun = store.snapshot(imported.id)
+        assertEquals(3, setOf(original.id, imported.id, second.id).size)
+        assertEquals(1L, imported.revision)
+        assertEquals(authored, imported.draft)
+        assertEquals(chosenValues(), imported.chosenValues)
+        assertEquals(chosenValues(), imported.settingValues())
+
+        val changed = bounded.copy(name = "Edited text", text = "Start", area = null,
+            alphabet = OCRAlphabet.LATIN, minSimilarity = 90)
+        val settings = imported.draft.settings.map { declaration ->
+            if (declaration.key == "text") declaration.copy(defaultValue = AdvancedSettingValue.TextValue("edited default"))
+            else declaration
+        }
+        store.save(imported.id, imported.draft.copy(source = "edited program", settings = settings,
+            textTargets = putAdvancedTextTarget(imported.draft.textTargets, changed)), 1)
+        store.updateChosenValues(imported.id, mapOf("text" to AdvancedSettingValue.TextValue("edited choice")))
+        assertEquals(listOf(changed, fullFrame), store.load(imported.id).draft.textTargets)
+        assertEquals(authored, oldRun.draft)
+        assertEquals(chosenValues(), oldRun.chosenValues)
+        for (id in listOf(original.id, second.id)) {
+            val unchanged = AdvancedMacroStore(root).load(id)
+            assertEquals(1L, unchanged.revision)
+            assertEquals(authored, unchanged.draft)
+            assertEquals(chosenValues(), unchanged.chosenValues)
+        }
+        val portableSnapshot = AdvancedMacroPackage.read(ByteArrayInputStream(bytes))
+        assertEquals(authored, portableSnapshot.draft)
+        assertEquals(chosenValues(), portableSnapshot.chosenValues)
+    }
+
+    @Test
+    fun `legacy packages without text targets and optional text fields preserve defaults and chosen values`() {
+        val target = textTarget().copy(alphabet = OCRAlphabet.DEVANAGARI, minSimilarity = 80)
+        val original = store.create(draft().copy(textTargets = listOf(target)), chosenValues())
+        val entries = unzip(export(original.id))
+        val originalManifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+        val legacy = JSONObject(originalManifest.toString()).apply { remove("textTargets") }
+        val legacyCopy = store.importPackage(ByteArrayInputStream(zip(entries +
+            ("manifest.json" to legacy.toString().toByteArray(Charsets.UTF_8)))))
+        assertTrue(legacyCopy.draft.textTargets.isEmpty())
+        assertEquals(original.draft.source, legacyCopy.draft.source)
+        assertEquals(original.draft.settings, legacyCopy.draft.settings)
+        assertEquals(chosenValues(), legacyCopy.chosenValues)
+
+        val defaults = JSONObject(originalManifest.toString())
+        defaults.getJSONArray("textTargets").getJSONObject(0).apply {
+            remove("area")
+            remove("alphabet")
+            remove("minSimilarity")
+        }
+        val defaultCopy = store.importPackage(ByteArrayInputStream(zip(entries +
+            ("manifest.json" to defaults.toString().toByteArray(Charsets.UTF_8)))))
+        assertEquals(listOf(target.copy(area = null, alphabet = OCRAlphabet.LATIN, minSimilarity = 90)),
+            defaultCopy.draft.textTargets)
+        assertEquals(chosenValues(), defaultCopy.chosenValues)
+        assertEquals(listOf(target), store.load(original.id).draft.textTargets)
+    }
+
+    @Test
+    fun `portable text rejects malformed fields collisions and oversized target collections atomically`() {
+        val original = store.create(draft().copy(colorTargets = listOf(colorTarget()), textTargets = listOf(textTarget())),
+            chosenValues())
+        val entries = unzip(export(original.id))
+        val originalManifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+        val changes = mutableListOf<Pair<String, (JSONObject) -> Unit>>(
+            "null texts" to { it.put("textTargets", JSONObject.NULL) },
+            "object texts" to { it.put("textTargets", JSONObject()) },
+            "nonobject text" to { it.put("textTargets", JSONArray().put("text")) },
+            "image text key collision" to { it.getJSONArray("textTargets").getJSONObject(0).put("id", "ready") },
+            "color text key collision" to { it.getJSONArray("textTargets").getJSONObject(0).put("id", "status_color") },
+            "duplicate text" to {
+                val targets = it.getJSONArray("textTargets")
+                targets.put(JSONObject(targets.getJSONObject(0).toString()))
+            },
+            "combined target cap" to {
+                val text = it.getJSONArray("textTargets").getJSONObject(0)
+                it.put("textTargets", JSONArray().also { targets ->
+                    repeat(62) { index -> targets.put(JSONObject(text.toString()).put("id", "text_$index")) }
+                })
+            },
+            "text collection cap" to {
+                val text = it.getJSONArray("textTargets").getJSONObject(0)
+                it.put("textTargets", JSONArray().also { targets ->
+                    repeat(65) { index -> targets.put(JSONObject(text.toString()).put("id", "text_$index")) }
+                })
+            },
+            "null area" to { it.getJSONArray("textTargets").getJSONObject(0).put("area", JSONObject.NULL) },
+            "missing area coordinate" to {
+                it.getJSONArray("textTargets").getJSONObject(0).getJSONObject("area").remove("bottom")
+            },
+            "empty area" to { it.getJSONArray("textTargets").getJSONObject(0).getJSONObject("area").put("right", 10) },
+            "area outside frame" to { it.getJSONArray("textTargets").getJSONObject(0).getJSONObject("area").put("bottom", 81) },
+        )
+        for (field in listOf("id", "name", "text", "frameWidth", "frameHeight")) {
+            changes.add("missing $field" to { it.getJSONArray("textTargets").getJSONObject(0).remove(field) })
+        }
+        for (field in listOf("id", "name")) {
+            for (value in listOf(JSONObject.NULL, 1, true, "", "  \n")) {
+                changes.add("$field $value" to { it.getJSONArray("textTargets").getJSONObject(0).put(field, value) })
+            }
+        }
+        for (value in listOf(JSONObject.NULL, 1, true, "", "  \n", "x".repeat(513), "Start\u0000Now")) {
+            changes.add("text $value" to { it.getJSONArray("textTargets").getJSONObject(0).put("text", value) })
+        }
+        for (value in listOf("latin", "UNKNOWN", JSONObject.NULL, 1, true)) {
+            changes.add("alphabet $value" to { it.getJSONArray("textTargets").getJSONObject(0).put("alphabet", value) })
+        }
+        for (field in listOf("frameWidth", "frameHeight", "minSimilarity")) {
+            for (value in listOf("90", 90.5, true, JSONObject.NULL, -1, 0, Long.MAX_VALUE)) {
+                changes.add("$field $value" to { it.getJSONArray("textTargets").getJSONObject(0).put(field, value) })
+            }
+        }
+        for (value in listOf(79, 96, 100)) {
+            changes.add("minSimilarity $value" to { it.getJSONArray("textTargets").getJSONObject(0).put("minSimilarity", value) })
+        }
+        for (value in listOf("10", 10.5, true, JSONObject.NULL, -1, Long.MAX_VALUE)) {
+            changes.add("area left $value" to {
+                it.getJSONArray("textTargets").getJSONObject(0).getJSONObject("area").put("left", value)
+            })
+        }
+        changes.forEach { (description, change) ->
+            val malformed = JSONObject(originalManifest.toString())
+            change(malformed)
+            assertImportRejected(description,
+                zip(entries + ("manifest.json" to malformed.toString().toByteArray(Charsets.UTF_8))))
+        }
+        // Keep the decimal token in raw JSON: JSONObject serialization normalizes 90.0 to 90.
+        val manifestText = originalManifest.toString()
+        val textMetadata = originalManifest.getJSONArray("textTargets").getJSONObject(0).toString()
+        assertTrue(manifestText.contains(textMetadata))
+        for ((field, integer) in listOf("frameWidth" to 100, "frameHeight" to 80, "minSimilarity" to 90,
+            "left" to 10, "top" to 20, "right" to 30, "bottom" to 40)) {
+            val encodedInteger = "\"$field\":$integer"
+            assertTrue("Missing serialized $field", textMetadata.contains(encodedInteger))
+            val malformed = manifestText.replace(textMetadata, textMetadata.replace(encodedInteger, "$encodedInteger.0"))
+            assertImportRejected("float integer text $field",
+                zip(entries + ("manifest.json" to malformed.toByteArray(Charsets.UTF_8))))
+        }
+        assertEquals(listOf(textTarget()), store.load(original.id).draft.textTargets)
+    }
+
+    @Test
     fun `malformed portable capture geometry cannot publish an imported copy`() {
         val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(10, 20, 30, 40))
         val created = store.create(draft().copy(imageTargets = draft().imageTargets.map { it.copy(geometry = geometry) }))
@@ -502,6 +662,9 @@ class AdvancedMacroPackageTest {
     )
 
     private fun colorTarget() = AdvancedColorTarget("status_color", "Status color", 0xAABBCC,
+        100, 80, AdvancedScreenRect(10, 20, 30, 40))
+
+    private fun textTarget(id: String = "status_text") = AdvancedTextTarget(id, "Status text", "Ready café 🍃",
         100, 80, AdvancedScreenRect(10, 20, 30, 40))
 
     private class TrackingOutput : ByteArrayOutputStream() {

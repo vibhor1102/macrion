@@ -4,6 +4,7 @@
  */
 package io.github.vibhor1102.macrion.advanced.storage
 
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import org.json.JSONArray
@@ -40,6 +41,54 @@ internal object AdvancedMacroFormat {
                         .put("threshold", target.threshold))
                 }
             })
+            .put("textTargets", JSONArray().also { texts ->
+                draft.textTargets.forEach { target ->
+                    texts.put(JSONObject().put("id", target.id).put("name", target.name)
+                        .put("text", target.text).put("frameWidth", target.frameWidth)
+                        .put("frameHeight", target.frameHeight).put("alphabet", target.alphabet.name)
+                        .put("minSimilarity", target.minSimilarity).also { text ->
+                            target.area?.let { text.put("area", encodeScreenRect(it)) }
+                        })
+                }
+            })
+
+    /** Text targets are additive format-one metadata; absent fields retain the alpha defaults. */
+    fun decodeTextTargets(metadata: JSONObject): List<AdvancedTextTarget> {
+        if (!metadata.has("textTargets")) return emptyList()
+        val texts = metadata.get("textTargets")
+        require(texts is JSONArray) { "Invalid text targets" }
+        require(texts.length() <= MAX_SCREEN_TARGETS) { "Too many macro text targets" }
+        return (0 until texts.length()).map { index ->
+            val text = texts.getJSONObject(index)
+            val area = if (!text.has("area")) null else {
+                val rectangle = text.get("area")
+                require(rectangle is JSONObject) { "Invalid text area" }
+                AdvancedScreenRect(
+                    textInteger(rectangle, "left"), textInteger(rectangle, "top"),
+                    textInteger(rectangle, "right"), textInteger(rectangle, "bottom"),
+                )
+            }
+            AdvancedTextTarget(
+                id = string(text, "id"), name = string(text, "name"), text = string(text, "text"),
+                frameWidth = textInteger(text, "frameWidth"),
+                frameHeight = textInteger(text, "frameHeight"),
+                area = area,
+                alphabet = if (text.has("alphabet")) OCRAlphabet.valueOf(string(text, "alphabet"))
+                    else OCRAlphabet.LATIN,
+                minSimilarity = if (text.has("minSimilarity")) textInteger(text, "minSimilarity")
+                    else AdvancedTextTarget.DEFAULT_MIN_SIMILARITY,
+            )
+        }.also(::validateTextTargets)
+    }
+
+    private fun textInteger(metadata: JSONObject, key: String): Int {
+        require(metadata.has(key)) { "Missing text target $key" }
+        val value = metadata.get(key)
+        require(value is Int || value is Long) { "Text target $key must be a whole number" }
+        val number = (value as Number).toLong()
+        require(number in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) { "Text target $key is out of range" }
+        return number.toInt()
+    }
 
     /** Old format-one documents have no colors; explicit null never means an empty collection. */
     fun decodeColorTargets(metadata: JSONObject): List<AdvancedColorTarget> {
@@ -199,7 +248,8 @@ internal object AdvancedMacroFormat {
         require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
         validateImageTargets(draft.imageTargets)
         validateColorTargets(draft.colorTargets)
-        val ids = draft.imageTargets.map { it.id } + draft.colorTargets.map { it.id }
+        validateTextTargets(draft.textTargets)
+        val ids = draft.imageTargets.map { it.id } + draft.colorTargets.map { it.id } + draft.textTargets.map { it.id }
         require(ids.size <= MAX_SCREEN_TARGETS) { "A macro supports at most $MAX_SCREEN_TARGETS screen targets" }
         require(ids.distinct().size == ids.size) { "Duplicate screen target IDs" }
         validateSettingDeclarations(draft.settings)
@@ -230,6 +280,12 @@ internal object AdvancedMacroFormat {
         require(targets.size <= MAX_SCREEN_TARGETS) { "Too many macro color targets" }
         require(targets.map { it.id }.distinct().size == targets.size) { "Duplicate color target IDs" }
         targets.forEach(::validateAdvancedColorTarget)
+    }
+
+    fun validateTextTargets(targets: List<AdvancedTextTarget>) {
+        require(targets.size <= MAX_SCREEN_TARGETS) { "Too many macro text targets" }
+        require(targets.map { it.id }.distinct().size == targets.size) { "Duplicate text target IDs" }
+        targets.forEach(::validateAdvancedTextTarget)
     }
 
     /** Declaration forms and storage share the same limits before a draft can be published. */

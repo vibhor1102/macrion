@@ -30,6 +30,10 @@ def match(x=12, y=34):
     return {"x": x, "y": y, "frameWidth": 100, "frameHeight": 200}
 
 
+def text_match(x=12, y=34, minimum=90, similarity=95):
+    return dict(match(x, y), minSimilarity=minimum, similarity=similarity)
+
+
 class Bridge:
     """Host boundary which independently acknowledges work and cancellation."""
 
@@ -453,21 +457,142 @@ class CapabilityTests(unittest.TestCase):
             runtime.wait_for(lambda: Capabilities(runtime, failed, targets=("alert",)).detect_color("alert"), timeout=1)
         self.assertEqual(1, len(failed.requests), "A failed capture must not be retried as color absence")
 
+    def test_text_detection_preserves_owned_defaults_and_absence_without_inventing_recognized_text(self):
+        runtime = self.runtime()
+        outcomes = [None, text_match()]
+        bridge = Bridge(lambda *_: envelope({"match": outcomes.pop(0)}))
+        capabilities = Capabilities(runtime, bridge, targets=("title",))
+        self.assertIsNone(capabilities.detect_text("title"))
+        observed = capabilities.detect_text("title", min_similarity=None, region=None)
+        self.assertEqual(text_match(), observed)
+        self.assertEqual({"x", "y", "frameWidth", "frameHeight", "minSimilarity", "similarity"}, set(observed))
+        self.assertEqual([
+            (1, "detect_text", {"target": "title"}),
+            (2, "detect_text", {"target": "title"}),
+        ], bridge.requests)
+        self.assertEqual([1, 2], bridge.forgotten)
+        self.assertEqual([], bridge.cancelled)
+
+    def test_text_similarity_overrides_accept_only_supported_integer_boundaries(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda _, payload: envelope({
+            "match": text_match(minimum=payload["min_similarity"], similarity=payload["min_similarity"]),
+        }))
+        capabilities = Capabilities(runtime, bridge, targets=("title",))
+        for minimum in (80, 90, 95):
+            with self.subTest(minimum=minimum):
+                self.assertEqual(text_match(minimum=minimum, similarity=minimum),
+                                 capabilities.detect_text("title", min_similarity=minimum))
+        self.assertEqual([
+            (index, "detect_text", {"target": "title", "min_similarity": minimum})
+            for index, minimum in enumerate((80, 90, 95), start=1)
+        ], bridge.requests)
+
+        invalid_bridge = Bridge()
+        invalid = Capabilities(runtime, invalid_bridge, targets=("title",))
+        for minimum in (79, 96, 100, -1, True, False, 90.0, "90", float("nan"), float("inf"), [], {}):
+            with self.subTest(minimum=minimum), self.assertRaisesRegex(ValueError, "integer from 80 to 95"):
+                invalid.detect_text("title", min_similarity=minimum)
+        for target in ("unknown", None, 1, [], {}):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                invalid.detect_text(target)
+        with self.assertRaises(TypeError):
+            invalid.detect_text("title", 90)
+        with self.assertRaises(TypeError):
+            invalid.detect_text("title", threshold=8)
+        self.assertEqual([], invalid_bridge.requests)
+
+    def test_text_region_is_validated_and_detached_before_the_request_checkpoint(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": text_match()}))
+        capabilities = Capabilities(runtime, bridge, targets=("title",))
+        for region in self.invalid_regions():
+            with self.subTest(region=region), self.assertRaises(ValueError):
+                capabilities.detect_text("title", region=region)
+        self.assertEqual([], bridge.requests)
+        region = {"left": 0, "top": 10, "right": 90, "bottom": 180}
+        expected_region = dict(region)
+        checkpoint = runtime.checkpoint
+
+        def mutate_original():
+            region.clear()
+            checkpoint()
+
+        with patch.object(runtime, "checkpoint", side_effect=mutate_original):
+            self.assertEqual(text_match(), capabilities.detect_text("title", min_similarity=90, region=region))
+        self.assertEqual([(1, "detect_text", {
+            "target": "title", "min_similarity": 90, "region": expected_region,
+        })], bridge.requests)
+
+    def test_text_results_require_valid_screen_coordinates_minimum_and_finite_similarity(self):
+        runtime = self.runtime()
+        malformed = [None, [], {}, {"match": []}, {"match": {}}, {"match": match()}]
+        valid = text_match()
+        for field in ("x", "y", "frameWidth", "frameHeight", "minSimilarity", "similarity"):
+            malformed.append({"match": {key: value for key, value in valid.items() if key != field}})
+        malformed.extend({"match": dict(valid, minSimilarity=minimum)}
+                         for minimum in (None, True, False, 90.0, "90", 79, 96, 100, float("nan"), float("inf")))
+        malformed.extend({"match": dict(valid, similarity=similarity)}
+                         for similarity in (None, True, False, "95", 89.999, 100.001, float("nan"), float("inf"),
+                                            float("-inf"), 10 ** 400))
+        malformed.extend((
+            {"match": text_match(x=True)}, {"match": text_match(x=float("nan"))},
+            {"match": text_match(y=float("inf"))}, {"match": text_match(x=-1)},
+            {"match": text_match(x=100)}, {"match": text_match(y=200)},
+            {"match": dict(valid, frameWidth=0)}, {"match": dict(valid, frameHeight=float("inf"))},
+        ))
+        for result in malformed:
+            with self.subTest(result=result):
+                bridge = Bridge(lambda *_, result=result: envelope(result))
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge, targets=("title",)).detect_text("title")
+                self.assertEqual([1], bridge.forgotten)
+        # A valid host reply may equal its chosen minimum or reach 100; the
+        # author-facing minimum setting still remains bounded to 80..95.
+        for minimum, similarity in ((80, 80), (90, 90.5), (95, 95), (95, 100)):
+            with self.subTest(minimum=minimum, similarity=similarity):
+                result = text_match(minimum=minimum, similarity=similarity)
+                bridge = Bridge(lambda *_, result=result: envelope({"match": result}))
+                self.assertEqual(result, Capabilities(runtime, bridge, targets=("title",)).detect_text("title"))
+
+    def test_missing_text_model_is_an_error_instead_of_absence_or_wait_retry(self):
+        runtime = self.runtime()
+        for operation in ("detect_text", "detect_screen"):
+            with self.subTest(operation=operation):
+                bridge = Bridge(lambda *_: envelope(status="error", message="Selected OCR model is unavailable"))
+                capabilities = Capabilities(runtime, bridge, targets=("ready", "alert", "title"))
+                detect = (lambda: capabilities.detect_text("title")) if operation == "detect_text" else (
+                    lambda: capabilities.detect_screen({
+                        "ready": {"kind": "image", "target": "ready"},
+                        "alert": {"kind": "color", "target": "alert"},
+                        "title": {"kind": "text", "target": "title"},
+                    })
+                )
+                with self.assertRaisesRegex(CapabilityError, "OCR model is unavailable"):
+                    runtime.wait_for(detect, timeout=1)
+                self.assertEqual([operation], [request[1] for request in bridge.requests])
+                self.assertEqual([1], bridge.forgotten)
+
     def test_mixed_screen_batch_submits_once_with_alias_defaults_and_overrides(self):
         runtime = self.runtime()
-        outcomes = {"ready": match(), "alert": dict(match(x=44), threshold=8), "missing": None}
+        outcomes = {"ready": match(), "alert": dict(match(x=44), threshold=8),
+                    "title": text_match(x=55, minimum=95, similarity=96), "missing": None, "text_default": None}
         bridge = Bridge(lambda *_: envelope({"matches": outcomes}))
         checks = {
             "ready": {"kind": "image", "target": "ready"},
             "alert": {"kind": "color", "target": "alert", "threshold": 8,
                       "region": {"left": 5, "top": 10, "right": 90, "bottom": 150}},
+            "title": {"kind": "text", "target": "title", "min_similarity": 95,
+                      "region": {"left": 0, "top": 0, "right": 100, "bottom": 200}},
             "missing": {"kind": "color", "target": "alert", "region": None},
+            "text_default": {"kind": "text", "target": "title", "region": None},
         }
-        observed = Capabilities(runtime, bridge, targets=("ready", "alert")).detect_screen(checks)
+        observed = Capabilities(runtime, bridge, targets=("ready", "alert", "title")).detect_screen(checks)
         self.assertEqual(outcomes, observed)
         self.assertEqual([(1, "detect_screen", {"checks": {
-            "ready": checks["ready"], "alert": checks["alert"],
+            "ready": checks["ready"], "alert": checks["alert"], "title": checks["title"],
             "missing": {"kind": "color", "target": "alert"},
+            "text_default": {"kind": "text", "target": "title"},
         }})], bridge.requests)
         self.assertEqual([1], bridge.forgotten)
         self.assertEqual([], bridge.cancelled)
@@ -475,12 +600,13 @@ class CapabilityTests(unittest.TestCase):
     def test_mixed_screen_batch_validates_every_specification_before_capture(self):
         runtime = self.runtime()
         bridge = Bridge()
-        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert"))
+        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert", "title"))
         invalid_batches = (
             None, [], "ready", {},
             {"": {"kind": "image", "target": "ready"}},
             {1: {"kind": "image", "target": "ready"}},
-            {f"check_{index}": {"kind": "color", "target": "alert"} for index in range(65)},
+            {f"check_{index}": {"kind": ("image", "color", "text")[index % 3], "target": "ready"}
+             for index in range(65)},
         )
         for checks in invalid_batches:
             with self.subTest(checks=checks), self.assertRaises(ValueError):
@@ -490,22 +616,38 @@ class CapabilityTests(unittest.TestCase):
             {"kind": "color", "target": "foreign"}, {"kind": "color", "target": None},
             {"kind": "color", "target": "alert", "extra": True},
         ]
-        invalid_specs.extend({"kind": kind, "target": "alert"} for kind in (None, [], {}, True, 1, "text", "Color", ""))
+        invalid_specs.extend({"kind": kind, "target": "alert"} for kind in (None, [], {}, True, 1, "number", "Color", ""))
         invalid_specs.extend({"kind": "color", "target": "alert", "threshold": threshold}
                              for threshold in (None, 0, 21, True, False, 8.0, "8", float("nan"), float("inf")))
         invalid_specs.extend({"kind": "color", "target": "alert", "region": region} for region in self.invalid_regions())
+        invalid_specs.extend({"kind": "text", "target": "title", "min_similarity": minimum}
+                             for minimum in (None, 79, 96, 100, True, False, 90.0, "90", float("nan"), float("inf")))
+        invalid_specs.extend({"kind": "text", "target": "title", "region": region} for region in self.invalid_regions())
+        invalid_specs.extend((
+            {"kind": "text", "target": "title", "threshold": 8},
+            {"kind": "text", "target": "title", "min_similarity": 90, "threshold": 8},
+            {"kind": "text", "target": "title", "extra": True},
+            {"kind": "image", "target": "ready", "min_similarity": 90},
+            {"kind": "color", "target": "alert", "min_similarity": 90},
+        ))
         for invalid in invalid_specs:
             with self.subTest(spec=invalid), self.assertRaises(ValueError):
-                capabilities.detect_screen({"valid": {"kind": "image", "target": "ready"}, "invalid": invalid})
+                capabilities.detect_screen({
+                    "image": {"kind": "image", "target": "ready"},
+                    "color": {"kind": "color", "target": "alert"},
+                    "text": {"kind": "text", "target": "title"},
+                    "invalid": invalid,
+                })
         self.assertEqual([], bridge.requests)
 
     def test_mixed_screen_request_is_deeply_detached_before_the_first_checkpoint(self):
         runtime = self.runtime()
-        bridge = Bridge(lambda *_: envelope({"matches": {"ready": None, "alert": None}}))
+        bridge = Bridge(lambda *_: envelope({"matches": {"ready": None, "alert": None, "title": None}}))
         region = {"left": 0, "top": 0, "right": 80, "bottom": 150}
         checks = {
             "ready": {"kind": "image", "target": "ready", "region": region},
             "alert": {"kind": "color", "target": "alert", "threshold": 1, "region": region},
+            "title": {"kind": "text", "target": "title", "min_similarity": 80, "region": region},
         }
         expected = json.loads(json.dumps(checks))
         checkpoint = runtime.checkpoint
@@ -514,52 +656,69 @@ class CapabilityTests(unittest.TestCase):
             if checks:
                 region.clear()
                 checks["alert"]["threshold"] = 21
+                checks["title"]["min_similarity"] = 100
                 checks.clear()
             checkpoint()
 
         with patch.object(runtime, "checkpoint", side_effect=mutate_original):
-            observed = Capabilities(runtime, bridge, targets=("ready", "alert")).detect_screen(checks)
-        self.assertEqual({"ready": None, "alert": None}, observed)
+            observed = Capabilities(runtime, bridge, targets=("ready", "alert", "title")).detect_screen(checks)
+        self.assertEqual({"ready": None, "alert": None, "title": None}, observed)
         self.assertEqual([(1, "detect_screen", {"checks": expected})], bridge.requests)
 
     def test_mixed_screen_replies_require_exact_aliases_valid_matches_and_one_frame(self):
         runtime = self.runtime()
-        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"}}
+        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"},
+                  "title": {"kind": "text", "target": "title"}}
+        valid = {"ready": match(), "alert": dict(match(), threshold=5), "title": text_match()}
         malformed = (
             None, [], {}, {"matches": None}, {"matches": []},
             {"matches": {"ready": None}}, {"matches": {"ready": None, "other": None}},
-            {"matches": {"ready": None, "alert": None, "extra": None}},
-            {"matches": {"ready": None, "alert": None}, "extra": True},
-            {"matches": {"ready": match(), "alert": "match"}},
-            {"matches": {"ready": match(), "alert": match(x=float("nan"))}},
-            {"matches": {"ready": match(), "alert": dict(match(), frameWidth=float("inf"))}},
-            {"matches": {"ready": match(), "alert": dict(match(), threshold=False)}},
-            {"matches": {"ready": match(), "alert": dict(match(), frameWidth=101)}},
-            {"matches": {"ready": match(), "alert": dict(match(), frameHeight=201)}},
+            {"matches": {"ready": None, "alert": None, "title": None, "extra": None}},
+            {"matches": {"ready": None, "alert": None, "title": None}, "extra": True},
+            {"matches": {"ready": match(), "alert": "match", "title": None}},
+            {"matches": {"ready": match(), "alert": match(x=float("nan")), "title": None}},
+            {"matches": {"ready": match(), "alert": dict(match(), frameWidth=float("inf")), "title": None}},
+            {"matches": {"ready": match(), "alert": dict(match(), threshold=False), "title": None}},
+            {"matches": {"ready": match(), "alert": dict(match(), frameWidth=101), "title": None}},
+            {"matches": {"ready": match(), "alert": dict(match(), frameHeight=201), "title": None}},
+            {"matches": {**valid, "extra": None}},
+            {"matches": valid, "extra": True},
+            {"matches": {**valid, "title": match()}},
+            {"matches": {**valid, "title": dict(text_match(), minSimilarity=96)}},
+            {"matches": {**valid, "title": dict(text_match(), similarity=float("nan"))}},
+            {"matches": {**valid, "title": dict(text_match(), similarity=89)}},
+            {"matches": {**valid, "title": dict(text_match(), frameWidth=101)}},
+            {"matches": {**valid, "title": dict(text_match(), frameHeight=201)}},
         )
         for result in malformed:
             with self.subTest(result=result):
                 bridge = Bridge(lambda *_, result=result: envelope(result))
                 with self.assertRaises(CapabilityError):
-                    Capabilities(runtime, bridge, targets=("ready", "alert")).detect_screen(checks)
+                    Capabilities(runtime, bridge, targets=("ready", "alert", "title")).detect_screen(checks)
                 self.assertEqual([1], bridge.forgotten)
 
     def test_mixed_screen_batches_keep_only_each_current_capture(self):
         runtime = self.runtime()
-        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"}}
-        captures = [{"ready": match(), "alert": None}, {"ready": None, "alert": dict(match(x=44), threshold=1)}]
+        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"},
+                  "title": {"kind": "text", "target": "title"}}
+        captures = [{"ready": match(), "alert": None, "title": text_match(x=55)},
+                    {"ready": None, "alert": dict(match(x=44), threshold=1), "title": None},
+                    {"ready": None, "alert": None, "title": text_match(x=55)}]
         bridge = Bridge(lambda *_: envelope({"matches": captures.pop(0)}))
-        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert"))
+        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert", "title"))
         earlier = capabilities.detect_screen(checks)
         later = capabilities.detect_screen(checks)
+        latest = capabilities.detect_screen(checks)
         earlier["ready"]["x"] = 99
-        self.assertEqual({"ready": None, "alert": dict(match(x=44), threshold=1)}, later)
+        earlier["title"]["x"] = 99
+        self.assertEqual({"ready": None, "alert": dict(match(x=44), threshold=1), "title": None}, later)
+        self.assertEqual({"ready": None, "alert": None, "title": text_match(x=55)}, latest)
         self.assertIsNone(earlier["alert"])
-        self.assertEqual(["detect_screen", "detect_screen"], [item[1] for item in bridge.requests])
+        self.assertEqual(["detect_screen"] * 3, [item[1] for item in bridge.requests])
 
     def test_maximum_mixed_batch_can_report_all_sixty_four_aliases_absent(self):
         runtime = self.runtime()
-        checks = {f"check_{index}": {"kind": "image" if index % 2 else "color", "target": "owned"} for index in range(64)}
+        checks = {f"check_{index}": {"kind": ("image", "color", "text")[index % 3], "target": "owned"} for index in range(64)}
         expected = dict.fromkeys(checks)
         bridge = Bridge(lambda *_: envelope({"matches": expected}))
         self.assertEqual(expected, Capabilities(runtime, bridge, targets=("owned",)).detect_screen(checks))
@@ -774,51 +933,72 @@ class CapabilityTests(unittest.TestCase):
         with self.assertRaises(MacroStopped):
             Capabilities(runtime, bridge).detect_color("ready")
         with self.assertRaises(MacroStopped):
+            Capabilities(runtime, bridge).detect_text("ready")
+        with self.assertRaises(MacroStopped):
             Capabilities(runtime, bridge).detect_screen({"ready": {"kind": "color", "target": "ready"}})
+        with self.assertRaises(MacroStopped):
+            Capabilities(runtime, bridge).detect_screen({
+                "ready": {"kind": "image", "target": "ready"},
+                "done": {"kind": "color", "target": "done"},
+                "title": {"kind": "text", "target": "ready"},
+            })
         self.assertEqual([], bridge.requests)
 
-    def test_cancelled_mixed_screen_entry_check_drains_before_recovery_or_false_admission(self):
-        runtime = self.runtime()
-        bridge = Bridge()
-        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert"))
-        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"}}
-        recovery_entered = threading.Event()
-        original_exited = threading.Event()
-        outcomes = []
+    def test_cancelled_text_and_mixed_screen_entry_checks_drain_before_recovery_or_false_admission(self):
+        checks = {
+            "ready": {"kind": "image", "target": "ready"},
+            "alert": {"kind": "color", "target": "alert"},
+            "title": {"kind": "text", "target": "title"},
+        }
+        for operation in ("detect_text", "detect_screen"):
+            with self.subTest(operation=operation):
+                runtime = self.runtime()
+                bridge = Bridge()
+                capabilities = Capabilities(runtime, bridge, targets=("ready", "alert", "title"))
+                recovery_entered = threading.Event()
+                original_exited = threading.Event()
+                outcomes = []
+                detect = (lambda: capabilities.detect_text("title")) if operation == "detect_text" else (
+                    lambda: capabilities.detect_screen(checks)
+                )
 
-        def original():
-            try:
-                with runtime.execution_group("original", entry_check=lambda: capabilities.detect_screen(checks)):
-                    outcomes.append("stale admission")
-            except GroupCancelled:
-                outcomes.append("cancelled")
-            finally:
-                original_exited.set()
+                def original():
+                    try:
+                        with runtime.execution_group("original", entry_check=detect):
+                            outcomes.append("stale admission")
+                    except GroupCancelled:
+                        outcomes.append("cancelled")
+                    finally:
+                        original_exited.set()
 
-        def recovery():
-            with runtime.execution_group("recovery", policy="cancel") as group:
-                self.assertTrue(group.allowed)
+                def recovery():
+                    with runtime.execution_group("recovery", policy="cancel") as group:
+                        self.assertTrue(group.allowed)
+                        self.assertEqual([1], bridge.forgotten)
+                        recovery_entered.set()
+
+                runtime.start_routine("original", original)
+                self.assertTrue(bridge.submitted.wait(2))
+                runtime.start_routine("recovery", recovery)
+                try:
+                    self.assertTrue(bridge.cancel_received.wait(2))
+                    self.assertFalse(recovery_entered.is_set())
+                    self.assertFalse(original_exited.is_set(), "Cancelled screen check bypassed the frame drain")
+                    self.assertEqual([], bridge.forgotten)
+                finally:
+                    # A successful OCR or mixed-frame reply racing with
+                    # cancellation must drain without admitting stale work.
+                    result = {"match": text_match()} if operation == "detect_text" else {
+                        "matches": {"ready": match(), "alert": dict(match(), threshold=8), "title": text_match()},
+                    }
+                    bridge.complete(1, envelope(result))
+                self.finish(runtime)
+                self.assertEqual(["cancelled"], outcomes)
+                self.assertTrue(recovery_entered.is_set())
+                payload = {"target": "title"} if operation == "detect_text" else {"checks": checks}
+                self.assertEqual([(1, operation, payload)], bridge.requests)
+                self.assertEqual([1], bridge.cancelled)
                 self.assertEqual([1], bridge.forgotten)
-                recovery_entered.set()
-
-        runtime.start_routine("original", original)
-        self.assertTrue(bridge.submitted.wait(2))
-        runtime.start_routine("recovery", recovery)
-        try:
-            self.assertTrue(bridge.cancel_received.wait(2))
-            self.assertFalse(recovery_entered.is_set())
-            self.assertFalse(original_exited.is_set(), "Cancelled screen check bypassed the frame drain")
-            self.assertEqual([], bridge.forgotten)
-        finally:
-            # A success racing with cancellation remains cancelled. Recovery
-            # cannot start until the host releases the mixed capture request.
-            bridge.complete(1, envelope({"matches": {"ready": match(), "alert": dict(match(), threshold=8)}}))
-        self.finish(runtime)
-        self.assertEqual(["cancelled"], outcomes)
-        self.assertTrue(recovery_entered.is_set())
-        self.assertEqual([(1, "detect_screen", {"checks": checks})], bridge.requests)
-        self.assertEqual([1], bridge.cancelled)
-        self.assertEqual([1], bridge.forgotten)
 
     def test_cancelled_batch_entry_check_drains_host_before_recovery_gets_the_turn(self):
         runtime = self.runtime()

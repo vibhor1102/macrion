@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="text_screen_playground_title" translatable="false">Text playground</string>
+    <string name="text_screen_playground_open" translatable="false">Open text playground</string>
+    <string name="text_screen_playground_ready" translatable="false">Ready — waiting for the text tap</string>
+    <string name="text_screen_playground_done" translatable="false">Done — text tap received</string>
+    <string name="text_screen_playground_notice" translatable="false">Play the proof. Tapping the text changes all three targets.</string>
+    <string name="text_screen_playground_reset_notice" translatable="false">Reset before each run. Keep the overlay clear of all three targets.</string>
+    <string name="text_screen_playground_reset" translatable="false">Reset target</string>
+    <string name="text_screen_playground_return" translatable="false">Return to launcher</string>
+</resources>

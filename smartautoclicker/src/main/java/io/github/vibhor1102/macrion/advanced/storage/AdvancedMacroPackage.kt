@@ -22,7 +22,7 @@ internal object AdvancedMacroPackage {
     private const val MAX_PACKAGE_BYTES = 20 * 1024 * 1024
     // The store has separate bounded files for declarations and chosen values. Both must fit here.
     private const val MAX_PACKAGE_METADATA_BYTES = 2 * AdvancedMacroFormat.MAX_METADATA_BYTES + 1024
-    private const val MAX_ENTRIES = 66 // Source, manifest and at most 64 images; colors live in metadata.
+    private const val MAX_ENTRIES = 66 // Source, manifest and at most 64 images; colors/text live in metadata.
     private val IMAGE_PATH = Regex("images/([A-Za-z0-9_-]{1,64})\\.bin")
 
     data class Content(val draft: AdvancedMacroDraft, val chosenValues: Map<String, AdvancedSettingValue>)
@@ -78,7 +78,10 @@ internal object AdvancedMacroPackage {
         require(manifest.get("packageVersion") == PACKAGE_VERSION) { "Unsupported Advanced macro package version" }
         val imageMetadata = manifest.getJSONArray("imageTargets")
         val colors = AdvancedMacroFormat.decodeColorTargets(manifest)
-        require(imageMetadata.length() + colors.size <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) { "Too many screen targets" }
+        val texts = AdvancedMacroFormat.decodeTextTargets(manifest)
+        require(imageMetadata.length() + colors.size + texts.size <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) {
+            "Too many screen targets"
+        }
         val images = (0 until imageMetadata.length()).map { index ->
             val target = imageMetadata.getJSONObject(index)
             val id = AdvancedMacroFormat.string(target, "id")
@@ -100,6 +103,7 @@ internal object AdvancedMacroPackage {
             imageTargets = images,
             settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
             colorTargets = colors,
+            textTargets = texts,
         )
         AdvancedMacroFormat.validateDraft(draft)
         val values = AdvancedMacroFormat.decodeValues(manifest.getJSONObject("chosenValues"))

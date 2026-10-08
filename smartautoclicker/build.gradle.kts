@@ -219,6 +219,7 @@ dependencies {
     implementation(project(":core:dumb"))
     implementation(project(":core:smart:debugging"))
     implementation(project(":core:smart:detection"))
+    implementation(project(":core:smart:detection-models"))
     implementation(project(":core:smart:domain"))
     implementation(project(":core:smart:processing"))
 

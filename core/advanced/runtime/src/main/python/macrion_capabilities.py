@@ -35,7 +35,10 @@ class Capabilities:
     def detect_color(self, target, *, threshold=None, region=None):
         return self._detect_target("color", target, threshold=threshold, region=region)
 
-    def _detect_target(self, kind, target, *, threshold=None, region=None):
+    def detect_text(self, target, *, min_similarity=None, region=None):
+        return self._detect_target("text", target, min_similarity=min_similarity, region=region)
+
+    def _detect_target(self, kind, target, *, threshold=None, min_similarity=None, region=None):
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned {kind} target: {target}")
         payload = {"target": target}
@@ -43,6 +46,8 @@ class Capabilities:
             if type(threshold) is not int or not 1 <= threshold <= 20:
                 raise ValueError(f"{kind.capitalize()} threshold must be an integer from 1 to 20")
             payload["threshold"] = threshold
+        if min_similarity is not None:
+            payload["min_similarity"] = self._minimum_similarity(min_similarity)
         if region is not None:
             payload["region"] = self._region(region)
         # An omitted override leaves the fixed run snapshot's target default to
@@ -50,7 +55,7 @@ class Capabilities:
         result = self._request(f"detect_{kind}", payload)
         if not isinstance(result, dict) or "match" not in result:
             raise CapabilityError("Host detection did not return a match outcome")
-        return self._match(result["match"])
+        return self._match(result["match"], kind=kind)
 
     def detect_images(self, images):
         """Observe every aliased image against one host-owned screen capture."""
@@ -80,7 +85,7 @@ class Capabilities:
         return self._batch_matches(result, validated, "image")
 
     def detect_screen(self, checks):
-        """Observe aliased image/color checks against one current screen capture."""
+        """Observe aliased image/color/text checks against one screen capture."""
         if not isinstance(checks, dict) or not checks:
             raise ValueError("A screen condition requires a nonempty check alias dictionary")
         if len(checks) > _MAX_IMAGE_BATCH_SIZE:
@@ -89,11 +94,16 @@ class Capabilities:
         for alias, spec in checks.items():
             if not isinstance(alias, str) or not alias:
                 raise ValueError("A screen check alias must be a nonempty string")
-            if not isinstance(spec, dict) or not {"kind", "target"} <= spec.keys() <= {"kind", "target", "threshold", "region"}:
+            if not isinstance(spec, dict):
                 raise ValueError("A screen check requires kind and target and only optional threshold and region overrides")
-            kind = spec["kind"]
-            if not isinstance(kind, str) or kind not in ("image", "color"):
-                raise ValueError("A screen check kind must be image or color")
+            kind = spec.get("kind")
+            allowed = {"kind", "target", "min_similarity", "region"} if kind == "text" else {"kind", "target", "threshold", "region"}
+            if not {"kind", "target"} <= spec.keys() <= allowed:
+                if kind == "text":
+                    raise ValueError("A text screen check requires kind and target and only optional min_similarity and region overrides")
+                raise ValueError("A screen check requires kind and target and only optional threshold and region overrides")
+            if not isinstance(kind, str) or kind not in ("image", "color", "text"):
+                raise ValueError("A screen check kind must be image, color or text")
             target = spec["target"]
             if not isinstance(target, str) or target not in self._targets:
                 raise ValueError(f"Unknown owned {kind} target: {target}")
@@ -103,6 +113,8 @@ class Capabilities:
                 if type(threshold) is not int or not 1 <= threshold <= 20:
                     raise ValueError(f"{kind.capitalize()} threshold must be an integer from 1 to 20")
                 validated[alias]["threshold"] = threshold
+            if "min_similarity" in spec:
+                validated[alias]["min_similarity"] = self._minimum_similarity(spec["min_similarity"])
             if spec.get("region") is not None:
                 validated[alias]["region"] = self._region(spec["region"])
         # No partial captures: the entire mixed batch is detached and validated
@@ -116,7 +128,7 @@ class Capabilities:
         matches = result["matches"]
         if not isinstance(matches, dict) or matches.keys() != validated.keys():
             raise CapabilityError(f"Host batch detection returned different {alias_kind} aliases")
-        observations = {alias: self._match(matches[alias]) for alias in validated}
+        observations = {alias: self._match(matches[alias], kind=validated[alias].get("kind")) for alias in validated}
         frame_dimensions = {
             (match["frameWidth"], match["frameHeight"])
             for match in observations.values() if match is not None
@@ -188,7 +200,13 @@ class Capabilities:
             raise CapabilityError("The host did not return a setting value")
         return result["value"]
 
-    def _match(self, match):
+    @staticmethod
+    def _minimum_similarity(value):
+        if type(value) is not int or not 80 <= value <= 95:
+            raise ValueError("Text minimum similarity must be an integer from 80 to 95")
+        return value
+
+    def _match(self, match, *, kind=None):
         if match is None:
             return None
         if not isinstance(match, dict):
@@ -204,6 +222,16 @@ class Capabilities:
             raise CapabilityError("Host detection coordinates lie outside the captured screen")
         if "threshold" in match and (type(match["threshold"]) is not int or not 1 <= match["threshold"] <= 20):
             raise CapabilityError("Host detection returned an invalid threshold")
+        if kind == "text":
+            minimum = match.get("minSimilarity")
+            if type(minimum) is not int or not 80 <= minimum <= 95:
+                raise CapabilityError("Host text detection returned an invalid minimum similarity")
+            try:
+                similarity = self._number(match["similarity"])
+            except (KeyError, TypeError, ValueError, OverflowError) as error:
+                raise CapabilityError("Host text detection returned an invalid similarity") from error
+            if not minimum <= similarity <= 100:
+                raise CapabilityError("Host text detection returned a similarity below its minimum or above 100")
         # Each observation remains an independent ordinary Python value.
         return dict(match)
 

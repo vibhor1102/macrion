@@ -6,6 +6,7 @@ package io.github.vibhor1102.macrion.advanced.storage
 
 import android.app.Application
 import androidx.core.util.AtomicFile
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import java.io.File
 import java.io.IOException
 import org.json.JSONObject
@@ -201,6 +202,140 @@ class AdvancedMacroStoreTest {
         }
         manifestFile.writeText(original.toString())
         assertEquals(listOf(colorTarget()), store.load(created.id).draft.colorTargets)
+    }
+
+    @Test
+    fun `text edits leave old Play and duplicates independent while next Play receives the saved revision`() {
+        val target = textTarget()
+        val inputTargets = mutableListOf(target)
+        val created = store.create(draft().copy(colorTargets = listOf(colorTarget()), textTargets = inputTargets),
+            mapOf("enabled" to bool(false)))
+        inputTargets.clear()
+        val oldRun = store.snapshot(created.id)
+        val duplicate = store.duplicate(created.id, "Independent text")
+        assertEquals(listOf(target), AdvancedMacroStore(root).load(created.id).draft.textTargets)
+        store.updateChosenValues(created.id, mapOf("enabled" to bool(true)))
+
+        val changed = target.copy(name = "Recovery text", text = "पुनः प्रयास", alphabet = OCRAlphabet.DEVANAGARI,
+            minSimilarity = 80, area = AdvancedScreenRect(40, 40, 60, 60))
+        val inputEdits = putAdvancedTextTarget(created.draft.textTargets, changed).toMutableList()
+        val source = "# untouched café 🍃\r\nif unfinished(\n"
+        val changedSettings = listOf(AdvancedSettingDeclaration("enabled", "Edited default", bool(false)))
+        val saved = store.save(created.id, created.draft.copy(source = source, textTargets = inputEdits,
+            settings = changedSettings), 1)
+        inputEdits.clear()
+
+        val nextRun = AdvancedMacroStore(root).snapshot(created.id)
+        assertEquals(2L, nextRun.revision)
+        assertEquals(source, nextRun.draft.source)
+        assertEquals(listOf(changed), nextRun.draft.textTargets)
+        assertEquals(changedSettings, nextRun.draft.settings)
+        assertEquals(created.draft.colorTargets, nextRun.draft.colorTargets)
+        assertArrayEquals(byteArrayOf(1, 2, 3), nextRun.draft.imageTargets.single().encodedImage)
+        assertEquals(mapOf("enabled" to bool(true)), saved.chosenValues)
+        assertEquals(saved.chosenValues, nextRun.chosenValues)
+        assertEquals(listOf(target), oldRun.draft.textTargets)
+        assertEquals(bool(true), oldRun.draft.settings.single().defaultValue)
+        assertEquals(bool(false), oldRun.settingValues()["enabled"])
+        assertEquals(bool(true), store.readSetting(created.id, oldRun.draft.settings.single()))
+
+        val reopenedCopy = AdvancedMacroStore(root).load(duplicate.id)
+        assertNotEquals(created.id, duplicate.id)
+        assertEquals(1L, reopenedCopy.revision)
+        assertEquals(listOf(target), reopenedCopy.draft.textTargets)
+        assertEquals("old program", reopenedCopy.draft.source)
+        assertEquals(bool(true), reopenedCopy.draft.settings.single().defaultValue)
+        assertEquals(bool(false), reopenedCopy.chosenValues["enabled"])
+
+        val conflict = assertThrows(AdvancedMacroRevisionConflictException::class.java) {
+            store.save(created.id, created.draft.copy(textTargets = emptyList()), 1)
+        }
+        assertEquals(1L, conflict.expected)
+        assertEquals(2L, conflict.actual)
+        assertEquals(listOf(changed), store.load(created.id).draft.textTargets)
+        assertEquals(source, store.load(created.id).draft.source)
+    }
+
+    @Test
+    fun `absent stored text metadata preserves format one compatibility and optional target defaults`() {
+        val target = textTarget().copy(alphabet = OCRAlphabet.DEVANAGARI, minSimilarity = 80)
+        val created = store.create(draft().copy(textTargets = listOf(target)), mapOf("enabled" to bool(false)))
+        val manifestFile = File(root, "${created.id}/revision-1/manifest.json")
+        val original = JSONObject(manifestFile.readText())
+        val legacy = JSONObject(original.toString()).apply { remove("textTargets") }
+        manifestFile.writeText(legacy.toString())
+        val loadedLegacy = store.load(created.id)
+        assertTrue(loadedLegacy.draft.textTargets.isEmpty())
+        assertEquals(created.draft.source, loadedLegacy.draft.source)
+        assertEquals(created.chosenValues, loadedLegacy.chosenValues)
+        assertEquals(1, legacy.getInt("formatVersion"))
+
+        val defaults = JSONObject(original.toString())
+        defaults.getJSONArray("textTargets").getJSONObject(0).apply {
+            remove("area")
+            remove("alphabet")
+            remove("minSimilarity")
+        }
+        manifestFile.writeText(defaults.toString())
+        assertEquals(listOf(target.copy(area = null, alphabet = OCRAlphabet.LATIN, minSimilarity = 90)),
+            AdvancedMacroStore(root).load(created.id).draft.textTargets)
+    }
+
+    @Test
+    fun `stored text rejects explicit null and malformed fields rather than substituting defaults`() {
+        val target = textTarget()
+        val created = store.create(draft().copy(textTargets = listOf(target)))
+        val manifestFile = File(root, "${created.id}/revision-1/manifest.json")
+        val original = JSONObject(manifestFile.readText())
+        val changes = mutableListOf<Pair<String, (JSONObject) -> Unit>>()
+        for (value in listOf(JSONObject.NULL, "texts", JSONObject(), 1)) {
+            changes.add("textTargets $value" to { it.put("textTargets", value) })
+        }
+        for (field in listOf("id", "name", "text", "frameWidth", "frameHeight")) {
+            changes.add("missing $field" to { it.getJSONArray("textTargets").getJSONObject(0).remove(field) })
+        }
+        for (value in listOf("latin", "UNKNOWN", JSONObject.NULL, 1)) {
+            changes.add("alphabet $value" to { it.getJSONArray("textTargets").getJSONObject(0).put("alphabet", value) })
+        }
+        for (field in listOf("frameWidth", "frameHeight", "minSimilarity")) {
+            for (value in listOf("90", 90.5, true, JSONObject.NULL, Long.MAX_VALUE)) {
+                changes.add("$field $value" to { it.getJSONArray("textTargets").getJSONObject(0).put(field, value) })
+            }
+        }
+        for (value in listOf(79, 96, 100)) {
+            changes.add("minSimilarity $value" to { it.getJSONArray("textTargets").getJSONObject(0).put("minSimilarity", value) })
+        }
+        changes.add("null area" to { it.getJSONArray("textTargets").getJSONObject(0).put("area", JSONObject.NULL) })
+        changes.add("fractional area" to { it.getJSONArray("textTargets").getJSONObject(0).getJSONObject("area").put("left", 10.5) })
+        for ((description, change) in changes) {
+            val malformed = JSONObject(original.toString())
+            change(malformed)
+            manifestFile.writeText(malformed.toString())
+            assertThrows(description, AdvancedMacroStorageException::class.java) { store.load(created.id) }
+        }
+        manifestFile.writeText(original.toString())
+        assertEquals(listOf(target), store.load(created.id).draft.textTargets)
+        assertEquals(1L, store.load(created.id).revision)
+    }
+
+    @Test
+    fun `image color and text targets share one key namespace and total limit`() {
+        val base = draft().copy(colorTargets = listOf(colorTarget()), textTargets = List(62) { textTarget("text_$it") })
+        val created = store.create(base)
+        assertEquals(62, store.load(created.id).draft.textTargets.size)
+        for (invalid in listOf(
+            base.copy(textTargets = base.textTargets + textTarget("extra")),
+            draft().copy(textTargets = listOf(textTarget("ready"))),
+            draft().copy(colorTargets = listOf(colorTarget()), textTargets = listOf(textTarget("status_color"))),
+            draft().copy(textTargets = listOf(textTarget(), textTarget())),
+            draft().copy(imageTargets = emptyList(), textTargets = List(65) { textTarget("text_$it") }),
+        )) {
+            assertThrows(AdvancedMacroStorageException::class.java) { store.save(created.id, invalid, 1) }
+        }
+        assertEquals(1L, store.load(created.id).revision)
+        assertEquals(base.textTargets, store.load(created.id).draft.textTargets)
+        assertEquals(base.colorTargets, store.load(created.id).draft.colorTargets)
+        assertEquals(listOf(AdvancedMacroSummary(created.id, "Battle", 1)), store.list())
     }
 
     @Test
@@ -558,5 +693,8 @@ class AdvancedMacroStoreTest {
     private fun bool(value: Boolean) = AdvancedSettingValue.BooleanValue(value)
 
     private fun colorTarget(id: String = "status_color") = AdvancedColorTarget(id, "Status color", 0xAABBCC,
+        100, 80, AdvancedScreenRect(10, 20, 30, 40))
+
+    private fun textTarget(id: String = "status_text") = AdvancedTextTarget(id, "Status text", "Ready café 🍃",
         100, 80, AdvancedScreenRect(10, 20, 30, 40))
 }

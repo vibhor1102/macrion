@@ -207,6 +207,50 @@ class PythonWorkerCapabilitiesTest {
     }
 
     @Test
+    fun `text detection forwards exact payload and match metadata then releases the request`() {
+        val submitted = ConcurrentLinkedQueue<Triple<Long, String, String>>()
+        val bridge = bridge(submitRequest = { id, operation, payload -> submitted.add(Triple(id, operation, payload)) })
+        val payload = "{\"target\":\"status\",\"min_similarity\":95,\"region\":{\"left\":0,\"top\":0,\"right\":100,\"bottom\":80}}"
+        val id = offMain { bridge.submit("detect_text", payload) }
+        assertEquals(listOf(Triple(id, "detect_text", payload)), submitted.toList())
+
+        val result = "{\"match\":{\"x\":12,\"y\":34,\"frameWidth\":100,\"frameHeight\":200,\"minSimilarity\":95,\"similarity\":97}}"
+        complete(bridge, id, "ok", result)
+        val reply = JSONObject(offMain { bridge.poll(id, 0) }!!)
+        assertEquals("ok", reply.getString("status"))
+        assertEquals(result, reply.getString("message"))
+        offMain {
+            bridge.forget(id)
+            assertThrows(IllegalArgumentException::class.java) { bridge.poll(id, 0) }
+        }
+    }
+
+    @Test
+    fun `text cancellation remains pending until the host acknowledges recognition drain`() {
+        val cancellations = ConcurrentLinkedQueue<Long>()
+        val bridge = bridge(cancelRequest = { cancellations.add(it) })
+        val id = offMain { bridge.submit("detect_text", "{\"target\":\"status\"}") }
+        offMain {
+            bridge.cancel(id)
+            bridge.cancel(id)
+        }
+        assertEquals(listOf(id), cancellations.toList())
+        assertNull(offMain { bridge.poll(id, 0) })
+
+        val waiting = worker.submit(Callable { bridge.poll(id, 2_000) })
+        complete(bridge, id, "cancelled", "Recognition completed after cancellation")
+        val reply = JSONObject(waiting.get(3, TimeUnit.SECONDS)!!)
+        assertEquals("cancelled", reply.getString("status"))
+        assertEquals("Recognition completed after cancellation", reply.getString("message"))
+        offMain {
+            bridge.cancel(id)
+            bridge.forget(id)
+            assertThrows(IllegalArgumentException::class.java) { bridge.poll(id, 0) }
+        }
+        assertEquals(listOf(id), cancellations.toList())
+    }
+
+    @Test
     fun `unknown operations are rejected before submission without consuming a request ID`() {
         val operations = ConcurrentLinkedQueue<Pair<Long, String>>()
         val bridge = bridge(submitRequest = { id, operation, _ -> operations.add(id to operation) })

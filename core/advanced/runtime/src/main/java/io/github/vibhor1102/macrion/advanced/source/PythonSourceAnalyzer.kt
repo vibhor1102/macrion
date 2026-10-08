@@ -95,6 +95,12 @@ sealed interface PythonSourceImageCondition {
         val threshold: Int? = null,
         val region: PythonSourceRegion? = null,
     ) : PythonSourceImageCondition
+    data class Text(
+        val alias: String,
+        val targetId: String,
+        val minSimilarity: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceImageCondition
     data class All(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Any(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Not(val child: PythonSourceImageCondition) : PythonSourceImageCondition
@@ -129,6 +135,17 @@ sealed interface PythonSourceValue {
         val targetId: String,
         val timeoutSeconds: Double,
         val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceValue
+    data class TextCheck(
+        val targetId: String,
+        val minSimilarity: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceValue
+    data class TextWait(
+        val targetId: String,
+        val timeoutSeconds: Double,
+        val minSimilarity: Int? = null,
         val region: PythonSourceRegion? = null,
     ) : PythonSourceValue
     data class ImagesCheck(val condition: PythonSourceImageCondition) : PythonSourceValue
@@ -188,6 +205,20 @@ sealed interface PythonSourceTemplate {
         val policy: String,
         val targetId: String,
         val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceTemplate
+    data class TextIf(
+        val targetId: String,
+        val timeoutSeconds: Double,
+        val includeElse: Boolean = true,
+        val minSimilarity: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceTemplate
+    data class TextExecutionGroup(
+        val label: String,
+        val policy: String,
+        val targetId: String,
+        val minSimilarity: Int? = null,
         val region: PythonSourceRegion? = null,
     ) : PythonSourceTemplate
     data class ImagesIf(
@@ -457,6 +488,15 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
             .apply { template.threshold?.let { put("threshold", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
+        is PythonSourceTemplate.TextIf -> put("kind", "text_if")
+            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
+            .put("include_else", template.includeElse)
+            .apply { template.minSimilarity?.let { put("min_similarity", it) } }
+            .apply { template.region?.let { put("region", it.toJson()) } }
+        is PythonSourceTemplate.TextExecutionGroup -> put("kind", "text_execution_group")
+            .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
+            .apply { template.minSimilarity?.let { put("min_similarity", it) } }
+            .apply { template.region?.let { put("region", it.toJson()) } }
         is PythonSourceTemplate.ImagesIf -> put("kind", "images_if")
             .put("condition", template.condition.toJson()).put("timeout_seconds", template.timeoutSeconds)
             .put("include_else", template.includeElse)
@@ -532,6 +572,13 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 .put("timeout_seconds", value.timeoutSeconds)
                 .apply { value.threshold?.let { put("threshold", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
+            is PythonSourceValue.TextCheck -> put("kind", "text_check").put("target_id", value.targetId)
+                .apply { value.minSimilarity?.let { put("min_similarity", it) } }
+                .apply { value.region?.let { put("region", it.toJson()) } }
+            is PythonSourceValue.TextWait -> put("kind", "text_wait").put("target_id", value.targetId)
+                .put("timeout_seconds", value.timeoutSeconds)
+                .apply { value.minSimilarity?.let { put("min_similarity", it) } }
+                .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ImagesCheck -> put("kind", "images_check").put("condition", value.condition.toJson())
             is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
                 .put("timeout_seconds", value.timeoutSeconds)
@@ -567,6 +614,17 @@ private fun PythonSourceImageCondition.toJson(): JSONObject {
                     condition.threshold?.let {
                         require(it in 1..20) { "A color threshold must be from 1 to 20 percent." }
                         put("threshold", it)
+                    }
+                    condition.region?.let { put("region", it.toJson()) }
+                }
+                is PythonSourceImageCondition.Text -> {
+                    require(condition.alias.isNotEmpty() && condition.targetId.isNotEmpty() && aliases.add(condition.alias)) {
+                        "Each screen condition needs a unique name and an owned target."
+                    }
+                    put("kind", "text").put("alias", condition.alias).put("target_id", condition.targetId)
+                    condition.minSimilarity?.let {
+                        require(it in 80..95) { "Minimum text similarity must be from 80 to 95 percent." }
+                        put("min_similarity", it)
                     }
                     condition.region?.let { put("region", it.toJson()) }
                 }

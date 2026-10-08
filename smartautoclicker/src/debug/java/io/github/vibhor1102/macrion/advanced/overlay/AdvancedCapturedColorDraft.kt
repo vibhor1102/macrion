@@ -16,7 +16,7 @@ internal fun AdvancedMacroDraft.withCapturedColorTarget(
     frameHeight: Int,
     area: AdvancedScreenRect,
 ): AdvancedMacroDraft {
-    require(imageTargets.none { it.id == id }) { "This key already belongs to an image target." }
+    requireCapturedTargetKeyAvailable(id, colorCapture = true)
     require(bitmap.width == area.width && bitmap.height == area.height) {
         "The selected color dimensions do not match its capture area."
     }
@@ -26,4 +26,14 @@ internal fun AdvancedMacroDraft.withCapturedColorTarget(
         threshold = colorTargets.find { it.id == id }?.threshold ?: AdvancedColorTarget.DEFAULT_THRESHOLD,
     )
     return copy(colorTargets = putAdvancedColorTarget(colorTargets, target))
+}
+
+/** Check the current saved namespace again: another editor may have changed it during capture. */
+internal fun AdvancedMacroDraft.requireCapturedTargetKeyAvailable(id: String, colorCapture: Boolean) {
+    require(textTargets.none { it.id == id }) { "This key already belongs to a text target." }
+    if (colorCapture) {
+        require(imageTargets.none { it.id == id }) { "This key already belongs to an image target." }
+    } else {
+        require(colorTargets.none { it.id == id }) { "This key already belongs to a color target." }
+    }
 }

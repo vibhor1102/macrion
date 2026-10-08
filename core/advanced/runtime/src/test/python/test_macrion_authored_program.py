@@ -57,6 +57,10 @@ MIXED_COLORS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/mixed-colors.py"
 ).read_text(encoding="utf-8")
+MIXED_TEXT_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/mixed-text.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -97,6 +101,232 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_mixed_text_shares_frames_skips_stale_entry_and_taps_fresh_text(self):
+        phase = "ready"
+        ready_checks = 0
+        frame = 0
+        text_calls = 0
+        captured_batches = []
+        ready_specs = {
+            "image": {"kind": "image", "target": "ready"},
+            "red": {"kind": "color", "target": "red"},
+            "start": {"kind": "text", "target": "start"},
+            "finish": {"kind": "text", "target": "finish"},
+        }
+        done_specs = {
+            "image": {"kind": "image", "target": "done"},
+            "green": {"kind": "color", "target": "green"},
+            "finish": {"kind": "text", "target": "finish"},
+            "start": {"kind": "text", "target": "start"},
+        }
+
+        def observed(x, **metrics):
+            return {"x": x, "y": 67, "frameWidth": 100, "frameHeight": 200, "capture": frame, **metrics}
+
+        def reply(operation, payload):
+            nonlocal phase, ready_checks, frame, text_calls
+            if operation == "detect_screen":
+                frame += 1
+                self.assertEqual({"checks": ready_specs if phase == "ready" else done_specs}, payload)
+                if phase == "ready":
+                    ready_checks += 1
+                    # Split positives cannot make an AND. A later text match
+                    # disappears at admission, then returns at a fresh position.
+                    self.assertLessEqual(ready_checks, 6)
+                    matches = {
+                        "image": observed(42 if ready_checks == 6 else 12, threshold=5) if ready_checks != 2 else None,
+                        "red": observed(20, threshold=5) if ready_checks != 2 else None,
+                        "start": observed(61 if ready_checks == 6 else 32, minSimilarity=90, similarity=99)
+                                 if ready_checks not in (1, 4) else None,
+                        "finish": None,
+                    }
+                else:
+                    matches = {"image": observed(70, threshold=5), "green": observed(20, threshold=5),
+                               "finish": observed(80, minSimilarity=90, similarity=99), "start": None}
+                captured_batches.append((phase, frame, matches))
+                return {"matches": matches}
+            if operation == "detect_text":
+                self.assertEqual("ready", phase)
+                text_calls += 1
+                if text_calls == 1:
+                    self.assertEqual({"target": "start"}, payload)
+                    return {"match": observed(75, minSimilarity=90, similarity=99)}
+                if text_calls == 2:
+                    self.assertEqual({"target": "finish"}, payload)
+                    return {"match": None}
+                if text_calls == 3:
+                    self.assertEqual({"target": "start", "min_similarity": 80}, payload)
+                    return {"match": observed(75, minSimilarity=80, similarity=99)}
+                self.assertEqual(4, text_calls)
+                self.assertEqual({"target": "start", "region": {"left": 0, "top": 0, "right": 64, "bottom": 64}}, payload)
+                return {"match": None}
+            self.assertEqual("tap", operation)
+            self.assertEqual("ready", phase)
+            self.assertEqual(6, ready_checks, "The stale text admission must retry without input")
+            self.assertEqual({"x": 61.0, "y": 67.0}, payload,
+                             "Tap the admitted text, not the initial image or a later standalone text check")
+            phase = "done"
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(MIXED_TEXT_SOURCE, Bridge(reply), {
+            "id": "mixed-text-proof", "revision": 1, "name": "Mixed text proof",
+            "targets": ["ready", "done", "red", "green", "start", "finish"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "Image, color and text roundtrip", "status": "completed"}], result["routines"])
+        self.assertEqual([], output.errors)
+        self.assertEqual([
+            "Waiting for the OCR playground image, red band and START ROUND",
+            "Mixed text proof passed: image AND color AND text; NOT text; text tap; stored defaults; overrides; fresh group result",
+        ], output.messages)
+        self.assertEqual("done", phase)
+        self.assertEqual(4, text_calls)
+        self.assertEqual(7, len(captured_batches))
+        for _, capture, matches in captured_batches:
+            self.assertEqual({capture}, {match["capture"] for match in matches.values() if match is not None})
+        self.assertEqual(["detect_screen"] * 6 + ["detect_text"] * 4 + ["tap", "detect_screen"],
+                         [operation for operation, _ in bridge.requests])
+        analysis = json.loads(analyze_source(MIXED_TEXT_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
+    def test_authored_text_defaults_and_region_override_return_plain_values_and_bounded_absence(self):
+        calls = 0
+        status = {"x": 52, "y": 80, "frameWidth": 100, "frameHeight": 200,
+                  "minSimilarity": 90, "similarity": 97.5}
+        region = {"left": 10, "top": 20, "right": 90, "bottom": 160}
+
+        def reply(operation, payload):
+            nonlocal calls
+            calls += 1
+            self.assertEqual("detect_text", operation)
+            if calls in (1, 2):
+                self.assertEqual({"target": "status"}, payload)
+                return {"match": dict(status)}
+            if calls == 3:
+                self.assertEqual({"target": "status", "min_similarity": 95, "region": region}, payload)
+                return {"match": dict(status, minSimilarity=95)}
+            self.assertEqual({"target": "absent"}, payload)
+            return {"match": None}
+
+        result, output, bridge = self.run_program('''
+            def observe():
+                earlier = macro.detect_text("status")
+                latest = macro.detect_text("status", min_similarity=None, region=None)
+                region = {"left": 10, "top": 20, "right": 90, "bottom": 160}
+                strict = macro.detect_text("status", min_similarity=95, region=region)
+                assert strict["minSimilarity"] == 95 and strict["similarity"] == 97.5
+                assert "text" not in strict and "recognizedText" not in strict
+                latest["x"] = 90
+                assert earlier["x"] == 52
+                missing = macro.wait_for(lambda: macro.detect_text("absent"), timeout=0)
+                assert missing is None
+                macro.report("Text defaults; explicit minimum; independent values; bounded absence")
+            macro.start_routine("Observe", observe)
+        ''', Bridge(reply), {
+            "id": "text-facade", "revision": 1, "name": "Text facade",
+            "targets": ["status", "absent"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Text defaults; explicit minimum; independent values; bounded absence"], output.messages)
+        self.assertEqual(4, len(bridge.requests))
+
+    def test_authored_three_kind_condition_waits_for_one_frame_then_taps_a_fresh_text_entry(self):
+        frame = 0
+        tapped = False
+        specs = {
+            "image": {"kind": "image", "target": "image"},
+            "color": {"kind": "color", "target": "color", "threshold": 3},
+            "status": {"kind": "text", "target": "status", "min_similarity": 95},
+        }
+
+        def observed(x):
+            return {"x": x, "y": 67, "frameWidth": 100, "frameHeight": 200, "capture": frame}
+
+        def reply(operation, payload):
+            nonlocal frame, tapped
+            if operation == "detect_screen":
+                frame += 1
+                self.assertEqual({"checks": specs}, payload)
+                self.assertLessEqual(frame, 4)
+                return {"matches": {
+                    "image": observed(10) if frame != 2 else None,
+                    "color": dict(observed(20), threshold=3) if frame != 2 else None,
+                    "status": dict(observed(30 if frame != 4 else 60), minSimilarity=95, similarity=99)
+                              if frame != 1 else None,
+                }}
+            self.assertEqual("tap", operation)
+            self.assertEqual(4, frame)
+            self.assertEqual({"x": 60.0, "y": 67.0}, payload, "Use text coordinates from the admitted frame")
+            tapped = True
+            return {"completed": True}
+
+        result, output, bridge = self.run_program('''
+            def visible_now():
+                return macro.check_screen({
+                    "image": {"kind": "image", "target": "image"},
+                    "color": {"kind": "color", "target": "color", "threshold": 3},
+                    "status": {"kind": "text", "target": "status", "min_similarity": 95},
+                }, lambda found: found["image"] and found["color"] and found["status"])
+            def play():
+                earlier = macro.wait_for(visible_now, timeout=1, poll_interval=0.001)
+                with macro.execution_group("Text entry", entry_check=visible_now) as group:
+                    assert group.allowed
+                    assert {value["capture"] for value in group.entry_result.values()} == {4}
+                    fresh = group.entry_result["status"]
+                    macro.tap(fresh["x"], fresh["y"])
+                macro.report(f"Earlier text x={earlier['status']['x']}; fresh text x={fresh['x']}")
+            macro.start_routine("Play", play)
+        ''', Bridge(reply), {
+            "id": "mixed-text-facade", "revision": 1, "name": "Mixed text facade",
+            "targets": ["image", "color", "status"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Earlier text x=30; fresh text x=60"], output.messages)
+        self.assertTrue(tapped)
+        self.assertEqual(["detect_screen"] * 4 + ["tap"], [operation for operation, _ in bridge.requests])
+
+    def test_authored_invalid_text_minimum_and_image_threshold_keyword_fail_before_dispatch(self):
+        for keyword in ("min_similarity=79", "min_similarity=96", "min_similarity=100",
+                        "min_similarity=True", "min_similarity=90.0", "threshold=5"):
+            with self.subTest(keyword=keyword):
+                result, output, bridge = self.run_program(f'''
+                    def observe():
+                        macro.detect_text("owned-ready", {keyword})
+                    macro.start_routine("Observe", observe)
+                ''')
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], bridge.requests)
+                self.assertEqual(1, len(output.errors))
+                self.assertIn("threshold" if keyword.startswith("threshold") else "integer from 80 to 95", output.errors[0])
+
+    def test_authored_text_model_host_error_is_not_an_ordinary_detection_timeout(self):
+        class MissingModelBridge(Bridge):
+            def submit(self, operation, payload):
+                self.requests.append((operation, json.loads(payload)))
+                self.pending[1] = json.dumps({"status": "error", "message": "Text recognition model is unavailable"})
+                return 1
+
+        expressions = (
+            'macro.detect_text("owned-ready")',
+            'macro.check_screen({"status": {"kind": "text", "target": "owned-ready"}}, lambda found: found["status"])',
+        )
+        for expression in expressions:
+            with self.subTest(expression=expression):
+                result, output, bridge = self.run_program(f'''
+                    def observe():
+                        missing = macro.wait_for(lambda: {expression}, timeout=0)
+                        if missing is None:
+                            macro.report("Ordinary timeout")
+                    macro.start_routine("Observe", observe)
+                ''', MissingModelBridge())
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], output.messages)
+                self.assertEqual(1, len(output.errors))
+                self.assertIn("Text recognition model is unavailable", output.errors[0])
+                self.assertEqual(1, len(bridge.requests))
+
     def test_prepared_mixed_colors_waits_for_one_frame_skips_stale_entry_and_uses_fresh_image(self):
         phase = "ready"
         ready_checks = 0
@@ -220,7 +450,7 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual(["Stored defaults; one pixel; independent values; bounded absence"], output.messages)
         self.assertEqual(4, len(bridge.requests))
 
-    def test_authored_mixed_wait_cannot_accumulate_image_and_color_from_different_frames(self):
+    def test_authored_mixed_wait_cannot_accumulate_image_color_and_text_from_different_frames(self):
         captures = 0
         clock = [0.0]
         match = {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200, "threshold": 5}
@@ -237,16 +467,19 @@ class AuthoredProgramTests(unittest.TestCase):
             self.assertEqual({"checks": {
                 "image": {"kind": "image", "target": "owned-ready"},
                 "color": {"kind": "color", "target": "owned-done"},
+                "text": {"kind": "text", "target": "owned-ready"},
             }}, payload)
-            return {"matches": {"image": match if captures % 2 else None,
-                                "color": None if captures % 2 else match}}
+            return {"matches": {"image": match if captures % 3 == 1 else None,
+                                "color": match if captures % 3 == 2 else None,
+                                "text": dict(match, minSimilarity=90, similarity=97) if captures % 3 == 0 else None}}
 
         source = '''
             def both_now():
                 return macro.check_screen({
                     "image": {"kind": "image", "target": "owned-ready"},
                     "color": {"kind": "color", "target": "owned-done"},
-                }, lambda found: found["image"] and found["color"])
+                    "text": {"kind": "text", "target": "owned-ready"},
+                }, lambda found: found["image"] and found["color"] and found["text"])
             def observe():
                 assert macro.wait_for(both_now, timeout=0.04, poll_interval=0.001) is None
                 macro.report("One shared timeout; no mixed remembered matches")
@@ -261,7 +494,7 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual("completed", result["status"])
         self.assertEqual([], output.errors)
         self.assertEqual(["One shared timeout; no mixed remembered matches"], output.messages)
-        self.assertGreaterEqual(len(bridge.requests), 2)
+        self.assertGreaterEqual(len(bridge.requests), 3)
 
     def test_authored_mixed_predicates_reject_deferred_work_without_running_it(self):
         definitions = (
@@ -275,10 +508,10 @@ class AuthoredProgramTests(unittest.TestCase):
             with self.subTest(definition=definition):
                 result, output, bridge = self.run_program(definition + '''
 def observe():
-    macro.check_screen({"color": {"kind": "color", "target": "owned-ready"}}, condition)
+    macro.check_screen({"status": {"kind": "text", "target": "owned-ready"}}, condition)
     macro.report("Deferred work was accepted")
 macro.start_routine("Observe", observe)
-''', Bridge(lambda operation, payload: {"matches": {"color": None}}))
+''', Bridge(lambda operation, payload: {"matches": {"status": None}}))
                 self.assertEqual("error", result["status"])
                 self.assertEqual([], output.messages)
                 self.assertEqual(1, len(output.errors))

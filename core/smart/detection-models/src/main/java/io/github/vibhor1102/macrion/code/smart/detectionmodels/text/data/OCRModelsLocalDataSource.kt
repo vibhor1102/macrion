@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -56,10 +57,22 @@ internal class OCRModelLocalDataSource @Inject constructor(
         .flowOn(ioDispatcher)
 
 
-    init {
-        coroutineScopeIo.launch {
+    /** Shared APK extraction belongs to this source, not to whichever run first requests OCR. */
+    private val defaultModelsExtraction = coroutineScopeIo.launch {
+        try {
             ensureDefaultModelsExtracted(context)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "Failed to prepare bundled OCR models", error)
+        } finally {
+            refresh.emit(Unit)
         }
+    }
+
+    /** Joining is cancellable for the caller without cancelling the shared extraction. */
+    suspend fun awaitDefaultModelsReady() {
+        defaultModelsExtraction.join()
     }
 
     fun refreshModelsFiles() {

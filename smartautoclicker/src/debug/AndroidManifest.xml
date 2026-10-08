@@ -14,6 +14,10 @@
             android:exported="false"
             android:taskAffinity="${applicationId}.advancedPlayground" />
         <activity
+            android:name="io.github.vibhor1102.macrion.advanced.overlay.TextScreenPlaygroundActivity"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.advancedPlayground" />
+        <activity
             android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity"
             android:exported="false" />
         <service

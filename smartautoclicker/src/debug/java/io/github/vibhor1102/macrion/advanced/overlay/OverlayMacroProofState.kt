@@ -19,6 +19,7 @@ internal data class OverlayMacroProofState(
     val settingsError: String? = null,
     val imageTargetNames: Map<String, String> = emptyMap(),
     val colorTargetNames: Map<String, String> = emptyMap(),
+    val textTargetNames: Map<String, String> = emptyMap(),
     val imageCaptureBusy: Boolean = false,
     val events: List<String> = emptyList(),
     val generalOverlay: Boolean = false,

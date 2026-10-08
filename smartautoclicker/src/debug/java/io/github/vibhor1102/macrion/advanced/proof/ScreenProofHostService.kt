@@ -18,6 +18,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
 import io.github.vibhor1102.macrion.core.base.extensions.startForegroundMediaProjectionServiceCompat
 import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
@@ -52,6 +53,7 @@ internal class ScreenProofHostService : Service() {
     @Inject lateinit var actions: AndroidActionExecutor
     @Inject lateinit var displayConfig: DisplayConfigManager
     @Inject lateinit var accessibilityConnection: LocalAccessibilityServiceConnection
+    @Inject lateinit var ocrModelsRepository: OCRModelsRepository
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val nativeDispatcher = Executors.newSingleThreadExecutor { runnable ->
@@ -111,6 +113,7 @@ internal class ScreenProofHostService : Service() {
             draft = authored.draft.copy(
                 imageTargets = authored.draft.imageTargets.toList(),
                 colorTargets = authored.draft.colorTargets.toList(),
+                textTargets = authored.draft.textTargets.toList(),
                 settings = authored.draft.settings.toList(),
             ),
             chosenValues = authored.chosenValues.toMap(),
@@ -128,6 +131,8 @@ internal class ScreenProofHostService : Service() {
                 recorder, actions, nativeDispatcher, readyBitmap, doneBitmap, targetArea, dimensions,
                 ownedImageTargets = frozen?.draft?.imageTargets,
                 ownedColorTargets = frozen?.draft?.colorTargets ?: emptyList(),
+                ownedTextTargets = frozen?.draft?.textTargets ?: emptyList(),
+                ocrModelsProvider = { required -> prepareScreenProofOcrModels(ocrModelsRepository, required) },
                 settingReader = settingReader,
             ) {
                 check(session.allowed.get() && ScreenProofReservation.isOwnedBy(session.reservationOwner)) {

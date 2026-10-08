@@ -21,6 +21,7 @@ import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofState
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofCapabilities
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
+import io.github.vibhor1102.macrion.advanced.proof.prepareScreenProofOcrModels
 import io.github.vibhor1102.macrion.advanced.proof.screenProofWorkerMetadataJson
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
@@ -28,6 +29,7 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.advanced.storage.putAdvancedCapturedImageTarget
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
 import io.github.vibhor1102.macrion.core.base.extensions.startForegroundMediaProjectionServiceCompat
 import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
@@ -66,6 +68,7 @@ internal class OverlayMacroProofHostService : Service() {
     @Inject lateinit var displayConfig: DisplayConfigManager
     @Inject lateinit var accessibilityConnection: LocalAccessibilityServiceConnection
     @Inject lateinit var overlays: OverlayManager
+    @Inject lateinit var ocrModelsRepository: OCRModelsRepository
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val nativeDispatcher = Executors.newSingleThreadExecutor { runnable ->
@@ -350,7 +353,8 @@ internal class OverlayMacroProofHostService : Service() {
                 onContinue = { id, name -> openCaptureSelector(session, operation, id, name) },
                 onCancelled = { cancelTargetCapture(session, operation) },
                 onClose = ::close,
-                conflictingTargetIds = (if (colorCapture) state.value.imageTargetNames else state.value.colorTargetNames).keys,
+                conflictingTargetIds = (if (colorCapture) state.value.imageTargetNames else state.value.colorTargetNames).keys +
+                    state.value.textTargetNames.keys,
                 colorCapture = colorCapture,
             ), hideCurrent = true)
             event("${operation.label} capture opened; Play is blocked until capture is saved or cancelled.")
@@ -463,7 +467,7 @@ internal class OverlayMacroProofHostService : Service() {
                             id, name, bitmap, session.dimensions.x, session.dimensions.y, selectedArea,
                         )
                     } else {
-                        require(current.draft.colorTargets.none { it.id == id }) { "This key already belongs to a color target." }
+                        current.draft.requireCapturedTargetKeyAvailable(id, colorCapture = false)
                         val bytes = ByteArrayOutputStream().use { output ->
                             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "Unable to encode the selected image." }
                             output.toByteArray()
@@ -537,6 +541,8 @@ internal class OverlayMacroProofHostService : Service() {
             recorder, actions, nativeDispatcher, session.ready, session.done, session.area, session.dimensions,
             ownedImageTargets = document.draft.imageTargets,
             ownedColorTargets = document.draft.colorTargets,
+            ownedTextTargets = document.draft.textTargets,
+            ocrModelsProvider = { required -> prepareScreenProofOcrModels(ocrModelsRepository, required) },
             settingReader = { key ->
                 session.store.readSetting(document.id, declarations[key] ?: error("Unknown macro setting: $key"))
             },
@@ -656,6 +662,7 @@ internal class OverlayMacroProofHostService : Service() {
             settings = document.draft.settings, chosenValues = document.settingValues(),
             imageTargetNames = document.draft.imageTargets.associate { it.id to it.name },
             colorTargetNames = document.draft.colorTargets.associate { it.id to it.name },
+            textTargetNames = document.draft.textTargets.associate { it.id to it.name },
         )
     }
 
