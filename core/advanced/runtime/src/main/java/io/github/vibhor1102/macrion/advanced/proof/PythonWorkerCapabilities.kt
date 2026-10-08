@@ -28,7 +28,8 @@ class PythonWorkerCapabilities internal constructor(
     @Keep
     fun submit(operation: String, payload: String): Long {
         requireWorkerThread()
-        require(operation == "detect_image" || operation == "detect_images" || operation == "tap" || operation == "read_setting") {
+        require(operation == "detect_image" || operation == "detect_images" || operation == "tap" ||
+            operation == "swipe" || operation == "read_setting") {
             "Unknown alpha capability: $operation"
         }
         // ID assignment and nonblocking post stay in order across Python routine threads.

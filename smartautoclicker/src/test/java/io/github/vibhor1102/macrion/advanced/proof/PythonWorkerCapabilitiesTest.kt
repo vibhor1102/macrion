@@ -147,6 +147,24 @@ class PythonWorkerCapabilitiesTest {
     }
 
     @Test
+    fun `unknown operations are rejected before submission without consuming a request ID`() {
+        val operations = ConcurrentLinkedQueue<Pair<Long, String>>()
+        val bridge = bridge(submitRequest = { id, operation, _ -> operations.add(id to operation) })
+        offMain {
+            assertThrows(IllegalArgumentException::class.java) { bridge.submit("unknown", "{}") }
+            assertThrows(IllegalArgumentException::class.java) { bridge.submit("", "{}") }
+        }
+        assertTrue(operations.isEmpty())
+
+        val id = offMain { bridge.submit("swipe", "{}") }
+        assertEquals(listOf(1L to "swipe"), operations.toList())
+        complete(bridge, id, "error", "Missing swipe coordinates")
+        val reply = JSONObject(offMain { bridge.poll(id, 0) }!!)
+        assertEquals("error", reply.getString("status"))
+        assertEquals("Missing swipe coordinates", reply.getString("message"))
+    }
+
+    @Test
     fun `parallel Python submissions assign unique IDs in the same order as outgoing requests`() {
         val posted = ConcurrentLinkedQueue<Long>()
         val bridge = bridge(submitRequest = { id, _, _ -> posted.add(id) })

@@ -10,6 +10,10 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +28,7 @@ import kotlinx.coroutines.test.setMain
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +44,72 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ScreenProofGesturesTest {
+    @Test
+    fun `worker bridge forwards held taps and swipes to Android and replies only after their callbacks`() = runTest {
+        val fixture = fixture(allowDisplayGestures = true)
+        val worker = Executors.newSingleThreadExecutor()
+        val outgoing = ConcurrentLinkedQueue<Triple<Long, String, String>>()
+        fun <T> offWorker(block: () -> T): T = worker.submit(Callable(block)).get(3, TimeUnit.SECONDS)
+        // The real worker transport belongs to the runtime dependency. Keep its
+        // lifecycle entry points internal rather than widening them for tests.
+        val constructor = PythonWorkerCapabilities::class.java.declaredConstructors.single { it.parameterCount == 2 }
+        constructor.isAccessible = true
+        val submit: (Long, String, String) -> Unit = { id, operation, payload -> outgoing.add(Triple(id, operation, payload)) }
+        val cancel: (Long) -> Unit = {}
+        val bridge = constructor.newInstance(submit, cancel) as PythonWorkerCapabilities
+        val complete = PythonWorkerCapabilities::class.java.declaredMethods.single {
+            it.name.startsWith("complete") && it.parameterCount == 3
+        }.apply { isAccessible = true }
+        val close = PythonWorkerCapabilities::class.java.declaredMethods.single {
+            it.name.startsWith("close") && it.parameterCount == 0
+        }.apply { isAccessible = true }
+        val requests = PythonWorkerCapabilityRequests(this, fixture.capabilities, { reply ->
+            complete.invoke(bridge, reply.requestId, reply.status, reply.message)
+        }, {})
+        try {
+            // Same payload representations as the shipped Python facade. Both
+            // real bridge admission and real host dispatch must accept swipe.
+            val tapPayload = "{\"x\":15.0,\"y\":25.0,\"durationMs\":1000}"
+            val swipePayload = "{\"startX\":15.0,\"startY\":25.0,\"endX\":85.0,\"endY\":25.0,\"durationMs\":600}"
+            val tapId = offWorker { bridge.submit("tap", tapPayload) }
+            val swipeId = offWorker { bridge.submit("swipe", swipePayload) }
+            assertEquals(listOf(Triple(tapId, "tap", tapPayload), Triple(swipeId, "swipe", swipePayload)), outgoing.toList())
+            outgoing.forEach { (id, operation, payload) -> assertTrue(requests.submit(id, operation, payload)) }
+            runCurrent()
+
+            assertEquals(1, fixture.submissions.size)
+            assertEquals(1000L, fixture.submissions[0].gesture.getStroke(0).duration)
+            assertNull(offWorker { bridge.poll(tapId, 0) })
+            assertNull(offWorker { bridge.poll(swipeId, 0) })
+            fixture.submissions[0].finish(true)
+            runCurrent()
+            val tapReply = JSONObject(offWorker { bridge.poll(tapId, 0) }!!)
+            assertEquals("ok", tapReply.getString("status"))
+            assertTrue(JSONObject(tapReply.getString("message")).getBoolean("completed"))
+
+            assertEquals(2, fixture.submissions.size)
+            assertEquals(600L, fixture.submissions[1].gesture.getStroke(0).duration)
+            val swipeBounds = RectF()
+            fixture.submissions[1].gesture.getStroke(0).path.computeBounds(swipeBounds, true)
+            assertEquals(RectF(15f, 25f, 85f, 25f), swipeBounds)
+            assertNull(offWorker { bridge.poll(swipeId, 0) })
+            fixture.submissions[1].finish(true)
+            runCurrent()
+            val swipeReply = JSONObject(offWorker { bridge.poll(swipeId, 0) }!!)
+            assertEquals("ok", swipeReply.getString("status"))
+            assertTrue(JSONObject(swipeReply.getString("message")).getBoolean("completed"))
+            assertEquals(0, fixture.captureCount)
+        } finally {
+            requests.invalidate()
+            fixture.submissions.forEach { it.finish(false) }
+            requests.awaitDrained()
+            close.invoke(bridge)
+            fixture.close()
+            worker.shutdownNow()
+            assertTrue(worker.awaitTermination(3, TimeUnit.SECONDS))
+        }
+    }
+
     @Test
     fun `tap holds and swipes use one lane with their requested durations and no screen capture`() = runTest {
         val fixture = fixture()
