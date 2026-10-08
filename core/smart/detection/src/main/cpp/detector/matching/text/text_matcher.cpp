@@ -22,6 +22,7 @@
 #include <limits>
 
 #include "text_matcher.hpp"
+#include "text_line_candidates.hpp"
 #include "../../../logs/log.h"
 #include "../../../utils/roi.h"
 
@@ -59,6 +60,13 @@ TextMatchingResult* TextMatcher::matchText(
 
     // Recognize the text in the regions detected
     auto recognizerResults = recognizeText(screenImage, detectionArea, recognitionModelId);
+
+    // DB detection can split a phrase at a wide word gap. Match original blocks
+    // first, then nearby words on the same line; never join across different rows.
+    if (std::any_of(conditionText.begin(), conditionText.end(), [](unsigned char c) { return std::isspace(c); })) {
+        auto phrases = textLineCandidates(recognizerResults, recognitionModelId == "ARABIC");
+        recognizerResults.insert(recognizerResults.end(), phrases.begin(), phrases.end());
+    }
 
     // Parse results and find matching candidate, if any
     for (const auto& recognizerResult: recognizerResults) {

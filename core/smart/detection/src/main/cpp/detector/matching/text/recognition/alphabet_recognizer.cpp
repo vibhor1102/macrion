@@ -15,6 +15,7 @@
  * along with this program.  See <http://www.gnu.org/licenses/>.
  */
 #include "alphabet_recognizer.hpp"
+#include "paddle_ctc_dictionary.hpp"
 #include "../../../../logs/log.h"
 
 #include <fstream>
@@ -58,14 +59,7 @@ bool AlphabetRecognizer::loadDictionary(const std::string& dictionaryPath) {
         return false;
     }
 
-    dictionary.clear();
-    dictionary.emplace_back(""); // index 0 = blank token for CTC
-
-    std::string line;
-    while (std::getline(file, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        dictionary.push_back(line);
-    }
+    dictionary = readPaddleCtcDictionary(file);
 
     return true;
 }

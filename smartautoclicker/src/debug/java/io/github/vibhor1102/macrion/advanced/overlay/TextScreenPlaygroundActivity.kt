@@ -66,7 +66,7 @@ class TextScreenPlaygroundActivity : ComponentActivity() {
         val patternTop = (dimensions.y / 4f - pixels / 2f).roundToInt()
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.BLACK
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
         }
         val initialTextSize = minOf(dimensions.x / 9f, dimensions.y / 20f).coerceAtLeast(1f)
