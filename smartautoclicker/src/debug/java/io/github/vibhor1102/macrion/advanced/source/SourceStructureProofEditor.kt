@@ -123,6 +123,8 @@ private data class DeleteSelection(val revision: String, val statement: PythonSo
 private enum class ProofTemplate(val label: Int) {
     REPORT(R.string.source_structure_proof_report),
     DELAY(R.string.source_structure_proof_delay),
+    TAP(R.string.gesture_authoring_proof_tap),
+    SWIPE(R.string.gesture_authoring_proof_swipe),
     IF(R.string.source_structure_proof_if),
     IMAGE_IF(R.string.source_structure_proof_image_if),
     IMAGE_GROUP(R.string.source_structure_proof_image_group),
@@ -184,15 +186,37 @@ private fun InsertDialog(
         mutableStateOf(ProofValueDraft(targetId = imageTargets.firstOrNull()?.first.orEmpty(),
             settingKey = settings.firstOrNull()?.first.orEmpty(), imagesCondition = defaultImagesCondition(imageTargets)))
     }
+    fun coordinateDraft(value: String) = ProofValueDraft(kind = ProofValueKind.INTEGER, integer = value,
+        targetId = imageTargets.firstOrNull()?.first.orEmpty(), settingKey = settings.firstOrNull()?.first.orEmpty(),
+        imagesCondition = defaultImagesCondition(imageTargets))
+    var xDraft by remember { mutableStateOf(coordinateDraft("100")) }
+    var yDraft by remember { mutableStateOf(coordinateDraft("100")) }
+    var endXDraft by remember { mutableStateOf(coordinateDraft("300")) }
+    var endYDraft by remember { mutableStateOf(coordinateDraft("300")) }
+    var tapDurationEnabled by remember { mutableStateOf(false) }
+    var swipeDurationEnabled by remember { mutableStateOf(false) }
+    var tapDurationDraft by remember { mutableStateOf(coordinateDraft("1").copy(kind = ProofValueKind.DECIMAL, decimal = "0.08")) }
+    var swipeDurationDraft by remember { mutableStateOf(coordinateDraft("1").copy(kind = ProofValueKind.DECIMAL, decimal = "0.3")) }
 
     val delayValue = delay.nonnegativeDouble()
     val timeoutValue = timeout.nonnegativeDouble()
     val thresholdValue = threshold.imageThresholdOverride()
     val thresholdValid = threshold.isBlank() || thresholdValue != null
     val countValue = count.toIntOrNull()?.takeIf { it >= 0 }
+    val tapDrafts = listOf(xDraft, yDraft) + if (tapDurationEnabled) listOf(tapDurationDraft) else emptyList()
+    val swipeDrafts = listOf(xDraft, yDraft, endXDraft, endYDraft) +
+        if (swipeDurationEnabled) listOf(swipeDurationDraft) else emptyList()
+    val tapValues = tapDrafts.toGestureValues()
+    val swipeValues = swipeDrafts.toGestureValues()
+    val tapDuration = if (tapDurationEnabled) tapDurationDraft.toValue() else null
+    val tapDurationValid = !tapDurationEnabled || tapDuration != null
     val template: PythonSourceTemplate? = when (chosen) {
         ProofTemplate.REPORT -> PythonSourceTemplate.Report(text)
         ProofTemplate.DELAY -> delayValue?.let { PythonSourceTemplate.Delay(it) }
+        ProofTemplate.TAP -> tapValues?.let { PythonSourceTemplate.Tap(it[0], it[1], it.getOrNull(2)) }
+        ProofTemplate.SWIPE -> swipeValues?.let {
+            PythonSourceTemplate.Swipe(it[0], it[1], it[2], it[3], it.getOrNull(4))
+        }
         ProofTemplate.IF -> PythonSourceTemplate.If(condition, includeElse)
         ProofTemplate.IMAGE_IF -> if (targetId.isNotBlank() && timeoutValue != null && thresholdValid && region.isValid) {
             PythonSourceTemplate.ImageIf(targetId, timeoutValue, includeElse, thresholdValue, region.toRegion())
@@ -210,7 +234,7 @@ private fun InsertDialog(
         ProofTemplate.CANCELLATION_HANDLER -> PythonSourceTemplate.CancellationHandler
         ProofTemplate.TAP_RESULT -> selection.block.imageResults.firstOrNull {
             it.binding == resultBinding && it.alias == resultAlias
-        }?.let { PythonSourceTemplate.TapGroupResult(it.binding, it.alias) }
+        }?.takeIf { tapDurationValid }?.let { PythonSourceTemplate.TapGroupResult(it.binding, it.alias, tapDuration) }
         ProofTemplate.REPEAT -> countValue?.let { PythonSourceTemplate.Repeat(it) }
         ProofTemplate.FUNCTION -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
             parameters.toParameters()?.let { PythonSourceTemplate.Function(functionName, it) }
@@ -232,8 +256,8 @@ private fun InsertDialog(
             ?.let { PythonSourceTemplate.Assign(variableName, it) } else null
         ProofTemplate.VALUE_IF -> valueDraft.toValue()?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
         ProofTemplate.REPORT_VALUE -> valueDraft.toValue()?.let { PythonSourceTemplate.ReportValue(it) }
-        ProofTemplate.TAP_OBSERVED -> variableName.takeIf { it.isPythonProofIdentifier() }
-            ?.let { PythonSourceTemplate.TapObservedResult(it) }
+        ProofTemplate.TAP_OBSERVED -> variableName.takeIf { it.isPythonProofIdentifier() && tapDurationValid }
+            ?.let { PythonSourceTemplate.TapObservedResult(it, tapDuration) }
     }
 
     AlertDialog(
@@ -264,6 +288,40 @@ private fun InsertDialog(
                     ProofTemplate.DELAY -> {
                         ProofField(delay, { delay = it }, R.string.source_structure_proof_seconds, delayValue == null)
                         if (delayValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
+                    }
+                    ProofTemplate.TAP, ProofTemplate.SWIPE -> {
+                        Text(stringResource(R.string.gesture_authoring_proof_coordinates_notice),
+                            style = MaterialTheme.typography.bodySmall)
+                        val isSwipe = chosen == ProofTemplate.SWIPE
+                        fun replacing(index: Int, draft: ProofValueDraft): Boolean =
+                            (if (isSwipe) swipeDrafts else tapDrafts).mapIndexed { position, old ->
+                                if (position == index) draft else old
+                            }.gestureValuesWithinBounds()
+                        ProofGestureValueEditor(xDraft, { xDraft = it },
+                            if (isSwipe) R.string.gesture_authoring_proof_start_x else R.string.gesture_authoring_proof_x,
+                            imageTargets, settings, canReplace = { replacing(0, it) })
+                        ProofGestureValueEditor(yDraft, { yDraft = it },
+                            if (isSwipe) R.string.gesture_authoring_proof_start_y else R.string.gesture_authoring_proof_y,
+                            imageTargets, settings, canReplace = { replacing(1, it) })
+                        if (isSwipe) {
+                            ProofGestureValueEditor(endXDraft, { endXDraft = it }, R.string.gesture_authoring_proof_end_x,
+                                imageTargets, settings, canReplace = { replacing(2, it) })
+                            ProofGestureValueEditor(endYDraft, { endYDraft = it }, R.string.gesture_authoring_proof_end_y,
+                                imageTargets, settings, canReplace = { replacing(3, it) })
+                            ProofGestureDurationEditor(swipeDurationEnabled, { swipeDurationEnabled = it },
+                                swipeDurationDraft, { swipeDurationDraft = it }, imageTargets, settings,
+                                R.string.gesture_authoring_proof_swipe_duration_notice,
+                                canReplace = { (listOf(xDraft, yDraft, endXDraft, endYDraft) + it).gestureValuesWithinBounds() })
+                        } else {
+                            ProofGestureDurationEditor(tapDurationEnabled, { tapDurationEnabled = it },
+                                tapDurationDraft, { tapDurationDraft = it }, imageTargets, settings,
+                                R.string.gesture_authoring_proof_tap_duration_notice,
+                                canReplace = { (listOf(xDraft, yDraft) + it).gestureValuesWithinBounds() })
+                        }
+                        if (!(if (isSwipe) swipeDrafts else tapDrafts).gestureValuesWithinBounds()) {
+                            Text(stringResource(R.string.gesture_authoring_proof_value_limits),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     ProofTemplate.IF -> ProofCheck(
                         condition, { condition = it }, R.string.source_structure_proof_condition,
@@ -314,6 +372,9 @@ private fun InsertDialog(
                                 }
                             }
                         }
+                        ProofGestureDurationEditor(tapDurationEnabled, { tapDurationEnabled = it },
+                            tapDurationDraft, { tapDurationDraft = it }, imageTargets, settings,
+                            R.string.gesture_authoring_proof_tap_duration_notice)
                     }
                     ProofTemplate.IMAGES_IF, ProofTemplate.IMAGES_GROUP -> {
                         ProofImagesConditionEditor(imagesCondition, { imagesCondition = it }, imageTargets)
@@ -365,6 +426,9 @@ private fun InsertDialog(
                         ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
                             !variableName.isPythonProofIdentifier())
                         Text(stringResource(R.string.source_structure_proof_observed_notice), style = MaterialTheme.typography.bodySmall)
+                        ProofGestureDurationEditor(tapDurationEnabled, { tapDurationEnabled = it },
+                            tapDurationDraft, { tapDurationDraft = it }, imageTargets, settings,
+                            R.string.gesture_authoring_proof_tap_duration_notice)
                     }
                     ProofTemplate.REPEAT -> {
                         ProofField(count, { count = it }, R.string.source_structure_proof_count, countValue == null)
@@ -478,6 +542,46 @@ private data class ProofValueDraft(
             }
         }
     }
+}
+
+private fun List<ProofValueDraft>.gestureValuesWithinBounds(): Boolean =
+    sumOf { it.nodeCount } <= 64 && all { it.withinBounds() }
+
+private fun List<ProofValueDraft>.toGestureValues(): List<PythonSourceValue>? {
+    if (!gestureValuesWithinBounds()) return null
+    return map { it.toValue() ?: return null }
+}
+
+@Composable
+private fun ProofGestureValueEditor(
+    draft: ProofValueDraft,
+    onChange: (ProofValueDraft) -> Unit,
+    label: Int,
+    imageTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
+) {
+    ProofNestedForm {
+        Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+        ProofValueEditor(draft, onChange, imageTargets, settings, canReplace = canReplace)
+    }
+}
+
+@Composable
+private fun ProofGestureDurationEditor(
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    draft: ProofValueDraft,
+    onChange: (ProofValueDraft) -> Unit,
+    imageTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    notice: Int,
+    canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
+) {
+    ProofCheck(enabled, onEnabledChange, R.string.gesture_authoring_proof_custom_duration)
+    Text(stringResource(notice), style = MaterialTheme.typography.bodySmall)
+    if (enabled) ProofGestureValueEditor(draft, onChange, R.string.gesture_authoring_proof_duration,
+        imageTargets, settings, canReplace)
 }
 
 @Composable

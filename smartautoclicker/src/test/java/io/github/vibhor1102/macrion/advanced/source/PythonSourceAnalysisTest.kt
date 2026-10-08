@@ -218,6 +218,143 @@ class PythonSourceAnalysisTest {
     }
 
     @Test
+    fun `gesture transport preserves typed coordinates and omits default durations`() = runTest {
+        val source = "# preserved draft\n"
+        val templates = listOf(
+            PythonSourceTemplate.Tap(PythonSourceValue.IntegerLiteral(123), PythonSourceValue.IntegerLiteral(456)),
+            PythonSourceTemplate.Swipe(
+                PythonSourceValue.Reference("origin_x"),
+                PythonSourceValue.Setting("origin_y"),
+                PythonSourceValue.FunctionCall("destination", listOf(PythonSourceArgument(PythonSourceValue.IntegerLiteral(2)))),
+                PythonSourceValue.DecimalLiteral(789.5),
+            ),
+            PythonSourceTemplate.TapObservedResult("observed"),
+            PythonSourceTemplate.TapGroupResult("group"),
+            PythonSourceTemplate.TapGroupResult("group", "ready"),
+        )
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            assertFalse("An omitted duration must retain the Python API default", template.has("duration"))
+            when (calls++) {
+                0 -> {
+                    assertEquals(setOf("kind", "x", "y"), template.keys().asSequence().toSet())
+                    assertEquals("tap", template.getString("kind"))
+                    assertEquals("int", template.getJSONObject("x").getString("kind"))
+                    assertEquals(123, template.getJSONObject("x").getInt("value"))
+                    assertEquals("int", template.getJSONObject("y").getString("kind"))
+                    assertEquals(456, template.getJSONObject("y").getInt("value"))
+                }
+                1 -> {
+                    assertEquals(setOf("kind", "start_x", "start_y", "end_x", "end_y"), template.keys().asSequence().toSet())
+                    assertEquals("swipe", template.getString("kind"))
+                    assertEquals("reference", template.getJSONObject("start_x").getString("kind"))
+                    assertEquals("origin_x", template.getJSONObject("start_x").getString("name"))
+                    assertEquals("setting", template.getJSONObject("start_y").getString("kind"))
+                    assertEquals("origin_y", template.getJSONObject("start_y").getString("key"))
+                    val destination = template.getJSONObject("end_x")
+                    assertEquals("function_call", destination.getString("kind"))
+                    assertEquals("destination", destination.getString("name"))
+                    val argument = destination.getJSONArray("arguments").getJSONObject(0)
+                    assertFalse(argument.has("name"))
+                    assertEquals("int", argument.getJSONObject("value").getString("kind"))
+                    assertEquals(2, argument.getJSONObject("value").getInt("value"))
+                    assertEquals("decimal", template.getJSONObject("end_y").getString("kind"))
+                    assertEquals(789.5, template.getJSONObject("end_y").getDouble("value"), 0.0)
+                }
+                2 -> {
+                    assertEquals(setOf("kind", "name"), template.keys().asSequence().toSet())
+                    assertEquals("tap_observed_result", template.getString("kind"))
+                    assertEquals("observed", template.getString("name"))
+                }
+                3 -> {
+                    assertEquals(setOf("kind", "binding"), template.keys().asSequence().toSet())
+                    assertEquals("tap_group_result", template.getString("kind"))
+                    assertEquals("group", template.getString("binding"))
+                }
+                4 -> {
+                    assertEquals(setOf("kind", "binding", "alias"), template.keys().asSequence().toSet())
+                    assertEquals("tap_group_result", template.getString("kind"))
+                    assertEquals("group", template.getString("binding"))
+                    assertEquals("ready", template.getString("alias"))
+                }
+            }
+            JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure(source, PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `gesture durations transport expressions as typed data in every tap and swipe form`() = runTest {
+        val durationCall = PythonSourceValue.FunctionCall("hold_seconds", listOf(
+            PythonSourceArgument(PythonSourceValue.Setting("speed"), "speed"),
+        ))
+        val templates = listOf(
+            PythonSourceTemplate.Tap(
+                PythonSourceValue.Reference("x"), PythonSourceValue.Reference("y"), PythonSourceValue.DecimalLiteral(0.25),
+            ),
+            PythonSourceTemplate.Swipe(
+                PythonSourceValue.IntegerLiteral(1), PythonSourceValue.IntegerLiteral(2),
+                PythonSourceValue.IntegerLiteral(3), PythonSourceValue.IntegerLiteral(4), durationCall,
+            ),
+            PythonSourceTemplate.TapObservedResult("observed", PythonSourceValue.Setting("hold_duration")),
+            PythonSourceTemplate.TapGroupResult("group", "ready", PythonSourceValue.Reference("duration")),
+            PythonSourceTemplate.TapGroupResult("group", duration = durationCall),
+        )
+        val kinds = listOf("tap", "swipe", "tap_observed_result", "tap_group_result", "tap_group_result")
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            assertEquals(kinds[calls], template.getString("kind"))
+            val duration = template.getJSONObject("duration")
+            when (calls++) {
+                0 -> {
+                    assertEquals(setOf("kind", "value"), duration.keys().asSequence().toSet())
+                    assertEquals("decimal", duration.getString("kind"))
+                    assertEquals(0.25, duration.getDouble("value"), 0.0)
+                }
+                1, 4 -> {
+                    assertEquals("function_call", duration.getString("kind"))
+                    assertEquals("hold_seconds", duration.getString("name"))
+                    val argument = duration.getJSONArray("arguments").getJSONObject(0)
+                    assertEquals("speed", argument.getString("name"))
+                    assertEquals("setting", argument.getJSONObject("value").getString("kind"))
+                    assertEquals("speed", argument.getJSONObject("value").getString("key"))
+                    if (template.getString("kind") == "tap_group_result") assertFalse(template.has("alias"))
+                }
+                2 -> {
+                    assertEquals(setOf("kind", "key"), duration.keys().asSequence().toSet())
+                    assertEquals("setting", duration.getString("kind"))
+                    assertEquals("hold_duration", duration.getString("key"))
+                }
+                3 -> {
+                    assertEquals(setOf("kind", "name"), duration.keys().asSequence().toSet())
+                    assertEquals("reference", duration.getString("kind"))
+                    assertEquals("duration", duration.getString("name"))
+                    assertEquals("ready", template.getString("alias"))
+                }
+            }
+            JSONObject().put("applied", false).put("analysis", analysisJson("# exact\n"))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure("# exact\n", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
     fun `shared values transport as typed data including exact signed integers and escaped text`() = runTest {
         val values = listOf(
             PythonSourceValue.BooleanLiteral(false),
@@ -400,6 +537,55 @@ class PythonSourceAnalysisTest {
                 assertTrue(expected.message.orEmpty().isNotEmpty())
             }
         }
+    }
+
+    @Test
+    fun `gesture serialization shares its value budget and rejects excess before transport`() = runTest {
+        val leaf = PythonSourceValue.IntegerLiteral(1)
+        fun expression(nodes: Int) = PythonSourceValue.FunctionCall("choose",
+            List(nodes - 1) { PythonSourceArgument(leaf) })
+        var depthEight: PythonSourceValue = leaf
+        repeat(7) { depthEight = PythonSourceValue.FunctionCall("choose", listOf(PythonSourceArgument(depthEight))) }
+        val depthNine = PythonSourceValue.FunctionCall("choose", listOf(PythonSourceArgument(depthEight)))
+        val bounded = listOf(
+            PythonSourceTemplate.Tap(expression(32), expression(32)),
+            PythonSourceTemplate.Swipe(expression(16), expression(16), expression(16), expression(16)),
+            PythonSourceTemplate.Tap(depthEight, leaf, depthEight),
+            PythonSourceTemplate.TapObservedResult("observed", depthEight),
+            PythonSourceTemplate.TapGroupResult("group", duration = depthEight),
+        )
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        bounded.forEach { template ->
+            assertFalse(analyzer.applyStructure("", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(bounded.size, calls)
+        val excessive = listOf(
+            PythonSourceTemplate.Tap(expression(32), expression(32), leaf),
+            PythonSourceTemplate.Swipe(expression(16), expression(16), expression(16), expression(16), leaf),
+            PythonSourceTemplate.Tap(depthNine, leaf),
+            PythonSourceTemplate.Tap(leaf, depthNine),
+            PythonSourceTemplate.Tap(leaf, leaf, depthNine),
+            PythonSourceTemplate.TapObservedResult("observed", depthNine),
+            PythonSourceTemplate.TapGroupResult("group", duration = depthNine),
+        )
+        excessive.forEach { template ->
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.Insert(
+                    "source-revision", "statement", null, template,
+                ))
+                throw AssertionError("Expected value budget rejection for $template")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        assertEquals("Excessive values must be rejected before reaching the backend", bounded.size, calls)
     }
 
     @Test

@@ -2,11 +2,22 @@
 package io.github.vibhor1102.macrion.advanced.overlay
 
 import android.app.Application
+import android.app.Activity
+import android.app.Dialog
 import android.view.KeyEvent
+import android.view.WindowManager
+import dagger.hilt.EntryPoints
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofState
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+import io.github.vibhor1102.macrion.core.common.overlays.di.OverlaysEntryPoint
+import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
@@ -14,6 +25,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** Exercise the diagnostic's control callbacks without Android window creation or capture. */
@@ -47,9 +60,10 @@ class AdvancedOverlayProofMenuTest {
     }
 
     @Test
-    fun `Settings Capture and Move keep normal shared debounce`() {
+    fun `Settings Capture Feedback and Move keep normal shared debounce`() {
         assertTrue(shouldDebounce(settingsButtonId()))
         assertTrue(shouldDebounce(captureButtonId()))
+        assertTrue(shouldDebounce(feedbackButtonId()))
         assertTrue(shouldDebounce(OverlaysR.id.btn_move))
     }
 
@@ -174,16 +188,96 @@ class AdvancedOverlayProofMenuTest {
     }
 
     @Test
-    fun `Stop key reaches host callback from toolbar and settings dialog`() {
+    fun `Stop key reaches host callback from toolbar settings and feedback dialog`() {
         state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.RUNNING))
         val settings = AdvancedOverlayProofSettingsDialog(state, {}, { stopCalls++ })
-        for (overlay in listOf(menu, settings)) {
+        val feedback = AdvancedOverlayFeedbackDialog(state, { stopCalls++ }, { closeCalls++ })
+        for (overlay in listOf(menu, settings, feedback)) {
             val onKeyEvent = overlay.javaClass.getDeclaredMethod("onKeyEvent", KeyEvent::class.java)
                 .apply { isAccessible = true }
             assertTrue(onKeyEvent.invoke(overlay, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
             assertTrue(onKeyEvent.invoke(overlay, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
         }
-        assertEquals(2, stopCalls)
+        assertEquals(3, stopCalls)
+        assertEquals(0, closeCalls)
+    }
+
+    @Test
+    fun `feedback leaves underlying screen colors and outside gestures unchanged`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        try {
+            val dialog = Dialog(activity)
+            dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            dialog.window!!.setDimAmount(0.6f)
+            AdvancedOverlayFeedbackDialog(state, { stopCalls++ }, { closeCalls++ }).onDialogCreated(dialog)
+            val attributes = dialog.window!!.attributes
+            assertEquals(0, attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            assertTrue(attributes.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL != 0)
+            assertEquals(0f, attributes.dimAmount, 0f)
+            assertEquals(0, stopCalls)
+            assertEquals(0, closeCalls)
+        } finally {
+            activity.finish()
+        }
+    }
+
+    @Test
+    fun `feedback reopens cleanup failure details without stopping or closing retained session`() {
+        val app = RuntimeEnvironment.getApplication()
+        val overlays = mockk<OverlayManager>(relaxed = true)
+        val entryPoint = mockk<OverlaysEntryPoint>()
+        every { entryPoint.overlayManager() } returns overlays
+        mockkStatic(EntryPoints::class)
+        try {
+            every { EntryPoints.get(app, OverlaysEntryPoint::class.java) } returns entryPoint
+            menu.context = app
+            state.value = state.value.copy(
+                phase = OverlayMacroProofPhase.CLOSING,
+                events = listOf("Capture cleanup failed; retry Close"),
+            )
+            click(feedbackButtonId())
+            verify(exactly = 1) {
+                overlays.navigateTo(app, ofType<AdvancedOverlayFeedbackDialog>(), false)
+            }
+            assertEquals(0, playCalls)
+            assertEquals(0, stopCalls)
+            assertEquals(0, closeCalls)
+
+            val retained = state.value
+            for (blocked in listOf(
+                retained.copy(imageCaptureBusy = true),
+                retained.copy(phase = OverlayMacroProofPhase.EMPTY),
+                retained.copy(phase = OverlayMacroProofPhase.LOADING),
+                retained.copy(phase = OverlayMacroProofPhase.ERROR),
+            )) {
+                state.value = blocked
+                click(feedbackButtonId())
+            }
+            verify(exactly = 1) {
+                overlays.navigateTo(app, ofType<AdvancedOverlayFeedbackDialog>(), false)
+            }
+        } finally {
+            unmockkStatic(EntryPoints::class)
+        }
+    }
+
+    @Test
+    fun `feedback Stop key stays available through cleanup and consumes its release after stop`() {
+        val feedback = AdvancedOverlayFeedbackDialog(state, {
+            stopCalls++
+            state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.STOPPED))
+        }, { closeCalls++ })
+        val onKeyEvent = feedback.javaClass.getDeclaredMethod("onKeyEvent", KeyEvent::class.java)
+            .apply { isAccessible = true }
+        for (status in listOf(PythonWorkerProofStatus.STARTING, PythonWorkerProofStatus.RUNNING, PythonWorkerProofStatus.STOPPING)) {
+            state.value = state.value.copy(run = PythonWorkerProofState(status = status))
+            assertTrue(onKeyEvent.invoke(feedback, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
+            assertTrue(onKeyEvent.invoke(feedback, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
+        }
+        assertEquals(3, stopCalls)
+        assertEquals(0, closeCalls)
+        assertFalse(onKeyEvent.invoke(feedback, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
+        assertFalse(onKeyEvent.invoke(feedback, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN)) as Boolean)
     }
 
     private fun click(viewId: Int) {
@@ -200,6 +294,7 @@ class AdvancedOverlayProofMenuTest {
     private fun runButtonId(): Int = field("runButtonId")
     private fun settingsButtonId(): Int = field("settingsButtonId")
     private fun captureButtonId(): Int = field("captureButtonId")
+    private fun feedbackButtonId(): Int = field("feedbackButtonId")
     private fun closeButtonId(): Int = field("closeButtonId")
 
     private fun field(name: String): Int = menu.javaClass.getDeclaredField(name).run {

@@ -16,6 +16,7 @@ from macrion_runtime import GroupCancelled, MacroStopped
 
 _MAX_IMAGE_BATCH_SIZE = 64
 _MAX_REGION_COORDINATE = 2_147_483_647
+_MAX_GESTURE_DURATION_SECONDS = 60
 
 
 class CapabilityError(Exception):
@@ -84,15 +85,60 @@ class Capabilities:
             raise CapabilityError("Host batch detection returned inconsistent captured screen dimensions")
         return observations
 
-    def tap(self, x, y):
-        x = self._number(x)
-        y = self._number(y)
-        if x < 0 or y < 0:
-            raise ValueError("Tap coordinates must be nonnegative")
-        result = self._request("tap", {"x": x, "y": y})
+    def tap(self, x, y, duration=None):
+        payload = {"x": self._coordinate(x), "y": self._coordinate(y)}
+        if duration is not None:
+            payload["durationMs"] = self._duration_ms(duration)
+        # Omission retains the host's default tap duration. All parameters are
+        # validated and detached before the request's cancellation checkpoint.
+        result = self._request("tap", payload)
+        return self._gesture_completed(result)
+
+    def swipe(self, start_x, start_y, end_x, end_y, duration=None):
+        payload = {
+            "startX": self._coordinate(start_x),
+            "startY": self._coordinate(start_y),
+            "endX": self._coordinate(end_x),
+            "endY": self._coordinate(end_y),
+        }
+        if payload["startX"] == payload["endX"] and payload["startY"] == payload["endY"]:
+            raise ValueError("A swipe requires different start and end coordinates")
+        if duration is not None:
+            payload["durationMs"] = self._duration_ms(duration)
+        result = self._request("swipe", payload)
+        return self._gesture_completed(result)
+
+    @staticmethod
+    def _gesture_completed(result):
         if not isinstance(result, dict) or result.get("completed") is not True:
             raise CapabilityError("The host gesture did not complete successfully")
         return True
+
+    @classmethod
+    def _coordinate(cls, value):
+        try:
+            coordinate = cls._number(value)
+        except OverflowError as error:
+            raise ValueError("Gesture coordinates must be nonnegative 32-bit whole numbers") from error
+        if not coordinate.is_integer() or not 0 <= coordinate <= _MAX_REGION_COORDINATE:
+            raise ValueError("Gesture coordinates must be nonnegative 32-bit whole numbers")
+        # Preserve the adapter's existing tap payload representation, including
+        # callers passing whole-valued floats such as detected match positions.
+        return coordinate
+
+    @staticmethod
+    def _duration_ms(duration):
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+            raise ValueError("Gesture duration must be a finite number of seconds from 0.001 to 60")
+        try:
+            seconds = float(duration)
+        except OverflowError as error:
+            raise ValueError("Gesture duration must be a finite number of seconds from 0.001 to 60") from error
+        if not math.isfinite(seconds) or not 0.001 <= seconds <= _MAX_GESTURE_DURATION_SECONDS:
+            raise ValueError("Gesture duration must be a finite number of seconds from 0.001 to 60")
+        # Round once at the Python boundary, to the nearest Android millisecond;
+        # exact half-millisecond ties round up rather than Python's even rule.
+        return math.floor(seconds * 1000 + 0.5)
 
     def read_setting(self, key):
         if not isinstance(key, str) or not key:

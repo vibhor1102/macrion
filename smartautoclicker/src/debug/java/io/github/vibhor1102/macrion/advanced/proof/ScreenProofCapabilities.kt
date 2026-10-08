@@ -24,22 +24,24 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** Captured targets can search the display; gestures remain in the controlled diagnostic tap bounds. */
+/** Screen operations share one capture lane and one gesture lane for the loaded macro. */
 internal class ScreenProofCapabilities(
     private val recorder: DisplayRecorder,
     private val actions: AndroidActionExecutor,
     private val nativeDispatcher: CoroutineDispatcher,
-    readyBitmap: Bitmap,
-    doneBitmap: Bitmap,
+    readyBitmap: Bitmap?,
+    doneBitmap: Bitmap?,
     targetArea: Rect,
     displaySize: Point,
     ownedImageTargets: List<AdvancedImageTarget>? = null,
     private val settingReader: (suspend (String) -> AdvancedSettingValue)? = null,
     private val detectorFactory: () -> ImageDetector? = NativeDetector::newInstance,
+    private val allowDisplayGestures: Boolean = false,
     private val ensureSessionUsable: () -> Unit,
 ) : PythonWorkerCapabilityExecutor {
     private val area = Rect(targetArea)
     private val dimensions = Point(displaySize)
+    private val gestureArea = if (allowDisplayGestures) Rect(0, 0, dimensions.x, dimensions.y) else Rect(area)
     private val targets = mutableMapOf<String, Bitmap>()
     private val encodedTargets = ownedImageTargets?.associate { it.id to it.encodedImage.copyOf() }
     private val targetThresholds = ownedImageTargets?.associate { it.id to it.threshold }
@@ -51,10 +53,13 @@ internal class ScreenProofCapabilities(
     private var closed = false
 
     init {
+        require(!allowDisplayGestures || ownedImageTargets != null && ownedImageTargets.all { it.geometry != null }) {
+            "Screen macros need captured image targets with recorded display geometry."
+        }
         if (ownedImageTargets == null) {
             try {
-                targets["ready"] = checkNotNull(readyBitmap.copy(Bitmap.Config.ARGB_8888, false))
-                targets["done"] = checkNotNull(doneBitmap.copy(Bitmap.Config.ARGB_8888, false))
+                targets["ready"] = checkNotNull(checkNotNull(readyBitmap).copy(Bitmap.Config.ARGB_8888, false))
+                targets["done"] = checkNotNull(checkNotNull(doneBitmap).copy(Bitmap.Config.ARGB_8888, false))
             } catch (error: Exception) {
                 targets.values.forEach(Bitmap::recycle)
                 throw error
@@ -84,7 +89,7 @@ internal class ScreenProofCapabilities(
         return when (operation) {
             "detect_image" -> detect(arguments.getString("target"), arguments)
             "detect_images" -> detectImages(arguments)
-            "tap" -> tap(arguments.coordinate("x"), arguments.coordinate("y"))
+            "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
             "read_setting" -> readSetting(arguments.getString("key"))
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
         }
@@ -226,25 +231,30 @@ internal class ScreenProofCapabilities(
 
     private data class ImageCheck(val target: Bitmap, val threshold: Int, val search: ScreenProofImageSearch)
 
-    private suspend fun tap(x: Int, y: Int): String = gestureMutex.withLock {
+    private suspend fun gesture(options: ScreenProofGestureOptions): String = gestureMutex.withLock {
         withContext(Dispatchers.Main.immediate) {
             val submittingContext = currentCoroutineContext()
             submittingContext.ensureActive()
             ensureSessionUsable()
-            require(area.contains(x, y)) { "The tap is outside the diagnostic target." }
+            check(!closed) { "The screen session has ended." }
             val gesture = GestureDescription.Builder().addStroke(
-                GestureDescription.StrokeDescription(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, 0L, TAP_DURATION_MS)
+                GestureDescription.StrokeDescription(Path().apply {
+                    moveTo(options.startX.toFloat(), options.startY.toFloat())
+                    if (options.isSwipe) lineTo(options.endX.toFloat(), options.endY.toFloat())
+                }, 0L, options.durationMs)
             ).build()
             // Cancellation cannot retract a stroke already submitted to Android. Keep the action lane
             // occupied until its real callback/deadline, then propagate cancellation to the requester.
             val completed = withContext(NonCancellable) {
                 submittingContext.ensureActive()
                 ensureSessionUsable()
+                check(!closed) { "The screen session has ended." }
                 actions.dispatchGestureResult(gesture)
             }
             submittingContext.ensureActive()
             ensureSessionUsable()
-            check(completed) { "Android did not complete the diagnostic tap." }
+            check(!closed) { "The screen session has ended." }
+            check(completed) { "Android did not complete the ${if (options.isSwipe) "swipe" else "tap"}." }
             JSONObject().put("completed", true).toString()
         }
     }
@@ -259,17 +269,7 @@ internal class ScreenProofCapabilities(
         }
     }
 
-    private fun JSONObject.coordinate(name: String): Int {
-        val value = get(name) as? Number ?: throw IllegalArgumentException("$name must be an integer coordinate.")
-        val number = value.toDouble()
-        require(number.isFinite() && number >= Int.MIN_VALUE && number <= Int.MAX_VALUE && number % 1.0 == 0.0) {
-            "$name must be an integer coordinate."
-        }
-        return number.toInt()
-    }
-
     private companion object {
-        const val TAP_DURATION_MS = 80L
         const val MAX_COMBINED_IMAGE_CHECKS = 64
         const val MAX_TARGET_PIXELS = 4L * 1024 * 1024
         const val MAX_TOTAL_TARGET_PIXELS = 8L * 1024 * 1024

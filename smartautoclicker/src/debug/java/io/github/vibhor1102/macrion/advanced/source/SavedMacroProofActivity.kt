@@ -55,6 +55,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity
+import io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity
+import io.github.vibhor1102.macrion.advanced.overlay.generalGestureProofPattern
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.screenProofPattern
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
@@ -104,7 +106,11 @@ class SavedMacroProofActivity : ComponentActivity() {
             var targetSelection by remember { mutableStateOf<ImageTargetSelection?>(null) }
             LaunchedEffect(viewModel.launchId) {
                 viewModel.launchId?.let { id ->
-                    val activity = if (viewModel.launchWithOverlay) OverlayMacroProofActivity::class.java else ScreenProofActivity::class.java
+                    val activity = when {
+                        viewModel.launchGeneralOverlay -> GeneralMacroOverlayActivity::class.java
+                        viewModel.launchWithOverlay -> OverlayMacroProofActivity::class.java
+                        else -> ScreenProofActivity::class.java
+                    }
                     val moving = viewModel.launchMovingTarget
                     viewModel.consumeLaunch()
                     startActivity(Intent(this@SavedMacroProofActivity, activity)
@@ -188,6 +194,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_moving)) }
                                 Text(stringResource(R.string.saved_macro_proof_moving_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createGeneralGestureProof(capturedDisplaySize()) },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.general_overlay_proof_create)) }
+                                Text(stringResource(R.string.general_overlay_proof_create_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -213,6 +225,11 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     enabled = !viewModel.busy && state.canEditStructure,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_open_moving)) }
+                                OutlinedButton(
+                                    onClick = { viewModel.save(runAfter = true, general = true) },
+                                    enabled = !viewModel.busy && state.canEditStructure,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.general_overlay_proof_open)) }
                                 OutlinedButton(
                                     onClick = { viewModel.save(runAfter = false) },
                                     enabled = dirty && !viewModel.busy && !state.isApplying,
@@ -333,6 +350,11 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     enabled = !dirty && !viewModel.busy && !state.isApplying,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_new_blank)) }
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createBlank(general = true) },
+                                    enabled = !dirty && !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.general_overlay_proof_blank)) }
                                 viewModel.macros.forEach { macro ->
                                     TextButton(
                                         onClick = { selected = null; viewModel.load(macro.id) },
@@ -461,6 +483,8 @@ internal class SavedMacroProofViewModel(
         private set
     var launchMovingTarget by mutableStateOf(false)
         private set
+    var launchGeneralOverlay by mutableStateOf(false)
+        private set
     val busy: Boolean get() = loading || saving || transferring
     private val dirty: Boolean get() = editor?.state?.value?.source != document?.draft?.source
 
@@ -497,7 +521,7 @@ internal class SavedMacroProofViewModel(
         }
     }
 
-    fun save(runAfter: Boolean, overlay: Boolean = false, moving: Boolean = false) {
+    fun save(runAfter: Boolean, overlay: Boolean = false, moving: Boolean = false, general: Boolean = false) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
         if (busy || state.isApplying || (runAfter && !state.canEditStructure)) return
@@ -515,6 +539,7 @@ internal class SavedMacroProofViewModel(
                 if (runAfter) {
                     launchWithOverlay = overlay
                     launchMovingTarget = moving
+                    launchGeneralOverlay = general
                     launchId = saved.id
                 }
             } catch (cancelled: CancellationException) {
@@ -631,18 +656,20 @@ internal class SavedMacroProofViewModel(
         }
     }
 
-    fun createBlank() {
+    fun createBlank(general: Boolean = false) {
         if (busy || dirty || editor?.state?.value?.isApplying == true) return
         saving = true
         message = null
         viewModelScope.launch {
             try {
                 val created = withContext(Dispatchers.IO) {
-                    store.create(sampleDraft(getApplication()).copy(name = "Visual authoring proof", source = ""))
+                    store.create(if (general) AdvancedMacroDraft("Empty Advanced alpha macro", "", emptyList())
+                        else sampleDraft(getApplication()).copy(name = "Visual authoring proof", source = ""))
                 }
                 val summaries = withContext(Dispatchers.IO) { store.list() }
                 showDocument(created, summaries)
-                message = "Created a blank program with owned test targets. Add steps in Structure."
+                message = if (general) "Created an empty macro. Capture owned targets through the general alpha overlay, then add steps in Structure."
+                    else "Created a blank program with owned test targets. Add steps in Structure."
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -668,6 +695,11 @@ internal class SavedMacroProofViewModel(
         "Moving image target proof", "moving-target.py", settings = emptyList(), movingDimensions = Point(dimensions),
     )
 
+    fun createGeneralGestureProof(dimensions: Point) = createPreparedProof(
+        "General overlay and gesture proof", "general-gestures.py", settings = emptyList(),
+        generalDimensions = Point(dimensions),
+    )
+
     fun createTypedSettingsProof() = createPreparedProof("Typed live settings proof", "live-settings.py", listOf(
         AdvancedSettingDeclaration("battle_count", "Battle count", AdvancedSettingValue.IntegerValue(1)),
         AdvancedSettingDeclaration("settle_seconds", "Delay before tapping (seconds)", AdvancedSettingValue.DecimalValue(0.5)),
@@ -678,6 +710,7 @@ internal class SavedMacroProofViewModel(
     private fun createPreparedProof(
         name: String, assetName: String, settings: List<AdvancedSettingDeclaration>? = null,
         movingDimensions: Point? = null,
+        generalDimensions: Point? = null,
     ) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
@@ -700,7 +733,8 @@ internal class SavedMacroProofViewModel(
                     val source = application.assets.open("advanced-proofs/$assetName")
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
                     val draft = sampleDraft(application)
-                    val targets = movingDimensions?.let { dimensions ->
+                    val targets = generalDimensions?.let { generalGestureTargets(application, it) }
+                        ?: movingDimensions?.let { dimensions ->
                         val pixels = (96 * application.resources.displayMetrics.density).roundToInt().coerceAtLeast(48)
                         require(dimensions.x / 2 >= pixels && dimensions.y >= pixels) {
                             "The controlled moving proof needs room for a full target in each screen half."
@@ -721,6 +755,7 @@ internal class SavedMacroProofViewModel(
                 showDocument(created, summaries)
                 launchWithOverlay = true
                 launchMovingTarget = movingDimensions != null
+                launchGeneralOverlay = generalDimensions != null
                 launchId = created.id
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -831,6 +866,22 @@ internal class SavedMacroProofViewModel(
 }
 
 private const val SAMPLE_NAME = "Saved screen proof"
+
+private fun generalGestureTargets(application: Application, dimensions: Point): List<AdvancedImageTarget> {
+    val pixels = (96 * application.resources.displayMetrics.density).roundToInt().coerceAtLeast(48)
+    require(dimensions.x >= pixels && dimensions.y >= pixels) { "The display must fit a full gesture target." }
+    val geometry = AdvancedImageGeometry(dimensions.x, dimensions.y, AdvancedScreenRect(0, 0, pixels, pixels))
+    return listOf("ready", "held", "done").mapIndexed { stage, id ->
+        val bitmap = generalGestureProofPattern(pixels, stage)
+        val bytes = try {
+            ByteArrayOutputStream().use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+                output.toByteArray()
+            }
+        } finally { bitmap.recycle() }
+        AdvancedImageTarget(id, "${id.replaceFirstChar { it.uppercaseChar() }} gesture pattern", bytes, geometry = geometry)
+    }
+}
 
 private fun sampleDraft(application: Application): AdvancedMacroDraft {
     val pixels = (96 * application.resources.displayMetrics.density).roundToInt().coerceAtLeast(48)

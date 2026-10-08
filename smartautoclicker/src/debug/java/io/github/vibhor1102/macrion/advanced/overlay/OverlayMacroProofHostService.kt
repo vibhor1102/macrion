@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 
-/** Internal proof: capture/overlay stay loaded while every Play owns a fresh, disposable worker. */
+/** Internal alpha: capture/overlay stay loaded while every Play owns a fresh, disposable worker. */
 @AndroidEntryPoint
 internal class OverlayMacroProofHostService : Service() {
     @Inject lateinit var recorder: DisplayRecorder
@@ -102,10 +102,40 @@ internal class OverlayMacroProofHostService : Service() {
         reservationOwner: Any,
         macroId: String,
         store: AdvancedMacroStore,
+    ) = loadSession(
+        resultCode, data, readyBitmap, doneBitmap, targetArea, displaySize, reservationOwner, macroId, store,
+        generalOverlay = false,
+    )
+
+    /** An Advanced alpha macro is owned by the service and can follow the user into another app. */
+    @MainThread
+    fun loadGeneral(
+        resultCode: Int,
+        data: Intent,
+        displaySize: Point,
+        reservationOwner: Any,
+        macroId: String,
+        store: AdvancedMacroStore,
+    ) = loadSession(
+        resultCode, data, null, null, Rect(0, 0, displaySize.x, displaySize.y), displaySize,
+        reservationOwner, macroId, store, generalOverlay = true,
+    )
+
+    private fun loadSession(
+        resultCode: Int,
+        data: Intent,
+        readyBitmap: Bitmap?,
+        doneBitmap: Bitmap?,
+        targetArea: Rect,
+        displaySize: Point,
+        reservationOwner: Any,
+        macroId: String,
+        store: AdvancedMacroStore,
+        generalOverlay: Boolean,
     ) {
         if (destroyed || active != null) return
         if (!ScreenProofReservation.isOwnedBy(reservationOwner)) {
-            reportLoadFailure("The diagnostic display was not reserved; load the macro again.")
+            reportLoadFailure("The display was not reserved; load the macro again.")
             return
         }
         val unavailable = ScreenProofReservation.unavailableReason(this, ignoreReservation = true)
@@ -118,15 +148,17 @@ internal class OverlayMacroProofHostService : Service() {
         val session: LoadedSession
         try {
             require(!targetArea.isEmpty && Rect(0, 0, displaySize.x, displaySize.y).contains(targetArea)) {
-                "The controlled target is outside the display."
+                "The macro's target area is outside the display."
             }
-            session = LoadedSession(reservationOwner, Point(displaySize), Rect(targetArea), macroId, store)
-            session.ready = checkNotNull(readyBitmap.copy(Bitmap.Config.ARGB_8888, false))
-            try {
-                session.done = checkNotNull(doneBitmap.copy(Bitmap.Config.ARGB_8888, false))
-            } catch (error: Exception) {
-                session.ready.recycle()
-                throw error
+            session = LoadedSession(reservationOwner, Point(displaySize), Rect(targetArea), macroId, store, generalOverlay)
+            if (!generalOverlay) {
+                session.ready = checkNotNull(checkNotNull(readyBitmap).copy(Bitmap.Config.ARGB_8888, false))
+                try {
+                    session.done = checkNotNull(checkNotNull(doneBitmap).copy(Bitmap.Config.ARGB_8888, false))
+                } catch (error: Exception) {
+                    session.ready?.recycle()
+                    throw error
+                }
             }
             session.coordinator = OverlayMacroProofRunCoordinator(
                 scope,
@@ -139,13 +171,15 @@ internal class OverlayMacroProofHostService : Service() {
             return
         }
         active = session
-        session.targetVisible.set(mutableState.value.targetVisible)
+        session.targetVisible.set(generalOverlay || mutableState.value.targetVisible)
         mutableState.value = mutableState.value.copy(
             phase = OverlayMacroProofPhase.LOADING,
             macroId = macroId,
             run = PythonWorkerProofState(),
             settingsSaving = false, settingsError = null,
             imageCaptureBusy = false,
+            generalOverlay = generalOverlay,
+            targetVisible = session.targetVisible.get(),
             targetAreaValid = true,
             events = listOf("Loading capture and the saved macro's live overlay."),
         )
@@ -240,6 +274,7 @@ internal class OverlayMacroProofHostService : Service() {
 
     @MainThread
     fun setTargetVisible(visible: Boolean) {
+        if (active?.generalOverlay == true) return
         mutableState.value = mutableState.value.copy(targetVisible = visible)
         active?.let { session ->
             session.targetVisible.set(visible)
@@ -254,6 +289,7 @@ internal class OverlayMacroProofHostService : Service() {
     @MainThread
     fun setTargetArea(area: Rect) {
         val session = active ?: return
+        if (session.generalOverlay) return
         if (session.area == area) return
         if (!session.closing) session.coordinator.stop()
         session.area = Rect(area)
@@ -345,7 +381,7 @@ internal class OverlayMacroProofHostService : Service() {
             try {
                 session.coordinator.stopAndDrain()
                 check(captureAllowed(session, operation) && session.targetVisible.get()) {
-                    "The capture session or controlled target is no longer available."
+                    "The capture session is no longer available."
                 }
                 // Drain before hiding. The hide itself dirties a static display, so its new
                 // frame cannot accidentally be consumed as the discarded baseline frame.
@@ -356,7 +392,7 @@ internal class OverlayMacroProofHostService : Service() {
                 // Root/identity windows remain attached but hidden throughout.
                 delay(CAPTURE_REDRAW_DELAY_MS)
                 check(captureAllowed(session, operation) && session.targetVisible.get()) {
-                    "The capture session or controlled target is no longer available."
+                    "The capture session is no longer available."
                 }
                 val deadline = SystemClock.elapsedRealtime() + CAPTURE_START_TIMEOUT_MS
                 while (captureAllowed(session, operation) && detached == null && SystemClock.elapsedRealtime() < deadline) {
@@ -487,11 +523,12 @@ internal class OverlayMacroProofHostService : Service() {
             settingReader = { key ->
                 session.store.readSetting(document.id, declarations[key] ?: error("Unknown macro setting: $key"))
             },
+            allowDisplayGestures = session.generalOverlay,
         ) {
             check(session.allowed.get() && runAllowed() && ScreenProofReservation.isOwnedBy(session.owner)) {
                 "This macro run no longer accepts host commands."
             }
-            check(session.targetVisible.get()) { "The controlled diagnostic target is no longer visible." }
+            check(session.generalOverlay || session.targetVisible.get()) { "The controlled diagnostic target is no longer visible." }
             check(accessibilityConnection.isServiceStarted()) { "Macrion's accessibility service is unavailable." }
             check(displayConfig.displayConfig.sizePx == session.dimensions) { "The captured display geometry changed." }
         }
@@ -523,7 +560,7 @@ internal class OverlayMacroProofHostService : Service() {
             val frame = withContext(nativeDispatcher) { recorder.acquireLatestBitmap() }
             if (frame != null) {
                 check(frame.width == session.dimensions.x && frame.height == session.dimensions.y) {
-                    "Captured geometry does not match the diagnostic display."
+                    "Captured geometry does not match the display."
                 }
                 return
             }
@@ -569,8 +606,8 @@ internal class OverlayMacroProofHostService : Service() {
                     withContext(nativeDispatcher) { recorder.stopProjection() }
                     displayConfig.removeOrientationListener(session.orientationListener)
                     displayConfig.stopMonitoring()
-                    session.ready.recycle()
-                    session.done.recycle()
+                    session.ready?.recycle()
+                    session.done?.recycle()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     ScreenProofReservation.release(session.owner)
                     if (active === session) {
@@ -580,6 +617,7 @@ internal class OverlayMacroProofHostService : Service() {
                             run = session.coordinator.state.value.worker,
                             settingsSaving = false,
                             imageCaptureBusy = false,
+                            generalOverlay = false,
                         )
                         event("Worker, capture and overlay released; another scenario can load.")
                     }
@@ -604,7 +642,9 @@ internal class OverlayMacroProofHostService : Service() {
     }
 
     private fun reportLoadFailure(message: String) {
-        mutableState.value = mutableState.value.copy(phase = OverlayMacroProofPhase.ERROR, events = listOf(message))
+        mutableState.value = mutableState.value.copy(
+            phase = OverlayMacroProofPhase.ERROR, generalOverlay = false, events = listOf(message),
+        )
     }
 
     private fun event(message: String) {
@@ -614,11 +654,11 @@ internal class OverlayMacroProofHostService : Service() {
 
     private fun createNotification(): android.app.Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Advanced overlay proof", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL_ID, "Advanced alpha overlay", NotificationManager.IMPORTANCE_LOW),
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Macrion Advanced overlay proof")
+            .setContentTitle("Macrion Advanced alpha overlay")
             .setContentText("Capture is loaded. Use the live overlay to Play, Stop or Close.")
             .setOngoing(true).setOnlyAlertOnce(true).build()
     }
@@ -641,11 +681,12 @@ internal class OverlayMacroProofHostService : Service() {
         var area: Rect,
         val macroId: String,
         val store: AdvancedMacroStore,
+        val generalOverlay: Boolean,
     ) {
         val allowed = AtomicBoolean(true)
         val targetVisible = AtomicBoolean(true)
-        lateinit var ready: Bitmap
-        lateinit var done: Bitmap
+        var ready: Bitmap? = null
+        var done: Bitmap? = null
         lateinit var coordinator: OverlayMacroProofRunCoordinator
         var lastDocument: AdvancedMacroDocument? = null
         var overlayContext: android.content.Context? = null

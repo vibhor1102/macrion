@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overlay_macro_proof_feedback" translatable="false">Run feedback</string>
+    <string name="overlay_macro_proof_feedback_dismiss" translatable="false">Dismiss feedback</string>
+    <string name="overlay_macro_proof_feedback_run_events" translatable="false">Run events</string>
+    <string name="overlay_macro_proof_feedback_host_events" translatable="false">Session events</string>
+    <string name="overlay_macro_proof_feedback_no_events" translatable="false">No events yet.</string>
+</resources>

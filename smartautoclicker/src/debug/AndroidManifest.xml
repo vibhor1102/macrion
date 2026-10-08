@@ -3,6 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity
+            android:name="io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity"
+            android:exported="false" />
+        <activity
+            android:name="io.github.vibhor1102.macrion.advanced.overlay.GeneralGesturePlaygroundActivity"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.advancedPlayground" />
+        <activity
             android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity"
             android:exported="false" />
         <service

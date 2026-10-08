@@ -20,6 +20,7 @@ internal data class OverlayMacroProofState(
     val imageTargetNames: Map<String, String> = emptyMap(),
     val imageCaptureBusy: Boolean = false,
     val events: List<String> = emptyList(),
+    val generalOverlay: Boolean = false,
     val targetVisible: Boolean = true,
     val targetAreaValid: Boolean = false,
 ) {

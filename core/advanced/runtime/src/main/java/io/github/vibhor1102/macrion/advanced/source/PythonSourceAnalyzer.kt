@@ -130,7 +130,19 @@ sealed interface PythonSourceTemplate {
     data class ReportValue(val value: PythonSourceValue) : PythonSourceTemplate
     data class Assign(val name: String, val value: PythonSourceValue) : PythonSourceTemplate
     data class ValueIf(val value: PythonSourceValue, val includeElse: Boolean = true) : PythonSourceTemplate
-    data class TapObservedResult(val name: String) : PythonSourceTemplate
+    data class Tap(
+        val x: PythonSourceValue,
+        val y: PythonSourceValue,
+        val duration: PythonSourceValue? = null,
+    ) : PythonSourceTemplate
+    data class Swipe(
+        val startX: PythonSourceValue,
+        val startY: PythonSourceValue,
+        val endX: PythonSourceValue,
+        val endY: PythonSourceValue,
+        val duration: PythonSourceValue? = null,
+    ) : PythonSourceTemplate
+    data class TapObservedResult(val name: String, val duration: PythonSourceValue? = null) : PythonSourceTemplate
     data class Delay(val seconds: Double) : PythonSourceTemplate
     data class If(val condition: Boolean, val includeElse: Boolean = true) : PythonSourceTemplate
     data class ImageIf(
@@ -161,7 +173,11 @@ sealed interface PythonSourceTemplate {
     data object CancellationHandler : PythonSourceTemplate
     data class Parallel(val name: String, val label: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
     data object StopMacro : PythonSourceTemplate
-    data class TapGroupResult(val binding: String, val alias: String? = null) : PythonSourceTemplate
+    data class TapGroupResult(
+        val binding: String,
+        val alias: String? = null,
+        val duration: PythonSourceValue? = null,
+    ) : PythonSourceTemplate
     data class Repeat(val count: Int) : PythonSourceTemplate
     data class Function(val name: String, val parameters: List<PythonSourceParameter> = emptyList()) : PythonSourceTemplate
     data class Call(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
@@ -374,7 +390,20 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceTemplate.Assign -> put("kind", "assign").put("name", template.name).put("value", template.value.toJson())
         is PythonSourceTemplate.ValueIf -> put("kind", "value_if").put("value", template.value.toJson())
             .put("include_else", template.includeElse)
+        is PythonSourceTemplate.Tap -> {
+            val values = PythonSourceValueSerializer()
+            put("kind", "tap").put("x", values.serialize(template.x)).put("y", values.serialize(template.y))
+            template.duration?.let { put("duration", values.serialize(it)) }
+        }
+        is PythonSourceTemplate.Swipe -> {
+            val values = PythonSourceValueSerializer()
+            put("kind", "swipe")
+                .put("start_x", values.serialize(template.startX)).put("start_y", values.serialize(template.startY))
+                .put("end_x", values.serialize(template.endX)).put("end_y", values.serialize(template.endY))
+            template.duration?.let { put("duration", values.serialize(it)) }
+        }
         is PythonSourceTemplate.TapObservedResult -> put("kind", "tap_observed_result").put("name", template.name)
+            .apply { template.duration?.let { put("duration", it.toJson()) } }
         is PythonSourceTemplate.Delay -> put("kind", "delay").put("seconds", template.seconds)
         is PythonSourceTemplate.If -> put("kind", "if")
             .put("condition", JSONObject().put("kind", "boolean").put("value", template.condition))
@@ -402,6 +431,7 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         PythonSourceTemplate.StopMacro -> put("kind", "stop_macro")
         is PythonSourceTemplate.TapGroupResult -> put("kind", "tap_group_result").put("binding", template.binding)
             .apply { template.alias?.let { put("alias", it) } }
+            .apply { template.duration?.let { put("duration", it.toJson()) } }
         is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
         is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)
             .apply {

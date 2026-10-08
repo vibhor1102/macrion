@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 
-/** Small architecture diagnostic; the controlled target screen owns detailed run feedback. */
+/** Small architecture diagnostic with run controls available over the underlying app. */
 internal class AdvancedOverlayProofMenu(
     private val state: StateFlow<OverlayMacroProofState>,
     private val onPlay: () -> Unit,
@@ -41,6 +41,7 @@ internal class AdvancedOverlayProofMenu(
     private val runButtonId = View.generateViewId()
     private val settingsButtonId = View.generateViewId()
     private val captureButtonId = View.generateViewId()
+    private val feedbackButtonId = View.generateViewId()
     private val closeButtonId = View.generateViewId()
     private lateinit var menuView: ViewGroup
     private var stopKeyHandled = false
@@ -86,6 +87,7 @@ internal class AdvancedOverlayProofMenu(
                 OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow, R.string.overlay_macro_proof_play),
                 OverlayMenuButton(settingsButtonId, UiR.drawable.ic_settings_filled, R.string.overlay_macro_proof_settings),
                 OverlayMenuButton(captureButtonId, UiR.drawable.ic_capture, R.string.advanced_capture_proof_title),
+                OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_read, R.string.overlay_macro_proof_feedback),
                 OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
                 OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
             ),
@@ -121,6 +123,7 @@ internal class AdvancedOverlayProofMenu(
         )
         setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded && !current.imageCaptureBusy)
         setMenuItemViewEnabled(menuView.findOverlayView(captureButtonId), current.canCaptureTarget)
+        setMenuItemViewEnabled(menuView.findOverlayView(feedbackButtonId), canShowFeedback(current))
         setMenuItemViewEnabled(
             menuView.findOverlayView(closeButtonId),
             current.phase != OverlayMacroProofPhase.EMPTY,
@@ -140,9 +143,21 @@ internal class AdvancedOverlayProofMenu(
                 )
             }
             captureButtonId -> if (current.canCaptureTarget) onCaptureTarget()
+            feedbackButtonId -> if (canShowFeedback(current)) {
+                overlayManager.navigateTo(
+                    context,
+                    AdvancedOverlayFeedbackDialog(state, onStopRun, onClose),
+                )
+            }
             closeButtonId -> onClose()
         }
     }
+
+    // Failed cleanup retains ownership and its toolbar in CLOSING. Keep the explanation and
+    // the dialog's Close retry reachable until the session has actually been released.
+    private fun canShowFeedback(current: OverlayMacroProofState): Boolean =
+        !current.imageCaptureBusy &&
+            (current.isLoaded || current.phase == OverlayMacroProofPhase.CLOSING)
 
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
         if (!keyEvent.isStopScenarioKey()) return false

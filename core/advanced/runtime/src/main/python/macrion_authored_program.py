@@ -109,8 +109,13 @@ class _Macro:
 
         return matches if self._runtime.check(evaluate) else None
 
-    def tap(self, x, y):
-        return self._runtime.action("Tap", fn=lambda: self._capabilities.tap(x, y))
+    def tap(self, x, y, duration=None):
+        return self._runtime.action("Tap", fn=lambda: self._capabilities.tap(x, y, duration=duration))
+
+    def swipe(self, start_x, start_y, end_x, end_y, duration=None):
+        return self._runtime.action("Swipe", fn=lambda: self._capabilities.swipe(
+            start_x, start_y, end_x, end_y, duration=duration,
+        ))
 
     def stop_macro(self):
         return self._runtime.stop_macro()

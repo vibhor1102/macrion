@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal proof controls, not approved production UI. -->
+    <string name="gesture_authoring_proof_tap" translatable="false">Tap coordinates</string>
+    <string name="gesture_authoring_proof_swipe" translatable="false">Swipe</string>
+    <string name="gesture_authoring_proof_coordinates_notice" translatable="false">Coordinates are screen pixels. Each value can be a number, variable, setting or function result and must evaluate to a valid coordinate when the gesture runs.</string>
+    <string name="gesture_authoring_proof_x" translatable="false">X coordinate</string>
+    <string name="gesture_authoring_proof_y" translatable="false">Y coordinate</string>
+    <string name="gesture_authoring_proof_start_x" translatable="false">Start X coordinate</string>
+    <string name="gesture_authoring_proof_start_y" translatable="false">Start Y coordinate</string>
+    <string name="gesture_authoring_proof_end_x" translatable="false">End X coordinate</string>
+    <string name="gesture_authoring_proof_end_y" translatable="false">End Y coordinate</string>
+    <string name="gesture_authoring_proof_custom_duration" translatable="false">Set gesture duration</string>
+    <string name="gesture_authoring_proof_duration" translatable="false">Duration in seconds</string>
+    <string name="gesture_authoring_proof_tap_duration_notice" translatable="false">Leave off for the default 0.08-second tap. A longer duration holds the touch down. Custom values must evaluate to a positive number of seconds.</string>
+    <string name="gesture_authoring_proof_swipe_duration_notice" translatable="false">Leave off for the default 0.3-second swipe. Custom values must evaluate to a positive number of seconds.</string>
+    <string name="gesture_authoring_proof_value_limits" translatable="false">Gesture values share a limit of 64 nodes, with up to 8 levels in each value.</string>
+</resources>

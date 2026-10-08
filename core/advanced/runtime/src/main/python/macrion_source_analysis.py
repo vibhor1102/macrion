@@ -899,6 +899,11 @@ def _template_source(template, tree, block):
     def identifier(key="name"):
         return _identifier(text(key, nonempty=True))
 
+    def duration_keyword(budget=None):
+        # Values remain ordinary Python expressions; the runtime validates the
+        # actual gesture duration after evaluating them in the worker.
+        return ", duration=" + _value_source(template["duration"], budget) if "duration" in template else ""
+
     kind = template.get("kind")
     if kind == "report":
         require_keys({"text"})
@@ -915,10 +920,16 @@ def _template_source(template, tree, block):
             raise ValueError("Choose whether this condition has an Else branch.")
         return "if " + _value_source(template["value"]) + ":\n    pass" + \
             ("\nelse:\n    pass" if template["include_else"] else "")
+    if kind in ("tap", "swipe"):
+        coordinates = ("x", "y") if kind == "tap" else ("start_x", "start_y", "end_x", "end_y")
+        require_keys(set(coordinates), {"duration"})
+        budget = [64]
+        arguments = ", ".join(_value_source(template[key], budget) for key in coordinates)
+        return "macro." + kind + "(" + arguments + duration_keyword(budget) + ")"
     if kind == "tap_observed_result":
-        require_keys({"name"})
+        require_keys({"name"}, {"duration"})
         name = identifier()
-        return "macro.tap(" + name + "['x'], " + name + "['y'])"
+        return "macro.tap(" + name + "['x'], " + name + "['y']" + duration_keyword() + ")"
     if kind == "delay":
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"
@@ -944,13 +955,13 @@ def _template_source(template, tree, block):
         require_keys(set())
         return "macro.stop_macro()"
     if kind == "tap_group_result":
-        require_keys({"binding"}, {"alias"})
+        require_keys({"binding"}, {"alias", "duration"})
         binding = identifier("binding")
         alias = text("alias", nonempty=True) if "alias" in template else None
         if not any(result["binding"] == binding and result.get("alias") == alias for result in block["image_results"]):
             raise ValueError("This fresh group result is not available in the selected source block.")
         result = binding + ".entry_result" + ("[" + repr(alias) + "]" if alias is not None else "")
-        return "macro.tap(" + result + "['x'], " + result + "['y'])"
+        return "macro.tap(" + result + "['x'], " + result + "['y']" + duration_keyword() + ")"
     if kind in ("if", "image_if", "images_if"):
         if kind == "if":
             require_keys({"condition", "include_else"})

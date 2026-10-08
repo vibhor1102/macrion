@@ -9,8 +9,10 @@ import sys
 import textwrap
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
+import macrion_authored_program
 from macrion_authored_program import run_source
 from macrion_source_analysis import analyze_source, apply_structure
 
@@ -46,6 +48,10 @@ FUNCTION_REUSE_SOURCE = (
 MOVING_TARGET_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/moving-target.py"
+).read_text(encoding="utf-8")
+GENERAL_GESTURES_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/general-gestures.py"
 ).read_text(encoding="utf-8")
 
 
@@ -87,6 +93,127 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_general_overlay_uses_fresh_gesture_matches_and_keeps_its_peer_until_stop(self):
+        for held_x, end_x in ((91, 191), (390, 399)):
+            with self.subTest(held_x=held_x):
+                gesture_finished = threading.Event()
+                later_heartbeat = threading.Event()
+                runtime_created = threading.Event()
+                runtimes = []
+                result = []
+                thread_errors = []
+                events = []
+
+                class ObservedRuntime(macrion_authored_program.Runtime):
+                    def __init__(self, on_event=None):
+                        def observe(event):
+                            events.append(event)
+                            if (event["type"] == "routine_finished"
+                                    and event.get("name") == "Gesture roundtrip"
+                                    and event["status"] == "completed"):
+                                gesture_finished.set()
+                            if on_event is not None:
+                                on_event(event)
+                        super().__init__(on_event=observe)
+                        runtimes.append(self)
+                        runtime_created.set()
+
+                class ObservedOutput(Output):
+                    def write(self, message):
+                        super().write(message)
+                        if message == "General overlay watcher is still running" and gesture_finished.is_set():
+                            later_heartbeat.set()
+
+                output = ObservedOutput()
+                phase = "ready"
+                checks = {"ready": 0, "held": 0, "done": 0}
+
+                def match(x):
+                    return {"x": x, "y": 67, "frameWidth": 400, "frameHeight": 800}
+
+                def reply(operation, payload):
+                    nonlocal phase
+                    if operation == "detect_image":
+                        target = payload["target"]
+                        self.assertEqual({"target": target}, payload)
+                        self.assertEqual(phase, target, "Each next target must follow its completed gesture")
+                        checks[target] += 1
+                        if target == "ready":
+                            # Initial absent frames are ordinary observations, not failures.
+                            # The first detected position disappears at admission: no tap.
+                            return {"match": {
+                                1: None, 2: None, 3: match(12), 4: None,
+                                5: match(13), 6: match(47),
+                            }[checks[target]]}
+                        if target == "held":
+                            return {"match": match(65 if checks[target] == 1 else held_x)}
+                        return {"match": match(200)}
+                    if operation == "tap":
+                        self.assertEqual("ready", phase)
+                        self.assertEqual({"x": 47.0, "y": 67.0, "durationMs": 1000}, payload,
+                                         "Long press must use the newly admitted Ready position")
+                        self.assertEqual(6, checks["ready"], "A stale entry must retry without injecting input")
+                        phase = "held"
+                    else:
+                        self.assertEqual("swipe", operation)
+                        self.assertEqual("held", phase)
+                        self.assertEqual({
+                            "startX": float(held_x), "startY": 67.0,
+                            "endX": float(end_x), "endY": 67.0, "durationMs": 600,
+                        }, payload, "Swipe must use its fresh Held position and remain within the frame")
+                        self.assertEqual(2, checks["held"])
+                        phase = "done"
+                    return {"completed": True}
+
+                bridge = Bridge(reply)
+                snapshot = {
+                    "id": "general-gesture-proof", "revision": 1, "name": "General gesture proof",
+                    "targets": ["ready", "held", "done"], "settings": {},
+                }
+
+                def execute():
+                    try:
+                        result.append(run_source(GENERAL_GESTURES_SOURCE, json.dumps(snapshot), output, bridge))
+                    except BaseException as error:
+                        thread_errors.append(error)
+
+                thread = threading.Thread(target=execute, daemon=True)
+                with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+                    thread.start()
+                    try:
+                        self.assertTrue(runtime_created.wait(3), "The authored runner did not initialize")
+                        self.assertTrue(gesture_finished.wait(3), f"The gesture proof did not finish: {output.errors}")
+                        self.assertTrue(thread.is_alive(), "Finishing one peer must not end the whole macro")
+                        self.assertTrue(later_heartbeat.wait(3), "The independent watcher did not remain active")
+                        self.assertTrue(thread.is_alive(), "The watcher must retain the loaded macro run until Stop")
+                    finally:
+                        if runtimes:
+                            runtimes[0].stop_macro()
+                        thread.join(3)
+
+                self.assertFalse(thread.is_alive(), "Stop must drain the watcher and runner")
+                self.assertEqual([], thread_errors)
+                self.assertEqual([], output.errors)
+                self.assertEqual("stopped", result[0]["status"])
+                self.assertEqual({"Overlay watcher": "stopped", "Gesture roundtrip": "completed"},
+                                 {item["name"]: item["status"] for item in result[0]["routines"]})
+                self.assertEqual("done", phase)
+                self.assertIn(
+                    "General overlay gesture proof passed: long press; swipe; fresh results; independent watcher",
+                    output.messages,
+                )
+                self.assertEqual(["Hold Ready"],
+                                 [event["group"] for event in events if event["type"] == "group_skipped"])
+                self.assertEqual(["Hold Ready", "Swipe Held"],
+                                 [event["group"] for event in events if event["type"] == "group_started"])
+                self.assertEqual(["Tap", "Swipe"],
+                                 [event["action"] for event in events if event["type"] == "action_started"])
+                self.assertEqual(["detect_image"] * 6 + ["tap", "detect_image", "detect_image", "swipe", "detect_image"],
+                                 [operation for operation, _ in bridge.requests])
+
+        analysis = json.loads(analyze_source(GENERAL_GESTURES_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
     def test_prepared_moving_proof_retains_defaults_batches_one_frame_and_taps_fresh_entries(self):
         left = {"left": 0, "top": 0, "right": 50, "bottom": 200}
         right = {"left": 50, "top": 0, "right": 100, "bottom": 200}
@@ -1320,15 +1447,18 @@ macro.start_routine("Play", play)
                 self.assertEqual("error", result["status"])
                 self.assertEqual(1, len(output.errors))
 
-    def test_tap_outside_group_is_a_known_error_before_host_dispatch(self):
-        result, output, bridge = self.run_program('''
-            def play():
-                macro.tap(1, 2)
-            macro.start_routine("Play", play)
-        ''')
-        self.assertEqual("error", result["status"])
-        self.assertEqual([], bridge.requests)
-        self.assertIn("active execution group", output.errors[0])
+    def test_gestures_outside_group_are_known_errors_before_host_dispatch(self):
+        for gesture in ("macro.tap(1, 2)", "macro.tap(1, 2, duration=1.0)",
+                        "macro.swipe(1, 2, 3, 4, duration=0.6)"):
+            with self.subTest(gesture=gesture):
+                result, output, bridge = self.run_program(f'''
+                    def play():
+                        {gesture}
+                    macro.start_routine("Play", play)
+                ''')
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], bridge.requests)
+                self.assertIn("active execution group", output.errors[0])
 
     def test_syntax_error_is_reported_with_saved_filename_and_line(self):
         result, output, bridge = self.run_program("def play(:\n    pass\n")

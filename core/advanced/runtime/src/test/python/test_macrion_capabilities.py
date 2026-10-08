@@ -474,15 +474,120 @@ class CapabilityTests(unittest.TestCase):
         self.assertIs(True, Capabilities(runtime, valid_bridge).tap(12, 34))
         self.assertEqual({"x": 12.0, "y": 34.0}, valid_bridge.requests[0][2])
 
+    def test_swipe_success_requires_explicit_completed_true(self):
+        runtime = self.runtime()
+        for result in (None, [], {}, {"completed": False}, {"completed": 1}, {"completed": "true"}):
+            with self.subTest(result=result):
+                bridge = Bridge(lambda *_, result=result: envelope(result))
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge).swipe(12, 34, 56, 78)
+                self.assertEqual([1], bridge.forgotten)
+        valid_bridge = Bridge(lambda *_: envelope({"completed": True}))
+        self.assertIs(True, Capabilities(runtime, valid_bridge).swipe(12.0, 34.0, 56, 78))
+        self.assertEqual((1, "swipe", {
+            "startX": 12.0, "startY": 34.0, "endX": 56.0, "endY": 78.0,
+        }), valid_bridge.requests[0])
+
+    def test_omitted_or_none_gesture_duration_preserves_host_defaults(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"completed": True}))
+        capabilities = Capabilities(runtime, bridge)
+        self.assertIs(True, capabilities.tap(12, 34))
+        self.assertIs(True, capabilities.tap(12.0, 34.0, duration=None))
+        self.assertIs(True, capabilities.swipe(12, 34, 56, 78))
+        self.assertIs(True, capabilities.swipe(12, 34, 56, 78, duration=None))
+        self.assertEqual([
+            (1, "tap", {"x": 12.0, "y": 34.0}),
+            (2, "tap", {"x": 12.0, "y": 34.0}),
+            (3, "swipe", {"startX": 12.0, "startY": 34.0, "endX": 56.0, "endY": 78.0}),
+            (4, "swipe", {"startX": 12.0, "startY": 34.0, "endX": 56.0, "endY": 78.0}),
+        ], bridge.requests)
+
+    def test_explicit_gesture_seconds_convert_once_to_nearest_millisecond_with_half_up_ties(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"completed": True}))
+        capabilities = Capabilities(runtime, bridge)
+        durations = ((0.001, 1), (0.0014, 1), (0.0015, 2), (0.080, 80), (0.300, 300), (1, 1000), (60, 60000))
+        for seconds, milliseconds in durations:
+            with self.subTest(seconds=seconds):
+                self.assertIs(True, capabilities.tap(0, 2_147_483_647, duration=seconds))
+                self.assertEqual({"x": 0.0, "y": 2_147_483_647.0, "durationMs": milliseconds}, bridge.requests[-1][2])
+                self.assertIs(True, capabilities.swipe(0, 1, 2, 3, seconds))
+                self.assertEqual({
+                    "startX": 0.0, "startY": 1.0, "endX": 2.0, "endY": 3.0,
+                    "durationMs": milliseconds,
+                }, bridge.requests[-1][2])
+
+    def test_invalid_gesture_durations_do_not_submit_any_android_work(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        for duration in (0, -1, 0.0009, 60.001, 10 ** 400, True, False, "0.3", [], {}, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(duration=duration):
+                with self.assertRaises(ValueError):
+                    capabilities.tap(12, 34, duration=duration)
+                with self.assertRaises(ValueError):
+                    capabilities.swipe(12, 34, 56, 78, duration=duration)
+        self.assertEqual([], bridge.requests)
+
+    def test_gesture_parameters_are_detached_and_converted_once_before_request_checkpoint(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"completed": True}))
+        capabilities = Capabilities(runtime, bridge)
+        values = {"start_x": 12.0, "start_y": 34.0, "end_x": 56.0, "end_y": 78.0, "duration": 0.0015}
+        conversions = {key: 0 for key in values}
+
+        class MutableNumber(float):
+            def __new__(cls, key):
+                instance = super().__new__(cls, 0)
+                instance.key = key
+                return instance
+
+            def __float__(self):
+                conversions[self.key] += 1
+                return values[self.key]
+
+        original_checkpoint = runtime.checkpoint
+
+        def mutate_original():
+            for key in values:
+                values[key] = float("nan")
+            original_checkpoint()
+
+        with patch.object(runtime, "checkpoint", side_effect=mutate_original):
+            self.assertIs(True, capabilities.swipe(
+                MutableNumber("start_x"), MutableNumber("start_y"),
+                MutableNumber("end_x"), MutableNumber("end_y"), MutableNumber("duration"),
+            ))
+        self.assertEqual({key: 1 for key in conversions}, conversions)
+        self.assertEqual([(1, "swipe", {
+            "startX": 12.0, "startY": 34.0, "endX": 56.0, "endY": 78.0, "durationMs": 2,
+        })], bridge.requests)
+
     def test_invalid_tap_coordinates_and_target_never_reach_the_host(self):
         runtime = self.runtime()
         bridge = Bridge(lambda *_: envelope({"completed": True}))
         capabilities = Capabilities(runtime, bridge)
-        for x, y in ((-1, 2), (1, -2), (True, 2), (1, False), ("1", 2), (float("nan"), 2), (1, float("inf"))):
+        for x, y in ((-1, 2), (1, -2), (True, 2), (1, False), ("1", 2), (float("nan"), 2), (1, float("inf")), (1.5, 2), (1, 2.5), (2_147_483_648, 2), (1, 10 ** 400)):
             with self.subTest(x=x, y=y), self.assertRaises(ValueError):
                 capabilities.tap(x, y)
         with self.assertRaises(ValueError):
             capabilities.detect_image("unknown")
+        self.assertEqual([], bridge.requests)
+
+    def test_whole_swipe_coordinates_and_distinct_endpoints_are_validated_before_submission(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        for index in range(4):
+            for invalid in (-1, True, False, "1", None, 1.5, 2_147_483_648, 10 ** 400, float("nan"), float("inf"), float("-inf")):
+                coordinates = [12, 34, 56, 78]
+                coordinates[index] = invalid
+                with self.subTest(index=index, invalid=invalid), self.assertRaises(ValueError):
+                    capabilities.swipe(*coordinates)
+        for start_x, start_y, end_x, end_y in ((12, 34, 12, 34), (0, 0, 0.0, 0.0)):
+            with self.subTest(start_x=start_x, start_y=start_y), self.assertRaisesRegex(ValueError, "different start and end"):
+                capabilities.swipe(start_x, start_y, end_x, end_y)
         self.assertEqual([], bridge.requests)
 
     def test_stop_before_submission_does_not_create_host_work(self):
@@ -582,6 +687,48 @@ class CapabilityTests(unittest.TestCase):
         self.finish(runtime)
         self.assertTrue(recovery_entered.is_set())
         self.assertEqual(["authored cancellation handler"], outcomes)
+
+    def test_cancelled_submitted_swipe_drains_callback_before_recovery_or_success(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        recovery_entered = threading.Event()
+        outcomes = []
+
+        def original():
+            try:
+                with runtime.execution_group("long swipe"):
+                    runtime.action("swipe", fn=lambda: capabilities.swipe(12, 34, 56, 78, duration=60))
+                    outcomes.append("success")
+            except GroupCancelled:
+                outcomes.append("cancelled")
+
+        def recovery():
+            with runtime.execution_group("recovery", policy="cancel"):
+                self.assertEqual([1], bridge.forgotten)
+                recovery_entered.set()
+                runtime.action("action lock is free after callback")
+
+        original_handle = runtime.start_routine("original", original)
+        self.assertTrue(bridge.submitted.wait(2))
+        self.assertEqual([(1, "swipe", {
+            "startX": 12.0, "startY": 34.0, "endX": 56.0, "endY": 78.0, "durationMs": 60000,
+        })], bridge.requests)
+        runtime.start_routine("recovery", recovery)
+        try:
+            self.assertTrue(bridge.cancel_received.wait(2))
+            self.assertFalse(recovery_entered.is_set())
+            self.assertFalse(original_handle.done.is_set())
+            self.assertEqual([], bridge.forgotten)
+        finally:
+            # Even a concurrently delivered completed callback cannot turn an
+            # already-cancelled authored swipe into successful control flow.
+            bridge.complete(1, envelope({"completed": True}))
+        self.finish(runtime)
+        self.assertEqual(["cancelled"], outcomes)
+        self.assertTrue(recovery_entered.is_set())
+        self.assertEqual([1], bridge.cancelled)
+        self.assertEqual([1], bridge.forgotten)
 
     def test_cancelled_owned_child_drains_host_before_its_owner_releases_the_turn(self):
         recovery_entered = threading.Event()

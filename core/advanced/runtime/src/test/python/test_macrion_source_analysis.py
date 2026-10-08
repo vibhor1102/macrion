@@ -750,6 +750,124 @@ class SourceAnalysisTests(unittest.TestCase):
         self.assert_structure_applied("", normalized)
         self.assertEqual("macro.tap(K['x'], K['y'])\n", normalized["analysis"]["source"])
 
+    def test_gesture_values_generate_ordinary_calls_and_leave_runtime_type_validation_to_execution(self):
+        cases = (
+            ({"kind": "tap", "x": {"kind": "int", "value": 24}, "y": {"kind": "decimal", "value": 80.5}},
+             "macro.tap(24, 80.5)"),
+            ({"kind": "tap", "x": {"kind": "reference", "name": "K"},
+              "y": {"kind": "setting", "key": "tap_y"}, "duration": {"kind": "decimal", "value": 1.2}},
+             "macro.tap(K, macro.setting('tap_y'), duration=1.2)"),
+            ({"kind": "swipe", "start_x": {"kind": "setting", "key": "left"},
+              "start_y": {"kind": "reference", "name": "top"}, "end_x": {"kind": "int", "value": 240},
+              "end_y": {"kind": "function_call", "name": "bottom", "arguments": [
+                  {"value": {"kind": "reference", "name": "page"}}]},
+              "duration": {"kind": "function_call", "name": "hold_time", "arguments": [
+                  {"value": {"kind": "setting", "key": "speed"}}]}},
+             "macro.swipe(macro.setting('left'), top, 240, bottom(page), duration=hold_time(macro.setting('speed')))"),
+            ({"kind": "swipe", "start_x": {"kind": "int", "value": 0}, "start_y": {"kind": "int", "value": 10},
+              "end_x": {"kind": "int", "value": 20}, "end_y": {"kind": "int", "value": 30}},
+             "macro.swipe(0, 10, 20, 30)"),
+            # These expressions are valid Python. Their resulting value types and
+            # screen bounds are checked at execution, just as handwritten calls are.
+            ({"kind": "tap", "x": {"kind": "int", "value": -1}, "y": {"kind": "bool", "value": True},
+              "duration": {"kind": "none"}}, "macro.tap(-1, True, duration=None)"),
+        )
+        source = "raise RuntimeError('analysis must never execute this')\n"
+        for template, generated in cases:
+            with self.subTest(template=template):
+                result = self.insert(source, template=template)
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source + generated + "\n", result["analysis"]["source"])
+
+    def test_gesture_templates_reject_untyped_expressions_and_identifiers_instead_of_injecting_arguments(self):
+        value = {"kind": "int", "value": 10}
+        tap = {"kind": "tap", "x": value, "y": value}
+        swipe = {"kind": "swipe", "start_x": value, "start_y": value, "end_x": value, "end_y": value}
+        invalid = (
+            {"kind": "tap", "x": value}, {**tap, "z": value}, {**tap, "duration": None},
+            {**tap, "x": "10); evil(); #"}, {**tap, "duration": 0.8},
+            {**tap, "duration": {"kind": "expression", "value": "evil()"}},
+            {**tap, "x": {"kind": "reference", "name": "x, evil()"}},
+            {**swipe, "start_x": {"kind": "function_call", "name": "x); evil(); #"}},
+            {**swipe, "duration": {"kind": "reference", "name": "__import__('os').system('evil')"}},
+            {"kind": "swipe", "start_x": value, "start_y": value, "end_x": value},
+            {**swipe, "duration_seconds": value},
+            {"kind": "tap_observed_result", "name": "observed", "duration": "1; evil()"},
+        )
+        source = "# exact\nvalue  =  3\n"
+        for template in invalid:
+            with self.subTest(template=template):
+                self.assert_rejected(source, self.insert(source, template=template))
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "must-not-exist"
+            payload = "'); __import__('pathlib').Path(" + repr(str(marker)) + ").write_text('ran'); #\n"
+            result = self.insert(source, template={**tap, "x": {"kind": "text", "value": payload},
+                "duration": {"kind": "setting", "key": payload}})
+            self.assert_structure_applied(source, result)
+            self.assertEqual(source + "macro.tap(" + repr(payload) + ", 10, duration=macro.setting(" + repr(payload) + "))\n",
+                             result["analysis"]["source"])
+            self.assertFalse(marker.exists())
+
+    def test_gesture_values_share_one_node_budget_across_coordinates_and_optional_duration(self):
+        leaf = {"kind": "int", "value": 1}
+        def expression(nodes):
+            return {"kind": "function_call", "name": "choose", "arguments": [{"value": leaf} for _ in range(nodes - 1)]}
+        templates = (
+            {"kind": "tap", "x": expression(32), "y": expression(32)},
+            {"kind": "swipe", "start_x": expression(16), "start_y": expression(16),
+             "end_x": expression(16), "end_y": expression(16)},
+        )
+        for template in templates:
+            with self.subTest(kind=template["kind"]):
+                self.assert_structure_applied("", self.insert("", template=template))
+                self.assert_rejected("", self.insert("", template={**template, "duration": leaf}))
+        depth_eight = leaf
+        for _ in range(7):
+            depth_eight = {"kind": "function_call", "name": "choose", "arguments": [{"value": depth_eight}]}
+        valid = {"kind": "tap", "x": depth_eight, "y": leaf, "duration": depth_eight}
+        self.assert_structure_applied("", self.insert("", template=valid))
+        depth_nine = {"kind": "function_call", "name": "choose", "arguments": [{"value": depth_eight}]}
+        for field in ("x", "y", "duration"):
+            with self.subTest(field=field):
+                self.assert_rejected("", self.insert("", template={**valid, field: depth_nine}))
+
+    def test_gesture_insertions_preserve_handwritten_calls_comments_crlf_and_nested_tabs(self):
+        source = ("# 😀 keep formatting\r\ndef routine():\r\n"
+                  "\twith macro.execution_group('response'):\r\n"
+                  "\t\tmacro.tap( 12, compute_y(), **options )  # hand written\r\n")
+        result = self.insert(source, "statement/0/body/0/body", {
+            "kind": "swipe", "start_x": {"kind": "int", "value": 12}, "start_y": {"kind": "int", "value": 20},
+            "end_x": {"kind": "reference", "name": "right"}, "end_y": {"kind": "reference", "name": "bottom"},
+            "duration": {"kind": "setting", "key": "swipe_duration"}})
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source + "\t\tmacro.swipe(12, 20, right, bottom, duration=macro.setting('swipe_duration'))\r\n",
+                         result["analysis"]["source"])
+
+    def test_long_observed_and_fresh_taps_keep_match_coordinates_and_do_not_repeat_detection(self):
+        source = ("observed = macro.detect_image('ready')\n"
+                  "with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        pass\n    else:\n        pass\n")
+        allowed = "statement/1/body/0/body"
+        cases = (
+            ({"kind": "tap_observed_result", "name": "observed", "duration": {"kind": "decimal", "value": 1.5}},
+             "macro.tap(observed['x'], observed['y'], duration=1.5)"),
+            ({"kind": "tap_group_result", "binding": "group", "duration": {"kind": "setting", "key": "hold"}},
+             "macro.tap(group.entry_result['x'], group.entry_result['y'], duration=macro.setting('hold'))"),
+        )
+        expected_result = [{"binding": "group", "target_id": "ready", "label": "Ready"}]
+        for template, generated in cases:
+            with self.subTest(template=template):
+                result = self.insert(source, allowed, template)
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source.replace("        pass\n", "        pass\n        " + generated + "\n", 1),
+                                 result["analysis"]["source"])
+                self.assertEqual(2, result["analysis"]["source"].count("macro.detect_image"))
+                block = result["analysis"]["statements"][1]["blocks"][0]["statements"][0]["blocks"][0]
+                self.assertEqual(expected_result, block["image_results"])
+                # Duration support does not weaken the fresh-result scope guard.
+                self.assert_rejected(source, self.insert(source, "statement/1/body/0/orelse", {
+                    "kind": "tap_group_result", "binding": "group", "duration": template["duration"]}))
+
     def test_shared_value_validation_rejects_wrong_types_unknown_fields_nonfinite_numbers_and_code(self):
         values = (
             None, [], {}, {"kind": []}, {"kind": "expression", "value": "evil()"},
