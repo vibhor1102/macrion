@@ -538,6 +538,24 @@ def _project_value(node, budget=None, depth=1):
         return {"kind": kind} if kind == "none" else {"kind": kind, "value": value}
     if isinstance(node, ast.Name):
         return {"kind": "reference", "name": _identifier(node.id)}
+    if isinstance(node, (ast.List, ast.Tuple)):
+        # A Starred item deliberately falls back to source editing below.
+        return {"kind": "list" if isinstance(node, ast.List) else "tuple",
+                "items": [_project_value(item, budget, depth + 1) for item in node.elts]}
+    if isinstance(node, ast.Dict):
+        if any(key is None for key in node.keys):
+            raise ValueError("Dictionary unpacking needs the Python editor")
+        # Entries remain ordered data, rather than a decoded dictionary. Dynamic
+        # and duplicate keys must be evaluated by Python exactly as authored.
+        return {"kind": "dictionary", "entries": [
+            {"key": _project_value(key, budget, depth + 1),
+             "value": _project_value(value, budget, depth + 1)}
+            for key, value in zip(node.keys, node.values)]}
+    if isinstance(node, ast.Subscript):
+        # Slice (including a slice nested in a tuple key) is unsupported data;
+        # ordinary tuple keys such as matrix[row, column] remain item access.
+        return {"kind": "item_access", "collection": _project_value(node.value, budget, depth + 1),
+                "key": _project_value(node.slice, budget, depth + 1)}
     if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPERATORS:
         return {"kind": "binary", "operator": _BINARY_OPERATORS[type(node.op)],
                 "left": _project_value(node.left, budget, depth + 1),
@@ -610,10 +628,12 @@ def _expression_fields(statement, statement_id, positions, tokens):
         candidates.append(("test", statement.test))
     elif isinstance(statement, ast.Return) and statement.value is not None:
         candidates.append(("value", statement.value))
-    elif isinstance(statement, ast.For) and isinstance(statement.iter, ast.Call) and \
-            isinstance(statement.iter.func, ast.Name) and statement.iter.func.id == "range" and \
-            len(statement.iter.args) == 1 and not statement.iter.keywords:
-        candidates.append(("count", statement.iter.args[0]))
+    elif isinstance(statement, ast.For):
+        if isinstance(statement.iter, ast.Call) and isinstance(statement.iter.func, ast.Name) and \
+                statement.iter.func.id == "range" and len(statement.iter.args) == 1 and not statement.iter.keywords:
+            candidates.append(("count", statement.iter.args[0]))
+        else:
+            candidates.append(("iterable", statement.iter))
     fields = []
     for path, node in candidates:
         span = positions.span(node)
@@ -1096,6 +1116,8 @@ def _value_source(value, budget=None, depth=1):
         "images_wait": {"condition", "timeout_seconds"},
         "function_call": {"name"},
         "binary": {"left", "operator", "right"}, "unary": {"operator", "operand"},
+        "list": {"items"}, "tuple": {"items"}, "dictionary": {"entries"},
+        "item_access": {"collection", "key"},
     }.get(kind)
     optional = {"threshold", "region"} if kind in ("image_check", "image_wait", "color_check", "color_wait") else \
         {"min_similarity", "region"} if kind in ("text_check", "text_wait") else \
@@ -1104,6 +1126,28 @@ def _value_source(value, budget=None, depth=1):
         raise ValueError("The visual value fields are invalid.")
     if kind == "none":
         return "None"
+    if kind in ("list", "tuple"):
+        items = value["items"]
+        if not isinstance(items, list):
+            raise ValueError("Enter ordered collection items.")
+        contents = ", ".join(_value_source(item, budget, depth + 1) for item in items)
+        if kind == "list":
+            return "[" + contents + "]"
+        return "(" + contents + ("," if len(items) == 1 else "") + ")"
+    if kind == "dictionary":
+        entries = value["entries"]
+        if not isinstance(entries, list):
+            raise ValueError("Enter ordered dictionary entries.")
+        rendered = []
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {"key", "value"}:
+                raise ValueError("Each dictionary entry needs a key and value.")
+            rendered.append(_value_source(entry["key"], budget, depth + 1) + ": " +
+                            _value_source(entry["value"], budget, depth + 1))
+        return "{" + ", ".join(rendered) + "}"
+    if kind == "item_access":
+        return "(" + _value_source(value["collection"], budget, depth + 1) + ")[" + \
+            _value_source(value["key"], budget, depth + 1) + "]"
     if kind == "binary":
         operator = value["operator"]
         if not isinstance(operator, str) or operator not in _BINARY_OPERATOR_NAMES:
@@ -1284,6 +1328,9 @@ def _template_source(template, tree, block):
     if kind == "repeat_value":
         require_keys({"count"})
         return "for " + _unique_name("_macrion_repeat_", tree) + " in range(" + _value_source(template["count"]) + "):\n    pass"
+    if kind == "for_each":
+        require_keys({"name", "iterable"})
+        return "for " + identifier() + " in " + _value_source(template["iterable"]) + ":\n    pass"
     if kind == "while":
         require_keys({"value"})
         return "while " + _value_source(template["value"]) + ":\n    pass"

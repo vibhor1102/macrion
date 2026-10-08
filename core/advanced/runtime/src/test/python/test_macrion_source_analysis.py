@@ -2153,7 +2153,7 @@ class SourceAnalysisTests(unittest.TestCase):
 
     def test_comment_bearing_multiline_and_unsupported_expressions_keep_literal_and_code_fallback(self):
         sources = ("x = (a +\n     2)\n", "x = (a +  # keep meaning\n     2)\n",
-                   "x = (1 < choose() < 3)\n", "x = [1, 2]\n", "x = obj.method(2)\n",
+                   "x = (1 < choose() < 3)\n", "x = [item + 1 for item in items]\n", "x = obj.method(2)\n",
                    "x = lambda: 2\n", "x = macro\n", "x = 9223372036854775808\n",
                    "x = -9223372036854775809\n", "x = 1e999\n")
         for source in sources:
@@ -2300,6 +2300,211 @@ class SourceAnalysisTests(unittest.TestCase):
             value = {"kind": "binary", "operator": "+", "left": field["value"], "right": {"kind": "int", "value": 1}}
             result = self.replace_expression(source, field, value)
             self.assert_structure_applied(source, result)
+            self.assertFalse(marker.exists())
+
+    def test_collection_values_roundtrip_preserving_empty_singleton_and_nested_python_types(self):
+        values = [
+            ({"kind": "list", "items": []}, []),
+            ({"kind": "tuple", "items": []}, ()),
+            ({"kind": "tuple", "items": [{"kind": "int", "value": 7}]}, (7,)),
+            ({"kind": "dictionary", "entries": []}, {}),
+            ({"kind": "list", "items": [
+                {"kind": "tuple", "items": [{"kind": "text", "value": "ready:🙂"}, {"kind": "int", "value": 2}]},
+                {"kind": "dictionary", "entries": [{"key": {"kind": "text", "value": "items"},
+                                                       "value": {"kind": "list", "items": []}}]},
+            ]}, [("ready:🙂", 2), {"items": []}]),
+        ]
+        for value, expected in values:
+            with self.subTest(value=value):
+                result = self.insert("", template={"kind": "assign", "name": "items", "value": value})
+                self.assert_structure_applied("", result)
+                field = next(expressions_in(result["analysis"]))
+                self.assertEqual(value, field["value"])
+                actual = eval(analyzer._value_source(value), {})
+                self.assertEqual(expected, actual)
+                self.assertIs(type(expected), type(actual))
+                unchanged = self.replace_expression(result["analysis"]["source"], field, value)
+                self.assert_structure_applied(result["analysis"]["source"], unchanged)
+                self.assertEqual(result["analysis"]["source"], unchanged["analysis"]["source"])
+
+    def test_dictionary_projection_preserves_dynamic_duplicate_keys_and_evaluation_order(self):
+        text = "{key('first'): value(1), key('second'): value(2), 'other': value(3)}"
+        source = "data = " + text + "\n"
+        field = self.expression(self.analyze(source), text)
+        self.assertEqual("dictionary", field["value"]["kind"])
+        self.assertEqual(3, len(field["value"]["entries"]))
+        calls = []
+        def key(label):
+            calls.append(label)
+            return "same"
+        def value(number):
+            calls.append(number)
+            return number
+        self.assertEqual({"same": 2, "other": 3},
+                         eval(analyzer._value_source(field["value"]), {"key": key, "value": value}))
+        self.assertEqual(["first", 1, "second", 2, 3], calls)
+        result = self.replace_expression(source, field, field["value"])
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source, result["analysis"]["source"])
+        # Equal Python keys are left for Python to merge, including its key identity/order.
+        equal = next(expressions_in(self.analyze("data = {1: 'first', True: 'last'}\n")))["value"]
+        self.assertEqual(2, len(equal["entries"]))
+        self.assertEqual({1: "last"}, eval(analyzer._value_source(equal), {}))
+        # Runtime hashability is not inferred or evaluated by the editor.
+        unhashable = {"kind": "dictionary", "entries": [{"key": {"kind": "list", "items": []},
+                                                          "value": {"kind": "int", "value": 1}}]}
+        inserted = self.insert("", template={"kind": "assign", "name": "data", "value": unhashable})
+        self.assert_structure_applied("", inserted)
+
+    def test_item_access_keeps_one_key_expression_tuple_keys_and_parenthesized_base(self):
+        samples = ["items[-1]", "matrix[row, column]", "matrix[row,]", "matrix[()]",
+                   "matrix[[row, column]]", "(left + right)[index]", "(-1)[index]", "get_items()[choose_key()]"]
+        for text in samples:
+            with self.subTest(text=text):
+                source = "item = " + text + "\n"
+                field = self.expression(self.analyze(source), text)
+                self.assertEqual("item_access", field["value"]["kind"])
+                rendered = analyzer._value_source(field["value"])
+                self.assertEqual(ast.dump(ast.parse(text, mode="eval"), include_attributes=False),
+                                 ast.dump(ast.parse(rendered, mode="eval"), include_attributes=False))
+                unchanged = self.replace_expression(source, field, field["value"])
+                self.assert_structure_applied(source, unchanged)
+                self.assertEqual(source, unchanged["analysis"]["source"])
+        calls = []
+        class Items:
+            def __getitem__(self, key):
+                calls.append(("lookup", key))
+                return "selected"
+        def get_items():
+            calls.append("collection")
+            return Items()
+        def choose_key():
+            calls.append("key")
+            return (1, 2)
+        typed = self.expression(self.analyze("item = get_items()[choose_key()]\n"),
+                                "get_items()[choose_key()]")["value"]
+        self.assertEqual("selected", eval(analyzer._value_source(typed),
+                                          {"get_items": get_items, "choose_key": choose_key}))
+        self.assertEqual(["collection", "key", ("lookup", (1, 2))], calls)
+
+    def test_collection_expression_edits_preserve_exact_utf16_crlf_comments_and_tuple_context(self):
+        source = "# 🙂 retained\r\ndef collect():\r\n\titems  =  ['old', (1,)]  # note\r\n\treturn items\r\n"
+        field = self.expression(self.analyze(source), "['old', (1,)]")
+        value = {"kind": "dictionary", "entries": [{"key": {"kind": "text", "value": "ready:🙂"},
+                                                     "value": {"kind": "tuple", "items": [{"kind": "int", "value": 2}]}}]}
+        result = self.replace_expression(source, field, value)
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("['old', (1,)]", "{'ready:🙂': (2,)}"), result["analysis"]["source"])
+        for text in ("1, 2", "(one,)", "()", "[  1, (2, ), ]", "{'a' : 1, 'a' : 2,}", "(items) [ index ]"):
+            with self.subTest(text=text):
+                program = "x = " + text + "  # retain\r\n"
+                selected = next(expressions_in(self.analyze(program)))
+                unchanged = self.replace_expression(program, selected, selected["value"])
+                self.assert_structure_applied(program, unchanged)
+                self.assertEqual(program, unchanged["analysis"]["source"])
+                changed = self.replace_expression(program, selected,
+                    {"kind": "tuple", "items": [{"kind": "text", "value": "new"}]})
+                self.assert_structure_applied(program, changed)
+                node = ast.parse(changed["analysis"]["source"]).body[0].value
+                self.assertIsInstance(node, ast.Tuple)
+                self.assertEqual(1, len(node.elts))
+                self.assertTrue(changed["analysis"]["source"].endswith("  # retain\r\n"))
+
+    def test_foreach_template_and_iterable_edits_use_ordinary_scoped_loops_without_altering_targets(self):
+        source = "# 🙂 keep\r\n"
+        iterable = {"kind": "list", "items": [{"kind": "text", "value": "first"}, {"kind": "text", "value": "second"}]}
+        inserted = self.insert(source, template={"kind": "for_each", "name": "item", "iterable": iterable})
+        self.assert_structure_applied(source, inserted)
+        self.assertEqual(source + "for item in ['first', 'second']:\r\n    pass\r\n", inserted["analysis"]["source"])
+        loop = inserted["analysis"]["statements"][0]
+        self.assertTrue(loop["blocks"][0]["can_break"] and loop["blocks"][0]["can_continue"])
+        self.assertTrue(loop["expressions"][0]["id"].endswith("/iterable"))
+        destructured = "for left, right in [(1, 2)]:  # target stays\r\n\tconsume(left, right)\r\nelse:\r\n\tpass\r\n"
+        field = self.expression(self.analyze(destructured), "[(1, 2)]")
+        replacement = {"kind": "function_call", "name": "pairs"}
+        changed = self.replace_expression(destructured, field, replacement)
+        self.assert_structure_applied(destructured, changed)
+        self.assertEqual(destructured.replace("[(1, 2)]", "pairs()"), changed["analysis"]["source"])
+        for text, path in (("range(count)", "count"), ("range(1, count)", "iterable"),
+                           ("range()", "iterable"), ("items", "iterable"), ("items['rounds']", "iterable")):
+            with self.subTest(text=text):
+                field = next(expressions_in(self.analyze("for item in " + text + ":\n    pass\n")))
+                self.assertTrue(field["id"].endswith("/" + path))
+        for name in ("for", "macro", "item, other", "x; evil()", ""):
+            with self.subTest(name=name):
+                self.assert_rejected(source, self.insert(source, template={"kind": "for_each", "name": name,
+                                                                          "iterable": iterable}))
+
+    def test_unpacking_slices_and_comprehensions_keep_complete_expression_fallback(self):
+        samples = ("[*items]", "(1, *items)", "{**mapping}", "{'a': 1, **mapping}",
+                   "items[1:3]", "items[:, index]", "items[index, 1:3]", "items[*indices]",
+                   "[item for item in items]", "{key: value for key, value in pairs}",
+                   "[9223372036854775808]", "items[9223372036854775808]", "{'x': 1e999}",
+                   "[1,\n    2]", "[1,  # interior note\n    2]")
+        for text in samples:
+            with self.subTest(text=text):
+                source = "value = " + text + "\n"
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"], analysis["diagnostics"])
+                self.assertEqual([], list(expressions_in(analysis)))
+                self.assertEqual(source, analysis["source"])
+
+    def test_collection_node_and_depth_limits_cover_dictionary_keys_and_item_access_children(self):
+        leaf = {"kind": "none"}
+        wide_list = {"kind": "list", "items": [leaf] * 63}
+        wide_tuple = {"kind": "tuple", "items": [leaf] * 63}
+        dictionary = {"kind": "dictionary", "entries": [{"key": {"kind": "int", "value": index}, "value": leaf}
+                                                         for index in range(31)]}
+        dictionary["entries"][-1]["value"] = {"kind": "list", "items": [leaf]}
+        access = {"kind": "item_access", "collection": {"kind": "list", "items": [leaf] * 61},
+                  "key": {"kind": "int", "value": -1}}
+        deep = leaf
+        for _ in range(7):
+            deep = {"kind": "tuple", "items": [deep]}
+        for value in (wide_list, wide_tuple, dictionary, access, deep):
+            with self.subTest(kind=value["kind"]):
+                accepted = self.insert("", template={"kind": "assign", "name": "items", "value": value})
+                self.assert_structure_applied("", accepted)
+                self.assertEqual(value, next(expressions_in(accepted["analysis"]))["value"])
+        invalid = [
+            {"kind": "list", "items": [leaf] * 64},
+            {"kind": "tuple", "items": [leaf] * 64},
+            {"kind": "dictionary", "entries": [{"key": leaf, "value": leaf}] * 32},
+            {"kind": "item_access", "collection": wide_list, "key": leaf},
+            {"kind": "list", "items": [deep]},
+        ]
+        for value in invalid:
+            with self.subTest(kind=value["kind"]):
+                self.assert_rejected("", self.insert("", template={"kind": "assign", "name": "items", "value": value}))
+                source = "items = " + analyzer._value_source(value, [1000], depth=-100) + "\n"
+                # Arbitrary authored Python still parses; oversized structured values use source editing.
+                self.assertTrue(self.analyze(source)["valid"])
+                self.assertEqual([], list(expressions_in(self.analyze(source))))
+
+    def test_malformed_collection_fields_reject_without_running_calls_or_altering_source(self):
+        source = "items = []\n"
+        field = self.expression(self.analyze(source), "[]")
+        invalid = [
+            {"kind": "list", "items": "evil()"}, {"kind": "tuple", "items": {}},
+            {"kind": "dictionary", "entries": {"key": {"kind": "none"}, "value": {"kind": "none"}}},
+            {"kind": "dictionary", "entries": [{"key": {"kind": "none"}}]},
+            {"kind": "dictionary", "entries": [{"key": {"kind": "none"}, "value": {"kind": "none"}, "source": "evil()"}]},
+            {"kind": "item_access", "collection": {"kind": "reference", "name": "items"}, "key": {"kind": "slice"}},
+            {"kind": "list", "items": [], "source": "evil()"},
+        ]
+        for value in invalid:
+            with self.subTest(value=value):
+                self.assert_rejected(source, self.replace_expression(source, field, value))
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "must-not-exist"
+            program = "def make():\n    open(" + repr(str(marker)) + ", 'w').write('bad')\nitems = {make(): [make()]}\n"
+            selected = self.expression(self.analyze(program), "{make(): [make()]}")
+            typed = {"kind": "item_access", "collection": selected["value"],
+                     "key": {"kind": "function_call", "name": "make"}}
+            changed = self.replace_expression(program, selected, typed)
+            self.assert_structure_applied(program, changed)
+            loop = self.insert(program, template={"kind": "for_each", "name": "item", "iterable": selected["value"]})
+            self.assert_structure_applied(program, loop)
             self.assertFalse(marker.exists())
 
     def test_invalid_or_nonliteral_replacement_leaves_the_original_program_intact(self):

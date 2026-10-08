@@ -223,6 +223,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 ) { Text(stringResource(R.string.progress_loop_saved_proof_create)) }
                                 Text(stringResource(R.string.progress_loop_saved_proof_create_notice))
                                 OutlinedButton(
+                                    onClick = { selected = null; viewModel.createCollectionsProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.collection_saved_proof_create)) }
+                                Text(stringResource(R.string.collection_saved_proof_create_notice))
+                                OutlinedButton(
                                     onClick = { selected = null; viewModel.createMovingTargetProof(capturedDisplaySize()) },
                                     enabled = !viewModel.busy && !state.isApplying,
                                     modifier = Modifier.fillMaxWidth(),
@@ -956,6 +962,10 @@ internal class SavedMacroProofViewModel(
             AdvancedSettingDeclaration("round_limit", "Round limit", AdvancedSettingValue.IntegerValue(3)),
             AdvancedSettingDeclaration("round_delay", "Round delay (seconds)", AdvancedSettingValue.DecimalValue(2.0)),
         ), localOnly = true,
+    )
+
+    fun createCollectionsProof() = createPreparedProof(
+        "Collections proof", "collections.py", settings = emptyList(), localOnly = true,
     )
 
     fun createMovingTargetProof(dimensions: Point) = createPreparedProof(

@@ -197,6 +197,7 @@ private enum class ProofTemplate(val label: Int) {
     CANCELLATION_HANDLER(R.string.source_structure_proof_cancellation_handler),
     TAP_RESULT(R.string.source_structure_proof_tap_result),
     REPEAT(R.string.source_structure_proof_repeat),
+    FOR_EACH(R.string.collection_authoring_proof_for_each),
     WHILE(R.string.control_flow_authoring_proof_while),
     BREAK(R.string.control_flow_authoring_proof_break),
     CONTINUE(R.string.control_flow_authoring_proof_continue),
@@ -275,6 +276,8 @@ private fun InsertDialog(
     var tapDurationDraft by remember { mutableStateOf(coordinateDraft("1").copy(kind = ProofValueKind.DECIMAL, decimal = "0.08")) }
     var swipeDurationDraft by remember { mutableStateOf(coordinateDraft("1").copy(kind = ProofValueKind.DECIMAL, decimal = "0.3")) }
     var repeatDraft by remember { mutableStateOf(coordinateDraft("2")) }
+    var forEachName by remember { mutableStateOf("item") }
+    var iterableDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.LIST)) }
     var whileDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.BOOLEAN)) }
 
     val delayValue = delay.nonnegativeDouble()
@@ -328,6 +331,8 @@ private fun InsertDialog(
             it.binding == resultBinding && it.alias == resultAlias
         }?.takeIf { tapDurationValid }?.let { PythonSourceTemplate.TapGroupResult(it.binding, it.alias, tapDuration) }
         ProofTemplate.REPEAT -> repeatDraft.toValue()?.let { PythonSourceTemplate.RepeatValue(it) }
+        ProofTemplate.FOR_EACH -> if (forEachName.isPythonProofIdentifier()) iterableDraft.toValue()
+            ?.let { PythonSourceTemplate.ForEach(forEachName, it) } else null
         ProofTemplate.WHILE -> whileDraft.toValue()?.let { PythonSourceTemplate.While(it) }
         ProofTemplate.BREAK -> PythonSourceTemplate.Break.takeIf { selection.block.canBreak }
         ProofTemplate.CONTINUE -> PythonSourceTemplate.Continue.takeIf { selection.block.canContinue }
@@ -542,6 +547,15 @@ private fun InsertDialog(
                         Text(stringResource(R.string.control_flow_authoring_proof_repeat_notice), style = MaterialTheme.typography.bodySmall)
                         ProofValueEditor(repeatDraft, { repeatDraft = it }, imageTargets, colorTargets, textTargets, settings)
                     }
+                    ProofTemplate.FOR_EACH -> {
+                        ProofField(forEachName, { forEachName = it }, R.string.collection_authoring_proof_loop_variable,
+                            !forEachName.isPythonProofIdentifier())
+                        Text(stringResource(R.string.collection_authoring_proof_for_each_notice),
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.collection_authoring_proof_iterable),
+                            style = MaterialTheme.typography.titleSmall)
+                        ProofValueEditor(iterableDraft, { iterableDraft = it }, imageTargets, colorTargets, textTargets, settings)
+                    }
                     ProofTemplate.WHILE -> {
                         Text(stringResource(R.string.control_flow_authoring_proof_while_notice), style = MaterialTheme.typography.bodySmall)
                         ProofValueEditor(whileDraft, { whileDraft = it }, imageTargets, colorTargets, textTargets, settings)
@@ -596,6 +610,10 @@ private enum class ProofValueKind(val label: Int) {
     INTEGER(R.string.source_structure_proof_value_integer),
     DECIMAL(R.string.source_structure_proof_value_decimal),
     TEXT(R.string.source_structure_proof_value_text),
+    LIST(R.string.collection_authoring_proof_list),
+    TUPLE(R.string.collection_authoring_proof_tuple),
+    DICTIONARY(R.string.collection_authoring_proof_dictionary),
+    ITEM_ACCESS(R.string.collection_authoring_proof_item_access),
     REFERENCE(R.string.source_structure_proof_value_reference),
     SETTING(R.string.source_structure_proof_value_setting),
     IMAGE_CHECK(R.string.source_structure_proof_value_image_check),
@@ -639,11 +657,18 @@ private data class ProofValueDraft(
     val left: ProofValueDraft? = null,
     val right: ProofValueDraft? = null,
     val operand: ProofValueDraft? = null,
+    val items: List<ProofValueDraft> = emptyList(),
+    val entries: List<ProofDictionaryEntryDraft> = emptyList(),
+    val collection: ProofValueDraft? = null,
+    val itemKey: ProofValueDraft? = null,
 ) {
     private val children: List<ProofValueDraft> get() = when (kind) {
         ProofValueKind.FUNCTION_CALL -> arguments.map { it.value }
         ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> listOfNotNull(left, right)
         ProofValueKind.UNARY -> listOfNotNull(operand)
+        ProofValueKind.LIST, ProofValueKind.TUPLE -> items
+        ProofValueKind.DICTIONARY -> entries.flatMap { listOf(it.key, it.value) }
+        ProofValueKind.ITEM_ACCESS -> listOfNotNull(collection, itemKey)
         else -> emptyList()
     }
     val nodeCount: Int get() = 1 + children.sumOf { it.nodeCount }
@@ -660,6 +685,10 @@ private data class ProofValueDraft(
             left = left ?: if (next.isBinaryKind()) ProofValueDraft(kind = ProofValueKind.INTEGER) else null,
             right = right ?: if (next.isBinaryKind()) ProofValueDraft(kind = ProofValueKind.INTEGER) else null,
             operand = operand ?: if (next == ProofValueKind.UNARY) ProofValueDraft(kind = ProofValueKind.BOOLEAN) else null,
+            collection = collection ?: if (next == ProofValueKind.ITEM_ACCESS)
+                ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "items") else null,
+            itemKey = itemKey ?: if (next == ProofValueKind.ITEM_ACCESS)
+                ProofValueDraft(kind = ProofValueKind.INTEGER, integer = "0") else null,
         )
     }
 
@@ -677,6 +706,19 @@ private data class ProofValueDraft(
             ProofValueKind.INTEGER -> integer.toLongOrNull()?.let { PythonSourceValue.IntegerLiteral(it) }
             ProofValueKind.DECIMAL -> decimal.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { PythonSourceValue.DecimalLiteral(it) }
             ProofValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
+            ProofValueKind.LIST, ProofValueKind.TUPLE -> {
+                val values = items.map { it.toValue() ?: return null }
+                if (kind == ProofValueKind.LIST) PythonSourceValue.ListLiteral(values)
+                else PythonSourceValue.TupleLiteral(values)
+            }
+            ProofValueKind.DICTIONARY -> PythonSourceValue.DictionaryLiteral(entries.map {
+                PythonSourceDictionaryEntry(it.key.toValue() ?: return null, it.value.toValue() ?: return null)
+            })
+            ProofValueKind.ITEM_ACCESS -> {
+                val source = collection?.toValue()
+                val key = itemKey?.toValue()
+                if (source == null || key == null) null else PythonSourceValue.ItemAccess(source, key)
+            }
             ProofValueKind.REFERENCE -> reference.takeIf { it.isPythonProofIdentifier() }?.let { PythonSourceValue.Reference(it) }
             ProofValueKind.SETTING -> settingKey.takeIf(String::isNotBlank)?.let { PythonSourceValue.Setting(it) }
             ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, thresholdValue, region.toRegion()) }
@@ -777,6 +819,14 @@ private fun PythonSourceValue.toProofDraft(): ProofValueDraft = when (this) {
     is PythonSourceValue.IntegerLiteral -> ProofValueDraft(kind = ProofValueKind.INTEGER, integer = value.toString())
     is PythonSourceValue.DecimalLiteral -> ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = value.toString())
     is PythonSourceValue.TextLiteral -> ProofValueDraft(kind = ProofValueKind.TEXT, text = value)
+    is PythonSourceValue.ListLiteral -> ProofValueDraft(kind = ProofValueKind.LIST,
+        items = items.map { it.toProofDraft() })
+    is PythonSourceValue.TupleLiteral -> ProofValueDraft(kind = ProofValueKind.TUPLE,
+        items = items.map { it.toProofDraft() })
+    is PythonSourceValue.DictionaryLiteral -> ProofValueDraft(kind = ProofValueKind.DICTIONARY,
+        entries = entries.map { ProofDictionaryEntryDraft(it.key.toProofDraft(), it.value.toProofDraft()) })
+    is PythonSourceValue.ItemAccess -> ProofValueDraft(kind = ProofValueKind.ITEM_ACCESS,
+        collection = collection.toProofDraft(), itemKey = key.toProofDraft())
     is PythonSourceValue.Reference -> ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = name)
     is PythonSourceValue.Setting -> ProofValueDraft(kind = ProofValueKind.SETTING, settingKey = key)
     is PythonSourceValue.ImageCheck -> ProofValueDraft(kind = ProofValueKind.IMAGE_CHECK, targetId = targetId,
@@ -814,6 +864,22 @@ private fun List<ProofValueDraft>.gestureValuesWithinBounds(): Boolean =
 private fun List<ProofValueDraft>.toGestureValues(): List<PythonSourceValue>? {
     if (!gestureValuesWithinBounds()) return null
     return map { it.toValue() ?: return null }
+}
+
+/** Keep collection rows readable without opening every nested value editor at once. */
+@Composable
+private fun ProofValueDraft.collectionSummary(): String {
+    val summary = when (kind) {
+        ProofValueKind.BOOLEAN -> if (boolean) "True" else "False"
+        ProofValueKind.INTEGER -> integer
+        ProofValueKind.DECIMAL -> decimal
+        ProofValueKind.TEXT -> text
+        ProofValueKind.REFERENCE -> reference
+        ProofValueKind.SETTING -> settingKey
+        ProofValueKind.FUNCTION_CALL -> functionName
+        else -> stringResource(kind.label)
+    }.replace('\n', ' ').replace('\r', ' ').ifBlank { stringResource(kind.label) }
+    return if (summary.length > 32) summary.take(32) + "…" else summary
 }
 
 @Composable
@@ -894,6 +960,112 @@ private fun ProofValueEditor(
             R.string.source_structure_proof_value_decimal, draft.toValue() == null)
         ProofValueKind.TEXT -> ProofField(draft.text, { onChange(draft.copy(text = it)) },
             R.string.source_structure_proof_value_text)
+        ProofValueKind.LIST, ProofValueKind.TUPLE -> {
+            var expandedItem by remember(draft.kind) { mutableStateOf<Int?>(null) }
+            Text(stringResource(if (draft.kind == ProofValueKind.LIST)
+                R.string.collection_authoring_proof_list_notice else R.string.collection_authoring_proof_tuple_notice),
+                style = MaterialTheme.typography.bodySmall)
+            if (draft.items.isEmpty()) Text(stringResource(R.string.collection_authoring_proof_empty_items),
+                style = MaterialTheme.typography.bodySmall)
+            draft.items.forEachIndexed { index, item ->
+                fun replacing(next: ProofValueDraft) = draft.copy(items = draft.items.mapIndexed { position, old ->
+                    if (position == index) next else old
+                })
+                TextButton(onClick = { expandedItem = index.takeUnless { expandedItem == index } }) {
+                    Text(stringResource(R.string.collection_authoring_proof_item, index + 1, item.collectionSummary()))
+                }
+                if (expandedItem == index) ProofNestedForm {
+                    ProofValueEditor(item, { onChange(replacing(it)) }, imageTargets, colorTargets, textTargets, settings,
+                        canReplace = { canReplace(replacing(it)) })
+                    TextButton(onClick = {
+                        expandedItem = null
+                        onChange(draft.copy(items = draft.items.filterIndexed { position, _ -> position != index }))
+                    }) { Text(stringResource(R.string.collection_authoring_proof_remove_item)) }
+                }
+            }
+            val added = draft.copy(items = draft.items + ProofValueDraft(kind = ProofValueKind.TEXT, text = "Item"))
+            TextButton(enabled = canReplace(added), onClick = {
+                expandedItem = draft.items.size
+                onChange(added)
+            }) {
+                Text(stringResource(R.string.collection_authoring_proof_add_item))
+            }
+            Text(stringResource(R.string.control_flow_authoring_proof_expression_limits, draft.nodeCount, draft.depth),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        ProofValueKind.DICTIONARY -> {
+            var expandedEntry by remember { mutableStateOf<Int?>(null) }
+            var editingKey by remember { mutableStateOf(false) }
+            Text(stringResource(R.string.collection_authoring_proof_dictionary_notice),
+                style = MaterialTheme.typography.bodySmall)
+            if (draft.entries.isEmpty()) Text(stringResource(R.string.collection_authoring_proof_empty_entries),
+                style = MaterialTheme.typography.bodySmall)
+            draft.entries.forEachIndexed { index, entry ->
+                fun replacing(next: ProofDictionaryEntryDraft) = draft.copy(entries = draft.entries.mapIndexed { position, old ->
+                    if (position == index) next else old
+                })
+                TextButton(onClick = {
+                    expandedEntry = index.takeUnless { expandedEntry == index }
+                    editingKey = false
+                }) {
+                    Text(stringResource(R.string.collection_authoring_proof_entry, index + 1, entry.key.collectionSummary()))
+                }
+                if (expandedEntry == index) ProofNestedForm {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(enabled = !editingKey, onClick = { editingKey = true }) {
+                            Text(stringResource(R.string.collection_authoring_proof_edit_key, entry.key.collectionSummary()))
+                        }
+                        TextButton(enabled = editingKey, onClick = { editingKey = false }) {
+                            Text(stringResource(R.string.collection_authoring_proof_edit_value, entry.value.collectionSummary()))
+                        }
+                    }
+                    Text(stringResource(if (editingKey) R.string.collection_authoring_proof_key
+                        else R.string.collection_authoring_proof_value), style = MaterialTheme.typography.titleSmall)
+                    fun changingPart(next: ProofValueDraft) = replacing(if (editingKey) entry.copy(key = next)
+                        else entry.copy(value = next))
+                    key(editingKey) {
+                        ProofValueEditor(if (editingKey) entry.key else entry.value, { onChange(changingPart(it)) },
+                            imageTargets, colorTargets, textTargets, settings,
+                            canReplace = { canReplace(changingPart(it)) })
+                    }
+                    TextButton(onClick = {
+                        expandedEntry = null
+                        onChange(draft.copy(entries = draft.entries.filterIndexed { position, _ -> position != index }))
+                    }) { Text(stringResource(R.string.collection_authoring_proof_remove_entry)) }
+                }
+            }
+            val added = draft.copy(entries = draft.entries + ProofDictionaryEntryDraft(
+                key = ProofValueDraft(kind = ProofValueKind.TEXT, text = "key${draft.entries.size + 1}"),
+                value = ProofValueDraft(kind = ProofValueKind.TEXT),
+            ))
+            TextButton(enabled = canReplace(added), onClick = {
+                expandedEntry = draft.entries.size
+                editingKey = true
+                onChange(added)
+            }) {
+                Text(stringResource(R.string.collection_authoring_proof_add_entry))
+            }
+            Text(stringResource(R.string.control_flow_authoring_proof_expression_limits, draft.nodeCount, draft.depth),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        ProofValueKind.ITEM_ACCESS -> {
+            Text(stringResource(R.string.collection_authoring_proof_item_access_notice),
+                style = MaterialTheme.typography.bodySmall)
+            listOf(draft.collection to R.string.collection_authoring_proof_collection,
+                draft.itemKey to R.string.collection_authoring_proof_key_or_index).forEachIndexed { index, (value, label) ->
+                value?.let {
+                    fun replacing(next: ProofValueDraft) = if (index == 0) draft.copy(collection = next)
+                        else draft.copy(itemKey = next)
+                    ProofNestedForm {
+                        Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+                        ProofValueEditor(value, { onChange(replacing(it)) }, imageTargets, colorTargets, textTargets, settings,
+                            canReplace = { canReplace(replacing(it)) })
+                    }
+                }
+            }
+            Text(stringResource(R.string.control_flow_authoring_proof_expression_limits, draft.nodeCount, draft.depth),
+                style = MaterialTheme.typography.bodySmall)
+        }
         ProofValueKind.REFERENCE -> {
             ProofField(draft.reference, { onChange(draft.copy(reference = it)) },
                 R.string.source_structure_proof_variable_name, !draft.reference.isPythonProofIdentifier())
@@ -1004,6 +1176,11 @@ private data class ProofParameterDraft(
     val name: String,
     val hasDefault: Boolean = false,
     val defaultValue: ProofValueDraft = ProofValueDraft(kind = ProofValueKind.NONE),
+)
+
+private data class ProofDictionaryEntryDraft(
+    val key: ProofValueDraft,
+    val value: ProofValueDraft,
 )
 
 private data class ProofArgumentDraft(

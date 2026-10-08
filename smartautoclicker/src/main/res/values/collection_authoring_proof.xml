@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="collection_authoring_proof_list">List</string>
+    <string name="collection_authoring_proof_tuple">Tuple</string>
+    <string name="collection_authoring_proof_dictionary">Dictionary</string>
+    <string name="collection_authoring_proof_item_access">Item lookup</string>
+    <string name="collection_authoring_proof_for_each">For each item</string>
+    <string name="collection_authoring_proof_loop_variable">Item variable name</string>
+    <string name="collection_authoring_proof_iterable">Items to loop over</string>
+    <string name="collection_authoring_proof_for_each_notice">Run the body once for each item, storing the current item in this variable. A dictionary loops over its keys; lists and tuples loop over their values.</string>
+    <string name="collection_authoring_proof_list_notice">Items stay in this order. An empty list is allowed.</string>
+    <string name="collection_authoring_proof_tuple_notice">A tuple is an ordered collection whose items cannot be replaced. Empty tuples and tuples with one item are allowed.</string>
+    <string name="collection_authoring_proof_dictionary_notice">Each entry maps a key to a value. Entries stay in order; a repeated key replaces its earlier value, following Python rules.</string>
+    <string name="collection_authoring_proof_item_access_notice">Read a collection using a key or index. List and tuple indexes start at 0; negative indexes count from the end.</string>
+    <string name="collection_authoring_proof_empty_items">No items</string>
+    <string name="collection_authoring_proof_empty_entries">No entries</string>
+    <string name="collection_authoring_proof_item">Item %1$d · %2$s</string>
+    <string name="collection_authoring_proof_entry">Entry %1$d · %2$s</string>
+    <string name="collection_authoring_proof_add_item">Add item</string>
+    <string name="collection_authoring_proof_remove_item">Remove item</string>
+    <string name="collection_authoring_proof_add_entry">Add entry</string>
+    <string name="collection_authoring_proof_remove_entry">Remove entry</string>
+    <string name="collection_authoring_proof_key">Key</string>
+    <string name="collection_authoring_proof_value">Value</string>
+    <string name="collection_authoring_proof_edit_key">Key: %1$s</string>
+    <string name="collection_authoring_proof_edit_value">Value: %1$s</string>
+    <string name="collection_authoring_proof_collection">Collection</string>
+    <string name="collection_authoring_proof_key_or_index">Key or index</string>
+</resources>

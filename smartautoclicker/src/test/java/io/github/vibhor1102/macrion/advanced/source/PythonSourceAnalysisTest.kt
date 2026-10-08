@@ -1135,6 +1135,131 @@ class PythonSourceAnalysisTest {
         assertEquals(2, calls)
     }
 
+    @Test
+    fun `ordered collection values and foreach transport retain recursive types and duplicate dictionary keys`() = runTest {
+        val key = PythonSourceValue.TextLiteral("ready:🙂")
+        val value = PythonSourceValue.DictionaryLiteral(listOf(
+            PythonSourceDictionaryEntry(key, PythonSourceValue.ListLiteral(listOf(
+                PythonSourceValue.TupleLiteral(listOf(PythonSourceValue.DecimalLiteral(-0.0))),
+            ))),
+            PythonSourceDictionaryEntry(key, PythonSourceValue.ItemAccess(PythonSourceValue.Reference("items"),
+                PythonSourceValue.TupleLiteral(listOf(PythonSourceValue.IntegerLiteral(1), PythonSourceValue.IntegerLiteral(2))))),
+        ))
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            val request = JSONObject(arguments.last())
+            val serialized = if (calls++ == 0) {
+                val template = request.getJSONObject("template")
+                assertEquals("for_each", template.getString("kind"))
+                assertEquals("item", template.getString("name"))
+                template.getJSONObject("iterable")
+            } else {
+                assertEquals("replace_expression", request.getString("operation"))
+                assertEquals("statement/0/expression/iterable", request.getString("field_id"))
+                request.getJSONObject("value")
+            }
+            assertEquals("dictionary", serialized.getString("kind"))
+            val entries = serialized.getJSONArray("entries")
+            assertEquals(2, entries.length())
+            repeat(entries.length()) { assertEquals("ready:🙂", entries.getJSONObject(it).getJSONObject("key").getString("value")) }
+            val list = entries.getJSONObject(0).getJSONObject("value")
+            assertEquals("list", list.getString("kind"))
+            val tuple = list.getJSONArray("items").getJSONObject(0)
+            assertEquals("tuple", tuple.getString("kind"))
+            assertEquals("-0.0", tuple.getJSONArray("items").getJSONObject(0).getString("value"))
+            val access = entries.getJSONObject(1).getJSONObject("value")
+            assertEquals("item_access", access.getString("kind"))
+            assertEquals("items", access.getJSONObject("collection").getString("name"))
+            assertEquals(2, access.getJSONObject("key").getJSONArray("items").length())
+            JSONObject().put("applied", false).put("analysis", analysisJson("# exact\n"))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        analyzer.applyStructure("# exact\n", PythonSourceStructureRequest.Insert("revision", "statement", null,
+            PythonSourceTemplate.ForEach("item", value)))
+        analyzer.applyStructure("# exact\n", PythonSourceStructureRequest.ReplaceExpression("revision",
+            "statement/0/expression/iterable", value))
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `collection projection reopens typed dictionary entries tuple keys and empty lists`() = runTest {
+        val text = "{'same': [], 'same': items[(-0.0,)]}"
+        val source = "value = $text\r\n"
+        val span = PythonSourceSpan(source.indexOf(text), source.indexOf(text) + text.length)
+        val lookup = JSONObject().put("kind", "item_access")
+            .put("collection", JSONObject().put("kind", "reference").put("name", "items"))
+            .put("key", JSONObject().put("kind", "tuple").put("items", JSONArray()
+                .put(JSONObject().put("kind", "decimal").put("value", "-0.0"))))
+        val value = JSONObject().put("kind", "dictionary").put("entries", JSONArray()
+            .put(JSONObject().put("key", JSONObject().put("kind", "text").put("value", "same"))
+                .put("value", JSONObject().put("kind", "list").put("items", JSONArray())))
+            .put(JSONObject().put("key", JSONObject().put("kind", "text").put("value", "same"))
+                .put("value", lookup)))
+        val expression = JSONObject().put("id", "statement/0/expression/value")
+            .put("span", JSONObject().put("start", span.start).put("end", span.end))
+            .put("source_text", text).put("value", value)
+        val statement = statementJson("statement/0", "Assign", "value", source.length)
+            .put("expressions", JSONArray().put(expression))
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson(source).put("statements", JSONArray().put(statement)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val projected = analyzer.analyze(source).statements.single().expressions.single()
+        assertEquals(span, projected.span)
+        assertEquals(text, projected.sourceText)
+        assertEquals(PythonSourceValue.DictionaryLiteral(listOf(
+            PythonSourceDictionaryEntry(PythonSourceValue.TextLiteral("same"), PythonSourceValue.ListLiteral(emptyList())),
+            PythonSourceDictionaryEntry(PythonSourceValue.TextLiteral("same"),
+                PythonSourceValue.ItemAccess(PythonSourceValue.Reference("items"),
+                    PythonSourceValue.TupleLiteral(listOf(PythonSourceValue.DecimalLiteral(-0.0))))),
+        )), projected.value)
+        val negativeZero = ((projected.value as PythonSourceValue.DictionaryLiteral).entries.last().value as
+            PythonSourceValue.ItemAccess).key as PythonSourceValue.TupleLiteral
+        assertEquals(Long.MIN_VALUE, (negativeZero.items.single() as PythonSourceValue.DecimalLiteral).value.toRawBits())
+    }
+
+    @Test
+    fun `collection budgets count keys values item access and cyclic lists before transport`() = runTest {
+        val leaf = PythonSourceValue.NoneLiteral
+        var depthEight: PythonSourceValue = leaf
+        repeat(7) { depthEight = PythonSourceValue.TupleLiteral(listOf(depthEight)) }
+        val dictionary = PythonSourceValue.DictionaryLiteral(List(31) {
+            PythonSourceDictionaryEntry(PythonSourceValue.IntegerLiteral(it.toLong()),
+                if (it == 30) PythonSourceValue.ListLiteral(listOf(leaf)) else leaf)
+        })
+        val valid = listOf(PythonSourceValue.ListLiteral(List(63) { leaf }),
+            PythonSourceValue.TupleLiteral(List(63) { leaf }), dictionary, depthEight,
+            PythonSourceValue.ItemAccess(PythonSourceValue.ListLiteral(List(61) { leaf }), PythonSourceValue.IntegerLiteral(-1)))
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        valid.forEach {
+            analyzer.applyStructure("", PythonSourceStructureRequest.ReplaceExpression("revision", "field", it))
+        }
+        assertEquals(valid.size, calls)
+        val cyclicItems = mutableListOf<PythonSourceValue>()
+        val cyclic = PythonSourceValue.ListLiteral(cyclicItems)
+        cyclicItems.add(cyclic)
+        val invalid = listOf(
+            PythonSourceValue.ListLiteral(List(64) { leaf }), PythonSourceValue.TupleLiteral(List(64) { leaf }),
+            PythonSourceValue.DictionaryLiteral(List(32) { PythonSourceDictionaryEntry(leaf, leaf) }),
+            PythonSourceValue.ItemAccess(PythonSourceValue.ListLiteral(List(63) { leaf }), leaf),
+            PythonSourceValue.ListLiteral(listOf(depthEight)), cyclic,
+        )
+        invalid.forEach {
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.ReplaceExpression("revision", "field", it))
+                throw AssertionError("Oversized or cyclic collections must be rejected")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        assertEquals(valid.size, calls)
+    }
+
     private fun analysisJson(source: String): JSONObject = JSONObject()
         .put("source", source).put("revision", "revision:$source").put("valid", true)
         .put("diagnostics", JSONArray()).put("statements", JSONArray())

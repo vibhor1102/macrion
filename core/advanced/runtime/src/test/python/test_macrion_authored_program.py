@@ -65,6 +65,10 @@ PROGRESS_LOOPS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/progress-loops.py"
 ).read_text(encoding="utf-8")
+COLLECTIONS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/collections.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -105,6 +109,60 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_collections_iterates_in_order_and_completes_its_only_peer_without_screen_work(self):
+        outputs = Output()
+        results = []
+        failures = []
+        runtimes = []
+
+        class ObservedRuntime(macrion_authored_program.Runtime):
+            def __init__(self, on_event=None):
+                super().__init__(on_event=on_event)
+                runtimes.append(self)
+
+        def reply(operation, payload):
+            raise AssertionError(f"This local collection proof must not request host work: {operation}")
+
+        bridge = Bridge(reply)
+        snapshot = {
+            "id": "collections-proof", "revision": 1, "name": "Collections proof",
+            "targets": [], "settings": {},
+        }
+
+        def execute():
+            try:
+                results.append(run_source(COLLECTIONS_SOURCE, json.dumps(snapshot), outputs, bridge))
+            except BaseException as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=execute, daemon=True)
+        with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+            thread.start()
+            try:
+                thread.join(3)
+                self.assertFalse(thread.is_alive(), f"The collection proof did not finish: {outputs.errors}")
+            finally:
+                if thread.is_alive() and runtimes:
+                    runtimes[0].stop_macro()
+                thread.join(1)
+
+        self.assertFalse(thread.is_alive(), "The test must drain its managed peer even after failure")
+        self.assertEqual([], failures)
+        self.assertEqual([], outputs.errors)
+        self.assertEqual([], bridge.requests)
+        self.assertEqual("completed", results[0]["status"])
+        self.assertEqual({"Collection routes": "completed"},
+                         {item["name"]: item["status"] for item in results[0]["routines"]})
+        self.assertEqual([
+            "Named position First: 10, 20",
+            "Named position Second: 30, 40",
+            "Named position Third: 50, 60",
+            "Route First: 2 points at 10, 20",
+            "Route Second: 3 points at 30, 40",
+            "Route Third: 4 points at 50, 60",
+            "Collections proof passed: 3 routes; total points: 9",
+        ], outputs.messages)
+
     def run_progress_proof(self, selected, after_report=None):
         """Bound the real managed run and stop cooperative peers on failure."""
         events = []

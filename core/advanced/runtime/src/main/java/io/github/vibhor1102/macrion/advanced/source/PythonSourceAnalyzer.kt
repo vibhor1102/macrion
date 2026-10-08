@@ -164,7 +164,14 @@ sealed interface PythonSourceValue {
     data class FunctionCall(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceValue
     data class Binary(val left: PythonSourceValue, val operator: String, val right: PythonSourceValue) : PythonSourceValue
     data class Unary(val operator: String, val operand: PythonSourceValue) : PythonSourceValue
+    data class ListLiteral(val items: List<PythonSourceValue>) : PythonSourceValue
+    data class TupleLiteral(val items: List<PythonSourceValue>) : PythonSourceValue
+    data class DictionaryLiteral(val entries: List<PythonSourceDictionaryEntry>) : PythonSourceValue
+    data class ItemAccess(val collection: PythonSourceValue, val key: PythonSourceValue) : PythonSourceValue
 }
+
+/** Ordered dictionary entries preserve ordinary Python key/value evaluation and duplicate keys. */
+data class PythonSourceDictionaryEntry(val key: PythonSourceValue, val value: PythonSourceValue)
 
 data class PythonSourceParameter(val name: String, val defaultValue: PythonSourceValue? = null)
 
@@ -255,6 +262,7 @@ sealed interface PythonSourceTemplate {
     ) : PythonSourceTemplate
     data class Repeat(val count: Int) : PythonSourceTemplate
     data class RepeatValue(val count: PythonSourceValue) : PythonSourceTemplate
+    data class ForEach(val name: String, val iterable: PythonSourceValue) : PythonSourceTemplate
     data class While(val value: PythonSourceValue) : PythonSourceTemplate
     data object Break : PythonSourceTemplate
     data object Continue : PythonSourceTemplate
@@ -548,6 +556,8 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .apply { template.duration?.let { put("duration", it.toJson()) } }
         is PythonSourceTemplate.Repeat -> put("kind", "repeat").put("count", template.count)
         is PythonSourceTemplate.RepeatValue -> put("kind", "repeat_value").put("count", template.count.toJson())
+        is PythonSourceTemplate.ForEach -> put("kind", "for_each").put("name", template.name)
+            .put("iterable", template.iterable.toJson())
         is PythonSourceTemplate.While -> put("kind", "while").put("value", template.value.toJson())
         PythonSourceTemplate.Break -> put("kind", "break")
         PythonSourceTemplate.Continue -> put("kind", "continue")
@@ -615,6 +625,14 @@ private class PythonSourceValueParser(private var remainingNodes: Int = 64) {
                 parse(value.getJSONObject("right"), depth + 1))
             "unary" -> PythonSourceValue.Unary(value.getString("operator").also { require(it in unaryValueOperators) },
                 parse(value.getJSONObject("operand"), depth + 1))
+            "list" -> PythonSourceValue.ListLiteral(value.getJSONArray("items").mapObjects { parse(it, depth + 1) })
+            "tuple" -> PythonSourceValue.TupleLiteral(value.getJSONArray("items").mapObjects { parse(it, depth + 1) })
+            "dictionary" -> PythonSourceValue.DictionaryLiteral(value.getJSONArray("entries").mapObjects {
+                PythonSourceDictionaryEntry(parse(it.getJSONObject("key"), depth + 1),
+                    parse(it.getJSONObject("value"), depth + 1))
+            })
+            "item_access" -> PythonSourceValue.ItemAccess(parse(value.getJSONObject("collection"), depth + 1),
+                parse(value.getJSONObject("key"), depth + 1))
             else -> throw IllegalArgumentException("Unsupported projected visual value.")
         }
     }
@@ -701,6 +719,16 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 require(value.operator in unaryValueOperators) { "Choose a supported Python unary operator." }
                 put("kind", "unary").put("operator", value.operator).put("operand", serialize(value.operand, depth + 1))
             }
+            is PythonSourceValue.ListLiteral -> put("kind", "list")
+                .put("items", JSONArray(value.items.map { serialize(it, depth + 1) }))
+            is PythonSourceValue.TupleLiteral -> put("kind", "tuple")
+                .put("items", JSONArray(value.items.map { serialize(it, depth + 1) }))
+            is PythonSourceValue.DictionaryLiteral -> put("kind", "dictionary")
+                .put("entries", JSONArray(value.entries.map {
+                    JSONObject().put("key", serialize(it.key, depth + 1)).put("value", serialize(it.value, depth + 1))
+                }))
+            is PythonSourceValue.ItemAccess -> put("kind", "item_access")
+                .put("collection", serialize(value.collection, depth + 1)).put("key", serialize(value.key, depth + 1))
         }
     }
 }
