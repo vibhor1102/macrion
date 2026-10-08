@@ -23,6 +23,7 @@
 
 #include "text_matcher.hpp"
 #include "text_line_candidates.hpp"
+#include "ocr_probe_debug.hpp"
 #include "../../../logs/log.h"
 #include "../../../utils/roi.h"
 
@@ -156,6 +157,7 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         LOGE("TextMatcher", "Can't get rgb screen crop");
         return {};
     }
+    saveOcrProbeImage("roi", rgbScreenCrop);
 
     // Find all regions containing text within the screen crop
     auto detectorResults = textLocator->detectText(rgbScreenCrop);

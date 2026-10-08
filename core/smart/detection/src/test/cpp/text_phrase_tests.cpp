@@ -2,11 +2,14 @@
 
 #include "detector/matching/text/text_line_candidates.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_dictionary.hpp"
+#include "detector/matching/text/recognition/paddle_ctc_input.hpp"
+#include "detector/matching/text/detection/paddle_db_crop.hpp"
 
 #include <cmath>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -177,6 +180,301 @@ void dictionaryDoesNotTrimOrDeduplicateEntries() {
             "Trimming labels or deduplicating entries would corrupt the model's character indices");
 }
 
+void resizedWidthUsesCeilingAndFixedTensorBounds() {
+    require(smartautoclicker::PADDLE_CTC_INPUT_HEIGHT == 48 &&
+            smartautoclicker::PADDLE_CTC_INPUT_WIDTH == 320,
+            "The bundled SVTR_LCNet input must retain its fixed 48x320 dimensions");
+    require(smartautoclicker::paddleCtcResizedWidth(101, 48) == 101,
+            "An exact aspect ratio must retain its exact width");
+    require(smartautoclicker::paddleCtcResizedWidth(101, 49) == 99,
+            "Fractional aspect widths must round up rather than truncate");
+    require(smartautoclicker::paddleCtcResizedWidth(1, 1000) == 1,
+            "A very narrow positive crop must retain at least one pixel");
+    require(smartautoclicker::paddleCtcResizedWidth(1000, 1) == 320,
+            "Wide crops must remain bounded by the converted model's tensor width");
+}
+
+void resizedWidthDoesNotOverflowForLargeDimensions() {
+    const int largest = std::numeric_limits<int>::max();
+    require(smartautoclicker::paddleCtcResizedWidth(largest, largest) == 48,
+            "Multiplication and ceiling addition must not overflow for maximum crop dimensions");
+    require(smartautoclicker::paddleCtcResizedWidth(largest, 1) == 320,
+            "Maximum crop width must clamp safely without integer overflow");
+    require(smartautoclicker::paddleCtcResizedWidth(1, largest) == 1,
+            "Maximum crop height must produce a positive bounded width");
+}
+
+void resizedWidthRejectsEmptyOrNegativeDimensions() {
+    const std::vector<std::pair<int, int>> dimensions{{0, 48}, {10, 0}, {-1, 48}, {10, -1}};
+    for (const auto& size : dimensions) {
+        bool rejected = false;
+        try {
+            smartautoclicker::paddleCtcResizedWidth(size.first, size.second);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        require(rejected, "Empty and negative source dimensions must be rejected before tensor preparation");
+    }
+}
+
+void requireNormalizedZeroPadding(int resizedWidth, bool rightToLeft) {
+    const int height = smartautoclicker::PADDLE_CTC_INPUT_HEIGHT;
+    const int width = smartautoclicker::PADDLE_CTC_INPUT_WIDTH;
+    std::vector<float> storage(static_cast<size_t>(height * width) + 2, -1.f);
+    storage.front() = 1234.f;
+    storage.back() = -1234.f;
+    const int offset = rightToLeft ? width - resizedWidth : 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = offset; x < offset + resizedWidth; ++x) {
+            storage[1 + y * width + x] = static_cast<float>((y * 13 + x * 7) % 201 - 100) / 100.f;
+        }
+    }
+    const auto original = storage;
+    smartautoclicker::clearPaddleCtcPadding(storage.data() + 1, resizedWidth, rightToLeft);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const size_t index = static_cast<size_t>(1 + y * width + x);
+            const bool inCrop = x >= offset && x < offset + resizedWidth;
+            require(storage[index] == (inCrop ? original[index] : 0.f),
+                    "Every row must retain normalized crop samples and reset only unused columns to exact zero");
+        }
+    }
+    require(storage.front() == 1234.f && storage.back() == -1234.f,
+            "Padding correction must remain inside one 48x320 channel");
+}
+
+void leftToRightPaddingIsNormalizedZeroOnEveryRow() {
+    requireNormalizedZeroPadding(137, false);
+    requireNormalizedZeroPadding(1, false);
+}
+
+void rightToLeftPaddingIsNormalizedZeroOnEveryRow() {
+    requireNormalizedZeroPadding(123, true);
+    requireNormalizedZeroPadding(1, true);
+}
+
+void fullWidthCropSamplesRemainUnchangedInBothDirections() {
+    requireNormalizedZeroPadding(smartautoclicker::PADDLE_CTC_INPUT_WIDTH, false);
+    requireNormalizedZeroPadding(smartautoclicker::PADDLE_CTC_INPUT_WIDTH, true);
+}
+
+void paddingRejectsInvalidWidthsWithoutMutatingChannel() {
+    const int height = smartautoclicker::PADDLE_CTC_INPUT_HEIGHT;
+    const int width = smartautoclicker::PADDLE_CTC_INPUT_WIDTH;
+    std::vector<float> channel(static_cast<size_t>(height * width), -1.f);
+    const auto original = channel;
+    for (const int resizedWidth : {0, -1, width + 1, std::numeric_limits<int>::max()}) {
+        for (const bool rightToLeft : {false, true}) {
+            bool rejected = false;
+            try {
+                smartautoclicker::clearPaddleCtcPadding(channel.data(), resizedWidth, rightToLeft);
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+            require(rejected, "Invalid resized widths must fail before modifying tensor padding");
+            require(channel == original, "Rejected padding requests must preserve the entire tensor channel");
+        }
+    }
+}
+
+void largeTextCropRetainsPreviouslyClippedGlyphBars() {
+    // The device's 120px START fixture has about 88px-tall glyphs. Its detector
+    // interior was only 45px high, making the old 8px margins clip both T bars.
+    const Box interior{79, 95, 329, 45};
+    const Box expanded = smartautoclicker::paddleDbExpandedCrop(interior, 918, 240, 328, 44);
+    requireBox(expanded, {49, 65, 389, 105}, "Large-word crop must use scale-dependent margins");
+    require(expanded.y <= 75 && expanded.y + expanded.height >= 162,
+            "The recovered crop must include the complete 88px-tall glyph, including both bars");
+    require(interior.y - 8 > 75 && interior.y + interior.height + 8 < 162,
+            "This regression fixture must demonstrate why the previous constant margin clipped the glyph");
+}
+
+void unclipDistanceScalesWithDetectedTextSize() {
+    const double large = smartautoclicker::paddleDbUnclipDistance(328, 44);
+    const double small = smartautoclicker::paddleDbUnclipDistance(164, 22);
+    require(std::fabs(large - 2.0 * small) < 0.000001,
+            "Doubling detected text dimensions must double the unclip distance");
+    require(std::fabs(large - smartautoclicker::paddleDbUnclipDistance(44, 328)) < 0.000001,
+            "Rotating the minimum-area rectangle must preserve its expansion distance");
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{60, 90, 165, 23}, 918, 240, 164, 22),
+               {45, 75, 195, 53}, "Small text must not receive the large-word crop margin");
+}
+
+void tinyTextRetainsItsExistingMinimumMargins() {
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{20, 20, 6, 6}, 100, 100, 5, 5),
+               {16, 12, 14, 22}, "Tiny words must retain at least the existing 4px/8px margins");
+}
+
+void expandedCropsStayInsideAllRoiEdges() {
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{2, 3, 100, 20}, 918, 240, 99, 19),
+               {0, 0, 114, 35}, "Expansion must clamp at the ROI's left and top edges");
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{850, 205, 60, 35}, 918, 240, 59, 34),
+               {833, 188, 85, 52}, "Expansion must clamp at the ROI's right and bottom edges");
+}
+
+void invalidCropGeometryDoesNotCreateAFalseRegion() {
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{20, 20, 0, 10}, 100, 100, 0, 9),
+               {0, 0, 0, 0}, "An empty detector box must remain empty");
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{110, 110, 5, 5}, 100, 100, 4, 4),
+               {100, 100, 0, 0}, "A box wholly outside content must not create a crop");
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{20, 20, 10, 10}, 100, 100,
+                   std::numeric_limits<double>::quiet_NaN(), 9),
+               {16, 12, 18, 26}, "Invalid minimum-area dimensions must retain bounded minimum margins");
+    for (const auto& dimensions : std::vector<std::pair<int, int>>{{0, 100}, {100, 0}, {-1, 100}}) {
+        bool rejected = false;
+        try {
+            smartautoclicker::paddleDbExpandedCrop(Box{20, 20, 10, 10}, dimensions.first, dimensions.second, 9, 9);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        require(rejected, "Invalid ROI dimensions must be rejected before cropping");
+    }
+}
+
+void expansionArithmeticDoesNotOverflow() {
+    const int largest = std::numeric_limits<int>::max();
+    const double largestDouble = std::numeric_limits<double>::max();
+    require(std::isfinite(smartautoclicker::paddleDbUnclipDistance(largestDouble, largestDouble)),
+            "Area/perimeter computation must avoid overflow for large finite dimensions");
+    requireBox(smartautoclicker::paddleDbExpandedCrop(Box{largest - 12, largest - 11, 11, 10},
+                   largest, largest, largestDouble, largestDouble),
+               {0, 0, largest, largest}, "Expansion must clamp safely without overflowing integer coordinates");
+}
+
+void unclipOverlapStillAllowsDistinctAdjacentWords() {
+    const std::vector<Block> blocks{
+        {{10, 20, 110, 60}, "START", 0.98f},
+        {{86, 20, 130, 60}, "ROUND", 0.91f},
+    };
+    const auto candidates = smartautoclicker::textLineCandidates(blocks, false);
+    require(candidates.size() == 1 && candidates.front().text == "START ROUND",
+            "Distinct expanded word boxes with 34px overlap must remain a phrase");
+    requireBox(candidates.front().boundingBox, {10, 20, 206, 60}, "Expanded phrase must cover both word crops");
+    const auto reversed = smartautoclicker::textLineCandidates(blocks, true);
+    require(reversed.size() == 1 && reversed.front().text == "ROUND START",
+            "Expanded overlap must support spatial right-to-left reading as well");
+}
+
+void extremeWordOverlapDoesNotInventAPhrase() {
+    const std::vector<Block> blocks{
+        {{10, 20, 110, 60}, "START", 0.98f},
+        {{40, 20, 130, 60}, "ROUND", 0.91f},
+    };
+    require(smartautoclicker::textLineCandidates(blocks, false).empty(),
+            "Boxes overlapping by more than half the smaller word width must not become a phrase");
+    require(smartautoclicker::textLineCandidates(blocks, true).empty(),
+            "Extreme overlap must remain invalid in right-to-left reading order");
+}
+
+void expandingWordsOnSeparateRowsDoesNotJoinThem() {
+    const Box first = smartautoclicker::paddleDbExpandedCrop(Box{20, 30, 50, 20}, 300, 150, 49, 19);
+    const Box second = smartautoclicker::paddleDbExpandedCrop(Box{84, 85, 62, 20}, 300, 150, 61, 19);
+    const std::vector<Block> blocks{{first, "START", 0.98f}, {second, "ROUND", 0.91f}};
+    require(smartautoclicker::textLineCandidates(blocks, false).empty(),
+            "Size-dependent unclip must not join independent text rows");
+}
+
+void smallWordCropsExcludeNeighborStrokesWithoutLosingHeight() {
+    const std::vector<Box> raw{{294, 106, 157, 29}, {453, 107, 171, 28}};
+    const std::vector<Box> expanded{
+        smartautoclicker::paddleDbExpandedCrop(raw[0], 918, 240, 156, 28),
+        smartautoclicker::paddleDbExpandedCrop(raw[1], 918, 240, 170, 27),
+    };
+    const auto crops = smartautoclicker::paddleDbSeparateNeighborCrops(raw, expanded);
+    requireBox(crops[0], {276, 88, 176, 65}, "START must end at the raw gap midpoint before the partial R");
+    requireBox(crops[1], {452, 89, 190, 64}, "ROUND must begin at that same boundary after the partial T");
+    require(crops[0].x + crops[0].width >= 444 && crops[1].x <= 462,
+            "The boundary must retain the measured full T and R glyph edges");
+    requireBox(raw[0], {294, 106, 157, 29}, "Boundary correction must not mutate original detector geometry");
+}
+
+void largeGlyphRecoveryRemainsUnchangedByNeighborCorrection() {
+    const std::vector<Box> raw{{79, 95, 329, 45}, {471, 97, 365, 43}};
+    const std::vector<Box> expanded{
+        smartautoclicker::paddleDbExpandedCrop(raw[0], 918, 240, 328, 44),
+        smartautoclicker::paddleDbExpandedCrop(raw[1], 918, 240, 364, 42),
+    };
+    const auto crops = smartautoclicker::paddleDbSeparateNeighborCrops(raw, expanded);
+    requireBox(crops[0], expanded[0], "Large START must retain its recovered complete glyph crop");
+    requireBox(crops[1], expanded[1], "Large ROUND must retain its existing safe crop");
+}
+
+void cropSeamsUseSpatialOrderAndSupportBothReadingDirections() {
+    const std::vector<Box> raw{{453, 107, 171, 28}, {294, 106, 157, 29}};
+    const std::vector<Box> expanded{{435, 89, 207, 64}, {276, 88, 193, 65}};
+    const auto crops = smartautoclicker::paddleDbSeparateNeighborCrops(raw, expanded);
+    requireBox(crops[0], {452, 89, 190, 64}, "Reversed detector order must preserve the ROUND crop slot");
+    requireBox(crops[1], {276, 88, 176, 65}, "Reversed detector order must preserve the START crop slot");
+    const std::vector<Block> blocks{{crops[0], "ROUND", 0.91f}, {crops[1], "START", 0.98f}};
+    const auto ltr = smartautoclicker::textLineCandidates(blocks, false);
+    const auto rtl = smartautoclicker::textLineCandidates(blocks, true);
+    require(ltr.size() == 1 && ltr.front().text == "START ROUND" &&
+            rtl.size() == 1 && rtl.front().text == "ROUND START",
+            "Shared crop seams must preserve both spatial reading directions");
+}
+
+void threeWordSeamsOnlyNarrowPadding() {
+    const std::vector<Box> raw{{30, 30, 60, 20}, {92, 31, 80, 20}, {174, 30, 50, 20}};
+    const std::vector<Box> expanded{{10, 10, 100, 60}, {72, 11, 120, 60}, {154, 10, 90, 60}};
+    const auto crops = smartautoclicker::paddleDbSeparateNeighborCrops(raw, expanded);
+    requireBox(crops[0], {10, 10, 81, 60}, "First word must stop at its nearest neighbor seam");
+    requireBox(crops[1], {91, 11, 82, 60}, "Middle word must retain both nearest neighbor constraints");
+    requireBox(crops[2], {173, 10, 71, 60}, "Final word must begin at its nearest neighbor seam");
+}
+
+void differentRowsHeightsAndDiagonalLabelsKeepTheirCrops() {
+    const Box first{30, 30, 60, 20};
+    const std::vector<Box> neighbors{{92, 60, 80, 20}, {92, 15, 80, 50}, {92, 38, 80, 20}, {130, 30, 80, 20}};
+    for (const auto& next : neighbors) {
+        const std::vector<Box> raw{first, next};
+        const std::vector<Box> expanded{{10, 10, 100, 60}, {next.x - 20, next.y - 20, next.width + 40, next.height + 40}};
+        const auto crops = smartautoclicker::paddleDbSeparateNeighborCrops(raw, expanded);
+        requireBox(crops[0], expanded[0], "Unrelated row, height, diagonal or column must not clip the first crop");
+        requireBox(crops[1], expanded[1], "Unrelated row, height, diagonal or column must not clip the second crop");
+    }
+}
+
+void verticalOverlappingAndNestedRawBoxesRemainUnchanged() {
+    const std::vector<std::vector<Box>> examples{
+        {{30, 30, 15, 40}, {47, 30, 15, 40}},
+        {{30, 30, 60, 20}, {80, 30, 80, 20}},
+        {{30, 30, 100, 20}, {50, 30, 40, 20}},
+    };
+    for (const auto& raw : examples) {
+        std::vector<Box> expanded;
+        for (const auto& box : raw) expanded.push_back({box.x - 20, box.y - 20, box.width + 40, box.height + 40});
+        const auto crops = smartautoclicker::paddleDbSeparateNeighborCrops(raw, expanded);
+        requireBox(crops[0], expanded[0], "Vertical, overlapping or nested text has no reliable horizontal seam");
+        requireBox(crops[1], expanded[1], "Unsafe raw geometry must retain both original expansions");
+    }
+}
+
+void sharedMidpointUsesSafeIntegerCoordinates() {
+    const auto oddGap = smartautoclicker::paddleDbSeparateNeighborCrops(
+        std::vector<Box>{{30, 30, 60, 20}, {93, 30, 80, 20}},
+        std::vector<Box>{{10, 10, 100, 60}, {73, 10, 120, 60}});
+    require(oddGap[0].x + oddGap[0].width == 91 && oddGap[1].x == 91,
+            "An odd detector gap must use one shared exclusive integer boundary");
+    const int largest = std::numeric_limits<int>::max();
+    const auto largeCoordinates = smartautoclicker::paddleDbSeparateNeighborCrops(
+        std::vector<Box>{{largest - 140, 10, 60, 20}, {largest - 78, 10, 60, 20}},
+        std::vector<Box>{{largest - 160, 0, 100, 40}, {largest - 98, 0, 98, 40}});
+    requireBox(largeCoordinates[0], {largest - 160, 0, 81, 40}, "Midpoint addition must not overflow large coordinates");
+    requireBox(largeCoordinates[1], {largest - 79, 0, 79, 40}, "Crop narrowing must stay within original integer bounds");
+}
+
+void neighborCorrectionRequiresCorrespondingBoxes() {
+    require(smartautoclicker::paddleDbSeparateNeighborCrops(std::vector<Box>{}, std::vector<Box>{}).empty(),
+            "An empty detection must remain empty");
+    bool rejected = false;
+    try {
+        smartautoclicker::paddleDbSeparateNeighborCrops(std::vector<Box>{{30, 30, 60, 20}}, std::vector<Box>{});
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected, "Raw detector regions and expanded crops must have matching indices");
+}
+
 void bundledLatinLabelsMatchTheRecognitionOutput(const char* dictionaryPath, const char* modelPath) {
     std::ifstream dictionary(dictionaryPath);
     require(dictionary.is_open(), "The bundled Latin dictionary must be readable");
@@ -224,6 +522,30 @@ int main(int argc, char** argv) {
         {"recognition confidence", phraseConfidenceIsTheWeakestRecognizedWord},
         {"CTC CRLF and blank labels", dictionaryKeepsCtcBlankRawEntriesAndTrailingSpace},
         {"CTC raw duplicate labels", dictionaryDoesNotTrimOrDeduplicateEntries},
+        {"CTC resize ceiling and fixed tensor bounds", resizedWidthUsesCeilingAndFixedTensorBounds},
+        {"CTC resize dimension overflow", resizedWidthDoesNotOverflowForLargeDimensions},
+        {"CTC resize invalid dimensions", resizedWidthRejectsEmptyOrNegativeDimensions},
+        {"CTC normalized-zero left-to-right padding", leftToRightPaddingIsNormalizedZeroOnEveryRow},
+        {"CTC normalized-zero right-to-left padding", rightToLeftPaddingIsNormalizedZeroOnEveryRow},
+        {"CTC full-width crop preservation", fullWidthCropSamplesRemainUnchangedInBothDirections},
+        {"CTC invalid padding widths", paddingRejectsInvalidWidthsWithoutMutatingChannel},
+        {"DB large glyph crop recovery", largeTextCropRetainsPreviouslyClippedGlyphBars},
+        {"DB size-dependent unclip", unclipDistanceScalesWithDetectedTextSize},
+        {"DB tiny-text minimum margins", tinyTextRetainsItsExistingMinimumMargins},
+        {"DB ROI edge clamping", expandedCropsStayInsideAllRoiEdges},
+        {"DB invalid crop geometry", invalidCropGeometryDoesNotCreateAFalseRegion},
+        {"DB expansion arithmetic overflow", expansionArithmeticDoesNotOverflow},
+        {"unclipped adjacent word overlap", unclipOverlapStillAllowsDistinctAdjacentWords},
+        {"extreme word overlap", extremeWordOverlapDoesNotInventAPhrase},
+        {"unclipped independent rows", expandingWordsOnSeparateRowsDoesNotJoinThem},
+        {"DB small-word neighbor stroke exclusion", smallWordCropsExcludeNeighborStrokesWithoutLosingHeight},
+        {"DB large glyph recovery preservation", largeGlyphRecoveryRemainsUnchangedByNeighborCorrection},
+        {"DB geometric seams and reading direction", cropSeamsUseSpatialOrderAndSupportBothReadingDirections},
+        {"DB three-word padding seams", threeWordSeamsOnlyNarrowPadding},
+        {"DB unrelated text regions", differentRowsHeightsAndDiagonalLabelsKeepTheirCrops},
+        {"DB vertical and overlapping raw regions", verticalOverlappingAndNestedRawBoxesRemainUnchanged},
+        {"DB shared midpoint arithmetic", sharedMidpointUsesSafeIntegerCoordinates},
+        {"DB corresponding crop indices", neighborCorrectionRequiresCorrespondingBoxes},
         {"bundled Latin model label alignment", [&] {
             bundledLatinLabelsMatchTheRecognitionOutput(argv[1], argv[2]);
         }},

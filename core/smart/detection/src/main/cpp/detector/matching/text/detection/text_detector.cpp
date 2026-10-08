@@ -18,6 +18,7 @@
 #include <opencv2/imgproc/imgproc_c.h>
 
 #include "text_detector.hpp"
+#include "paddle_db_crop.hpp"
 #include "../text_matcher_debugger.hpp"
 #include "../../../../logs/log.h"
 
@@ -215,6 +216,10 @@ std::vector<cv::Rect> TextDetector::getBoundingBoxes(
 
     std::vector<cv::Rect> boundingBoxes;
     boundingBoxes.reserve(contours.size());
+    std::vector<cv::Rect> rawBoxes;
+    std::vector<cv::Rect> expandedBoxes;
+    rawBoxes.reserve(contours.size());
+    expandedBoxes.reserve(contours.size());
 
     for (const auto& contour : contours) {
         // Bounding box in detector space
@@ -222,18 +227,21 @@ std::vector<cv::Rect> TextDetector::getBoundingBoxes(
 
         // Clamp bounding box inside resized content
         boundingBox &= cv::Rect(0, 0, resizedSize.width, resizedSize.height);
+        if (boundingBox.empty()) continue;
+        rawBoxes.push_back(boundingBox);
 
-        // Expand box slightly
-        const int marginX = 4;
-        const int marginY = 8;   // increased: v3 multilingual has tighter vertical bounds
-        boundingBox.x -= marginX;
-        boundingBox.y -= marginY;
-        boundingBox.width  += marginX * 2;
-        boundingBox.height += marginY * 2;
+        // DB detects the interior of a text region. Fixed margins can clip large
+        // glyphs (notably T crossbars). Use Paddle's size-dependent unclip distance
+        // from the contour's minimum-area rectangle, then clamp the crop to content.
+        const cv::RotatedRect detectedBox = cv::minAreaRect(contour);
+        expandedBoxes.push_back(paddleDbExpandedCrop(boundingBox, resizedSize.width, resizedSize.height,
+                                                     detectedBox.size.width, detectedBox.size.height));
+    }
 
-        // Clamp again after expansion
-        boundingBox &= cv::Rect(0, 0, resizedSize.width, resizedSize.height);
-
+    // Preserve recovered glyph height while removing horizontal spill into the
+    // next word. Use original detector gaps so reading order and font size do not
+    // move the boundary between adjacent text regions.
+    for (const auto& boundingBox : paddleDbSeparateNeighborCrops(rawBoxes, expandedBoxes)) {
         // Convert to original ROI coordinates
         cv::Rect originalBox;
         originalBox.x = static_cast<int>(static_cast<float>(boundingBox.x) * scaleX);

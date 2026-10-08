@@ -15,7 +15,7 @@
             android:taskAffinity="${applicationId}.advancedPlayground" />
         <activity
             android:name="io.github.vibhor1102.macrion.advanced.overlay.TextScreenPlaygroundActivity"
-            android:exported="false"
+            android:exported="true"
             android:taskAffinity="${applicationId}.advancedPlayground" />
         <activity
             android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity"

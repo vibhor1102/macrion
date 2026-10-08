@@ -265,6 +265,76 @@ def verify_mode(output, mode):
         raise Failure(f"Installed application's debuggable flag does not match {mode} mode")
 
 
+def run_ocr_probe(phone, runner, package, stop):
+    """Exercise generated OCR fixtures after deployment, without projection or gestures."""
+    log = runner.logs / "ocr-probe.log"
+    logcat = ["logcat", "-d", "-v", "threadtime", "-s", "AdvancedOcrProbe"]
+    summary_pattern = re.compile(r"\bSUMMARY\s+(PASS|FAIL)\b")
+    seen_lines = set()
+
+    def record(output):
+        with log.open("a") as destination:
+            for line in output.splitlines():
+                if line not in seen_lines:
+                    destination.write(line + "\n")
+                    seen_lines.add(line)
+
+    try:
+        baseline = device_step(phone, runner, "ocr-probe-baseline", logcat, 10, lambda output: True)
+        record(baseline)
+        previous_summaries = {line for line in baseline.splitlines() if summary_pattern.search(line)}
+        print("Running generated native OCR probe…", flush=True)
+        launched = device_step(phone, runner, "ocr-probe-launch", [
+            "shell", "am", "start", "-W", "-f", "0x10008000",  # NEW_TASK | CLEAR_TASK
+            "-n", f"{package}/io.github.vibhor1102.macrion.advanced.overlay.TextScreenPlaygroundActivity",
+            "--ez", "io.github.vibhor1102.macrion.advanced.extra.OCR_PROBE", "true",
+        ], 20, lambda output: re.search(r"(?m)^Status: ok\s*$", output) is not None)
+        record(launched)
+        deadline = time.monotonic() + 60
+        summary = None
+        attempt = 0
+        while time.monotonic() < deadline and not stop.is_set():
+            attempt += 1
+            output = device_step(phone, runner, f"ocr-probe-poll-{attempt}", logcat,
+                                 min(10, max(1, deadline - time.monotonic())), lambda output: True)
+            record(output)
+            fresh = [line for line in output.splitlines()
+                     if summary_pattern.search(line) and line not in previous_summaries]
+            if fresh:
+                summary = fresh[-1]
+                break
+            stop.wait(min(1, max(0, deadline - time.monotonic())))
+        if summary is None:
+            raise Failure("no new OCR probe summary arrived within 60 seconds")
+
+        # Only the application's own timestamped fixture directory can be pulled.
+        # Missing images are diagnostic-only and must not disguise a native failure.
+        match = re.search(r"\boutput=(\S+)", summary)
+        if match is not None:
+            directory = match.group(1)
+            owned_directory = re.fullmatch(
+                rf"/(?:storage/emulated/[0-9]+|sdcard)/Android/data/{re.escape(package)}"
+                r"/files/ocr-probe/[0-9]+", directory)
+            if owned_directory is None:
+                print(f"OCR probe images not pulled: unexpected output directory. Log: {log}", flush=True)
+            else:
+                images = runner.logs / "ocr-probe-images"
+                images.mkdir(exist_ok=True)
+                try:
+                    device_step(phone, runner, "ocr-probe-images", ["pull", directory, str(images)],
+                                30, lambda output: "pulled" in output.lower())
+                    print(f"OCR probe images: {images}", flush=True)
+                except Failure as error:
+                    print(f"OCR probe images could not be pulled: {error}", file=sys.stderr)
+
+        status = summary_pattern.search(summary).group(1)
+        print(f"Native OCR probe: {status}. Log: {log}", flush=True)
+        if status != "PASS":
+            raise Failure(summary)
+    except Failure as error:
+        raise Failure(f"APK installed, but native OCR probe failed: {error}\nProbe log: {log}", error.code) from None
+
+
 def apk_from_metadata(root):
     directory = root / "smartautoclicker/build/outputs/apk/fDroid/debug"
     metadata = json.loads((directory / "output-metadata.json").read_text())
@@ -295,6 +365,8 @@ def options():
                         metavar=("TASK", "FILTER"), help="Focused unit-test task and class/method filter; repeatable")
     parser.add_argument("--source-info", action="store_true", help="Include Compose source metadata for diagnostics")
     parser.add_argument("--skip-precompile", action="store_true", help="Skip device ART compilation for diagnostics")
+    parser.add_argument("--ocr-probe", action="store_true",
+                        help="After installation, run generated native OCR fixtures and collect their diagnostic images")
     parser.add_argument("--verbose", action="store_true", help="Stream Gradle output (ADB recovery always stays quiet)")
     args = parser.parse_args()
     args.device_explicit = args.device is not None
@@ -305,6 +377,8 @@ def options():
     if args.workers < 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+:[0-9]+", args.device):
         parser.error("Use a positive worker count and a wireless host:port")
     is_test_only = args.test_only or args.mode == "test-only"
+    if is_test_only and args.ocr_probe:
+        parser.error("--ocr-probe requires APK deployment and cannot be combined with test-only mode")
     if is_test_only and not args.test:
         parser.error("Test-only mode requires at least one --test TASK FILTER")
     for task, pattern in args.test:
@@ -413,6 +487,8 @@ def deploy(args):
                     output = device_step(phone, runner, "verify-speed", ["shell", "dumpsys", "package", package],
                                          15, lambda output: "Dexopt state:" in output)
                     verify_speed(output)
+                if args.ocr_probe:
+                    run_ocr_probe(phone, runner, package, stop)
                 print(f"Done in {time.monotonic() - started:.0f}s. APK: {apk}\nLogs: {logs}", flush=True)
             except Failure as error:
                 raise Failure(f"{error}\nLogs: {logs}", error.code) from None

@@ -2,13 +2,12 @@
 package io.github.vibhor1102.macrion.advanced.overlay
 
 import android.graphics.Bitmap
-import android.graphics.Paint
 import android.graphics.Point
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -43,16 +42,29 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import dagger.hilt.android.AndroidEntryPoint
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
+import java.io.File
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Independent underlying screen for a mixed image, text, and color observation. */
+@AndroidEntryPoint
 class TextScreenPlaygroundActivity : ComponentActivity() {
+    @Inject lateinit var ocrModelsRepository: OCRModelsRepository
     private var done by mutableStateOf(false)
     private lateinit var patterns: List<Bitmap>
     private lateinit var gestures: TextPanelTap
+
+    companion object {
+        const val EXTRA_OCR_PROBE = "io.github.vibhor1102.macrion.advanced.extra.OCR_PROBE"
+    }
 
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,12 +76,7 @@ class TextScreenPlaygroundActivity : ComponentActivity() {
         patterns = listOf(textScreenProofPattern(pixels, false), textScreenProofPattern(pixels, true))
         val patternLeft = ((dimensions.x - pixels) / 2f).roundToInt()
         val patternTop = (dimensions.y / 4f - pixels / 2f).roundToInt()
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.BLACK
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            textAlign = Paint.Align.CENTER
-        }
-        val initialTextSize = minOf(dimensions.x / 9f, dimensions.y / 20f).coerceAtLeast(1f)
+        val panelRenderer = TextScreenProofPanelRenderer(dimensions)
         gestures = TextPanelTap(
             panel = panel,
             touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat(),
@@ -91,22 +98,9 @@ class TextScreenPlaygroundActivity : ComponentActivity() {
                             image = patterns[if (done) 1 else 0].asImageBitmap(),
                             topLeft = Offset(patternLeft.toFloat(), patternTop.toFloat()),
                         )
-                        drawRect(
-                            color = Color.White,
-                            topLeft = Offset(panel.left.toFloat(), panel.top.toFloat()),
-                            size = Size(panel.width.toFloat(), panel.height.toFloat()),
-                        )
                         drawIntoCanvas { canvas ->
                             val label = if (done) TEXT_SCREEN_PROOF_DONE_TEXT else TEXT_SCREEN_PROOF_READY_TEXT
-                            textPaint.textSize = initialTextSize
-                            val availableWidth = panel.width * 0.9f
-                            val measuredWidth = textPaint.measureText(label)
-                            if (measuredWidth > availableWidth) {
-                                textPaint.textSize *= availableWidth / measuredWidth
-                            }
-                            val metrics = textPaint.fontMetrics
-                            val baseline = panel.top + panel.height / 2f - (metrics.ascent + metrics.descent) / 2f
-                            canvas.nativeCanvas.drawText(label, panel.left + panel.width / 2f, baseline, textPaint)
+                            panelRenderer.draw(canvas.nativeCanvas, label)
                         }
                     }
                     Column(
@@ -144,6 +138,20 @@ class TextScreenPlaygroundActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+            }
+        }
+        if (intent.getBooleanExtra(EXTRA_OCR_PROBE, false)) {
+            lifecycleScope.launch {
+                try {
+                    val externalFiles = checkNotNull(getExternalFilesDir(null)) { "OCR probe output storage is unavailable." }
+                    runAdvancedOcrProbe(ocrModelsRepository, dimensions,
+                        File(externalFiles, "ocr-probe/${System.currentTimeMillis()}"))
+                } catch (cancelled: CancellationException) {
+                    Log.i(ADVANCED_OCR_PROBE_TAG, "CANCELLED activity closed before the probe completed")
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e(ADVANCED_OCR_PROBE_TAG, "SUMMARY FAIL generated OCR probe could not complete", error)
                 }
             }
         }

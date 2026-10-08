@@ -13,7 +13,7 @@ import org.junit.Test
 class NativeTextPhraseTest {
 
     @Test
-    fun `native phrases preserve OCR geometry and bundled CTC label indices`() {
+    fun `native phrases preserve OCR crops and geometry and CTC labels and input padding`() {
         val repository = ResourceTestUtils.findRepositoryRoot()
         val suite = File(repository, "core/smart/detection/src/test/cpp/text_phrase_tests.cpp")
         val includes = File(repository, "core/smart/detection/src/main/cpp")
@@ -43,7 +43,7 @@ class NativeTextPhraseTest {
                 description = "Run production OCR helper contracts",
             )
             assertTrue("The complete native OCR contract suite did not report success:\n$output",
-                output.contains("Native OCR contracts passed: 13 checks"))
+                output.contains("Native OCR contracts passed: 37 checks"))
         } finally {
             temporaryDirectory.deleteRecursively()
         }

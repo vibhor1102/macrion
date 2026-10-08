@@ -96,7 +96,11 @@ namespace smartautoclicker {
                     const auto& box = block->boundingBox;
                     const int gap = rightToLeft ? before.x - (box.x + box.width) : box.x - (before.x + before.width);
                     const int shortHeight = std::min(before.height, box.height);
-                    if (gap > shortHeight || gap < -shortHeight / 4) flush();
+                    // DB unclip can make distinct neighboring words overlap.
+                    // Their centers must still advance by at least half the
+                    // smaller box width; duplicate/contained boxes were filtered.
+                    const int shortWidth = std::min(before.width, box.width);
+                    if (gap > shortHeight || gap < -shortWidth / 2) flush();
                 }
                 if (count == 0) {
                     phrase = *block;

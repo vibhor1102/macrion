@@ -15,6 +15,8 @@
  * along with this program.  See <http://www.gnu.org/licenses/>.
  */
 #include "text_recognizer.hpp"
+#include "../ocr_probe_debug.hpp"
+#include "paddle_ctc_input.hpp"
 #include "../../../../logs/log.h"
 
 #include <opencv2/imgproc.hpp>
@@ -39,8 +41,8 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
     }
 
     // Pre-allocate padded buffer to the maximum possible width to avoid runtime reallocations
-    paddedBuffer = cv::Mat::zeros(48, 320, CV_8UC3);
-    resizedBuffer = cv::Mat::zeros(48, 320, CV_8UC3);
+    paddedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
+    resizedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
 
     isInitialized = true;
     return true;
@@ -60,9 +62,15 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
     }
     auto& recognizer = it->second;
 
+    size_t cropIndex = 0;
     for (const auto& detectionResult : detectionResults) {
         cv::Mat crop = detectionResult.crop;
         if (crop.empty()) continue;
+        if (isOcrProbeThread()) {
+            saveOcrProbeImage("crop-" + std::to_string(cropIndex++), crop);
+            LOGD("AdvancedOcrProbe", "OCR box x=%d y=%d width=%d height=%d", detectionResult.boundingBox.x,
+                 detectionResult.boundingBox.y, detectionResult.boundingBox.width, detectionResult.boundingBox.height);
+        }
 
         // 1. Preprocess using member buffers
         // This is safe because we process one crop at a time (Sequential)
@@ -92,12 +100,9 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
 }
 
 ncnn::Mat TextRecognizer::preprocess(const cv::Mat& crop, bool isRtlAlphabet) {
-    constexpr int targetHeight = 48;
-    constexpr int maxWidth = 320;
-
-    float scale = static_cast<float>(targetHeight) / static_cast<float>(crop.rows);
-    int resizedWidth = std::max(1, static_cast<int>(static_cast<float>(crop.cols) * scale));
-    resizedWidth = std::min(resizedWidth, maxWidth);
+    constexpr int targetHeight = PADDLE_CTC_INPUT_HEIGHT;
+    constexpr int maxWidth = PADDLE_CTC_INPUT_WIDTH;
+    const int resizedWidth = paddleCtcResizedWidth(crop.cols, crop.rows);
 
     cv::resize(
             crop,
@@ -119,6 +124,15 @@ ncnn::Mat TextRecognizer::preprocess(const cv::Mat& crop, bool isRtlAlphabet) {
             targetHeight);
 
     input.substract_mean_normalize(meanVals, normVals);
+
+    // PaddleOCR normalizes the crop and then copies it into a zero-filled float
+    // tensor. Normalizing raw black padding instead would leave -1 here.
+    // Keep the reusable RGB buffer, but restore those unused columns to exactly 0.
+    for (int c = 0; c < input.c; ++c) {
+        ncnn::Mat channel = input.channel(c);
+        clearPaddleCtcPadding(channel.row(0), resizedWidth, isRtlAlphabet);
+    }
+    saveOcrProbeInput(paddedBuffer, resizedWidth, isRtlAlphabet);
     return input;
 }
 
