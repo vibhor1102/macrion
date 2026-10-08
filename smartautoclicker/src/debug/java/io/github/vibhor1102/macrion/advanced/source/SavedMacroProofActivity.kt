@@ -99,7 +99,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Joins the architecture proofs; this is an internal diagnostic authoring surface. */
+/** Shared internal alpha authoring surface and saved architecture-proof editor. */
 class SavedMacroProofActivity : ComponentActivity() {
     private val viewModel: SavedMacroProofViewModel by viewModels()
     private val exportPackage = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
@@ -132,13 +132,15 @@ class SavedMacroProofActivity : ComponentActivity() {
                     viewModel.consumeLaunch()
                     startActivity(Intent(this@SavedMacroProofActivity, activity)
                         .putExtra(ScreenProofActivity.EXTRA_MACRO_ID, id)
+                        .putExtra(AdvancedMacroEditorEntry.EXTRA_AUTHORING, viewModel.authoring)
                         .putExtra(OverlayMacroProofActivity.EXTRA_MOVING_TARGET, moving))
                 }
             }
             MacrionTheme {
                 Scaffold(topBar = {
                     TopAppBar(
-                        title = { Text(stringResource(R.string.saved_macro_proof_title)) },
+                        title = { Text(stringResource(if (viewModel.authoring) R.string.advanced_macro_editor_title
+                            else R.string.saved_macro_proof_title)) },
                         navigationIcon = {
                             IconButton(onClick = ::finish) {
                                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.content_desc_back))
@@ -148,10 +150,18 @@ class SavedMacroProofActivity : ComponentActivity() {
                 }) { padding ->
                     if (editor == null) {
                         Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(stringResource(R.string.saved_macro_proof_loading))
+                            if (viewModel.loading || !viewModel.authoring) {
+                                Text(stringResource(R.string.saved_macro_proof_loading))
+                            }
                             viewModel.message?.let { Text(it) }
                             if (!viewModel.loading) TextButton(onClick = { viewModel.load() }) {
                                 Text(stringResource(R.string.saved_macro_proof_retry))
+                            }
+                            if (viewModel.authoring && !viewModel.loading) {
+                                Text(stringResource(R.string.advanced_macro_editor_select_notice))
+                                TextButton(onClick = ::finish) {
+                                    Text(stringResource(R.string.advanced_macro_editor_return))
+                                }
                             }
                         }
                     } else {
@@ -161,8 +171,9 @@ class SavedMacroProofActivity : ComponentActivity() {
                             Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            item { Text(stringResource(R.string.saved_macro_proof_notice)) }
-                            item {
+                            item { Text(stringResource(if (viewModel.authoring) R.string.advanced_macro_editor_notice
+                                else R.string.saved_macro_proof_notice)) }
+                            if (!viewModel.authoring) item {
                                 OutlinedButton(
                                     onClick = { selected = null; viewModel.createFreshMatchProof() },
                                     enabled = !viewModel.busy && !state.isApplying,
@@ -239,32 +250,36 @@ class SavedMacroProofActivity : ComponentActivity() {
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
                                 Text(viewModel.document?.draft?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
-                                Text(stringResource(R.string.saved_macro_proof_identity, viewModel.document?.id.orEmpty()))
+                                if (!viewModel.authoring) Text(stringResource(R.string.saved_macro_proof_identity,
+                                    viewModel.document?.id.orEmpty()))
                                 Text(stringResource(if (dirty) R.string.saved_macro_proof_unsaved else R.string.saved_macro_proof_saved))
                                 viewModel.message?.let { Text(it) }
                                 state.message?.let { Text(it) }
                             }
                             item {
-                                Button(
-                                    onClick = { viewModel.save(runAfter = true) },
-                                    enabled = !viewModel.busy && state.canEditStructure,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.saved_macro_proof_open_run)) }
-                                OutlinedButton(
-                                    onClick = { viewModel.save(runAfter = true, overlay = true) },
-                                    enabled = !viewModel.busy && state.canEditStructure,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.overlay_macro_proof_open)) }
-                                OutlinedButton(
-                                    onClick = { viewModel.save(runAfter = true, overlay = true, moving = true) },
-                                    enabled = !viewModel.busy && state.canEditStructure,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.saved_macro_proof_open_moving)) }
+                                if (!viewModel.authoring) {
+                                    Button(
+                                        onClick = { viewModel.save(runAfter = true) },
+                                        enabled = !viewModel.busy && state.canEditStructure,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(stringResource(R.string.saved_macro_proof_open_run)) }
+                                    OutlinedButton(
+                                        onClick = { viewModel.save(runAfter = true, overlay = true) },
+                                        enabled = !viewModel.busy && state.canEditStructure,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(stringResource(R.string.overlay_macro_proof_open)) }
+                                    OutlinedButton(
+                                        onClick = { viewModel.save(runAfter = true, overlay = true, moving = true) },
+                                        enabled = !viewModel.busy && state.canEditStructure,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(stringResource(R.string.saved_macro_proof_open_moving)) }
+                                }
                                 OutlinedButton(
                                     onClick = { viewModel.save(runAfter = true, general = true) },
                                     enabled = !viewModel.busy && state.canEditStructure,
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.general_overlay_proof_open)) }
+                                ) { Text(stringResource(if (viewModel.authoring) R.string.advanced_macro_editor_load_overlay
+                                    else R.string.general_overlay_proof_open)) }
                                 OutlinedButton(
                                     onClick = { viewModel.save(runAfter = false) },
                                     enabled = dirty && !viewModel.busy && !state.isApplying,
@@ -305,6 +320,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_assets), style = MaterialTheme.typography.titleSmall)
+                                if (viewModel.authoring) Text(stringResource(R.string.advanced_macro_editor_capture_notice))
                                 val current = viewModel.document
                                 current?.draft?.imageTargets?.forEach { target ->
                                     TextButton(
@@ -424,7 +440,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 if (dirty) Text(stringResource(R.string.saved_macro_proof_save_before_transfer))
                                 if (viewModel.transferring) Text(stringResource(R.string.saved_macro_proof_transferring))
                             }
-                            item {
+                            if (!viewModel.authoring) item {
                                 Text(stringResource(R.string.saved_macro_proof_library), style = MaterialTheme.typography.titleSmall)
                                 OutlinedButton(
                                     onClick = { selected = null; viewModel.createBlank() },
@@ -446,7 +462,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            item {
+                            if (!viewModel.authoring) item {
                                 TextButton(onClick = { editor.setSource(SAVED_SAMPLE_SOURCE) }, enabled = !viewModel.busy) {
                                     Text(stringResource(R.string.saved_macro_proof_reset))
                                 }
@@ -576,6 +592,11 @@ internal class SavedMacroProofViewModel(
     private val savedState: SavedStateHandle,
 ) : AndroidViewModel(application) {
     private val store = AdvancedMacroStore(File(application.filesDir, "advanced-macros-alpha"))
+    private val entry = AdvancedMacroEditorEntry(
+        authoring = savedState[AdvancedMacroEditorEntry.EXTRA_AUTHORING] ?: false,
+        initialMacroId = savedState[AdvancedMacroEditorEntry.EXTRA_MACRO_ID],
+    )
+    val authoring: Boolean get() = entry.authoring
     var editor by mutableStateOf<SourceEditorProofController?>(null)
         private set
     var document by mutableStateOf<AdvancedMacroDocument?>(null)
@@ -622,13 +643,14 @@ internal class SavedMacroProofViewModel(
 
     fun load(id: String? = null, preserveMessage: Boolean = false) {
         if (busy || (id != null && (dirty || editor?.state?.value?.isApplying == true))) return
-        val selectedId = id ?: savedState.get<String>(SELECTED_ID)
         loading = true
         if (!preserveMessage) message = null
         viewModelScope.launch {
             try {
+                val selectedId = entry.selectedMacroId(savedState[SELECTED_ID], id)
                 val loaded = withContext(Dispatchers.IO) {
-                    selectedId?.let(store::load)
+                    if (authoring) store.load(requireNotNull(selectedId))
+                    else selectedId?.let(store::load)
                         ?: store.list().firstOrNull { it.name == SAMPLE_NAME }?.let { store.load(it.id) }
                         ?: store.create(sampleDraft(getApplication()))
                 }
@@ -660,7 +682,7 @@ internal class SavedMacroProofViewModel(
                 if (runAfter) {
                     launchWithOverlay = overlay
                     launchMovingTarget = moving
-                    launchGeneralOverlay = general
+                    launchGeneralOverlay = general || authoring
                     launchId = saved.id
                 }
             } catch (cancelled: CancellationException) {
@@ -895,7 +917,7 @@ internal class SavedMacroProofViewModel(
     }
 
     fun createBlank(general: Boolean = false) {
-        if (busy || dirty || editor?.state?.value?.isApplying == true) return
+        if (authoring || busy || dirty || editor?.state?.value?.isApplying == true) return
         saving = true
         message = null
         viewModelScope.launch {
@@ -972,7 +994,7 @@ internal class SavedMacroProofViewModel(
     ) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
-        if (busy || state.isApplying) return
+        if (authoring || busy || state.isApplying) return
         saving = true
         message = null
         viewModelScope.launch {
@@ -1127,7 +1149,7 @@ internal class SavedMacroProofViewModel(
         editor?.close()
         editor = SourceEditorProofController(
             PythonSourceAnalyzer(getApplication<Application>()), viewModelScope, loaded.draft.source,
-            onSourceSaved = {}, // This diagnostic has an explicit Save Draft transaction.
+            onSourceSaved = {}, // Both entries use an explicit Save Draft transaction.
         )
     }
 

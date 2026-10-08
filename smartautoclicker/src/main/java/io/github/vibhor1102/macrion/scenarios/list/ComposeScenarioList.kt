@@ -6,6 +6,7 @@ package io.github.vibhor1102.macrion.scenarios.list
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +20,10 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -32,9 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.scenarios.list.adapter.ScenarioListItem
 import io.github.vibhor1102.macrion.scenarios.list.adapter.ScenarioSortControls
@@ -64,6 +69,7 @@ internal fun ComposeScenarioList(
     onSmartChipClicked: (Boolean) -> Unit,
     onDumbChipClicked: (Boolean) -> Unit,
     onSortOrderClicked: (Boolean) -> Unit,
+    onOpenAdvancedLibrary: (() -> Unit)? = null,
 ) {
     val content = uiState?.listContent.orEmpty()
     val isSelection = uiState?.type == ScenarioListUiState.Type.SELECTION
@@ -111,23 +117,36 @@ internal fun ComposeScenarioList(
             }
         },
     ) { padding ->
-        when {
-            uiState == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
-            content.isEmpty() && isSelection -> EmptyScenarioList(Modifier.fillMaxSize().padding(padding), onCreate)
-            isLandscape -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize().padding(padding),
-            ) {
-                content.forEach { item ->
-                    item(key = item.scenarioKey(), span = { GridItemSpan(if (item is ScenarioListUiState.Item.SortItem || item is ScenarioListUiState.Item.ScenarioItem.Empty) maxLineSpan else 1) }) {
-                        ScenarioListContentItem(item, bitmapProvider, onLaunch, onExpand, onExport, onCopy, onDelete, onSortTypeClicked, onSmartChipClicked, onDumbChipClicked, onSortOrderClicked, Modifier)
-                    }
-                }
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (isSelection && onOpenAdvancedLibrary != null) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.alpha_navigation_library_title)) },
+                    supportingContent = { Text(stringResource(R.string.alpha_navigation_library_description)) },
+                    leadingContent = { Icon(painterResource(UiR.drawable.ic_folder), contentDescription = null) },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onOpenAdvancedLibrary),
+                )
+                HorizontalDivider()
             }
-            else -> LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                content.forEach { item ->
-                    item(key = item.scenarioKey()) {
-                        ScenarioListContentItem(item, bitmapProvider, onLaunch, onExpand, onExport, onCopy, onDelete, onSortTypeClicked, onSmartChipClicked, onDumbChipClicked, onSortOrderClicked, Modifier)
+            Box(Modifier.weight(1f)) {
+                when {
+                    uiState == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+                    content.isEmpty() && isSelection -> EmptyScenarioList(Modifier.fillMaxSize(), onCreate)
+                    isLandscape -> LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        content.forEach { item ->
+                            item(key = item.scenarioKey(), span = { GridItemSpan(if (item is ScenarioListUiState.Item.SortItem || item is ScenarioListUiState.Item.ScenarioItem.Empty) maxLineSpan else 1) }) {
+                                ScenarioListContentItem(item, bitmapProvider, onLaunch, onExpand, onExport, onCopy, onDelete, onSortTypeClicked, onSmartChipClicked, onDumbChipClicked, onSortOrderClicked, Modifier)
+                            }
+                        }
+                    }
+                    else -> LazyColumn(Modifier.fillMaxSize()) {
+                        content.forEach { item ->
+                            item(key = item.scenarioKey()) {
+                                ScenarioListContentItem(item, bitmapProvider, onLaunch, onExpand, onExport, onCopy, onDelete, onSortTypeClicked, onSmartChipClicked, onDumbChipClicked, onSortOrderClicked, Modifier)
+                            }
+                        }
                     }
                 }
             }

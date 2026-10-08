@@ -130,6 +130,21 @@ class AdvancedMacroStore internal constructor(
         createOwned(draft, original.chosenValues)
     }
 
+    /**
+     * Remove one macro from the catalog atomically before cleaning up its owned files.
+     * Callers must first ensure that no loaded session still needs its live setting values.
+     */
+    fun delete(id: String) = operation {
+        val directory = macroDirectory(id)
+        if (!directory.isDirectory) throw IOException("This macro no longer exists")
+        val removed = File(rootDirectory, ".deleted-$id-${UUID.randomUUID()}")
+        if (!directory.renameTo(removed)) throw IOException("Cannot remove the macro")
+        // Failed cleanup must not expose a half-deleted macro or report deletion as unsuccessful.
+        // Hidden remnants have no catalog identity and cannot be loaded by a macro ID.
+        removed.deleteRecursively()
+        Unit
+    }
+
     /** Exports the exact saved source, owned assets and chosen values; leaves [output] open. */
     fun exportPackage(id: String, output: OutputStream) = checked {
         // Load one detached revision under the lock, then let a document provider stream freely.

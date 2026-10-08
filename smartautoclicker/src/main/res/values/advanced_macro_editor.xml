@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_macro_editor_title" translatable="false">Advanced macro</string>
+    <string name="advanced_macro_editor_notice" translatable="false">Edit the same Python using nested steps or code. Save drafts at any time; saved changes apply on the next Play.</string>
+    <string name="advanced_macro_editor_select_notice" translatable="false">Return to Advanced macros and select a saved macro to edit.</string>
+    <string name="advanced_macro_editor_return" translatable="false">Return to macros</string>
+    <string name="advanced_macro_editor_load_overlay" translatable="false">Save and load overlay</string>
+    <string name="advanced_macro_editor_capture_notice" translatable="false">Load the overlay to capture image or color targets from the app you want to automate. Close it to return here and edit your saved targets.</string>
+</resources>

@@ -48,6 +48,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
 import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
@@ -134,6 +135,7 @@ class ScenarioListHost(
     @Composable
     fun Content() {
         MacrionTheme {
+            val advancedAlphaAvailable = AdvancedAlphaNavigation.isAvailable(activity)
             ComposeScenarioList(
                 uiState = uiState,
                         searchQuery = searchQuery,
@@ -166,6 +168,7 @@ class ScenarioListHost(
                         onSmartChipClicked = scenarioListViewModel::updateSmartVisible,
                         onDumbChipClicked = scenarioListViewModel::updateDumbVisible,
                         onSortOrderClicked = scenarioListViewModel::updateSortOrder,
+                        onOpenAdvancedLibrary = if (advancedAlphaAvailable) ::openAdvancedLibrary else null,
                     )
 
                     when (val currentDialog = activeDialog) {
@@ -173,6 +176,7 @@ class ScenarioListHost(
                             ScenarioCreationSheet(
                                 viewModel = scenarioCreationViewModel,
                                 onDismiss = ::dismissActiveDialog,
+                                onCreateAdvanced = if (advancedAlphaAvailable) ::createAdvancedMacro else null,
                             )
                         }
                         is ActiveScenarioDialog.Copy -> {
@@ -343,6 +347,14 @@ class ScenarioListHost(
      */
     private fun onCreateClicked() {
         activeDialog = ActiveScenarioDialog.Create
+    }
+
+    private fun openAdvancedLibrary() {
+        AdvancedAlphaNavigation.open(activity)
+    }
+
+    private fun createAdvancedMacro(name: String) {
+        AdvancedAlphaNavigation.open(activity, name)
     }
 
     /**

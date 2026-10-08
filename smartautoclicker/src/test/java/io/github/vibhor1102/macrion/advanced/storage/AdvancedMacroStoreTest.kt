@@ -679,6 +679,42 @@ class AdvancedMacroStoreTest {
         assertFalse(File(root.parentFile, "outside").exists())
     }
 
+    @Test
+    fun `deleting one macro retains independently owned copies and detached snapshots`() {
+        val original = store.create(draft().copy(
+            colorTargets = listOf(colorTarget()), textTargets = listOf(textTarget()),
+        ), mapOf("enabled" to bool(false)))
+        val snapshot = store.snapshot(original.id)
+        val copy = store.duplicate(original.id, "Kept copy")
+
+        AdvancedMacroStore(root).delete(original.id)
+
+        assertEquals(listOf(AdvancedMacroSummary(copy.id, "Kept copy", 1)), store.list())
+        assertThrows(AdvancedMacroStorageException::class.java) { store.load(original.id) }
+        val retained = store.load(copy.id)
+        assertEquals("old program", retained.draft.source)
+        assertArrayEquals(byteArrayOf(1, 2, 3), retained.draft.imageTargets.single().encodedImage)
+        assertEquals(listOf(colorTarget()), retained.draft.colorTargets)
+        assertEquals(listOf(textTarget()), retained.draft.textTargets)
+        assertEquals(bool(false), retained.chosenValues["enabled"])
+        assertEquals("old program", snapshot.draft.source)
+        assertArrayEquals(byteArrayOf(1, 2, 3), snapshot.draft.imageTargets.single().encodedImage)
+        assertFalse(File(root, original.id).exists())
+    }
+
+    @Test
+    fun `invalid and missing deletion identities never remove another macro or outside files`() {
+        val retained = store.create(draft())
+        val outside = File(root.parentFile, "outside").apply { mkdirs() }
+        val contents = File(outside, "retained.txt").apply { writeText("keep") }
+        for (id in listOf("../outside", "", "00000000-0000-0000-0000-000000000000")) {
+            assertThrows(AdvancedMacroStorageException::class.java) { store.delete(id) }
+        }
+        assertEquals("keep", contents.readText())
+        assertEquals(listOf(AdvancedMacroSummary(retained.id, "Battle", 1)), store.list())
+        assertEquals("old program", store.load(retained.id).draft.source)
+    }
+
     private fun draft(
         source: String = "old program",
         bytes: ByteArray = byteArrayOf(1, 2, 3),

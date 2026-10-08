@@ -44,6 +44,8 @@ import androidx.lifecycle.lifecycleScope
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
+import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
+import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorEntry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -60,6 +62,7 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
     private val idleState = MutableStateFlow(OverlayMacroProofState())
     private val store by lazy { AdvancedMacroStore(File(filesDir, "advanced-macros-alpha")) }
     private val macroId get() = intent.getStringExtra(ScreenProofActivity.EXTRA_MACRO_ID).orEmpty()
+    private val authoring get() = intent.getBooleanExtra(AdvancedMacroEditorEntry.EXTRA_AUTHORING, false)
     private var host by mutableStateOf<OverlayMacroProofHostService?>(null)
     private var document by mutableStateOf<AdvancedMacroDocument?>(null)
     private var loading by mutableStateOf(true)
@@ -111,7 +114,8 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
             val ownsSession = state.macroId == macroId && state.generalOverlay
             MacrionTheme {
                 Scaffold(topBar = {
-                    TopAppBar(title = { Text(stringResource(R.string.general_overlay_proof_title)) }, navigationIcon = {
+                    TopAppBar(title = { Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_title
+                        else R.string.general_overlay_proof_title)) }, navigationIcon = {
                         IconButton(onClick = ::finish) {
                             Icon(painterResource(R.drawable.ic_back), stringResource(R.string.content_desc_back))
                         }
@@ -121,8 +125,10 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         item {
                             Text(document?.draft?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
-                            Text(stringResource(R.string.general_overlay_proof_notice))
-                            Text(stringResource(R.string.overlay_macro_proof_phase, state.phase.name, state.run.status.name))
+                            Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_notice
+                                else R.string.general_overlay_proof_notice))
+                            if (authoring) Text(stringResource(state.launcherStatus()))
+                            else Text(stringResource(R.string.overlay_macro_proof_phase, state.phase.name, state.run.status.name))
                             if (loading) Text(stringResource(R.string.saved_macro_proof_loading))
                             message?.let { Text(it) }
                             if (state.isLoaded && !ownsSession) Text(stringResource(R.string.overlay_macro_proof_other_macro))
@@ -133,30 +139,33 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
                                     (state.phase == OverlayMacroProofPhase.EMPTY || state.phase == OverlayMacroProofPhase.ERROR)) {
                                 Text(stringResource(if (permissionPending) R.string.screen_proof_permission else R.string.overlay_macro_proof_load))
                             }
-                            OutlinedButton(onClick = {
-                                startActivity(Intent(this@GeneralMacroOverlayActivity, GeneralGesturePlaygroundActivity::class.java)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.general_overlay_proof_playground))
-                            }
-                            OutlinedButton(onClick = {
-                                startActivity(Intent(this@GeneralMacroOverlayActivity, ColorScreenPlaygroundActivity::class.java)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.color_screen_playground_open))
-                            }
-                            OutlinedButton(onClick = {
-                                startActivity(Intent(this@GeneralMacroOverlayActivity, TextScreenPlaygroundActivity::class.java)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.text_screen_playground_open))
+                            if (!authoring) {
+                                OutlinedButton(onClick = {
+                                    startActivity(Intent(this@GeneralMacroOverlayActivity, GeneralGesturePlaygroundActivity::class.java)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.general_overlay_proof_playground))
+                                }
+                                OutlinedButton(onClick = {
+                                    startActivity(Intent(this@GeneralMacroOverlayActivity, ColorScreenPlaygroundActivity::class.java)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.color_screen_playground_open))
+                                }
+                                OutlinedButton(onClick = {
+                                    startActivity(Intent(this@GeneralMacroOverlayActivity, TextScreenPlaygroundActivity::class.java)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.text_screen_playground_open))
+                                }
                             }
                             if (ownsSession) TextButton(onClick = { host?.close() }) {
                                 Text(stringResource(R.string.overlay_macro_proof_close))
                             }
                         }
                         item {
-                            Text(stringResource(R.string.python_worker_proof_events), style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_messages
+                                else R.string.python_worker_proof_events), style = MaterialTheme.typography.titleSmall)
                             SelectionContainer { Text((state.events + state.run.events).joinToString("\n"),
                                 style = MaterialTheme.typography.bodySmall) }
                         }
@@ -200,5 +209,21 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
         if (!transferred) ScreenProofReservation.release(owner)
         if (bound) unbindService(connection)
         super.onDestroy()
+    }
+}
+
+private fun OverlayMacroProofState.launcherStatus(): Int = when (phase) {
+    OverlayMacroProofPhase.EMPTY -> R.string.alpha_overlay_launcher_empty
+    OverlayMacroProofPhase.LOADING -> R.string.alpha_overlay_launcher_loading
+    OverlayMacroProofPhase.CLOSING -> R.string.alpha_overlay_launcher_closing
+    OverlayMacroProofPhase.ERROR -> R.string.alpha_overlay_launcher_error
+    OverlayMacroProofPhase.LOADED -> when (run.status) {
+        PythonWorkerProofStatus.IDLE -> R.string.alpha_overlay_launcher_ready
+        PythonWorkerProofStatus.STARTING -> R.string.alpha_overlay_launcher_starting
+        PythonWorkerProofStatus.RUNNING -> R.string.alpha_overlay_launcher_running
+        PythonWorkerProofStatus.STOPPING -> R.string.alpha_overlay_launcher_stopping
+        PythonWorkerProofStatus.COMPLETED -> R.string.alpha_overlay_launcher_completed
+        PythonWorkerProofStatus.STOPPED -> R.string.alpha_overlay_launcher_stopped
+        PythonWorkerProofStatus.ERROR -> R.string.alpha_overlay_launcher_error
     }
 }

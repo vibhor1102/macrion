@@ -27,16 +27,22 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionDialogSurface
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.R as UiR
@@ -46,6 +52,7 @@ import io.github.vibhor1102.macrion.core.ui.R as UiR
 fun ScenarioCreationSheet(
     viewModel: ScenarioCreationViewModel,
     onDismiss: () -> Unit,
+    onCreateAdvanced: ((String) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -61,27 +68,42 @@ fun ScenarioCreationSheet(
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         MacrionDialogSurface {
-            ScenarioCreationContent(viewModel, ::dismiss)
+            ScenarioCreationContent(viewModel, ::dismiss, onCreateAdvanced)
         }
     }
 }
 
 @Composable
-private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDismiss: () -> Unit) {
+private fun ScenarioCreationContent(
+    viewModel: ScenarioCreationViewModel,
+    onDismiss: () -> Unit,
+    onCreateAdvanced: ((String) -> Unit)?,
+) {
     val name by viewModel.name.collectAsStateWithLifecycle("")
     val nameError by viewModel.nameError.collectAsStateWithLifecycle(false)
     val selection by viewModel.scenarioTypeSelectionState.collectAsStateWithLifecycle(null)
     val creationState by viewModel.creationState.collectAsStateWithLifecycle(CreationState.CONFIGURING)
     val showWarning by viewModel.showPaidLimitationWarning.collectAsStateWithLifecycle(false)
+    var advancedSelected by rememberSaveable { mutableStateOf(false) }
+    val useAdvanced = advancedSelected && onCreateAdvanced != null
+    val advancedNameValid = name.isNotBlank() && name.length <= AdvancedAlphaNavigation.MAX_NAME_LENGTH
     LaunchedEffect(creationState) {
         if (creationState == CreationState.SAVED) onDismiss()
     }
 
     Column(Modifier.fillMaxWidth()) {
         ScenarioCreationTopBar(
-            saveEnabled = creationState == CreationState.CONFIGURING,
+            saveEnabled = creationState == CreationState.CONFIGURING && (!useAdvanced || advancedNameValid),
             onDismiss = onDismiss,
-            onSave = viewModel::createScenario,
+            onSave = {
+                if (useAdvanced) {
+                    if (advancedNameValid && creationState == CreationState.CONFIGURING) {
+                        val requestedName = name.trim()
+                        onDismiss()
+                        onCreateAdvanced?.invoke(requestedName)
+                    }
+                } else viewModel.createScenario()
+            },
         )
         Column(
             Modifier
@@ -93,7 +115,7 @@ private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDism
                 value = name,
                 onValueChange = viewModel::setName,
                 label = stringResource(R.string.input_field_label_scenario_name),
-                isError = nameError,
+                isError = nameError || (useAdvanced && !advancedNameValid),
                 maxLength = 60,
                 modifier = Modifier.padding(vertical = 12.dp),
             )
@@ -107,18 +129,39 @@ private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDism
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     ScenarioTypeCard(
-                        item = ScenarioTypeItem.Dumb,
-                        selected = selection?.selectedItem == ScenarioTypeSelection.DUMB,
+                        titleRes = ScenarioTypeItem.Dumb.titleRes,
+                        iconRes = ScenarioTypeItem.Dumb.iconRes,
+                        descriptionText = ScenarioTypeItem.Dumb.descriptionText,
+                        selected = !useAdvanced && selection?.selectedItem == ScenarioTypeSelection.DUMB,
                         showWarning = false,
-                        onClick = { viewModel.setSelectedType(ScenarioTypeSelection.DUMB) },
+                        onClick = {
+                            advancedSelected = false
+                            viewModel.setSelectedType(ScenarioTypeSelection.DUMB)
+                        },
                     )
                     Spacer(Modifier.height(12.dp))
                     ScenarioTypeCard(
-                        item = ScenarioTypeItem.Smart,
-                        selected = selection?.selectedItem == ScenarioTypeSelection.SMART,
+                        titleRes = ScenarioTypeItem.Smart.titleRes,
+                        iconRes = ScenarioTypeItem.Smart.iconRes,
+                        descriptionText = ScenarioTypeItem.Smart.descriptionText,
+                        selected = !useAdvanced && selection?.selectedItem == ScenarioTypeSelection.SMART,
                         showWarning = showWarning,
-                        onClick = { viewModel.setSelectedType(ScenarioTypeSelection.SMART) },
+                        onClick = {
+                            advancedSelected = false
+                            viewModel.setSelectedType(ScenarioTypeSelection.SMART)
+                        },
                     )
+                    if (onCreateAdvanced != null) {
+                        Spacer(Modifier.height(12.dp))
+                        ScenarioTypeCard(
+                            titleRes = R.string.alpha_navigation_advanced_title,
+                            iconRes = UiR.drawable.ic_folder,
+                            descriptionText = R.string.alpha_navigation_advanced_description,
+                            selected = useAdvanced,
+                            showWarning = false,
+                            onClick = { advancedSelected = true },
+                        )
+                    }
                 }
             }
         }
@@ -170,7 +213,14 @@ private fun ScenarioCreationTopBar(
 }
 
 @Composable
-private fun ScenarioTypeCard(item: ScenarioTypeItem, selected: Boolean, showWarning: Boolean, onClick: () -> Unit) {
+private fun ScenarioTypeCard(
+    titleRes: Int,
+    iconRes: Int,
+    descriptionText: Int,
+    selected: Boolean,
+    showWarning: Boolean,
+    onClick: () -> Unit,
+) {
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
@@ -183,20 +233,20 @@ private fun ScenarioTypeCard(item: ScenarioTypeItem, selected: Boolean, showWarn
     }
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = containerColor, contentColor = contentColor),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    painterResource(item.iconRes),
+                    painterResource(iconRes),
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
                     tint = contentColor,
                 )
                 Text(
-                    stringResource(item.titleRes),
+                    stringResource(titleRes),
                     modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
                     style = MaterialTheme.typography.titleLarge,
                     color = contentColor,
@@ -215,12 +265,12 @@ private fun ScenarioTypeCard(item: ScenarioTypeItem, selected: Boolean, showWarn
                 }
             }
             Text(
-                stringResource(item.descriptionText),
+                stringResource(descriptionText),
                 modifier = Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = contentColor,
             )
-            if (showWarning && item is ScenarioTypeItem.Smart) {
+            if (showWarning) {
                 Text(
                     stringResource(R.string.item_desc_smart_scenario_pro_mode),
                     color = MaterialTheme.colorScheme.error,

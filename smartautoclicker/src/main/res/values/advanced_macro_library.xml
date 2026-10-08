@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_library_title">Advanced macros</string>
+    <string name="advanced_library_alpha_notice">Internal alpha · create a macro, edit its steps or Python, then load its overlay.</string>
+    <string name="advanced_library_macro_kind">Advanced macro</string>
+    <string name="advanced_library_loaded">Overlay loaded · close it before deleting</string>
+    <string name="advanced_library_empty">No Advanced macros yet</string>
+    <string name="advanced_library_empty_help">Create a macro or import a saved macro package.</string>
+    <string name="advanced_library_create">Create macro</string>
+    <string name="advanced_library_create_title">Create Advanced macro</string>
+    <string name="advanced_library_duplicate">Duplicate</string>
+    <string name="advanced_library_duplicate_title">Duplicate macro</string>
+    <string name="advanced_library_copy_name">%1$s copy</string>
+    <string name="advanced_library_name">Macro name</string>
+    <string name="advanced_library_name_limit">Use at most %1$d characters.</string>
+    <string name="advanced_library_edit">Edit macro</string>
+    <string name="advanced_library_load_named">Load overlay for %1$s</string>
+    <string name="advanced_library_actions_named">Actions for %1$s</string>
+    <string name="advanced_library_delete">Delete</string>
+    <string name="advanced_library_delete_title">Delete macro?</string>
+    <string name="advanced_library_delete_message">Delete “%1$s” and its saved targets, settings and assets? This cannot be undone.</string>
+    <string name="advanced_library_close_before_delete">Close the loaded overlay before deleting this macro.</string>
+    <string name="advanced_library_cancel">Cancel</string>
+    <string name="advanced_library_import">Import macro</string>
+    <string name="advanced_library_export">Export macro</string>
+    <string name="advanced_library_file_picker">Open file picker</string>
+    <string name="advanced_library_picker_pending">Waiting for the file picker.</string>
+    <string name="advanced_library_cancel_transfer">Cancel file transfer</string>
+    <string name="advanced_library_transfer_cancelled">File transfer cancelled.</string>
+    <string name="advanced_library_export_cancelled">Export cancelled.</string>
+    <string name="advanced_library_import_cancelled">Import cancelled.</string>
+    <string name="advanced_library_created">Macro created.</string>
+    <string name="advanced_library_duplicated">Independent copy created.</string>
+    <string name="advanced_library_deleted">Macro deleted.</string>
+    <string name="advanced_library_imported">Imported as an independent copy.</string>
+    <string name="advanced_library_exported">Macro package exported.</string>
+    <string name="advanced_library_creation_interrupted">Creation was interrupted. Check the library for the saved macro before creating another copy.</string>
+    <string name="advanced_library_refresh">Refresh library</string>
+    <string name="advanced_library_retry">Retry</string>
+    <string name="advanced_library_error">%1$s failed: %2$s</string>
+    <string name="advanced_library_unknown_error">Unknown error</string>
+</resources>

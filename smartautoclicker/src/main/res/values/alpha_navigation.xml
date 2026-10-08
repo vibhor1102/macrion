@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alpha_navigation_library_title">Advanced macros (alpha)</string>
+    <string name="alpha_navigation_library_description">Open your Advanced macro library</string>
+    <string name="alpha_navigation_advanced_title">Advanced (alpha)</string>
+    <string name="alpha_navigation_advanced_description">Build macros with routines, conditions and reusable functions. Internal test version.</string>
+</resources>
