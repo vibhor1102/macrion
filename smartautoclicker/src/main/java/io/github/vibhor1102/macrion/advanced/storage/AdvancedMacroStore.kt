@@ -164,7 +164,8 @@ class AdvancedMacroStore internal constructor(
         val manifest = readManifest(directory, id, revision)
         val revisionDirectory = revisionDirectory(directory, revision)
         val imageArray = manifest.getJSONArray("imageTargets")
-        require(imageArray.length() <= 64) { "Too many image targets" }
+        val colors = AdvancedMacroFormat.decodeColorTargets(manifest)
+        require(imageArray.length() + colors.size <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) { "Too many screen targets" }
         var totalImageBytes = 0L
         val images = (0 until imageArray.length()).map { index ->
             val target = imageArray.getJSONObject(index)
@@ -186,6 +187,7 @@ class AdvancedMacroStore internal constructor(
             source = readBytes(File(revisionDirectory, SOURCE_FILE), MAX_SOURCE_BYTES).toString(Charsets.UTF_8),
             imageTargets = images,
             settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
+            colorTargets = colors,
         )
         validateDraft(draft)
         return AdvancedMacroDocument(id, revision, draft, readValues(directory))
@@ -259,6 +261,7 @@ class AdvancedMacroStore internal constructor(
     private fun detach(draft: AdvancedMacroDraft): AdvancedMacroDraft = draft.copy(
         imageTargets = draft.imageTargets.map { it.copy(encodedImage = it.encodedImage.copyOf()) },
         settings = draft.settings.toList(),
+        colorTargets = draft.colorTargets.toList(),
     )
 
     private fun macroDirectory(id: String): File {

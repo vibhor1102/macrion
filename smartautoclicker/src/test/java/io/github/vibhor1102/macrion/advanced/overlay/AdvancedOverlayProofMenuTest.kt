@@ -41,6 +41,7 @@ class AdvancedOverlayProofMenuTest {
     private var stopCalls = 0
     private var closeCalls = 0
     private var captureCalls = 0
+    private var colorCaptureCalls = 0
     private val menu = AdvancedOverlayProofMenu(
         state = state,
         onPlay = {
@@ -51,6 +52,7 @@ class AdvancedOverlayProofMenuTest {
         onSettingsUpdated = { _: Map<String, AdvancedSettingValue> -> },
         onClose = { closeCalls++ },
         onCaptureTarget = { captureCalls++ },
+        onCaptureColor = { colorCaptureCalls++ },
     )
 
     @Test
@@ -63,6 +65,7 @@ class AdvancedOverlayProofMenuTest {
     fun `Settings Capture Feedback and Move keep normal shared debounce`() {
         assertTrue(shouldDebounce(settingsButtonId()))
         assertTrue(shouldDebounce(captureButtonId()))
+        assertTrue(shouldDebounce(colorCaptureButtonId()))
         assertTrue(shouldDebounce(feedbackButtonId()))
         assertTrue(shouldDebounce(OverlaysR.id.btn_move))
     }
@@ -116,7 +119,9 @@ class AdvancedOverlayProofMenuTest {
     fun `Capture dispatches only when the loaded macro has completely stopped`() {
         assertTrue(state.value.canCaptureTarget)
         click(captureButtonId())
+        click(colorCaptureButtonId())
         assertEquals(1, captureCalls)
+        assertEquals(1, colorCaptureCalls)
         assertEquals(0, playCalls)
         assertEquals(0, stopCalls)
 
@@ -124,8 +129,10 @@ class AdvancedOverlayProofMenuTest {
             state.value = state.value.copy(run = PythonWorkerProofState(status = status))
             assertFalse("Capture must be unavailable while $status", state.value.canCaptureTarget)
             click(captureButtonId())
+            click(colorCaptureButtonId())
         }
         assertEquals(1, captureCalls)
+        assertEquals(1, colorCaptureCalls)
     }
 
     @Test
@@ -141,12 +148,16 @@ class AdvancedOverlayProofMenuTest {
             state.value = blocked
             assertFalse(blocked.canCaptureTarget)
             click(captureButtonId())
+            click(colorCaptureButtonId())
         }
         assertEquals(0, captureCalls)
+        assertEquals(0, colorCaptureCalls)
 
         state.value = ready
         click(captureButtonId())
+        click(colorCaptureButtonId())
         assertEquals(1, captureCalls)
+        assertEquals(1, colorCaptureCalls)
     }
 
     @Test
@@ -155,8 +166,10 @@ class AdvancedOverlayProofMenuTest {
             state.value = state.value.copy(phase = phase)
             assertFalse("Capture must be unavailable in $phase", state.value.canCaptureTarget)
             click(captureButtonId())
+            click(colorCaptureButtonId())
         }
         assertEquals(0, captureCalls)
+        assertEquals(0, colorCaptureCalls)
     }
 
     @Test
@@ -165,8 +178,10 @@ class AdvancedOverlayProofMenuTest {
             state.value = state.value.copy(run = PythonWorkerProofState(status = status))
             assertTrue("Capture must be available again after $status", state.value.canCaptureTarget)
             click(captureButtonId())
+            click(colorCaptureButtonId())
         }
         assertEquals(3, captureCalls)
+        assertEquals(3, colorCaptureCalls)
     }
 
     @Test
@@ -176,9 +191,11 @@ class AdvancedOverlayProofMenuTest {
         assertFalse(state.value.canCaptureTarget)
         click(runButtonId())
         click(captureButtonId())
+        click(colorCaptureButtonId())
         click(closeButtonId())
         assertEquals(0, playCalls)
         assertEquals(0, captureCalls)
+        assertEquals(0, colorCaptureCalls)
         assertEquals(1, closeCalls)
 
         state.value = state.value.copy(imageCaptureBusy = false)
@@ -294,6 +311,7 @@ class AdvancedOverlayProofMenuTest {
     private fun runButtonId(): Int = field("runButtonId")
     private fun settingsButtonId(): Int = field("settingsButtonId")
     private fun captureButtonId(): Int = field("captureButtonId")
+    private fun colorCaptureButtonId(): Int = field("colorCaptureButtonId")
     private fun feedbackButtonId(): Int = field("feedbackButtonId")
     private fun closeButtonId(): Int = field("closeButtonId")
 

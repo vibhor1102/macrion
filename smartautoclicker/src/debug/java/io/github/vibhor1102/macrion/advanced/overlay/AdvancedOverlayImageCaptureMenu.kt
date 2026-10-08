@@ -26,6 +26,7 @@ internal class AdvancedOverlayImageCaptureMenu(
     private val onSave: (Rect, Bitmap) -> Unit,
     private val onCancelled: () -> Unit,
     private val onClose: () -> Unit,
+    private val colorCapture: Boolean = false,
 ) : OverlayMenu(theme = UiR.style.AppTheme) {
     private enum class Stage { SELECT, CAPTURE, ADJUST, SAVE }
 
@@ -135,7 +136,7 @@ internal class AdvancedOverlayImageCaptureMenu(
             onSave(area, owned)
             owned = null
         } catch (error: Exception) {
-            showError("Unable to select this image: ${error.message}")
+            showError("Unable to select this ${if (colorCapture) "color area" else "image"}: ${error.message}")
         } finally {
             owned?.recycle()
             selected?.takeIf { it !== frame }?.recycle()
@@ -153,7 +154,8 @@ internal class AdvancedOverlayImageCaptureMenu(
         val confirm = menuView.findOverlayView<io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView>(confirmId)
         confirm.setImageResource(if (stage == Stage.SELECT) UiR.drawable.ic_capture else UiR.drawable.ic_confirm)
         confirm.contentDescription = context.getString(
-            if (stage == Stage.SELECT) R.string.advanced_capture_proof_take else R.string.advanced_capture_proof_save,
+            if (stage == Stage.SELECT) R.string.advanced_capture_proof_take
+            else if (colorCapture) R.string.advanced_color_capture_proof_save else R.string.advanced_capture_proof_save,
         )
         setMenuItemViewEnabled(confirm, stage == Stage.SELECT || (stage == Stage.ADJUST && selectionValid))
         setMenuItemVisibility(menuView.findOverlayView(retryId), stage == Stage.ADJUST)

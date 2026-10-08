@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="color_screen_playground_title" translatable="false">Image and color playground</string>
+    <string name="color_screen_playground_open" translatable="false">Open color playground</string>
+    <string name="color_screen_playground_ready" translatable="false">Ready image + red band — waiting for a tap</string>
+    <string name="color_screen_playground_done" translatable="false">Done image + green band — tap received</string>
+    <string name="color_screen_playground_notice" translatable="false">Play the image and color proof. A tap on the image changes both the pattern and the color band.</string>
+    <string name="color_screen_playground_reset_notice" translatable="false">Reset before each run. Keep the overlay clear of the image and the center of the color band.</string>
+    <string name="color_screen_playground_reset" translatable="false">Reset target</string>
+    <string name="color_screen_playground_return" translatable="false">Return to launcher</string>
+</resources>

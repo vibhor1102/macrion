@@ -33,26 +33,36 @@ internal class AdvancedOverlayImageCaptureDialog(
     private val onContinue: (String, String) -> Unit,
     private val onCancelled: () -> Unit,
     private val onClose: () -> Unit,
+    private val conflictingTargetIds: Set<String> = emptySet(),
+    private val colorCapture: Boolean = false,
 ) : OverlayDialog(UiR.style.AppTheme) {
     private var accepted = false
 
     override fun onCreateView(): ViewGroup = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent { MacrionTheme {
-            var key by remember { mutableStateOf("captured") }
-            var name by remember { mutableStateOf(targetNames["captured"] ?: "Captured image") }
+            val initialKey = if (colorCapture) "captured_color" else "captured"
+            val defaultName = stringResource(if (colorCapture) R.string.advanced_color_capture_proof_default_name
+                else R.string.advanced_image_capture_proof_default_name)
+            var key by remember { mutableStateOf(initialKey) }
+            var name by remember { mutableStateOf(targetNames[initialKey] ?: defaultName) }
             var nameEdited by remember { mutableStateOf(false) }
-            val validKey = key.matches(Regex("[A-Za-z0-9_-]{1,64}"))
+            val conflictingKey = key in conflictingTargetIds
+            val validKey = key.matches(Regex("[A-Za-z0-9_-]{1,64}")) && !conflictingKey
             val validName = name.isNotBlank() && name.length <= 160
             Surface(shape = OverlayDialogShape, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.advanced_capture_proof_title), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(if (colorCapture) R.string.advanced_color_capture_proof_title
+                        else R.string.advanced_capture_proof_title), style = MaterialTheme.typography.titleLarge)
+                    if (colorCapture) Text(stringResource(R.string.advanced_color_capture_proof_notice),
+                        style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(value = key, onValueChange = { value ->
                         key = value
-                        if (!nameEdited) name = targetNames[value] ?: "Captured image"
+                        if (!nameEdited) name = targetNames[value] ?: defaultName
                     }, label = { Text(stringResource(R.string.advanced_capture_proof_key)) },
                         isError = !validKey, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        supportingText = { Text(stringResource(R.string.advanced_capture_proof_key_hint)) })
+                        supportingText = { Text(stringResource(if (conflictingKey) R.string.advanced_capture_proof_conflicting_key
+                            else R.string.advanced_capture_proof_key_hint)) })
                     OutlinedTextField(value = name, onValueChange = { name = it; nameEdited = true },
                         label = { Text(stringResource(R.string.advanced_capture_proof_name)) },
                         isError = !validName, singleLine = true, modifier = Modifier.fillMaxWidth())

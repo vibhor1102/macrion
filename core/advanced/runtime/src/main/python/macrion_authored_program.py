@@ -93,12 +93,26 @@ class _Macro:
     def detect_image(self, target, *, threshold=None, region=None):
         return self._capabilities.detect_image(target, threshold=threshold, region=region)
 
+    def detect_color(self, target, *, threshold=None, region=None):
+        return self._capabilities.detect_color(target, threshold=threshold, region=region)
+
     def check_images(self, images, predicate):
         """Return one current image batch when an ordinary Python condition holds."""
         if not callable(predicate):
             raise TypeError("A screen condition predicate must be callable")
         matches = self._capabilities.detect_images(images)
+        return self._check_matches(matches, predicate)
 
+    def check_screen(self, checks, predicate):
+        """Evaluate an ordinary condition over one current image/color batch."""
+        if not callable(predicate):
+            raise TypeError("A screen condition predicate must be callable")
+        if inspect.iscoroutinefunction(predicate) or inspect.isgeneratorfunction(predicate) or inspect.isasyncgenfunction(predicate):
+            raise TypeError("Screen condition predicates must execute synchronously")
+        matches = self._capabilities.detect_screen(checks)
+        return self._check_matches(matches, predicate)
+
+    def _check_matches(self, matches, predicate):
         def evaluate():
             result = predicate(matches)
             if inspect.isawaitable(result) or inspect.isgenerator(result) or inspect.isasyncgen(result):

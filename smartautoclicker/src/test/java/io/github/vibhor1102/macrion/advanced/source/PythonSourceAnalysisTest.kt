@@ -456,6 +456,110 @@ class PythonSourceAnalysisTest {
     }
 
     @Test
+    fun `color transport preserves all single forms and optional override fields`() = runTest {
+        val source = "# exact color draft\r\n"
+        val region = PythonSourceRegion(2, 3, Int.MAX_VALUE, Int.MAX_VALUE)
+        val target = "green:🙂'\n"
+        val templates = listOf(false, true).flatMap { overrides ->
+            val threshold = if (overrides) 7 else null
+            val selected = if (overrides) region else null
+            listOf(
+                PythonSourceTemplate.Assign("observed", PythonSourceValue.ColorCheck(target, threshold, selected)),
+                PythonSourceTemplate.Assign("observed", PythonSourceValue.ColorWait(target, 5.5, threshold, selected)),
+                PythonSourceTemplate.ColorIf(target, 5.5, false, threshold, selected),
+                PythonSourceTemplate.ColorExecutionGroup("Green action", "cancel", target, threshold, selected),
+            )
+        }
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            val fields = if (template.has("value")) template.getJSONObject("value") else template
+            val kind = listOf("color_check", "color_wait", "color_if", "color_execution_group")[calls % 4]
+            assertEquals(kind, fields.getString("kind"))
+            assertEquals(target, fields.getString("target_id"))
+            val expectedKeys = mutableSetOf("kind", "target_id")
+            if (calls % 4 in 1..2) {
+                expectedKeys.add("timeout_seconds")
+                assertEquals(5.5, fields.getDouble("timeout_seconds"), 0.0)
+            }
+            if (calls % 4 == 2) {
+                expectedKeys.add("include_else")
+                assertFalse(fields.getBoolean("include_else"))
+            }
+            if (calls % 4 == 3) {
+                expectedKeys.addAll(listOf("label", "policy"))
+                assertEquals("Green action", fields.getString("label"))
+                assertEquals("cancel", fields.getString("policy"))
+            }
+            if (calls >= 4) {
+                expectedKeys.addAll(listOf("threshold", "region"))
+                assertEquals(7, fields.getInt("threshold"))
+                val bounds = fields.getJSONObject("region")
+                assertEquals(2, bounds.getInt("left"))
+                assertEquals(3, bounds.getInt("top"))
+                assertEquals(Int.MAX_VALUE, bounds.getInt("right"))
+                assertEquals(Int.MAX_VALUE, bounds.getInt("bottom"))
+            }
+            assertEquals(expectedKeys, fields.keys().asSequence().toSet())
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure(source, PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `mixed conditions retain leaf kinds in the existing combined form transport`() = runTest {
+        val region = PythonSourceRegion(1, 2, 20, 30)
+        val condition = PythonSourceImageCondition.All(listOf(
+            PythonSourceImageCondition.Image("ready", "ready image"),
+            PythonSourceImageCondition.Not(PythonSourceImageCondition.Color("green:🙂", "green color", 20, region)),
+        ))
+        val templates = listOf(
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImagesCheck(condition)),
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImagesWait(condition, 5.5)),
+            PythonSourceTemplate.ImagesIf(condition, 5.5, false),
+            PythonSourceTemplate.ImagesExecutionGroup("Mixed", "wait", condition),
+        )
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            val fields = if (template.has("value")) template.getJSONObject("value") else template
+            assertEquals(listOf("images_check", "images_wait", "images_if", "images_execution_group")[calls++], fields.getString("kind"))
+            val children = fields.getJSONObject("condition").getJSONArray("children")
+            val image = children.getJSONObject(0)
+            assertEquals(setOf("kind", "alias", "target_id"), image.keys().asSequence().toSet())
+            assertEquals("image", image.getString("kind"))
+            assertEquals("ready image", image.getString("target_id"))
+            val color = children.getJSONObject(1).getJSONObject("child")
+            assertEquals(setOf("kind", "alias", "target_id", "threshold", "region"), color.keys().asSequence().toSet())
+            assertEquals("color", color.getString("kind"))
+            assertEquals("green:🙂", color.getString("alias"))
+            assertEquals("green color", color.getString("target_id"))
+            assertEquals(20, color.getInt("threshold"))
+            assertEquals(20, color.getJSONObject("region").getInt("right"))
+            assertFalse(fields.has("threshold"))
+            assertFalse(fields.has("region"))
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure("", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
     fun `regions transport exact optional pixel bounds through single and combined image forms`() = runTest {
         val region = PythonSourceRegion(0, 3, Int.MAX_VALUE, Int.MAX_VALUE)
         val singleTemplates = listOf(region, null).flatMap { selected ->
@@ -657,6 +761,11 @@ class PythonSourceAnalysisTest {
             PythonSourceImageCondition.Image("ready", ""),
             PythonSourceImageCondition.Image("ready", "target:ready", 0),
             PythonSourceImageCondition.Image("ready", "target:ready", 21),
+            PythonSourceImageCondition.Color("", "target:green"),
+            PythonSourceImageCondition.Color("green", ""),
+            PythonSourceImageCondition.Color("green", "target:green", 0),
+            PythonSourceImageCondition.Color("green", "target:green", 21),
+            PythonSourceImageCondition.All(listOf(image, PythonSourceImageCondition.Color("ready", "target:green"))),
             tooDeep,
             PythonSourceImageCondition.All(List(64) { PythonSourceImageCondition.Image("image$it", "target:ready") }),
         )

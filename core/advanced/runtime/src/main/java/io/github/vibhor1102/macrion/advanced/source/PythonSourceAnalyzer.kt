@@ -89,6 +89,12 @@ sealed interface PythonSourceImageCondition {
         val threshold: Int? = null,
         val region: PythonSourceRegion? = null,
     ) : PythonSourceImageCondition
+    data class Color(
+        val alias: String,
+        val targetId: String,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceImageCondition
     data class All(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Any(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Not(val child: PythonSourceImageCondition) : PythonSourceImageCondition
@@ -109,6 +115,17 @@ sealed interface PythonSourceValue {
         val region: PythonSourceRegion? = null,
     ) : PythonSourceValue
     data class ImageWait(
+        val targetId: String,
+        val timeoutSeconds: Double,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceValue
+    data class ColorCheck(
+        val targetId: String,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceValue
+    data class ColorWait(
         val targetId: String,
         val timeoutSeconds: Double,
         val threshold: Int? = null,
@@ -153,6 +170,20 @@ sealed interface PythonSourceTemplate {
         val region: PythonSourceRegion? = null,
     ) : PythonSourceTemplate
     data class ImageExecutionGroup(
+        val label: String,
+        val policy: String,
+        val targetId: String,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceTemplate
+    data class ColorIf(
+        val targetId: String,
+        val timeoutSeconds: Double,
+        val includeElse: Boolean = true,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceTemplate
+    data class ColorExecutionGroup(
         val label: String,
         val policy: String,
         val targetId: String,
@@ -417,6 +448,15 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
             .apply { template.threshold?.let { put("threshold", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
+        is PythonSourceTemplate.ColorIf -> put("kind", "color_if")
+            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
+            .put("include_else", template.includeElse)
+            .apply { template.threshold?.let { put("threshold", it) } }
+            .apply { template.region?.let { put("region", it.toJson()) } }
+        is PythonSourceTemplate.ColorExecutionGroup -> put("kind", "color_execution_group")
+            .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
+            .apply { template.threshold?.let { put("threshold", it) } }
+            .apply { template.region?.let { put("region", it.toJson()) } }
         is PythonSourceTemplate.ImagesIf -> put("kind", "images_if")
             .put("condition", template.condition.toJson()).put("timeout_seconds", template.timeoutSeconds)
             .put("include_else", template.includeElse)
@@ -485,6 +525,13 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 .put("timeout_seconds", value.timeoutSeconds)
                 .apply { value.threshold?.let { put("threshold", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
+            is PythonSourceValue.ColorCheck -> put("kind", "color_check").put("target_id", value.targetId)
+                .apply { value.threshold?.let { put("threshold", it) } }
+                .apply { value.region?.let { put("region", it.toJson()) } }
+            is PythonSourceValue.ColorWait -> put("kind", "color_wait").put("target_id", value.targetId)
+                .put("timeout_seconds", value.timeoutSeconds)
+                .apply { value.threshold?.let { put("threshold", it) } }
+                .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ImagesCheck -> put("kind", "images_check").put("condition", value.condition.toJson())
             is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
                 .put("timeout_seconds", value.timeoutSeconds)
@@ -508,6 +555,17 @@ private fun PythonSourceImageCondition.toJson(): JSONObject {
                     put("kind", "image").put("alias", condition.alias).put("target_id", condition.targetId)
                     condition.threshold?.let {
                         require(it in 1..20) { "An image threshold must be from 1 to 20 percent." }
+                        put("threshold", it)
+                    }
+                    condition.region?.let { put("region", it.toJson()) }
+                }
+                is PythonSourceImageCondition.Color -> {
+                    require(condition.alias.isNotEmpty() && condition.targetId.isNotEmpty() && aliases.add(condition.alias)) {
+                        "Each screen condition needs a unique name and an owned target."
+                    }
+                    put("kind", "color").put("alias", condition.alias).put("target_id", condition.targetId)
+                    condition.threshold?.let {
+                        require(it in 1..20) { "A color threshold must be from 1 to 20 percent." }
                         put("threshold", it)
                     }
                     condition.region?.let { put("region", it.toJson()) }

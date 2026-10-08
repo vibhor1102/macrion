@@ -53,6 +53,10 @@ GENERAL_GESTURES_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/general-gestures.py"
 ).read_text(encoding="utf-8")
+MIXED_COLORS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/mixed-colors.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -93,6 +97,194 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_mixed_colors_waits_for_one_frame_skips_stale_entry_and_uses_fresh_image(self):
+        phase = "ready"
+        ready_checks = 0
+        frame = 0
+        color_calls = 0
+        captured_batches = []
+        red_center = {"x": 72, "y": 120, "frameWidth": 100, "frameHeight": 200, "threshold": 5}
+        ready_specs = {
+            "image": {"kind": "image", "target": "ready"},
+            "red": {"kind": "color", "target": "red"},
+            "green": {"kind": "color", "target": "green"},
+        }
+        done_specs = {
+            "image": {"kind": "image", "target": "done"},
+            "green": {"kind": "color", "target": "green"},
+            "red": {"kind": "color", "target": "red"},
+        }
+
+        def observed(x, capture):
+            return {"x": x, "y": 67, "frameWidth": 100, "frameHeight": 200, "threshold": 5, "capture": capture}
+
+        def reply(operation, payload):
+            nonlocal phase, ready_checks, frame, color_calls
+            if operation == "detect_screen":
+                frame += 1
+                self.assertEqual({"checks": ready_specs if phase == "ready" else done_specs}, payload)
+                if phase == "ready":
+                    ready_checks += 1
+                    # The first two captures have only one positive leaf each.
+                    # Then Ready disappears just as its execution turn arrives.
+                    image_x = {1: 11, 2: None, 3: 12, 4: None, 5: 13, 6: 42}[ready_checks]
+                    matches = {
+                        "image": observed(image_x, frame) if image_x is not None else None,
+                        "red": dict(red_center, capture=frame) if ready_checks != 1 else None,
+                        "green": None,
+                    }
+                else:
+                    matches = {"image": observed(67, frame), "green": observed(72, frame), "red": None}
+                captured_batches.append((phase, frame, matches))
+                return {"matches": matches}
+            if operation == "detect_color":
+                self.assertEqual("ready", phase)
+                color_calls += 1
+                if color_calls == 1:
+                    self.assertEqual({"target": "red"}, payload, "Stored defaults must remain omitted on the wire")
+                    return {"match": dict(red_center)}
+                if color_calls == 2:
+                    self.assertEqual({"target": "green"}, payload)
+                    return {"match": None}
+                if color_calls == 3:
+                    self.assertEqual({"target": "red", "threshold": 5,
+                                      "region": {"left": 72, "top": 120, "right": 73, "bottom": 121}}, payload)
+                    return {"match": dict(red_center)}
+                self.assertEqual(4, color_calls)
+                self.assertEqual({"target": "red", "region": {"left": 0, "top": 0, "right": 1, "bottom": 1}}, payload)
+                return {"match": None}
+            self.assertEqual("tap", operation)
+            self.assertEqual("ready", phase)
+            self.assertEqual(6, ready_checks, "The stale admission must retry without input")
+            self.assertEqual({"x": 42.0, "y": 67.0}, payload, "Tap must use the current group's fresh image position")
+            phase = "done"
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(MIXED_COLORS_SOURCE, Bridge(reply), {
+            "id": "mixed-colors-proof", "revision": 1, "name": "Mixed colors proof",
+            "targets": ["ready", "done", "red", "green"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "Image and color roundtrip", "status": "completed"}], result["routines"])
+        self.assertEqual([], output.errors)
+        self.assertEqual([
+            "Waiting for the color playground Ready image and red band",
+            "Mixed screen proof passed: image AND color; NOT color; stored defaults; one-pixel override; fresh group result",
+        ], output.messages)
+        self.assertEqual("done", phase)
+        self.assertEqual(4, color_calls)
+        self.assertEqual(7, len(captured_batches))
+        for _, capture, matches in captured_batches:
+            self.assertEqual({capture}, {match["capture"] for match in matches.values() if match is not None})
+        self.assertEqual(["detect_screen"] * 6 + ["detect_color"] * 4 + ["tap", "detect_screen"],
+                         [operation for operation, _ in bridge.requests])
+        analysis = json.loads(analyze_source(MIXED_COLORS_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
+    def test_authored_color_defaults_and_one_pixel_override_keep_absence_as_bounded_control_flow(self):
+        calls = 0
+        red = {"x": 72, "y": 120, "frameWidth": 100, "frameHeight": 200, "threshold": 5}
+        pixel = {"left": 72, "top": 120, "right": 73, "bottom": 121}
+
+        def reply(operation, payload):
+            nonlocal calls
+            self.assertEqual("detect_color", operation)
+            calls += 1
+            if calls in (1, 2):
+                self.assertEqual({"target": "red"}, payload)
+                return {"match": dict(red)}
+            if calls == 3:
+                self.assertEqual({"target": "red", "threshold": 1, "region": pixel}, payload)
+                return {"match": dict(red, threshold=1)}
+            self.assertEqual({"target": "green"}, payload)
+            return {"match": None}
+
+        result, output, bridge = self.run_program('''
+            def observe():
+                earlier = macro.detect_color("red")
+                latest = macro.detect_color("red", threshold=None, region=None)
+                pixel = {"left": 72, "top": 120, "right": 73, "bottom": 121}
+                assert macro.detect_color("red", threshold=1, region=pixel)["threshold"] == 1
+                latest["x"] = 90
+                assert earlier["x"] == 72
+                missing = macro.wait_for(lambda: macro.detect_color("green"), timeout=0)
+                assert missing is None
+                macro.report("Stored defaults; one pixel; independent values; bounded absence")
+            macro.start_routine("Observe", observe)
+        ''', Bridge(reply), {
+            "id": "color-facade", "revision": 1, "name": "Color facade",
+            "targets": ["red", "green"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Stored defaults; one pixel; independent values; bounded absence"], output.messages)
+        self.assertEqual(4, len(bridge.requests))
+
+    def test_authored_mixed_wait_cannot_accumulate_image_and_color_from_different_frames(self):
+        captures = 0
+        clock = [0.0]
+        match = {"x": 42, "y": 67, "frameWidth": 100, "frameHeight": 200, "threshold": 5}
+
+        class ClockedRuntime(macrion_authored_program.Runtime):
+            def sleep(self, seconds):
+                self.checkpoint()
+                clock[0] += seconds
+
+        def reply(operation, payload):
+            nonlocal captures
+            captures += 1
+            self.assertEqual("detect_screen", operation)
+            self.assertEqual({"checks": {
+                "image": {"kind": "image", "target": "owned-ready"},
+                "color": {"kind": "color", "target": "owned-done"},
+            }}, payload)
+            return {"matches": {"image": match if captures % 2 else None,
+                                "color": None if captures % 2 else match}}
+
+        source = '''
+            def both_now():
+                return macro.check_screen({
+                    "image": {"kind": "image", "target": "owned-ready"},
+                    "color": {"kind": "color", "target": "owned-done"},
+                }, lambda found: found["image"] and found["color"])
+            def observe():
+                assert macro.wait_for(both_now, timeout=0.04, poll_interval=0.001) is None
+                macro.report("One shared timeout; no mixed remembered matches")
+            macro.start_routine("Observe", observe)
+        '''
+        # Only the passage of polling time is simulated. Real wait_for/check
+        # still evaluates every fresh batch; device/laptop scheduling cannot
+        # consume the test's whole budget after its first observation.
+        with patch("macrion_runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch.object(macrion_authored_program, "Runtime", ClockedRuntime):
+            result, output, bridge = self.run_program(source, Bridge(reply))
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["One shared timeout; no mixed remembered matches"], output.messages)
+        self.assertGreaterEqual(len(bridge.requests), 2)
+
+    def test_authored_mixed_predicates_reject_deferred_work_without_running_it(self):
+        definitions = (
+            ('async def condition(found):\n    return True', 0),
+            ('def condition(found):\n    yield True', 0),
+            ('async def condition(found):\n    yield True', 0),
+            ('class Deferred:\n    def __await__(self):\n        yield True\n'
+             'def condition(found):\n    return Deferred()', 1),
+        )
+        for definition, expected_requests in definitions:
+            with self.subTest(definition=definition):
+                result, output, bridge = self.run_program(definition + '''
+def observe():
+    macro.check_screen({"color": {"kind": "color", "target": "owned-ready"}}, condition)
+    macro.report("Deferred work was accepted")
+macro.start_routine("Observe", observe)
+''', Bridge(lambda operation, payload: {"matches": {"color": None}}))
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], output.messages)
+                self.assertEqual(1, len(output.errors))
+                self.assertIn("synchronously", output.errors[0])
+                self.assertEqual(expected_requests, len(bridge.requests))
+
     def test_prepared_general_overlay_uses_fresh_gesture_matches_and_keeps_its_peer_until_stop(self):
         for held_x, end_x in ((91, 191), (390, 399)):
             with self.subTest(held_x=held_x):

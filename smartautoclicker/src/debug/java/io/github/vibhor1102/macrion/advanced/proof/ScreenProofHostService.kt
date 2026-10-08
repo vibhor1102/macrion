@@ -110,6 +110,7 @@ internal class ScreenProofHostService : Service() {
         val frozen = authored?.copy(
             draft = authored.draft.copy(
                 imageTargets = authored.draft.imageTargets.toList(),
+                colorTargets = authored.draft.colorTargets.toList(),
                 settings = authored.draft.settings.toList(),
             ),
             chosenValues = authored.chosenValues.toMap(),
@@ -126,6 +127,7 @@ internal class ScreenProofHostService : Service() {
             session.capabilities = ScreenProofCapabilities(
                 recorder, actions, nativeDispatcher, readyBitmap, doneBitmap, targetArea, dimensions,
                 ownedImageTargets = frozen?.draft?.imageTargets,
+                ownedColorTargets = frozen?.draft?.colorTargets ?: emptyList(),
                 settingReader = settingReader,
             ) {
                 check(session.allowed.get() && ScreenProofReservation.isOwnedBy(session.reservationOwner)) {

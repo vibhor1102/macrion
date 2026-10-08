@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal architecture proof controls, not approved production UI. -->
+    <string name="color_saved_proof_create" translatable="false">Create mixed image and color proof</string>
+    <string name="color_saved_proof_create_notice" translatable="false">Creates an independent general-overlay macro with owned image and color targets. Use the color playground to check same-screen mixed conditions, fresh results and saved target defaults.</string>
+    <string name="color_saved_proof_targets" translatable="false">Owned color targets</string>
+    <string name="color_saved_proof_summary" translatable="false">%1$s · #%2$s · threshold %3$d%%</string>
+    <string name="color_saved_proof_edit" translatable="false">Edit color target</string>
+    <string name="color_saved_proof_identity" translatable="false">Python key: %1$s · reference display: %2$d × %3$d pixels</string>
+    <string name="color_saved_proof_name" translatable="false">Target name</string>
+    <string name="color_saved_proof_rgb" translatable="false">RGB (six hex digits)</string>
+    <string name="color_saved_proof_rgb_notice" translatable="false">Enter six hexadecimal digits, such as EE3344. The color is opaque; alpha is not included.</string>
+    <string name="color_saved_proof_threshold" translatable="false">Default color threshold (%)</string>
+    <string name="color_saved_proof_threshold_notice" translatable="false">Enter a whole number from 1 to 20. Higher values allow more color difference.</string>
+    <string name="color_saved_proof_area_notice" translatable="false">Search a nonempty region within this exact reference display. Right and bottom are exclusive. The key and reference dimensions stay unchanged.</string>
+    <string name="color_saved_proof_left" translatable="false">Left pixel</string>
+    <string name="color_saved_proof_top" translatable="false">Top pixel</string>
+    <string name="color_saved_proof_right" translatable="false">Right pixel (exclusive)</string>
+    <string name="color_saved_proof_bottom" translatable="false">Bottom pixel (exclusive)</string>
+    <string name="color_saved_proof_invalid" translatable="false">Enter a valid name, six-digit RGB, threshold from 1 to 20, and region inside the reference display.</string>
+</resources>

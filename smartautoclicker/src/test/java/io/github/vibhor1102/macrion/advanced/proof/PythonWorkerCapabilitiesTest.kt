@@ -147,6 +147,66 @@ class PythonWorkerCapabilitiesTest {
     }
 
     @Test
+    fun `color and mixed screen checks forward exact payloads and release completed requests`() {
+        val submitted = ConcurrentLinkedQueue<Triple<Long, String, String>>()
+        val bridge = bridge(submitRequest = { id, operation, payload -> submitted.add(Triple(id, operation, payload)) })
+        val requests = listOf(
+            Triple(
+                "detect_color",
+                "{\"target\":\"alert\",\"threshold\":8,\"region\":{\"left\":0,\"top\":0,\"right\":80,\"bottom\":100}}",
+                "{\"match\":null}",
+            ),
+            Triple(
+                "detect_screen",
+                "{\"checks\":{\"ready\":{\"kind\":\"image\",\"target\":\"ready\"},\"alert\":{\"kind\":\"color\",\"target\":\"alert\",\"threshold\":1}}}",
+                "{\"matches\":{\"ready\":null,\"alert\":null}}",
+            ),
+        )
+        requests.forEachIndexed { index, (operation, payload, result) ->
+            val id = offMain { bridge.submit(operation, payload) }
+            assertEquals(index + 1L, id)
+            assertEquals(Triple(id, operation, payload), submitted.last())
+
+            complete(bridge, id, "ok", result)
+            val reply = JSONObject(offMain { bridge.poll(id, 0) }!!)
+            assertEquals("ok", reply.getString("status"))
+            assertEquals(result, reply.getString("message"))
+            offMain {
+                bridge.forget(id)
+                assertThrows(IllegalArgumentException::class.java) { bridge.poll(id, 0) }
+            }
+        }
+        assertEquals(requests.map { it.first to it.second }, submitted.map { it.second to it.third })
+    }
+
+    @Test
+    fun `color and mixed screen cancellation waits for host acknowledgement before release`() {
+        val cancellations = ConcurrentLinkedQueue<Long>()
+        val bridge = bridge(cancelRequest = { cancellations.add(it) })
+        listOf("detect_color", "detect_screen").forEach { operation ->
+            val id = offMain { bridge.submit(operation, "{}") }
+            offMain {
+                bridge.cancel(id)
+                bridge.cancel(id)
+            }
+            assertEquals(1, cancellations.count { it == id })
+            assertNull(offMain { bridge.poll(id, 0) })
+
+            complete(bridge, id, "cancelled", "Capture completed after cancellation")
+            val reply = JSONObject(offMain { bridge.poll(id, 0) }!!)
+            assertEquals("cancelled", reply.getString("status"))
+            assertEquals("Capture completed after cancellation", reply.getString("message"))
+            offMain {
+                bridge.cancel(id)
+                bridge.forget(id)
+                assertThrows(IllegalArgumentException::class.java) { bridge.poll(id, 0) }
+            }
+            assertEquals(1, cancellations.count { it == id })
+        }
+        assertEquals(listOf(1L, 2L), cancellations.toList())
+    }
+
+    @Test
     fun `unknown operations are rejected before submission without consuming a request ID`() {
         val operations = ConcurrentLinkedQueue<Pair<Long, String>>()
         val bridge = bridge(submitRequest = { id, operation, _ -> operations.add(id to operation) })

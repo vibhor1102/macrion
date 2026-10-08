@@ -40,6 +40,7 @@ internal fun SourceStructureProofEditor(
     editor: SourceEditorProofController,
     canEdit: Boolean = state.canEditStructure,
     imageTargets: List<Pair<String, String>> = emptyList(),
+    colorTargets: List<Pair<String, String>> = emptyList(),
     settings: List<Pair<String, String>> = emptyList(),
     onEditLiteral: (PythonSourceLiteral) -> Unit,
 ) {
@@ -68,6 +69,7 @@ internal fun SourceStructureProofEditor(
             InsertDialog(
                 selection = selection,
                 imageTargets = imageTargets,
+                colorTargets = colorTargets,
                 settings = settings,
                 canApply = canChange && analysis?.revision == selection.revision,
                 onDismiss = { insertion = null },
@@ -128,6 +130,8 @@ private enum class ProofTemplate(val label: Int) {
     IF(R.string.source_structure_proof_if),
     IMAGE_IF(R.string.source_structure_proof_image_if),
     IMAGE_GROUP(R.string.source_structure_proof_image_group),
+    COLOR_IF(R.string.color_authoring_proof_if),
+    COLOR_GROUP(R.string.color_authoring_proof_group),
     IMAGES_IF(R.string.combined_condition_proof_if),
     IMAGES_GROUP(R.string.combined_condition_proof_group),
     GROUP(R.string.source_structure_proof_group),
@@ -156,6 +160,7 @@ private enum class ProofExecutionPolicy(val value: String, val label: Int) {
 private fun InsertDialog(
     selection: InsertSelection,
     imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
     settings: List<Pair<String, String>>,
     canApply: Boolean,
     onDismiss: () -> Unit,
@@ -167,6 +172,7 @@ private fun InsertDialog(
     var condition by remember { mutableStateOf(true) }
     var includeElse by remember { mutableStateOf(true) }
     var targetId by remember { mutableStateOf(imageTargets.firstOrNull()?.first.orEmpty()) }
+    var colorTargetId by remember { mutableStateOf(colorTargets.firstOrNull()?.first.orEmpty()) }
     var timeout by remember { mutableStateOf("5") }
     var threshold by remember { mutableStateOf("") }
     var region by remember { mutableStateOf(ProofRegionDraft()) }
@@ -180,15 +186,17 @@ private fun InsertDialog(
     var policy by remember { mutableStateOf(ProofExecutionPolicy.WAIT) }
     var resultBinding by remember { mutableStateOf(selection.block.imageResults.firstOrNull()?.binding) }
     var resultAlias by remember { mutableStateOf(selection.block.imageResults.firstOrNull()?.alias) }
-    var imagesCondition by remember { mutableStateOf(defaultImagesCondition(imageTargets)) }
+    var imagesCondition by remember { mutableStateOf(defaultImagesCondition(imageTargets, colorTargets)) }
     var variableName by remember { mutableStateOf("observation") }
     var valueDraft by remember {
         mutableStateOf(ProofValueDraft(targetId = imageTargets.firstOrNull()?.first.orEmpty(),
-            settingKey = settings.firstOrNull()?.first.orEmpty(), imagesCondition = defaultImagesCondition(imageTargets)))
+            colorTargetId = colorTargets.firstOrNull()?.first.orEmpty(),
+            settingKey = settings.firstOrNull()?.first.orEmpty(), imagesCondition = defaultImagesCondition(imageTargets, colorTargets)))
     }
     fun coordinateDraft(value: String) = ProofValueDraft(kind = ProofValueKind.INTEGER, integer = value,
-        targetId = imageTargets.firstOrNull()?.first.orEmpty(), settingKey = settings.firstOrNull()?.first.orEmpty(),
-        imagesCondition = defaultImagesCondition(imageTargets))
+        targetId = imageTargets.firstOrNull()?.first.orEmpty(),
+        colorTargetId = colorTargets.firstOrNull()?.first.orEmpty(), settingKey = settings.firstOrNull()?.first.orEmpty(),
+        imagesCondition = defaultImagesCondition(imageTargets, colorTargets))
     var xDraft by remember { mutableStateOf(coordinateDraft("100")) }
     var yDraft by remember { mutableStateOf(coordinateDraft("100")) }
     var endXDraft by remember { mutableStateOf(coordinateDraft("300")) }
@@ -223,6 +231,12 @@ private fun InsertDialog(
         } else null
         ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank() && thresholdValid && region.isValid) {
             PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId, thresholdValue, region.toRegion())
+        } else null
+        ProofTemplate.COLOR_IF -> if (colorTargetId.isNotBlank() && timeoutValue != null && thresholdValid && region.isValid) {
+            PythonSourceTemplate.ColorIf(colorTargetId, timeoutValue, includeElse, thresholdValue, region.toRegion())
+        } else null
+        ProofTemplate.COLOR_GROUP -> if (colorTargetId.isNotBlank() && groupLabel.isNotBlank() && thresholdValid && region.isValid) {
+            PythonSourceTemplate.ColorExecutionGroup(groupLabel, policy.value, colorTargetId, thresholdValue, region.toRegion())
         } else null
         ProofTemplate.IMAGES_IF -> timeoutValue?.let { seconds ->
             imagesCondition.toCondition()?.let { PythonSourceTemplate.ImagesIf(it, seconds, includeElse) }
@@ -299,22 +313,22 @@ private fun InsertDialog(
                             }.gestureValuesWithinBounds()
                         ProofGestureValueEditor(xDraft, { xDraft = it },
                             if (isSwipe) R.string.gesture_authoring_proof_start_x else R.string.gesture_authoring_proof_x,
-                            imageTargets, settings, canReplace = { replacing(0, it) })
+                            imageTargets, colorTargets, settings, canReplace = { replacing(0, it) })
                         ProofGestureValueEditor(yDraft, { yDraft = it },
                             if (isSwipe) R.string.gesture_authoring_proof_start_y else R.string.gesture_authoring_proof_y,
-                            imageTargets, settings, canReplace = { replacing(1, it) })
+                            imageTargets, colorTargets, settings, canReplace = { replacing(1, it) })
                         if (isSwipe) {
                             ProofGestureValueEditor(endXDraft, { endXDraft = it }, R.string.gesture_authoring_proof_end_x,
-                                imageTargets, settings, canReplace = { replacing(2, it) })
+                                imageTargets, colorTargets, settings, canReplace = { replacing(2, it) })
                             ProofGestureValueEditor(endYDraft, { endYDraft = it }, R.string.gesture_authoring_proof_end_y,
-                                imageTargets, settings, canReplace = { replacing(3, it) })
+                                imageTargets, colorTargets, settings, canReplace = { replacing(3, it) })
                             ProofGestureDurationEditor(swipeDurationEnabled, { swipeDurationEnabled = it },
-                                swipeDurationDraft, { swipeDurationDraft = it }, imageTargets, settings,
+                                swipeDurationDraft, { swipeDurationDraft = it }, imageTargets, colorTargets, settings,
                                 R.string.gesture_authoring_proof_swipe_duration_notice,
                                 canReplace = { (listOf(xDraft, yDraft, endXDraft, endYDraft) + it).gestureValuesWithinBounds() })
                         } else {
                             ProofGestureDurationEditor(tapDurationEnabled, { tapDurationEnabled = it },
-                                tapDurationDraft, { tapDurationDraft = it }, imageTargets, settings,
+                                tapDurationDraft, { tapDurationDraft = it }, imageTargets, colorTargets, settings,
                                 R.string.gesture_authoring_proof_tap_duration_notice,
                                 canReplace = { (listOf(xDraft, yDraft) + it).gestureValuesWithinBounds() })
                         }
@@ -326,26 +340,22 @@ private fun InsertDialog(
                     ProofTemplate.IF -> ProofCheck(
                         condition, { condition = it }, R.string.source_structure_proof_condition,
                     )
-                    ProofTemplate.IMAGE_IF, ProofTemplate.IMAGE_GROUP -> {
-                        if (imageTargets.isEmpty()) {
-                            ProofField(targetId, { targetId = it }, R.string.source_structure_proof_target_id, targetId.isBlank())
-                            Text(stringResource(R.string.source_structure_proof_target_manual), style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            Text(stringResource(R.string.source_structure_proof_target))
-                            imageTargets.forEach { (id, targetName) ->
-                                TextButton(enabled = id != targetId, onClick = { targetId = id }) {
-                                    Text(targetName)
-                                }
-                            }
-                        }
-                        ProofThresholdField(threshold, { threshold = it })
+                    ProofTemplate.IMAGE_IF, ProofTemplate.IMAGE_GROUP,
+                    ProofTemplate.COLOR_IF, ProofTemplate.COLOR_GROUP -> {
+                        val isColor = chosen == ProofTemplate.COLOR_IF || chosen == ProofTemplate.COLOR_GROUP
+                        val targets = if (isColor) colorTargets else imageTargets
+                        val selectedTarget = if (isColor) colorTargetId else targetId
+                        val chooseTarget: (String) -> Unit = { if (isColor) colorTargetId = it else targetId = it }
+                        ProofTargetPicker(selectedTarget, chooseTarget, targets, isColor)
+                        ProofThresholdField(threshold, { threshold = it }, isColor)
                         ProofRegionEditor(region, { region = it })
-                        if (chosen == ProofTemplate.IMAGE_IF) {
+                        if (chosen == ProofTemplate.IMAGE_IF || chosen == ProofTemplate.COLOR_IF) {
                             ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
                             if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
                         } else {
                             ProofField(groupLabel, { groupLabel = it }, R.string.source_structure_proof_group_label, groupLabel.isBlank())
-                            Text(stringResource(R.string.source_structure_proof_group_notice), style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(if (isColor) R.string.color_authoring_proof_group_notice
+                                else R.string.source_structure_proof_group_notice), style = MaterialTheme.typography.bodySmall)
                             Text(stringResource(R.string.source_structure_proof_nested_group_notice), style = MaterialTheme.typography.bodySmall)
                             ProofExecutionPolicy.entries.forEach { option ->
                                 TextButton(enabled = policy != option, onClick = { policy = option }) {
@@ -361,7 +371,9 @@ private fun InsertDialog(
                             Text(stringResource(R.string.source_structure_proof_no_group_result))
                         } else {
                             selection.block.imageResults.forEach { result ->
-                                val targetName = imageTargets.firstOrNull { it.first == result.targetId }?.second ?: result.targetId
+                                val targetNames = (imageTargets + colorTargets).filter { it.first == result.targetId }
+                                    .map { it.second }.distinct()
+                                val targetName = targetNames.singleOrNull() ?: result.targetId
                                 TextButton(enabled = resultBinding != result.binding || resultAlias != result.alias, onClick = {
                                     resultBinding = result.binding
                                     resultAlias = result.alias
@@ -373,18 +385,19 @@ private fun InsertDialog(
                             }
                         }
                         ProofGestureDurationEditor(tapDurationEnabled, { tapDurationEnabled = it },
-                            tapDurationDraft, { tapDurationDraft = it }, imageTargets, settings,
+                            tapDurationDraft, { tapDurationDraft = it }, imageTargets, colorTargets, settings,
                             R.string.gesture_authoring_proof_tap_duration_notice)
                     }
                     ProofTemplate.IMAGES_IF, ProofTemplate.IMAGES_GROUP -> {
-                        ProofImagesConditionEditor(imagesCondition, { imagesCondition = it }, imageTargets)
+                        ProofImagesConditionEditor(imagesCondition, { imagesCondition = it }, imageTargets, colorTargets)
                         if (chosen == ProofTemplate.IMAGES_IF) {
                             ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
                             if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
                         } else {
                             ProofField(groupLabel, { groupLabel = it }, R.string.source_structure_proof_group_label,
                                 groupLabel.isBlank())
-                            Text(stringResource(R.string.combined_condition_proof_group_notice),
+                            Text(stringResource(if (imagesCondition.hasColors) R.string.color_authoring_proof_mixed_group_notice
+                                else R.string.combined_condition_proof_group_notice),
                                 style = MaterialTheme.typography.bodySmall)
                             Text(stringResource(R.string.source_structure_proof_nested_group_notice),
                                 style = MaterialTheme.typography.bodySmall)
@@ -420,14 +433,14 @@ private fun InsertDialog(
                             ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
                                 !variableName.isPythonProofIdentifier())
                         }
-                        ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, settings)
+                        ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, colorTargets, settings)
                     }
                     ProofTemplate.TAP_OBSERVED -> {
                         ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
                             !variableName.isPythonProofIdentifier())
                         Text(stringResource(R.string.source_structure_proof_observed_notice), style = MaterialTheme.typography.bodySmall)
                         ProofGestureDurationEditor(tapDurationEnabled, { tapDurationEnabled = it },
-                            tapDurationDraft, { tapDurationDraft = it }, imageTargets, settings,
+                            tapDurationDraft, { tapDurationDraft = it }, imageTargets, colorTargets, settings,
                             R.string.gesture_authoring_proof_tap_duration_notice)
                     }
                     ProofTemplate.REPEAT -> {
@@ -438,9 +451,9 @@ private fun InsertDialog(
                         ProofField(name, { name = it }, R.string.source_structure_proof_function_name,
                             !name.isPythonProofIdentifier())
                         if (chosen == ProofTemplate.FUNCTION) {
-                            ProofParametersEditor(parameters, { parameters = it }, imageTargets, settings)
+                            ProofParametersEditor(parameters, { parameters = it }, imageTargets, colorTargets, settings)
                         } else {
-                            ProofArgumentsEditor(arguments, { arguments = it }, imageTargets, settings,
+                            ProofArgumentsEditor(arguments, { arguments = it }, imageTargets, colorTargets, settings,
                                 canReplace = { it.argumentsWithinBounds() })
                         }
                         if (chosen == ProofTemplate.START_ROUTINE || chosen == ProofTemplate.PARALLEL) {
@@ -452,12 +465,12 @@ private fun InsertDialog(
                     }
                     ProofTemplate.RETURN -> {
                         ProofCheck(returnValue, { returnValue = it }, R.string.function_authoring_proof_return_value)
-                        if (returnValue) ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, settings)
+                        if (returnValue) ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, colorTargets, settings)
                         Text(stringResource(R.string.function_authoring_proof_return_notice),
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (chosen in listOf(ProofTemplate.IF, ProofTemplate.IMAGE_IF, ProofTemplate.IMAGES_IF, ProofTemplate.VALUE_IF)) {
+                if (chosen in listOf(ProofTemplate.IF, ProofTemplate.IMAGE_IF, ProofTemplate.COLOR_IF, ProofTemplate.IMAGES_IF, ProofTemplate.VALUE_IF)) {
                     ProofCheck(includeElse, { includeElse = it }, R.string.source_structure_proof_include_else)
                 }
                 if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
@@ -484,6 +497,8 @@ private enum class ProofValueKind(val label: Int) {
     SETTING(R.string.source_structure_proof_value_setting),
     IMAGE_CHECK(R.string.source_structure_proof_value_image_check),
     IMAGE_WAIT(R.string.source_structure_proof_value_image_wait),
+    COLOR_CHECK(R.string.color_authoring_proof_check),
+    COLOR_WAIT(R.string.color_authoring_proof_wait),
     IMAGES_CHECK(R.string.combined_condition_proof_check),
     IMAGES_WAIT(R.string.combined_condition_proof_wait),
     FUNCTION_CALL(R.string.function_authoring_proof_call_value),
@@ -502,6 +517,7 @@ private data class ProofValueDraft(
     val reference: String = "observation",
     val settingKey: String = "",
     val targetId: String = "",
+    val colorTargetId: String = "",
     val timeout: String = "5",
     val threshold: String = "",
     val region: ProofRegionDraft = ProofRegionDraft(),
@@ -520,7 +536,7 @@ private data class ProofValueDraft(
     fun toValue(): PythonSourceValue? {
         if (!withinBounds()) return null
         val thresholdValue = threshold.imageThresholdOverride()
-        if (kind in listOf(ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT) &&
+        if (kind in listOf(ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT, ProofValueKind.COLOR_CHECK, ProofValueKind.COLOR_WAIT) &&
             ((threshold.isNotBlank() && thresholdValue == null) || !region.isValid)) return null
         return when (kind) {
             ProofValueKind.NONE -> PythonSourceValue.NoneLiteral
@@ -533,6 +549,10 @@ private data class ProofValueDraft(
             ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, thresholdValue, region.toRegion()) }
             ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeout.nonnegativeDouble()
                 ?.let { PythonSourceValue.ImageWait(targetId, it, thresholdValue, region.toRegion()) } else null
+            ProofValueKind.COLOR_CHECK -> colorTargetId.takeIf(String::isNotBlank)
+                ?.let { PythonSourceValue.ColorCheck(it, thresholdValue, region.toRegion()) }
+            ProofValueKind.COLOR_WAIT -> if (colorTargetId.isNotBlank()) timeout.nonnegativeDouble()
+                ?.let { PythonSourceValue.ColorWait(colorTargetId, it, thresholdValue, region.toRegion()) } else null
             ProofValueKind.IMAGES_CHECK -> imagesCondition.toCondition()?.let { PythonSourceValue.ImagesCheck(it) }
             ProofValueKind.IMAGES_WAIT -> timeout.nonnegativeDouble()?.let { seconds ->
                 imagesCondition.toCondition()?.let { PythonSourceValue.ImagesWait(it, seconds) }
@@ -558,12 +578,13 @@ private fun ProofGestureValueEditor(
     onChange: (ProofValueDraft) -> Unit,
     label: Int,
     imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
     settings: List<Pair<String, String>>,
     canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
 ) {
     ProofNestedForm {
         Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
-        ProofValueEditor(draft, onChange, imageTargets, settings, canReplace = canReplace)
+        ProofValueEditor(draft, onChange, imageTargets, colorTargets, settings, canReplace = canReplace)
     }
 }
 
@@ -574,6 +595,7 @@ private fun ProofGestureDurationEditor(
     draft: ProofValueDraft,
     onChange: (ProofValueDraft) -> Unit,
     imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
     settings: List<Pair<String, String>>,
     notice: Int,
     canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
@@ -581,7 +603,7 @@ private fun ProofGestureDurationEditor(
     ProofCheck(enabled, onEnabledChange, R.string.gesture_authoring_proof_custom_duration)
     Text(stringResource(notice), style = MaterialTheme.typography.bodySmall)
     if (enabled) ProofGestureValueEditor(draft, onChange, R.string.gesture_authoring_proof_duration,
-        imageTargets, settings, canReplace)
+        imageTargets, colorTargets, settings, canReplace)
 }
 
 @Composable
@@ -589,6 +611,7 @@ private fun ProofValueEditor(
     draft: ProofValueDraft,
     onChange: (ProofValueDraft) -> Unit,
     imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
     settings: List<Pair<String, String>>,
     literalOnly: Boolean = false,
     canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
@@ -597,7 +620,14 @@ private fun ProofValueEditor(
     ProofValueKind.entries.filter { !literalOnly || it in proofDefaultValueKinds }.chunked(2).forEach { options ->
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             options.forEach { option ->
-                val replacement = draft.copy(kind = option)
+                val replacement = draft.copy(kind = option,
+                    colorTargetId = draft.colorTargetId.ifBlank { colorTargets.firstOrNull()?.first.orEmpty() },
+                    imagesCondition = if (colorTargets.isNotEmpty() &&
+                        option in listOf(ProofValueKind.IMAGES_CHECK, ProofValueKind.IMAGES_WAIT) &&
+                        draft.imagesCondition.leaves().all { it.targetId.isBlank() }) {
+                        defaultImagesCondition(imageTargets, colorTargets)
+                    } else draft.imagesCondition,
+                )
                 TextButton(enabled = draft.kind != option && canReplace(replacement), onClick = { onChange(replacement) }) {
                     Text(stringResource(option.label))
                 }
@@ -633,40 +663,38 @@ private fun ProofValueEditor(
                 }
             }
         }
-        ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT -> {
-            if (imageTargets.isEmpty()) {
-                ProofField(draft.targetId, { onChange(draft.copy(targetId = it)) },
-                    R.string.source_structure_proof_target_id, draft.targetId.isBlank())
-            } else {
-                imageTargets.forEach { (id, name) ->
-                    TextButton(enabled = draft.targetId != id, onClick = { onChange(draft.copy(targetId = id)) }) {
-                        Text(name)
-                    }
-                }
-            }
-            ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) })
+        ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT,
+        ProofValueKind.COLOR_CHECK, ProofValueKind.COLOR_WAIT -> {
+            val isColor = draft.kind == ProofValueKind.COLOR_CHECK || draft.kind == ProofValueKind.COLOR_WAIT
+            val isWait = draft.kind == ProofValueKind.IMAGE_WAIT || draft.kind == ProofValueKind.COLOR_WAIT
+            ProofTargetPicker(if (isColor) draft.colorTargetId else draft.targetId,
+                { onChange(if (isColor) draft.copy(colorTargetId = it) else draft.copy(targetId = it)) },
+                if (isColor) colorTargets else imageTargets, isColor)
+            ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) }, isColor)
             ProofRegionEditor(draft.region, { onChange(draft.copy(region = it)) })
-            if (draft.kind == ProofValueKind.IMAGE_WAIT) {
+            if (isWait) {
                 ProofField(draft.timeout, { onChange(draft.copy(timeout = it)) },
                     R.string.source_structure_proof_timeout, draft.timeout.nonnegativeDouble() == null)
             }
-            Text(stringResource(if (draft.kind == ProofValueKind.IMAGE_WAIT)
-                R.string.source_structure_proof_wait_value_notice else R.string.source_structure_proof_check_value_notice),
-                style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(if (isColor && isWait) R.string.color_authoring_proof_wait_notice
+                else if (isColor) R.string.color_authoring_proof_check_notice
+                else if (isWait) R.string.source_structure_proof_wait_value_notice
+                else R.string.source_structure_proof_check_value_notice), style = MaterialTheme.typography.bodySmall)
         }
         ProofValueKind.IMAGES_CHECK, ProofValueKind.IMAGES_WAIT -> {
-            ProofImagesConditionEditor(draft.imagesCondition, { onChange(draft.copy(imagesCondition = it)) }, imageTargets)
+            ProofImagesConditionEditor(draft.imagesCondition, { onChange(draft.copy(imagesCondition = it)) }, imageTargets, colorTargets)
             if (draft.kind == ProofValueKind.IMAGES_WAIT) {
                 ProofField(draft.timeout, { onChange(draft.copy(timeout = it)) },
                     R.string.source_structure_proof_timeout, draft.timeout.nonnegativeDouble() == null)
             }
-            Text(stringResource(R.string.combined_condition_proof_value_notice),
+            Text(stringResource(if (draft.imagesCondition.hasColors) R.string.color_authoring_proof_mixed_value_notice
+                else R.string.combined_condition_proof_value_notice),
                 style = MaterialTheme.typography.bodySmall)
         }
         ProofValueKind.FUNCTION_CALL -> {
             ProofField(draft.functionName, { onChange(draft.copy(functionName = it)) },
                 R.string.source_structure_proof_function_name, !draft.functionName.isPythonProofIdentifier())
-            ProofArgumentsEditor(draft.arguments, { onChange(draft.copy(arguments = it)) }, imageTargets, settings,
+            ProofArgumentsEditor(draft.arguments, { onChange(draft.copy(arguments = it)) }, imageTargets, colorTargets, settings,
                 canReplace = { canReplace(draft.copy(arguments = it)) })
             Text(stringResource(R.string.function_authoring_proof_call_notice), style = MaterialTheme.typography.bodySmall)
         }
@@ -734,6 +762,7 @@ private fun ProofParametersEditor(
     parameters: List<ProofParameterDraft>,
     onChange: (List<ProofParameterDraft>) -> Unit,
     imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
     settings: List<Pair<String, String>>,
 ) {
     Text(stringResource(R.string.function_authoring_proof_parameters), style = MaterialTheme.typography.titleSmall)
@@ -751,7 +780,7 @@ private fun ProofParametersEditor(
             ProofCheck(parameter.hasDefault, { onChange(replacing(parameter.copy(hasDefault = it))) },
                 R.string.function_authoring_proof_has_default)
             if (parameter.hasDefault) ProofValueEditor(parameter.defaultValue,
-                { onChange(replacing(parameter.copy(defaultValue = it))) }, imageTargets, settings, literalOnly = true)
+                { onChange(replacing(parameter.copy(defaultValue = it))) }, imageTargets, colorTargets, settings, literalOnly = true)
             TextButton(onClick = { onChange(parameters.filterIndexed { position, _ -> position != index }) }) {
                 Text(stringResource(R.string.function_authoring_proof_remove_parameter))
             }
@@ -773,6 +802,7 @@ private fun ProofArgumentsEditor(
     arguments: List<ProofArgumentDraft>,
     onChange: (List<ProofArgumentDraft>) -> Unit,
     imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
     settings: List<Pair<String, String>>,
     canReplace: (List<ProofArgumentDraft>) -> Boolean,
 ) {
@@ -790,7 +820,7 @@ private fun ProofArgumentsEditor(
             if (argument.named) ProofField(argument.name, { onChange(replacing(argument.copy(name = it))) },
                 R.string.function_authoring_proof_parameter_name, !argument.name.isPythonProofIdentifier() ||
                     arguments.count { it.named && it.name.normalizedPythonName() == argument.name.normalizedPythonName() } > 1)
-            ProofValueEditor(argument.value, { onChange(replacing(argument.copy(value = it))) }, imageTargets, settings,
+            ProofValueEditor(argument.value, { onChange(replacing(argument.copy(value = it))) }, imageTargets, colorTargets, settings,
                 canReplace = { value -> canReplace(replacing(argument.copy(value = value))) })
             TextButton(onClick = { onChange(arguments.filterIndexed { position, _ -> position != index }) }) {
                 Text(stringResource(R.string.function_authoring_proof_remove_argument))
@@ -837,6 +867,7 @@ private val pythonProofKeywords = setOf("False", "None", "True", "and", "as", "a
 
 private enum class ProofImagesConditionKind(val label: Int) {
     IMAGE(R.string.combined_condition_proof_image),
+    COLOR(R.string.color_authoring_proof_visible),
     ALL(R.string.combined_condition_proof_all),
     ANY(R.string.combined_condition_proof_any),
     NOT(R.string.combined_condition_proof_not),
@@ -853,24 +884,29 @@ private data class ProofImagesConditionDraft(
 ) {
     val nodeCount: Int get() = 1 + children.sumOf { it.nodeCount }
     val depth: Int get() = 1 + (children.maxOfOrNull { it.depth } ?: 0)
+    val isLeaf: Boolean get() = kind == ProofImagesConditionKind.IMAGE || kind == ProofImagesConditionKind.COLOR
+    val hasColors: Boolean get() = leaves().any { it.kind == ProofImagesConditionKind.COLOR }
 
-    fun images(): List<ProofImagesConditionDraft> = if (kind == ProofImagesConditionKind.IMAGE) listOf(this)
-        else children.flatMap { it.images() }
+    fun leaves(): List<ProofImagesConditionDraft> = if (isLeaf) listOf(this)
+        else children.flatMap { it.leaves() }
 
     fun withinBounds(): Boolean = nodeCount <= 64 && depth <= 8
 
     fun toCondition(): PythonSourceImageCondition? {
         if (!withinBounds()) return null
-        val images = images()
-        if (images.isEmpty() || images.any {
+        val leaves = leaves()
+        if (leaves.isEmpty() || leaves.any {
                 it.alias.isBlank() || it.targetId.isBlank() ||
                     (it.threshold.isNotBlank() && it.threshold.imageThresholdOverride() == null) || !it.region.isValid
-            } || images.map { it.alias }.distinct().size != images.size) return null
+            } || leaves.map { it.alias }.distinct().size != leaves.size) return null
         return toConditionNode()
     }
 
     private fun toConditionNode(): PythonSourceImageCondition? = when (kind) {
-        ProofImagesConditionKind.IMAGE -> PythonSourceImageCondition.Image(alias, targetId, threshold.imageThresholdOverride(), region.toRegion())
+        ProofImagesConditionKind.IMAGE -> PythonSourceImageCondition.Image(alias, targetId,
+            threshold.imageThresholdOverride(), region.toRegion())
+        ProofImagesConditionKind.COLOR -> PythonSourceImageCondition.Color(alias, targetId,
+            threshold.imageThresholdOverride(), region.toRegion())
         ProofImagesConditionKind.ALL, ProofImagesConditionKind.ANY -> {
             val converted = children.map { it.toConditionNode() }
             if (converted.isEmpty() || converted.any { it == null }) null
@@ -880,16 +916,24 @@ private data class ProofImagesConditionDraft(
         ProofImagesConditionKind.NOT -> children.singleOrNull()?.toConditionNode()?.let { PythonSourceImageCondition.Not(it) }
     }
 
-    fun changeKind(next: ProofImagesConditionKind): ProofImagesConditionDraft = when {
+    fun changeKind(next: ProofImagesConditionKind, targets: List<Pair<String, String>>): ProofImagesConditionDraft = when {
         next == kind -> this
-        next == ProofImagesConditionKind.IMAGE -> images().firstOrNull() ?: ProofImagesConditionDraft()
+        next == ProofImagesConditionKind.IMAGE || next == ProofImagesConditionKind.COLOR ->
+            leaves().firstOrNull { it.kind == next } ?: if (isLeaf) copy(kind = next,
+                targetId = targets.firstOrNull()?.first.orEmpty(), children = emptyList())
+            else ProofImagesConditionDraft(kind = next, targetId = targets.firstOrNull()?.first.orEmpty())
         next == ProofImagesConditionKind.NOT -> ProofImagesConditionDraft(kind = next, children = listOf(this))
         kind == ProofImagesConditionKind.ALL || kind == ProofImagesConditionKind.ANY -> copy(kind = next)
         else -> ProofImagesConditionDraft(kind = next, children = listOf(this))
     }
 }
 
-private fun defaultImagesCondition(targets: List<Pair<String, String>>): ProofImagesConditionDraft {
+private fun defaultImagesCondition(
+    targets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>> = emptyList(),
+): ProofImagesConditionDraft {
+    if (targets.isEmpty() && colorTargets.isNotEmpty()) return ProofImagesConditionDraft(
+        kind = ProofImagesConditionKind.COLOR, alias = "color_1", targetId = colorTargets.first().first)
     val ready = targets.firstOrNull { it.first.equals("ready", true) || it.second.equals("ready", true) }
         ?: targets.firstOrNull()
     val done = targets.firstOrNull { it.first != ready?.first &&
@@ -910,25 +954,32 @@ private fun ProofImagesConditionEditor(
     draft: ProofImagesConditionDraft,
     onChange: (ProofImagesConditionDraft) -> Unit,
     targets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
 ) {
-    Text(stringResource(R.string.combined_condition_proof_screen_notice), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(if (draft.hasColors) R.string.color_authoring_proof_mixed_screen_notice
+        else R.string.combined_condition_proof_screen_notice), style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.combined_condition_proof_limits, draft.nodeCount, draft.depth),
         style = MaterialTheme.typography.bodySmall)
-    val aliases = draft.images().map { it.alias }
+    val aliases = draft.leaves().map { it.alias }
     ProofImagesConditionNode(
         draft = draft,
         onChange = { if (it.withinBounds()) onChange(it) },
         canReplace = { it.withinBounds() },
         targets = targets,
+        colorTargets = colorTargets,
         aliases = aliases,
-        newImage = {
+        newLeaf = { kind ->
+            val prefix = if (kind == ProofImagesConditionKind.COLOR) "color" else "image"
+            val candidates = if (kind == ProofImagesConditionKind.COLOR) colorTargets else targets
             var index = 1
-            while ("image_$index" in aliases) index++
-            ProofImagesConditionDraft(alias = "image_$index", targetId = targets.firstOrNull()?.first.orEmpty())
+            while ("${prefix}_$index" in aliases) index++
+            ProofImagesConditionDraft(kind = kind, alias = "${prefix}_$index",
+                targetId = candidates.firstOrNull()?.first.orEmpty())
         },
     )
     if (draft.toCondition() == null) {
-        Text(stringResource(R.string.combined_condition_proof_invalid), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(if (draft.hasColors) R.string.color_authoring_proof_mixed_invalid
+            else R.string.combined_condition_proof_invalid), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -938,8 +989,9 @@ private fun ProofImagesConditionNode(
     onChange: (ProofImagesConditionDraft) -> Unit,
     canReplace: (ProofImagesConditionDraft) -> Boolean,
     targets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
     aliases: List<String>,
-    newImage: () -> ProofImagesConditionDraft,
+    newLeaf: (ProofImagesConditionKind) -> ProofImagesConditionDraft,
 ) {
     val guideColor = MaterialTheme.colorScheme.outlineVariant
     Column(
@@ -952,7 +1004,8 @@ private fun ProofImagesConditionNode(
         ProofImagesConditionKind.entries.chunked(2).forEach { options ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 options.forEach { option ->
-                    val replacement = draft.changeKind(option)
+                    val replacement = draft.changeKind(option,
+                        if (option == ProofImagesConditionKind.COLOR) colorTargets else targets)
                     TextButton(enabled = draft.kind != option && canReplace(replacement),
                         onClick = { onChange(replacement) }) {
                         Text(stringResource(option.label))
@@ -960,22 +1013,13 @@ private fun ProofImagesConditionNode(
                 }
             }
         }
-        if (draft.kind == ProofImagesConditionKind.IMAGE) {
+        if (draft.isLeaf) {
+            val isColor = draft.kind == ProofImagesConditionKind.COLOR
             ProofField(draft.alias, { onChange(draft.copy(alias = it)) }, R.string.combined_condition_proof_alias,
                 draft.alias.isBlank() || aliases.count { it == draft.alias } > 1)
-            if (targets.isEmpty()) {
-                ProofField(draft.targetId, { onChange(draft.copy(targetId = it)) },
-                    R.string.source_structure_proof_target_id, draft.targetId.isBlank())
-                Text(stringResource(R.string.source_structure_proof_target_manual), style = MaterialTheme.typography.bodySmall)
-            } else {
-                Text(stringResource(R.string.source_structure_proof_target), style = MaterialTheme.typography.bodySmall)
-                targets.forEach { (id, name) ->
-                    TextButton(enabled = draft.targetId != id, onClick = { onChange(draft.copy(targetId = id)) }) {
-                        Text(name)
-                    }
-                }
-            }
-            ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) })
+            ProofTargetPicker(draft.targetId, { onChange(draft.copy(targetId = it)) },
+                if (isColor) colorTargets else targets, isColor)
+            ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) }, isColor)
             ProofRegionEditor(draft.region, { onChange(draft.copy(region = it)) })
         } else {
             draft.children.forEachIndexed { index, child ->
@@ -983,7 +1027,7 @@ private fun ProofImagesConditionNode(
                     children = draft.children.mapIndexed { position, old -> if (position == index) replacement else old },
                 )
                 ProofImagesConditionNode(child, { onChange(replacing(it)) }, { canReplace(replacing(it)) },
-                    targets, aliases, newImage)
+                    targets, colorTargets, aliases, newLeaf)
                 if (draft.kind != ProofImagesConditionKind.NOT) {
                     TextButton(enabled = draft.children.size > 1, onClick = {
                         onChange(draft.copy(children = draft.children.filterIndexed { position, _ -> position != index }))
@@ -991,9 +1035,13 @@ private fun ProofImagesConditionNode(
                 }
             }
             if (draft.kind != ProofImagesConditionKind.NOT) {
-                val appended = draft.copy(children = draft.children + newImage())
-                TextButton(enabled = canReplace(appended), onClick = { onChange(appended) }) {
+                val appendedImage = draft.copy(children = draft.children + newLeaf(ProofImagesConditionKind.IMAGE))
+                TextButton(enabled = canReplace(appendedImage), onClick = { onChange(appendedImage) }) {
                     Text(stringResource(R.string.combined_condition_proof_add))
+                }
+                val appendedColor = draft.copy(children = draft.children + newLeaf(ProofImagesConditionKind.COLOR))
+                TextButton(enabled = canReplace(appendedColor), onClick = { onChange(appendedColor) }) {
+                    Text(stringResource(R.string.color_authoring_proof_add_condition))
                 }
             }
         }
@@ -1001,10 +1049,32 @@ private fun ProofImagesConditionNode(
 }
 
 @Composable
-private fun ProofThresholdField(value: String, onChange: (String) -> Unit) {
-    ProofField(value, onChange, R.string.source_structure_proof_threshold_override,
+private fun ProofTargetPicker(
+    targetId: String,
+    onChange: (String) -> Unit,
+    targets: List<Pair<String, String>>,
+    isColor: Boolean,
+) {
+    if (targets.isEmpty()) {
+        ProofField(targetId, onChange, if (isColor) R.string.color_authoring_proof_target_id
+            else R.string.source_structure_proof_target_id, targetId.isBlank())
+        Text(stringResource(R.string.source_structure_proof_target_manual), style = MaterialTheme.typography.bodySmall)
+    } else {
+        Text(stringResource(if (isColor) R.string.color_authoring_proof_target
+            else R.string.source_structure_proof_target), style = MaterialTheme.typography.bodySmall)
+        targets.forEach { (id, name) ->
+            TextButton(enabled = targetId != id, onClick = { onChange(id) }) { Text(name) }
+        }
+    }
+}
+
+@Composable
+private fun ProofThresholdField(value: String, onChange: (String) -> Unit, isColor: Boolean = false) {
+    ProofField(value, onChange, if (isColor) R.string.color_authoring_proof_threshold_override
+        else R.string.source_structure_proof_threshold_override,
         value.isNotBlank() && value.imageThresholdOverride() == null)
-    Text(stringResource(R.string.source_structure_proof_threshold_notice), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(if (isColor) R.string.color_authoring_proof_threshold_notice
+        else R.string.source_structure_proof_threshold_notice), style = MaterialTheme.typography.bodySmall)
 }
 
 /** Temporary override form; a disabled override is omitted from the Python call. */

@@ -31,7 +31,17 @@ class AdvancedOverlayImageCaptureMenuTest {
         verifyCropSurvivesDisposal(Rect(25, 30, 100, 90))
     }
 
-    private fun verifyCropSurvivesDisposal(selection: Rect) {
+    @Test
+    fun `color capture uses the same independent full frame crop ownership`() {
+        verifyCropSurvivesDisposal(Rect(0, 0, 160, 120), colorCapture = true)
+    }
+
+    @Test
+    fun `color sampling can finish after its smaller crop selector is destroyed`() {
+        verifyCropSurvivesDisposal(Rect(25, 30, 100, 90), colorCapture = true)
+    }
+
+    private fun verifyCropSurvivesDisposal(selection: Rect, colorCapture: Boolean = false) {
         var submittedArea: Rect? = null
         var submittedBitmap: Bitmap? = null
         var cancellations = 0
@@ -40,6 +50,7 @@ class AdvancedOverlayImageCaptureMenuTest {
             onSave = { area, bitmap -> submittedArea = area; submittedBitmap = bitmap },
             onCancelled = { cancellations++ },
             onClose = {},
+            colorCapture = colorCapture,
         )
         val frame = Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
         val selector = menu.field<SelectorController>("selector")
@@ -60,6 +71,7 @@ class AdvancedOverlayImageCaptureMenuTest {
         assertNull(selector.screenshot)
         assertFalse("Close must not recycle an image already submitted for saving", crop.isRecycled)
         assertEquals(Color.MAGENTA, crop.getPixel(0, 0))
+        if (colorCapture) assertEquals(0xFF00FF, capturedColorRgb(crop))
         assertEquals(1, cancellations)
         crop.recycle()
     }

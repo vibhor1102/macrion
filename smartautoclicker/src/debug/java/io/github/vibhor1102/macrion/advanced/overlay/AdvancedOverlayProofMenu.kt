@@ -36,11 +36,13 @@ internal class AdvancedOverlayProofMenu(
     private val onAttached: (Boolean) -> Unit = {},
     private val onDisposed: () -> Unit = {},
     private val onCaptureTarget: () -> Unit = {},
+    private val onCaptureColor: () -> Unit = {},
 ) : OverlayMenu(theme = UiR.style.AppTheme) {
 
     private val runButtonId = View.generateViewId()
     private val settingsButtonId = View.generateViewId()
     private val captureButtonId = View.generateViewId()
+    private val colorCaptureButtonId = View.generateViewId()
     private val feedbackButtonId = View.generateViewId()
     private val closeButtonId = View.generateViewId()
     private lateinit var menuView: ViewGroup
@@ -87,6 +89,7 @@ internal class AdvancedOverlayProofMenu(
                 OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow, R.string.overlay_macro_proof_play),
                 OverlayMenuButton(settingsButtonId, UiR.drawable.ic_settings_filled, R.string.overlay_macro_proof_settings),
                 OverlayMenuButton(captureButtonId, UiR.drawable.ic_capture, R.string.advanced_capture_proof_title),
+                OverlayMenuButton(colorCaptureButtonId, UiR.drawable.ic_color_condition, R.string.advanced_color_capture_proof_title),
                 OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_read, R.string.overlay_macro_proof_feedback),
                 OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
                 OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
@@ -123,6 +126,7 @@ internal class AdvancedOverlayProofMenu(
         )
         setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded && !current.imageCaptureBusy)
         setMenuItemViewEnabled(menuView.findOverlayView(captureButtonId), current.canCaptureTarget)
+        setMenuItemViewEnabled(menuView.findOverlayView(colorCaptureButtonId), current.canCaptureTarget)
         setMenuItemViewEnabled(menuView.findOverlayView(feedbackButtonId), canShowFeedback(current))
         setMenuItemViewEnabled(
             menuView.findOverlayView(closeButtonId),
@@ -143,6 +147,7 @@ internal class AdvancedOverlayProofMenu(
                 )
             }
             captureButtonId -> if (current.canCaptureTarget) onCaptureTarget()
+            colorCaptureButtonId -> if (current.canCaptureTarget) onCaptureColor()
             feedbackButtonId -> if (canShowFeedback(current)) {
                 overlayManager.navigateTo(
                     context,

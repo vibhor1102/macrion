@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal proof controls, not approved production UI. -->
+    <string name="color_authoring_proof_if" translatable="false">Wait for color</string>
+    <string name="color_authoring_proof_group" translatable="false">Color-linked group</string>
+    <string name="color_authoring_proof_check" translatable="false">Check color now</string>
+    <string name="color_authoring_proof_wait" translatable="false">Wait for color result</string>
+    <string name="color_authoring_proof_visible" translatable="false">Color visible</string>
+    <string name="color_authoring_proof_target_id" translatable="false">Color target ID</string>
+    <string name="color_authoring_proof_target" translatable="false">Choose a color target</string>
+    <string name="color_authoring_proof_threshold_override" translatable="false">Color threshold override (%)</string>
+    <string name="color_authoring_proof_threshold_notice" translatable="false">Leave empty to use the target default. An override stays fixed for this use. Enter a whole number from 1 to 20; higher values allow more color difference.</string>
+    <string name="color_authoring_proof_group_notice" translatable="false">Recheck this color after getting an execution turn. Add actions inside the allowed branch; Else handles a color that disappeared.</string>
+    <string name="color_authoring_proof_wait_notice" translatable="false">Returns a new color match, or None when no color matches within the time limit. Set variable retains that observation; If value checks whether a match was found.</string>
+    <string name="color_authoring_proof_check_notice" translatable="false">Checks the current screen once and returns a new color match or None. Set variable retains that observation; If value checks whether a match was found.</string>
+    <string name="color_authoring_proof_add_condition" translatable="false">Add color condition</string>
+    <string name="color_authoring_proof_mixed_screen_notice" translatable="false">All image and color checks use one captured screen per attempt. A wait has one time limit for the whole condition; earlier matches are not remembered.</string>
+    <string name="color_authoring_proof_mixed_group_notice" translatable="false">Recheck the whole condition on a fresh captured screen after getting an execution turn. Tap fresh match offers only targets guaranteed present when this condition succeeds.</string>
+    <string name="color_authoring_proof_mixed_value_notice" translatable="false">Success returns the matches by name, including None for absent targets. A false condition or expired wait returns None. Set variable retains the observation.</string>
+    <string name="color_authoring_proof_mixed_invalid" translatable="false">Every image or color condition needs a target of its kind, a unique nonblank match name, and valid detection overrides.</string>
+</resources>

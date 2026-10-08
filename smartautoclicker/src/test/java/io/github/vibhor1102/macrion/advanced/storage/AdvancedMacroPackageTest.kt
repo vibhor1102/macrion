@@ -164,6 +164,105 @@ class AdvancedMacroPackageTest {
     }
 
     @Test
+    fun `color only packages carry exact metadata source and choices with independently editable copies`() {
+        val color = colorTarget().copy(threshold = 19)
+        val authored = draft().copy(imageTargets = emptyList(), colorTargets = listOf(color))
+        val original = store.create(authored, chosenValues())
+        val bytes = export(original.id)
+        val entries = unzip(bytes)
+        assertEquals(setOf("manifest.json", "program.py"), entries.keys)
+        assertArrayEquals(authored.source.toByteArray(Charsets.UTF_8), entries.getValue("program.py"))
+
+        val imported = store.importPackage(ByteArrayInputStream(bytes))
+        assertNotEquals(original.id, imported.id)
+        assertEquals(1L, imported.revision)
+        assertTrue(imported.draft.imageTargets.isEmpty())
+        assertEquals(authored, imported.draft)
+        assertEquals(chosenValues(), imported.chosenValues)
+        assertEquals(chosenValues(), imported.settingValues())
+
+        val changed = color.copy(rgb = 0, area = AdvancedScreenRect(0, 0, 100, 80), threshold = 1)
+        store.save(imported.id, imported.draft.copy(colorTargets = putAdvancedColorTarget(imported.draft.colorTargets,
+            changed)), 1)
+        store.updateChosenValues(imported.id, mapOf("enabled" to AdvancedSettingValue.BooleanValue(true)))
+        assertEquals(listOf(changed), store.load(imported.id).draft.colorTargets)
+        assertEquals(listOf(color), store.load(original.id).draft.colorTargets)
+        assertEquals(chosenValues(), store.load(original.id).chosenValues)
+        assertEquals(listOf(color), AdvancedMacroPackage.read(ByteArrayInputStream(bytes)).draft.colorTargets)
+    }
+
+    @Test
+    fun `portable colors reject malformed numeric metadata collisions and oversized target collections atomically`() {
+        val original = store.create(draft().copy(colorTargets = listOf(colorTarget())), chosenValues())
+        val entries = unzip(export(original.id))
+        val originalManifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+
+        // Old package versions have no colors, and remain readable without inventing definitions.
+        val legacy = JSONObject(originalManifest.toString()).apply { remove("colorTargets") }
+        val legacyCopy = store.importPackage(ByteArrayInputStream(zip(entries +
+            ("manifest.json" to legacy.toString().toByteArray(Charsets.UTF_8)))))
+        assertTrue(legacyCopy.draft.colorTargets.isEmpty())
+        assertEquals(chosenValues(), legacyCopy.chosenValues)
+
+        val changes = mutableListOf<Pair<String, (JSONObject) -> Unit>>(
+            "null colors" to { it.put("colorTargets", JSONObject.NULL) },
+            "object colors" to { it.put("colorTargets", JSONObject()) },
+            "nonobject color" to { it.put("colorTargets", JSONArray().put("color")) },
+            "image color key collision" to { it.getJSONArray("colorTargets").getJSONObject(0).put("id", "ready") },
+            "duplicate color" to {
+                val targets = it.getJSONArray("colorTargets")
+                targets.put(JSONObject(targets.getJSONObject(0).toString()))
+            },
+            "combined target cap" to {
+                val color = it.getJSONArray("colorTargets").getJSONObject(0)
+                it.put("colorTargets", JSONArray().also { targets ->
+                    repeat(63) { index -> targets.put(JSONObject(color.toString()).put("id", "color_$index")) }
+                })
+            },
+            "missing rgb" to { it.getJSONArray("colorTargets").getJSONObject(0).remove("rgb") },
+            "missing frame" to { it.getJSONArray("colorTargets").getJSONObject(0).remove("frameHeight") },
+            "null area" to { it.getJSONArray("colorTargets").getJSONObject(0).put("area", JSONObject.NULL) },
+            "missing area coordinate" to {
+                it.getJSONArray("colorTargets").getJSONObject(0).getJSONObject("area").remove("bottom")
+            },
+            "empty area" to { it.getJSONArray("colorTargets").getJSONObject(0).getJSONObject("area").put("right", 10) },
+            "area outside frame" to {
+                it.getJSONArray("colorTargets").getJSONObject(0).getJSONObject("area").put("bottom", 81)
+            },
+        )
+        for (value in listOf("1122867", 1122867.5, true, JSONObject.NULL, -1, 0x1000000, Long.MAX_VALUE)) {
+            changes.add("rgb $value" to { it.getJSONArray("colorTargets").getJSONObject(0).put("rgb", value) })
+        }
+        for (value in listOf("100", 100.5, true, JSONObject.NULL, 0, -1, Long.MAX_VALUE)) {
+            changes.add("frame width $value" to { it.getJSONArray("colorTargets").getJSONObject(0).put("frameWidth", value) })
+        }
+        for (value in listOf("10", 10.5, true, JSONObject.NULL, -1, Long.MAX_VALUE)) {
+            changes.add("area left $value" to {
+                it.getJSONArray("colorTargets").getJSONObject(0).getJSONObject("area").put("left", value)
+            })
+        }
+        for (value in listOf("5", 5.5, true, JSONObject.NULL, 0, 21, Long.MAX_VALUE)) {
+            changes.add("color threshold $value" to { it.getJSONArray("colorTargets").getJSONObject(0).put("threshold", value) })
+        }
+        changes.forEach { (description, change) ->
+            val manifest = JSONObject(originalManifest.toString())
+            change(manifest)
+            assertImportRejected(description,
+                zip(entries + ("manifest.json" to manifest.toString().toByteArray(Charsets.UTF_8))))
+        }
+        // Serialize first: JSONObject.toString would normalize an authored 5.0 back to 5.
+        val manifestText = originalManifest.toString()
+        for ((field, integer) in listOf("rgb" to colorTarget().rgb, "frameWidth" to 100,
+            "threshold" to 5, "left" to 10)) {
+            val encodedInteger = "\"$field\":$integer"
+            assertTrue("Missing serialized $field", manifestText.contains(encodedInteger))
+            val malformed = manifestText.replace(encodedInteger, "$encodedInteger.0")
+            assertImportRejected("float integer color $field",
+                zip(entries + ("manifest.json" to malformed.toByteArray(Charsets.UTF_8))))
+        }
+    }
+
+    @Test
     fun `malformed portable capture geometry cannot publish an imported copy`() {
         val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(10, 20, 30, 40))
         val created = store.create(draft().copy(imageTargets = draft().imageTargets.map { it.copy(geometry = geometry) }))
@@ -401,6 +500,9 @@ class AdvancedMacroPackageTest {
         "delay" to AdvancedSettingValue.DecimalValue(1.25),
         "text" to AdvancedSettingValue.TextValue("chosen 🍃\r\nline"),
     )
+
+    private fun colorTarget() = AdvancedColorTarget("status_color", "Status color", 0xAABBCC,
+        100, 80, AdvancedScreenRect(10, 20, 30, 40))
 
     private class TrackingOutput : ByteArrayOutputStream() {
         var closed = false

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_color_capture_proof_title" translatable="false">Capture color</string>
+    <string name="advanced_color_capture_proof_default_name" translatable="false">Captured color</string>
+    <string name="advanced_image_capture_proof_default_name" translatable="false">Captured image</string>
+    <string name="advanced_color_capture_proof_notice" translatable="false">Select a color area from a fresh screen capture. The target stores its average RGB and exact pixel bounds in this display. It does not store an image.</string>
+    <string name="advanced_color_capture_proof_save" translatable="false">Save captured color</string>
+    <string name="advanced_capture_proof_conflicting_key" translatable="false">This key belongs to another target type. Choose a different key.</string>
+</resources>

@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
@@ -37,6 +38,7 @@ internal class ScreenProofCapabilities(
     private val settingReader: (suspend (String) -> AdvancedSettingValue)? = null,
     private val detectorFactory: () -> ImageDetector? = NativeDetector::newInstance,
     private val allowDisplayGestures: Boolean = false,
+    ownedColorTargets: List<AdvancedColorTarget> = emptyList(),
     private val ensureSessionUsable: () -> Unit,
 ) : PythonWorkerCapabilityExecutor {
     private val area = Rect(targetArea)
@@ -47,12 +49,16 @@ internal class ScreenProofCapabilities(
     private val targetThresholds = ownedImageTargets?.associate { it.id to it.threshold }
         ?: mapOf("ready" to AdvancedImageTarget.DEFAULT_THRESHOLD, "done" to AdvancedImageTarget.DEFAULT_THRESHOLD)
     private val targetGeometry = ownedImageTargets?.associate { it.id to it.geometry } ?: emptyMap()
+    private val colorTargets = ownedColorTargets.map { it.copy(area = it.area.copy()) }.associateBy { it.id }
     private val nativeMutex = Mutex()
     private val gestureMutex = Mutex()
     private var detector: ImageDetector? = null
     private var closed = false
 
     init {
+        val imageIds = ownedImageTargets?.map { it.id } ?: listOf("ready", "done")
+        val allIds = imageIds + ownedColorTargets.map { it.id }
+        require(allIds.distinct().size == allIds.size) { "The macro has duplicate screen target IDs." }
         require(!allowDisplayGestures || ownedImageTargets != null && ownedImageTargets.all { it.geometry != null }) {
             "Screen macros need captured image targets with recorded display geometry."
         }
@@ -79,6 +85,10 @@ internal class ScreenProofCapabilities(
             ) { "The diagnostic target is outside the captured display." }
             ensureSessionUsable()
             decodeOwnedTargets()
+            colorTargets.values.forEach { target ->
+                ensureSessionUsable()
+                resolveScreenProofColorSearch(JSONObject(), target, dimensions.x, dimensions.y)
+            }
             detector = checkNotNull(detectorFactory()) { "The image detection engine is unavailable." }
             checkNotNull(detector).init()
         }
@@ -89,6 +99,8 @@ internal class ScreenProofCapabilities(
         return when (operation) {
             "detect_image" -> detect(arguments.getString("target"), arguments)
             "detect_images" -> detectImages(arguments)
+            "detect_color" -> detectColor(arguments)
+            "detect_screen" -> detectScreen(arguments)
             "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
             "read_setting" -> readSetting(arguments.getString("key"))
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
@@ -191,6 +203,84 @@ internal class ScreenProofCapabilities(
         )
     }
 
+    private suspend fun detectColor(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            val check = resolveColorCheck(arguments)
+            val match = withScreenFrame("advanced-screen-proof:color") { activeDetector, frame ->
+                colorMatch(activeDetector.detectColor(check.color, check.area, check.threshold), frame, check)
+            }
+            detectionCheckpoint()
+            JSONObject().put("match", match).toString()
+        }
+    }
+
+    /** Mixed conditions are one observation: every check uses the same acquired and pinned frame. */
+    private suspend fun detectScreen(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            require(arguments.keys().asSequence().toSet() == setOf("checks")) {
+                "A combined screen request must contain only its checks."
+            }
+            val definitions = arguments.get("checks") as? JSONObject
+                ?: throw IllegalArgumentException("Screen checks must be an object of named checks.")
+            require(definitions.length() in 1..MAX_COMBINED_IMAGE_CHECKS) {
+                "A combined screen request needs from 1 to $MAX_COMBINED_IMAGE_CHECKS checks."
+            }
+            val checks = definitions.keys().asSequence().map { alias ->
+                require(alias.isNotEmpty()) { "A screen check alias must be nonempty." }
+                val definition = definitions.get(alias) as? JSONObject
+                    ?: throw IllegalArgumentException("Screen check '$alias' must be an object.")
+                require(definition.keys().asSequence().all {
+                    it == "kind" || it == "target" || it == "threshold" || it == "region"
+                }) { "Screen check '$alias' contains an unsupported option." }
+                val kind = definition.opt("kind") as? String
+                    ?: throw IllegalArgumentException("Screen check '$alias' needs an image or color kind.")
+                val options = JSONObject().apply {
+                    definition.keys().asSequence().filter { it != "kind" }.forEach { put(it, definition.get(it)) }
+                }
+                val check = when (kind) {
+                    "image" -> {
+                        val target = options.opt("target") as? String
+                            ?: throw IllegalArgumentException("Screen check '$alias' needs an owned target ID.")
+                        ScreenCheck.Image(resolveImageCheck(target, options))
+                    }
+                    "color" -> ScreenCheck.Color(resolveColorCheck(options))
+                    else -> throw IllegalArgumentException("Unknown screen check kind: $kind")
+                }
+                alias to check
+            }.toList()
+            val matches = withScreenFrame("advanced-screen-proof:screen") { activeDetector, frame ->
+                JSONObject().apply {
+                    checks.forEach { (alias, check) ->
+                        detectionCheckpoint()
+                        put(alias, when (check) {
+                            is ScreenCheck.Image -> check.value.let { image ->
+                                imageMatch(activeDetector.detectImage(image.target, image.search.templateWidth,
+                                    image.search.templateHeight, image.search.area, image.threshold), frame, image)
+                            }
+                            is ScreenCheck.Color -> check.value.let { color ->
+                                colorMatch(activeDetector.detectColor(color.color, color.area, color.threshold), frame, color)
+                            }
+                        })
+                    }
+                }
+            }
+            detectionCheckpoint()
+            JSONObject().put("matches", matches).toString()
+        }
+    }
+
+    private fun resolveColorCheck(arguments: JSONObject): ScreenProofColorSearch {
+        require(arguments.keys().asSequence().all { it == "target" || it == "threshold" || it == "region" }) {
+            "A color check contains an unsupported option."
+        }
+        val targetName = arguments.opt("target") as? String
+            ?: throw IllegalArgumentException("A color check needs an owned target ID.")
+        val target = colorTargets[targetName] ?: throw IllegalArgumentException("Unknown color target: $targetName")
+        return resolveScreenProofColorSearch(arguments, target, dimensions.x, dimensions.y)
+    }
+
     private suspend fun detectionCheckpoint() {
         currentCoroutineContext().ensureActive()
         ensureSessionUsable()
@@ -230,6 +320,20 @@ internal class ScreenProofCapabilities(
     }
 
     private data class ImageCheck(val target: Bitmap, val threshold: Int, val search: ScreenProofImageSearch)
+
+    private sealed interface ScreenCheck {
+        data class Image(val value: ImageCheck) : ScreenCheck
+        data class Color(val value: ScreenProofColorSearch) : ScreenCheck
+    }
+
+    private fun colorMatch(result: DetectionResult, frame: Bitmap, color: ScreenProofColorSearch): Any {
+        if (!result.isDetected) return JSONObject.NULL
+        check(color.area.contains(result.position.x, result.position.y)) {
+            "The color engine returned a position outside the requested region."
+        }
+        return JSONObject().put("x", result.position.x).put("y", result.position.y)
+            .put("frameWidth", frame.width).put("frameHeight", frame.height).put("threshold", color.threshold)
+    }
 
     private suspend fun gesture(options: ScreenProofGestureOptions): String = gestureMutex.withLock {
         withContext(Dispatchers.Main.immediate) {

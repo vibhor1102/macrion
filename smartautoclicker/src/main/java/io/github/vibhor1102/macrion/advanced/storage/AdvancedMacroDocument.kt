@@ -10,6 +10,7 @@ data class AdvancedMacroDraft(
     val source: String,
     val imageTargets: List<AdvancedImageTarget> = emptyList(),
     val settings: List<AdvancedSettingDeclaration> = emptyList(),
+    val colorTargets: List<AdvancedColorTarget> = emptyList(),
 )
 
 /** Image bytes belong to this macro, rather than a shared or externally referenced file. */
@@ -25,6 +26,41 @@ data class AdvancedImageTarget(
         const val DEFAULT_THRESHOLD = 5
         const val MIN_THRESHOLD = 1
         const val MAX_THRESHOLD = 20
+    }
+}
+
+/** Opaque RGB searched in a fixed region of the macro's exact reference display. */
+data class AdvancedColorTarget(
+    val id: String,
+    val name: String,
+    val rgb: Int,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val area: AdvancedScreenRect,
+    val threshold: Int = DEFAULT_THRESHOLD,
+) {
+    companion object {
+        const val DEFAULT_THRESHOLD = 5
+        const val MIN_THRESHOLD = 1
+        const val MAX_THRESHOLD = 20
+    }
+}
+
+/** Forms and persistence use the same native allowed-error threshold and reference coordinates. */
+fun validateAdvancedColorTarget(target: AdvancedColorTarget) {
+    AdvancedMacroFormat.validateKey(target.id)
+    require(target.name.isNotBlank() && target.name.length <= 160) { "Invalid color target name" }
+    require(target.rgb in 0..0xFFFFFF) { "A color target must contain opaque RGB between 0 and 0xFFFFFF" }
+    require(target.frameWidth > 0 && target.frameHeight > 0) {
+        "Color reference frame dimensions must be positive"
+    }
+    val area = target.area
+    require(area.left >= 0 && area.top >= 0 && area.right <= target.frameWidth &&
+        area.bottom <= target.frameHeight && area.left < area.right && area.top < area.bottom) {
+        "The color area must be a nonempty rectangle inside its reference frame"
+    }
+    require(target.threshold in AdvancedColorTarget.MIN_THRESHOLD..AdvancedColorTarget.MAX_THRESHOLD) {
+        "A color threshold must be between ${AdvancedColorTarget.MIN_THRESHOLD} and ${AdvancedColorTarget.MAX_THRESHOLD}"
     }
 }
 

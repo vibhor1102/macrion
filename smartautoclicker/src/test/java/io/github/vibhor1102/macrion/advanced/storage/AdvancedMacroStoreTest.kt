@@ -137,6 +137,90 @@ class AdvancedMacroStoreTest {
     }
 
     @Test
+    fun `color edits retain source assets and live choices while old Play and duplicates stay fixed`() {
+        val target = colorTarget()
+        val inputTargets = mutableListOf(target)
+        val created = store.create(draft().copy(colorTargets = inputTargets), mapOf("enabled" to bool(false)))
+        inputTargets.clear()
+        val oldRun = store.snapshot(created.id)
+        val duplicate = store.duplicate(created.id, "Independent colors")
+        assertEquals(listOf(target), AdvancedMacroStore(root).load(created.id).draft.colorTargets)
+        AdvancedMacroStore(root).updateChosenValues(created.id, mapOf("enabled" to bool(true)))
+
+        val changed = target.copy(name = "Recovery color", rgb = 0x102030, threshold = 17,
+            area = AdvancedScreenRect(40, 40, 60, 60))
+        val source = "# preserved draft café 🍃\r\nif unfinished(\n"
+        val saved = store.save(created.id, created.draft.copy(source = source,
+            colorTargets = putAdvancedColorTarget(created.draft.colorTargets, changed)), 1)
+        val nextRun = AdvancedMacroStore(root).snapshot(created.id)
+
+        assertEquals(2L, nextRun.revision)
+        assertEquals(source, nextRun.draft.source)
+        assertEquals(listOf(changed), nextRun.draft.colorTargets)
+        assertEquals(created.draft.settings, nextRun.draft.settings)
+        assertArrayEquals(byteArrayOf(1, 2, 3), nextRun.draft.imageTargets.single().encodedImage)
+        assertEquals(mapOf("enabled" to bool(true)), saved.chosenValues)
+        assertEquals(saved.chosenValues, nextRun.chosenValues)
+        assertEquals(listOf(target), oldRun.draft.colorTargets)
+        assertEquals(bool(false), oldRun.settingValues()["enabled"])
+        assertEquals(bool(true), store.readSetting(created.id, oldRun.draft.settings.single()))
+        val reopenedCopy = AdvancedMacroStore(root).load(duplicate.id)
+        assertNotEquals(created.id, duplicate.id)
+        assertEquals(listOf(target), reopenedCopy.draft.colorTargets)
+        assertEquals(bool(false), reopenedCopy.chosenValues["enabled"])
+
+        assertThrows(AdvancedMacroRevisionConflictException::class.java) {
+            store.save(created.id, created.draft.copy(colorTargets = emptyList()), 1)
+        }
+        assertEquals(listOf(changed), store.load(created.id).draft.colorTargets)
+        assertEquals(source, store.load(created.id).draft.source)
+    }
+
+    @Test
+    fun `absent stored colors are legacy empty but explicit malformed color metadata is refused`() {
+        val created = store.create(draft().copy(colorTargets = listOf(colorTarget())))
+        val manifestFile = File(root, "${created.id}/revision-1/manifest.json")
+        val original = JSONObject(manifestFile.readText())
+        val legacy = JSONObject(original.toString()).apply { remove("colorTargets") }
+        manifestFile.writeText(legacy.toString())
+        assertTrue(store.load(created.id).draft.colorTargets.isEmpty())
+
+        for (value in listOf(JSONObject.NULL, "colors", JSONObject(), 1)) {
+            manifestFile.writeText(JSONObject(original.toString()).put("colorTargets", value).toString())
+            assertThrows("colorTargets $value", AdvancedMacroStorageException::class.java) { store.load(created.id) }
+        }
+        val withoutThreshold = JSONObject(original.toString())
+        withoutThreshold.getJSONArray("colorTargets").getJSONObject(0).remove("threshold")
+        manifestFile.writeText(withoutThreshold.toString())
+        assertEquals(5, store.load(created.id).draft.colorTargets.single().threshold)
+        for (value in listOf("5", 5.5, true, JSONObject.NULL, 0, 21, Long.MAX_VALUE)) {
+            val malformed = JSONObject(original.toString())
+            malformed.getJSONArray("colorTargets").getJSONObject(0).put("threshold", value)
+            manifestFile.writeText(malformed.toString())
+            assertThrows("color threshold $value", AdvancedMacroStorageException::class.java) { store.load(created.id) }
+        }
+        manifestFile.writeText(original.toString())
+        assertEquals(listOf(colorTarget()), store.load(created.id).draft.colorTargets)
+    }
+
+    @Test
+    fun `all image and color targets share one key namespace and target limit`() {
+        val base = draft().copy(colorTargets = List(63) { colorTarget("color_$it") })
+        val created = store.create(base)
+        assertEquals(63, store.load(created.id).draft.colorTargets.size)
+        for (invalid in listOf(
+            base.copy(colorTargets = base.colorTargets + colorTarget("extra")),
+            draft().copy(colorTargets = listOf(colorTarget("ready"))),
+            draft().copy(colorTargets = listOf(colorTarget(), colorTarget())),
+        )) {
+            assertThrows(AdvancedMacroStorageException::class.java) { store.save(created.id, invalid, 1) }
+        }
+        assertEquals(1L, store.load(created.id).revision)
+        assertEquals(base.colorTargets, store.load(created.id).draft.colorTargets)
+        assertEquals(listOf(AdvancedMacroSummary(created.id, "Battle", 1)), store.list())
+    }
+
+    @Test
     fun `stored geometry rejects malformed metadata instead of reverting to legacy target behavior`() {
         val created = store.create(draft())
         val manifestFile = File(root, "${created.id}/revision-1/manifest.json")
@@ -472,4 +556,7 @@ class AdvancedMacroStoreTest {
     )
 
     private fun bool(value: Boolean) = AdvancedSettingValue.BooleanValue(value)
+
+    private fun colorTarget(id: String = "status_color") = AdvancedColorTarget(id, "Status color", 0xAABBCC,
+        100, 80, AdvancedScreenRect(10, 20, 30, 40))
 }

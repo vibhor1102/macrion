@@ -392,6 +392,179 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(1, len(bridge.requests))
         self.assertEqual([1], bridge.forgotten)
 
+    def test_color_detection_uses_owned_defaults_and_detached_overrides(self):
+        runtime = self.runtime()
+        outcomes = [None, dict(match(), threshold=8)]
+        bridge = Bridge(lambda *_: envelope({"match": outcomes.pop(0)}))
+        capabilities = Capabilities(runtime, bridge, targets=("alert",))
+        self.assertIsNone(capabilities.detect_color("alert", threshold=None, region=None))
+        region = {"left": 0, "top": 10, "right": 90, "bottom": 180}
+        expected_region = dict(region)
+        checkpoint = runtime.checkpoint
+
+        def mutate_original():
+            region.clear()
+            checkpoint()
+
+        with patch.object(runtime, "checkpoint", side_effect=mutate_original):
+            observed = capabilities.detect_color("alert", threshold=8, region=region)
+        self.assertEqual(dict(match(), threshold=8), observed)
+        self.assertEqual([
+            (1, "detect_color", {"target": "alert"}),
+            (2, "detect_color", {"target": "alert", "threshold": 8, "region": expected_region}),
+        ], bridge.requests)
+        self.assertEqual([1, 2], bridge.forgotten)
+
+    def test_invalid_color_options_never_submit_host_work(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge, targets=("alert",))
+        for target in ("unknown", None, 1, [], {}):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                capabilities.detect_color(target)
+        for threshold in (0, 21, True, False, 8.0, "8", float("nan"), float("inf"), [], {}):
+            with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "integer from 1 to 20"):
+                capabilities.detect_color("alert", threshold=threshold)
+        for region in self.invalid_regions():
+            with self.subTest(region=region), self.assertRaises(ValueError):
+                capabilities.detect_color("alert", region=region)
+        with self.assertRaises(TypeError):
+            capabilities.detect_color("alert", 8)
+        self.assertEqual([], bridge.requests)
+
+    def test_color_absence_is_normal_but_malformed_matches_and_failed_capture_are_errors(self):
+        runtime = self.runtime()
+        malformed = (
+            None, [], {}, {"match": []}, {"match": {}},
+            {"match": match(x=True)}, {"match": match(x=float("nan"))},
+            {"match": match(y=float("inf"))}, {"match": match(x=10 ** 400)},
+            {"match": match(x=100)}, {"match": dict(match(), frameHeight=0)},
+            {"match": dict(match(), threshold=True)}, {"match": dict(match(), threshold=float("nan"))},
+            {"match": dict(match(), threshold=21)},
+        )
+        for result in malformed:
+            with self.subTest(result=result):
+                bridge = Bridge(lambda *_, result=result: envelope(result))
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge, targets=("alert",)).detect_color("alert")
+                self.assertEqual([1], bridge.forgotten)
+        failed = Bridge(lambda *_: envelope(status="error", message="Screen capture was revoked"))
+        with self.assertRaisesRegex(CapabilityError, "capture was revoked"):
+            runtime.wait_for(lambda: Capabilities(runtime, failed, targets=("alert",)).detect_color("alert"), timeout=1)
+        self.assertEqual(1, len(failed.requests), "A failed capture must not be retried as color absence")
+
+    def test_mixed_screen_batch_submits_once_with_alias_defaults_and_overrides(self):
+        runtime = self.runtime()
+        outcomes = {"ready": match(), "alert": dict(match(x=44), threshold=8), "missing": None}
+        bridge = Bridge(lambda *_: envelope({"matches": outcomes}))
+        checks = {
+            "ready": {"kind": "image", "target": "ready"},
+            "alert": {"kind": "color", "target": "alert", "threshold": 8,
+                      "region": {"left": 5, "top": 10, "right": 90, "bottom": 150}},
+            "missing": {"kind": "color", "target": "alert", "region": None},
+        }
+        observed = Capabilities(runtime, bridge, targets=("ready", "alert")).detect_screen(checks)
+        self.assertEqual(outcomes, observed)
+        self.assertEqual([(1, "detect_screen", {"checks": {
+            "ready": checks["ready"], "alert": checks["alert"],
+            "missing": {"kind": "color", "target": "alert"},
+        }})], bridge.requests)
+        self.assertEqual([1], bridge.forgotten)
+        self.assertEqual([], bridge.cancelled)
+
+    def test_mixed_screen_batch_validates_every_specification_before_capture(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert"))
+        invalid_batches = (
+            None, [], "ready", {},
+            {"": {"kind": "image", "target": "ready"}},
+            {1: {"kind": "image", "target": "ready"}},
+            {f"check_{index}": {"kind": "color", "target": "alert"} for index in range(65)},
+        )
+        for checks in invalid_batches:
+            with self.subTest(checks=checks), self.assertRaises(ValueError):
+                capabilities.detect_screen(checks)
+        invalid_specs = [
+            None, [], "alert", {}, {"kind": "color"}, {"target": "alert"},
+            {"kind": "color", "target": "foreign"}, {"kind": "color", "target": None},
+            {"kind": "color", "target": "alert", "extra": True},
+        ]
+        invalid_specs.extend({"kind": kind, "target": "alert"} for kind in (None, [], {}, True, 1, "text", "Color", ""))
+        invalid_specs.extend({"kind": "color", "target": "alert", "threshold": threshold}
+                             for threshold in (None, 0, 21, True, False, 8.0, "8", float("nan"), float("inf")))
+        invalid_specs.extend({"kind": "color", "target": "alert", "region": region} for region in self.invalid_regions())
+        for invalid in invalid_specs:
+            with self.subTest(spec=invalid), self.assertRaises(ValueError):
+                capabilities.detect_screen({"valid": {"kind": "image", "target": "ready"}, "invalid": invalid})
+        self.assertEqual([], bridge.requests)
+
+    def test_mixed_screen_request_is_deeply_detached_before_the_first_checkpoint(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"matches": {"ready": None, "alert": None}}))
+        region = {"left": 0, "top": 0, "right": 80, "bottom": 150}
+        checks = {
+            "ready": {"kind": "image", "target": "ready", "region": region},
+            "alert": {"kind": "color", "target": "alert", "threshold": 1, "region": region},
+        }
+        expected = json.loads(json.dumps(checks))
+        checkpoint = runtime.checkpoint
+
+        def mutate_original():
+            if checks:
+                region.clear()
+                checks["alert"]["threshold"] = 21
+                checks.clear()
+            checkpoint()
+
+        with patch.object(runtime, "checkpoint", side_effect=mutate_original):
+            observed = Capabilities(runtime, bridge, targets=("ready", "alert")).detect_screen(checks)
+        self.assertEqual({"ready": None, "alert": None}, observed)
+        self.assertEqual([(1, "detect_screen", {"checks": expected})], bridge.requests)
+
+    def test_mixed_screen_replies_require_exact_aliases_valid_matches_and_one_frame(self):
+        runtime = self.runtime()
+        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"}}
+        malformed = (
+            None, [], {}, {"matches": None}, {"matches": []},
+            {"matches": {"ready": None}}, {"matches": {"ready": None, "other": None}},
+            {"matches": {"ready": None, "alert": None, "extra": None}},
+            {"matches": {"ready": None, "alert": None}, "extra": True},
+            {"matches": {"ready": match(), "alert": "match"}},
+            {"matches": {"ready": match(), "alert": match(x=float("nan"))}},
+            {"matches": {"ready": match(), "alert": dict(match(), frameWidth=float("inf"))}},
+            {"matches": {"ready": match(), "alert": dict(match(), threshold=False)}},
+            {"matches": {"ready": match(), "alert": dict(match(), frameWidth=101)}},
+            {"matches": {"ready": match(), "alert": dict(match(), frameHeight=201)}},
+        )
+        for result in malformed:
+            with self.subTest(result=result):
+                bridge = Bridge(lambda *_, result=result: envelope(result))
+                with self.assertRaises(CapabilityError):
+                    Capabilities(runtime, bridge, targets=("ready", "alert")).detect_screen(checks)
+                self.assertEqual([1], bridge.forgotten)
+
+    def test_mixed_screen_batches_keep_only_each_current_capture(self):
+        runtime = self.runtime()
+        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"}}
+        captures = [{"ready": match(), "alert": None}, {"ready": None, "alert": dict(match(x=44), threshold=1)}]
+        bridge = Bridge(lambda *_: envelope({"matches": captures.pop(0)}))
+        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert"))
+        earlier = capabilities.detect_screen(checks)
+        later = capabilities.detect_screen(checks)
+        earlier["ready"]["x"] = 99
+        self.assertEqual({"ready": None, "alert": dict(match(x=44), threshold=1)}, later)
+        self.assertIsNone(earlier["alert"])
+        self.assertEqual(["detect_screen", "detect_screen"], [item[1] for item in bridge.requests])
+
+    def test_maximum_mixed_batch_can_report_all_sixty_four_aliases_absent(self):
+        runtime = self.runtime()
+        checks = {f"check_{index}": {"kind": "image" if index % 2 else "color", "target": "owned"} for index in range(64)}
+        expected = dict.fromkeys(checks)
+        bridge = Bridge(lambda *_: envelope({"matches": expected}))
+        self.assertEqual(expected, Capabilities(runtime, bridge, targets=("owned",)).detect_screen(checks))
+        self.assertEqual([(1, "detect_screen", {"checks": checks})], bridge.requests)
+
     def test_host_failure_is_an_error_rather_than_absence(self):
         runtime = self.runtime()
         bridge = Bridge(lambda *_: envelope(status="error", message="Screen capture was revoked"))
@@ -598,7 +771,54 @@ class CapabilityTests(unittest.TestCase):
             Capabilities(runtime, bridge).detect_image("ready")
         with self.assertRaises(MacroStopped):
             Capabilities(runtime, bridge).detect_images({"ready": {"target": "ready"}})
+        with self.assertRaises(MacroStopped):
+            Capabilities(runtime, bridge).detect_color("ready")
+        with self.assertRaises(MacroStopped):
+            Capabilities(runtime, bridge).detect_screen({"ready": {"kind": "color", "target": "ready"}})
         self.assertEqual([], bridge.requests)
+
+    def test_cancelled_mixed_screen_entry_check_drains_before_recovery_or_false_admission(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge, targets=("ready", "alert"))
+        checks = {"ready": {"kind": "image", "target": "ready"}, "alert": {"kind": "color", "target": "alert"}}
+        recovery_entered = threading.Event()
+        original_exited = threading.Event()
+        outcomes = []
+
+        def original():
+            try:
+                with runtime.execution_group("original", entry_check=lambda: capabilities.detect_screen(checks)):
+                    outcomes.append("stale admission")
+            except GroupCancelled:
+                outcomes.append("cancelled")
+            finally:
+                original_exited.set()
+
+        def recovery():
+            with runtime.execution_group("recovery", policy="cancel") as group:
+                self.assertTrue(group.allowed)
+                self.assertEqual([1], bridge.forgotten)
+                recovery_entered.set()
+
+        runtime.start_routine("original", original)
+        self.assertTrue(bridge.submitted.wait(2))
+        runtime.start_routine("recovery", recovery)
+        try:
+            self.assertTrue(bridge.cancel_received.wait(2))
+            self.assertFalse(recovery_entered.is_set())
+            self.assertFalse(original_exited.is_set(), "Cancelled screen check bypassed the frame drain")
+            self.assertEqual([], bridge.forgotten)
+        finally:
+            # A success racing with cancellation remains cancelled. Recovery
+            # cannot start until the host releases the mixed capture request.
+            bridge.complete(1, envelope({"matches": {"ready": match(), "alert": dict(match(), threshold=8)}}))
+        self.finish(runtime)
+        self.assertEqual(["cancelled"], outcomes)
+        self.assertTrue(recovery_entered.is_set())
+        self.assertEqual([(1, "detect_screen", {"checks": checks})], bridge.requests)
+        self.assertEqual([1], bridge.cancelled)
+        self.assertEqual([1], bridge.forgotten)
 
     def test_cancelled_batch_entry_check_drains_host_before_recovery_gets_the_turn(self):
         runtime = self.runtime()

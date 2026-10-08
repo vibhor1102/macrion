@@ -8,7 +8,7 @@ import org.json.JSONObject
 /** Chosen values are intentionally absent: the worker reads them live through host capabilities. */
 internal fun AdvancedMacroDocument.screenProofWorkerMetadataJson(): String = JSONObject()
     .put("id", id).put("revision", revision).put("name", draft.name)
-    .put("targets", JSONArray(draft.imageTargets.map { it.id }))
+    .put("targets", JSONArray(draft.imageTargets.map { it.id } + draft.colorTargets.map { it.id }))
     .put("settings", JSONObject().also { values ->
         draft.settings.forEach { declaration ->
             values.put(declaration.key, declaration.defaultValue.asScreenProofJsonValue())

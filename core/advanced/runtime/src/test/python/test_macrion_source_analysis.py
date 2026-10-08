@@ -548,6 +548,121 @@ class SourceAnalysisTests(unittest.TestCase):
                 "kind": "images_check", "condition": condition}})
             self.assert_structure_applied("", result)
 
+    def test_color_forms_use_normal_python_detection_with_safe_optional_overrides(self):
+        target = "color ' target\n🙂; evil()"
+        region = {"left": 2, "top": 3, "right": 20, "bottom": 30}
+        source = "# 😀 exact\r\ndef routine():\r\n\tpass  # retain\r\n"
+        for options in ({}, {"threshold": 7, "region": region}):
+            check = "macro.detect_color(" + repr(target)
+            if options:
+                check += ", threshold=7, region=" + repr(region)
+            check += ")"
+            cases = (
+                ({"kind": "assign", "name": "observed", "value": {"kind": "color_check", "target_id": target, **options}},
+                 "observed = " + check),
+                ({"kind": "assign", "name": "observed", "value": {"kind": "color_wait", "target_id": target,
+                                                                         "timeout_seconds": 5, **options}},
+                 "observed = macro.wait_for(lambda: " + check + ", timeout=5)"),
+                ({"kind": "color_if", "target_id": target, "timeout_seconds": 0, "include_else": False, **options},
+                 "if macro.wait_for(lambda: " + check + ", timeout=0):"),
+                ({"kind": "color_execution_group", "target_id": target, "label": "Color action", "policy": "wait", **options},
+                 "with macro.execution_group('Color action', policy='wait', entry_check=lambda: " + check + ") as _macrion_group_1:"),
+            )
+            for template, expected in cases:
+                with self.subTest(template=template):
+                    result = self.insert(source, "statement/0/body", template)
+                    self.assert_structure_applied(source, result)
+                    generated = result["analysis"]["source"]
+                    self.assertTrue(generated.startswith(source))
+                    self.assertIn("\t" + expected + "\r\n", generated)
+                    self.assertEqual(1, generated.count("macro.detect_color("))
+
+    def test_mixed_conditions_generate_one_screen_check_and_one_whole_group_timeout(self):
+        region = {"left": 2, "top": 3, "right": 20, "bottom": 30}
+        condition = {"kind": "all", "children": [
+            {"kind": "image", "alias": "ready", "target_id": "ready image", "region": region},
+            {"kind": "any", "children": [
+                {"kind": "color", "alias": "green", "target_id": "green pixel", "threshold": 7},
+                {"kind": "not", "child": {"kind": "color", "alias": "red", "target_id": "red pixel"}},
+            ]},
+        ]}
+        check = ("macro.check_screen({'ready': {'kind': 'image', 'target': 'ready image', 'region': " + repr(region) +
+                 "}, 'green': {'kind': 'color', 'target': 'green pixel', 'threshold': 7}, "
+                 "'red': {'kind': 'color', 'target': 'red pixel'}}, "
+                 "lambda found: (found['ready'] and (found['green'] or (not found['red']))))")
+        cases = (
+            ({"kind": "assign", "name": "observed", "value": {"kind": "images_check", "condition": condition}},
+             "observed = " + check + "\n"),
+            ({"kind": "assign", "name": "observed", "value": {"kind": "images_wait", "condition": condition, "timeout_seconds": 5}},
+             "observed = macro.wait_for(lambda: " + check + ", timeout=5)\n"),
+            ({"kind": "images_if", "condition": condition, "timeout_seconds": 0.5, "include_else": True},
+             "if macro.wait_for(lambda: " + check + ", timeout=0.5):\n    pass\nelse:\n    pass\n"),
+            ({"kind": "images_execution_group", "condition": condition, "label": "Together", "policy": "cancel"},
+             "with macro.execution_group('Together', policy='cancel', entry_check=lambda: " + check +
+             ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n    else:\n        pass\n"),
+        )
+        for template, expected in cases:
+            with self.subTest(template=template):
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                self.assertEqual(expected, result["analysis"]["source"])
+                self.assertLessEqual(expected.count("timeout="), 1)
+                self.assertEqual(1, expected.count("macro.check_screen("))
+                self.assertNotIn("macro.check_images(", expected)
+                self.assertNotIn("macro.detect_color(", expected)
+
+    def test_color_aliases_targets_and_group_labels_are_literals_in_both_editors(self):
+        alias = "'); evil(); #\n😀"
+        target = 'quoted "green"\n🙂'
+        label = "'); evil(); # color"
+        condition = {"kind": "color", "alias": alias, "target_id": target}
+        source = "# retained\r\ndef routine():\r\n\tpass  # retain\r\n"
+        result = self.insert(source, "statement/0/body", {"kind": "images_execution_group", "label": label,
+                                                        "policy": "wait", "condition": condition})
+        self.assert_structure_applied(source, result)
+        generated = result["analysis"]["source"]
+        self.assertTrue(generated.startswith(source))
+        self.assertIn("macro.check_screen(" + repr({alias: {"kind": "color", "target": target}}), generated)
+        allowed = result["analysis"]["statements"][0]["blocks"][0]["statements"][1]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual([{"alias": alias, "target_id": target, "binding": "_macrion_group_1", "label": label}],
+                         allowed["image_results"])
+        tapped = self.insert(generated, allowed["id"], {"kind": "tap_group_result", "binding": "_macrion_group_1", "alias": alias})
+        self.assert_structure_applied(generated, tapped)
+        self.assertIn("_macrion_group_1.entry_result[" + repr(alias) + "]['x']", tapped["analysis"]["source"])
+
+    def test_color_validation_and_mixed_limits_match_the_existing_image_contract(self):
+        color = {"kind": "color", "alias": "green", "target_id": "green"}
+        invalid_options = (
+            {"threshold": True}, {"threshold": 1.0}, {"threshold": 0}, {"threshold": 21},
+            {"region": {"left": 0, "top": 0, "right": 0, "bottom": 10}},
+            {"region": {"left": 0, "top": 0, "right": 10, "bottom": 2147483648}},
+            {"extra": "evil()"},
+        )
+        for options in invalid_options:
+            for template in (
+                {"kind": "assign", "name": "seen", "value": {"kind": "color_check", "target_id": "green", **options}},
+                {"kind": "assign", "name": "seen", "value": {"kind": "color_wait", "target_id": "green", "timeout_seconds": 5, **options}},
+                {"kind": "color_if", "target_id": "green", "timeout_seconds": 5, "include_else": True, **options},
+                {"kind": "color_execution_group", "target_id": "green", "label": "Color", "policy": "wait", **options},
+                {"kind": "images_if", "condition": {**color, **options}, "timeout_seconds": 5, "include_else": True},
+            ):
+                with self.subTest(template=template):
+                    self.assert_rejected("# retain\n", self.insert("# retain\n", template=template))
+        depth_eight = color
+        for _ in range(7):
+            depth_eight = {"kind": "not", "child": depth_eight}
+        for condition in (depth_eight, {"kind": "all", "children": [{**color, "alias": str(index)} for index in range(63)]}):
+            self.assert_structure_applied("", self.insert("", template={"kind": "images_if", "condition": condition,
+                                                                         "timeout_seconds": 5, "include_else": False}))
+        for condition in (
+            {"kind": "not", "child": depth_eight},
+            {"kind": "all", "children": [{**color, "alias": str(index)} for index in range(64)]},
+            {"kind": "all", "children": [color, {"kind": "image", "alias": "green", "target_id": "image"}]},
+            {**color, "kind": "text"},
+        ):
+            self.assert_rejected("", self.insert("", template={"kind": "images_if", "condition": condition,
+                                                                "timeout_seconds": 5, "include_else": False}))
+
     def test_combined_forms_reject_unbounded_or_individual_timeout_and_invalid_policy_fields(self):
         condition = {"kind": "image", "alias": "ready", "target_id": "ready"}
         forms = (
@@ -1097,6 +1212,113 @@ class SourceAnalysisTests(unittest.TestCase):
                 self.assert_structure_applied(source, result)
                 match = "group.entry_result" + ("" if alias is None else "['a']")
                 self.assertEqual(source + "\t\tmacro.tap(" + match + "['x'], " + match + "['y'])\r\n", result["analysis"]["source"])
+
+    def test_color_fresh_matches_preserve_entry_observation_scope_and_exact_source(self):
+        region = {"left": 0, "top": 1, "right": 20, "bottom": 30}
+        checks = (
+            ("macro.detect_color('green', region=" + repr(region) + ", threshold=7)", None),
+            ("macro.check_screen({'color': {'kind': 'color', 'target': 'green', 'region': " + repr(region) +
+             "}, 'image': {'kind': 'image', 'target': 'ready', 'threshold': 7}}, "
+             "lambda found: found['color'] and found['image'])", "color"),
+        )
+        for check, alias in checks:
+            with self.subTest(check=check):
+                source = ("# 😀 keep\r\nwith macro.execution_group('Color', entry_check=lambda: " + check +
+                          ") as group:\r\n\tif group.allowed:\r\n\t\tpass  # retained\r\n\telse:\r\n\t\tpass\r\n")
+                analysis = self.analyze(source)
+                group_body = analysis["statements"][0]["blocks"][0]
+                allowed, denied = group_body["statements"][0]["blocks"]
+                self.assertEqual([], group_body["image_results"])
+                self.assertEqual([], denied["image_results"])
+                expected = {"binding": "group", "target_id": "green", "label": "Color"}
+                if alias is not None:
+                    expected["alias"] = alias
+                self.assertEqual(expected, allowed["image_results"][0])
+                template = {"kind": "tap_group_result", "binding": "group", "duration": {"kind": "decimal", "value": 1.0}}
+                if alias is not None:
+                    template["alias"] = alias
+                result = self.insert(source, allowed["id"], template)
+                self.assert_structure_applied(source, result)
+                match = "group.entry_result" + ("" if alias is None else "['color']")
+                self.assertEqual(source.replace("\t\tpass  # retained\r\n",
+                                 "\t\tpass  # retained\r\n\t\tmacro.tap(" + match + "['x'], " + match + "['y'], duration=1.0)\r\n"),
+                                 result["analysis"]["source"])
+                self.assertEqual(1, result["analysis"]["source"].count(check))
+                for block in ("statement", group_body["id"], denied["id"]):
+                    self.assert_rejected(source, self.insert(source, block, template))
+                for write in ("group = other", "group.entry_result = None"):
+                    changed = source + "\t" + write + "\r\n"
+                    new_allowed = self.analyze(changed)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                    self.assertEqual([], new_allowed["image_results"])
+                    self.assert_rejected(changed, self.insert(changed, new_allowed["id"], template))
+                nested = source.replace("\t\tpass  # retained\r\n", "\t\tdef later():\r\n\t\t\tpass  # retained\r\n")
+                nested_body = self.analyze(nested)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                self.assertEqual([], nested_body["image_results"])
+                self.assert_rejected(nested, self.insert(nested, nested_body["id"], template))
+
+    def test_mixed_fresh_matches_follow_boolean_guarantees_without_filtering_by_kind(self):
+        checks = {
+            "found['a'] and found['b']": ["a", "b"],
+            "found['a'] or found['b']": [],
+            "found['b'] and not found['a']": ["b"],
+            "not not found['a']": ["a"],
+            "(found['a'] and found['b']) or (found['a'] and found['c'])": ["a"],
+            "not (not found['a'] or found['b'])": ["a"],
+        }
+        for expression, aliases in checks.items():
+            with self.subTest(expression=expression):
+                source = ("with macro.execution_group('Mixed', entry_check=lambda: macro.check_screen("
+                          "{'a': {'kind': 'color', 'target': 'green'}, 'b': {'kind': 'image', 'target': 'ready'}, "
+                          "'c': {'kind': 'color', 'target': 'red'}}, lambda found: " + expression + ")) as group:\n"
+                          "    if group.allowed:\n        pass\n    else:\n        pass\n")
+                allowed, denied = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"]
+                self.assertEqual(aliases, [result["alias"] for result in allowed["image_results"]])
+                self.assertEqual([], denied["image_results"])
+                for alias in ("a", "b", "c"):
+                    template = {"kind": "tap_group_result", "binding": "group", "alias": alias}
+                    result = self.insert(source, allowed["id"], template)
+                    if alias in aliases:
+                        self.assert_structure_applied(source, result)
+                        self.assertIn("group.entry_result[" + repr(alias) + "]['x']", result["analysis"]["source"])
+                    else:
+                        self.assert_rejected(source, result)
+                    self.assert_rejected(source, self.insert(source, denied["id"], template))
+
+    def test_malformed_or_dynamic_color_checks_remain_source_editable_without_match_projection(self):
+        specs = (
+            "{'target': 'green'}", "{'kind': kind, 'target': 'green'}",
+            "{'kind': 'text', 'target': 'green'}", "{'kind': 'color', 'kind': 'image', 'target': 'green'}",
+            "{'kind': 'color', 'target': variable}", "{'kind': 'color', 'target': 'green', 'threshold': limit}",
+            "{'kind': 'color', 'target': 'green', 'threshold': True}",
+            "{'kind': 'color', 'target': 'green', 'region': bounds}",
+            "{'kind': 'color', 'target': 'green', 'extra': True}", "{**options, 'kind': 'color', 'target': 'green'}",
+        )
+        checks = ["macro.check_screen({'a': " + spec + "}, lambda found: found['a'])" for spec in specs]
+        checks += [
+            "macro.detect_color(variable)", "macro.detect_color('green', threshold=limit)",
+            "macro.detect_color('green', region=bounds)", "macro.detect_color('green', kind='color')",
+            "macro.check_screen({'a': {'kind': 'color', 'target': 'green'}}, lambda found: helper(found))",
+            "macro.check_screen({'a': {'kind': 'color', 'target': 'green'}}, lambda found: found['a'], **options)",
+            "macro.check_images({'a': {'kind': 'color', 'target': 'green'}}, lambda found: found['a'])",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "not-executed"
+            checks.append("macro.detect_color(__import__('pathlib').Path(" + repr(str(marker)) + ").write_text('bad'))")
+            for check in checks:
+                with self.subTest(check=check):
+                    source = ("# retain\nwith macro.execution_group('Color', entry_check=lambda: " + check + ") as group:\n"
+                              "    if group.allowed:\n        pass  # retained\n")
+                    analysis = self.analyze(source)
+                    self.assertTrue(analysis["valid"], analysis["diagnostics"])
+                    allowed = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                    self.assertEqual([], allowed["image_results"])
+                    for template in ({"kind": "tap_group_result", "binding": "group"},
+                                     {"kind": "tap_group_result", "binding": "group", "alias": "a"}):
+                        self.assert_rejected(source, self.insert(source, allowed["id"], template))
+                    reported = self.insert(source, allowed["id"], {"kind": "report", "text": "Still editable"})
+                    self.assert_structure_applied(source, reported)
+                    self.assertEqual(source + "        macro.report('Still editable')\n", reported["analysis"]["source"])
+            self.assertFalse(marker.exists())
 
     def test_dynamic_or_malformed_region_literals_remain_valid_python_without_fresh_tap_projection(self):
         rectangles = (

@@ -18,6 +18,7 @@ internal object AdvancedMacroFormat {
     const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
     const val MAX_TOTAL_IMAGE_BYTES = 16L * 1024 * 1024
     const val MAX_METADATA_BYTES = 256 * 1024
+    const val MAX_SCREEN_TARGETS = 64
     private val KEY_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
 
     fun encodeDraftMetadata(draft: AdvancedMacroDraft): JSONObject =
@@ -31,6 +32,48 @@ internal object AdvancedMacroFormat {
                 }
             })
             .put("settings", encodeSettings(draft.settings))
+            .put("colorTargets", JSONArray().also { colors ->
+                draft.colorTargets.forEach { target ->
+                    colors.put(JSONObject().put("id", target.id).put("name", target.name)
+                        .put("rgb", target.rgb).put("frameWidth", target.frameWidth)
+                        .put("frameHeight", target.frameHeight).put("area", encodeScreenRect(target.area))
+                        .put("threshold", target.threshold))
+                }
+            })
+
+    /** Old format-one documents have no colors; explicit null never means an empty collection. */
+    fun decodeColorTargets(metadata: JSONObject): List<AdvancedColorTarget> {
+        if (!metadata.has("colorTargets")) return emptyList()
+        val colors = metadata.get("colorTargets")
+        require(colors is JSONArray) { "Invalid color targets" }
+        require(colors.length() <= MAX_SCREEN_TARGETS) { "Too many macro color targets" }
+        return (0 until colors.length()).map { index ->
+            val color = colors.getJSONObject(index)
+            val area = color.get("area")
+            require(area is JSONObject) { "Invalid color area" }
+            AdvancedColorTarget(
+                id = string(color, "id"), name = string(color, "name"),
+                rgb = colorInteger(color, "rgb"),
+                frameWidth = colorInteger(color, "frameWidth"),
+                frameHeight = colorInteger(color, "frameHeight"),
+                area = AdvancedScreenRect(
+                    colorInteger(area, "left"), colorInteger(area, "top"),
+                    colorInteger(area, "right"), colorInteger(area, "bottom"),
+                ),
+                threshold = if (color.has("threshold")) colorInteger(color, "threshold")
+                    else AdvancedColorTarget.DEFAULT_THRESHOLD,
+            )
+        }.also(::validateColorTargets)
+    }
+
+    private fun colorInteger(metadata: JSONObject, key: String): Int {
+        require(metadata.has(key)) { "Missing color target $key" }
+        val value = metadata.get(key)
+        require(value is Int || value is Long) { "Color target $key must be a whole number" }
+        val number = (value as Number).toLong()
+        require(number in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) { "Color target $key is out of range" }
+        return number.toInt()
+    }
 
     /** Existing alpha metadata omitted this field and used the matcher's default of five. */
     fun decodeImageThreshold(metadata: JSONObject): Int {
@@ -155,6 +198,10 @@ internal object AdvancedMacroFormat {
         require(draft.name.isNotBlank() && draft.name.length <= 160) { "A macro needs a name of at most 160 characters" }
         require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
         validateImageTargets(draft.imageTargets)
+        validateColorTargets(draft.colorTargets)
+        val ids = draft.imageTargets.map { it.id } + draft.colorTargets.map { it.id }
+        require(ids.size <= MAX_SCREEN_TARGETS) { "A macro supports at most $MAX_SCREEN_TARGETS screen targets" }
+        require(ids.distinct().size == ids.size) { "Duplicate screen target IDs" }
         validateSettingDeclarations(draft.settings)
         require(encodeDraftMetadata(draft).toString().toByteArray(Charsets.UTF_8).size <= MAX_METADATA_BYTES) {
             "Macro metadata is too large"
@@ -163,7 +210,7 @@ internal object AdvancedMacroFormat {
 
     /** Target forms and persistence validate the same owned asset and matcher limits. */
     fun validateImageTargets(targets: List<AdvancedImageTarget>) {
-        require(targets.size <= 64) { "Too many macro image targets" }
+        require(targets.size <= MAX_SCREEN_TARGETS) { "Too many macro image targets" }
         require(targets.map { it.id }.distinct().size == targets.size) { "Duplicate image target IDs" }
         var totalImageBytes = 0L
         targets.forEach { target ->
@@ -177,6 +224,12 @@ internal object AdvancedMacroFormat {
             totalImageBytes += target.encodedImage.size
         }
         require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
+    }
+
+    fun validateColorTargets(targets: List<AdvancedColorTarget>) {
+        require(targets.size <= MAX_SCREEN_TARGETS) { "Too many macro color targets" }
+        require(targets.map { it.id }.distinct().size == targets.size) { "Duplicate color target IDs" }
+        targets.forEach(::validateAdvancedColorTarget)
     }
 
     /** Declaration forms and storage share the same limits before a draft can be published. */

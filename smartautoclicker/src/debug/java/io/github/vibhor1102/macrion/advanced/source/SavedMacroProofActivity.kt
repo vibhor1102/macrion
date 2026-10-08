@@ -57,9 +57,16 @@ import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity
 import io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity
 import io.github.vibhor1102.macrion.advanced.overlay.generalGestureProofPattern
+import io.github.vibhor1102.macrion.advanced.overlay.colorScreenProofPattern
+import io.github.vibhor1102.macrion.advanced.overlay.colorScreenProofRegion
+import io.github.vibhor1102.macrion.advanced.overlay.COLOR_SCREEN_PROOF_RED_RGB
+import io.github.vibhor1102.macrion.advanced.overlay.COLOR_SCREEN_PROOF_GREEN_RGB
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.screenProofPattern
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
+import io.github.vibhor1102.macrion.advanced.storage.putAdvancedColorTarget
+import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
@@ -78,6 +85,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +112,7 @@ class SavedMacroProofActivity : ComponentActivity() {
             var selected by remember { mutableStateOf<LiteralSelection?>(null) }
             var settingSelection by remember { mutableStateOf<SettingDeclarationSelection?>(null) }
             var targetSelection by remember { mutableStateOf<ImageTargetSelection?>(null) }
+            var colorTargetSelection by remember { mutableStateOf<ColorTargetSelection?>(null) }
             LaunchedEffect(viewModel.launchId) {
                 viewModel.launchId?.let { id ->
                     val activity = when {
@@ -200,6 +209,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.general_overlay_proof_create)) }
                                 Text(stringResource(R.string.general_overlay_proof_create_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createColorConditionProof(capturedDisplaySize()) },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.color_saved_proof_create)) }
+                                Text(stringResource(R.string.color_saved_proof_create_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -284,6 +299,24 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 }
                             }
                             item {
+                                val current = viewModel.document
+                                if (!current?.draft?.colorTargets.isNullOrEmpty()) {
+                                    Text(stringResource(R.string.color_saved_proof_targets), style = MaterialTheme.typography.titleSmall)
+                                    current?.draft?.colorTargets?.forEach { target ->
+                                        TextButton(
+                                            enabled = !viewModel.busy && !state.isApplying,
+                                            onClick = {
+                                                viewModel.beginColorTargetEdit()
+                                                colorTargetSelection = ColorTargetSelection(current.id, current.revision, target)
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.color_saved_proof_summary, target.name,
+                                                String.format(Locale.ROOT, "%06X", target.rgb), target.threshold))
+                                        }
+                                    }
+                                }
+                            }
+                            item {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(onClick = { structure = true }, enabled = !structure) {
                                         Text(stringResource(R.string.source_editor_proof_structure))
@@ -303,6 +336,7 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     state = state, editor = editor,
                                     canEdit = state.canEditStructure && !viewModel.busy,
                                     imageTargets = viewModel.document?.draft?.imageTargets.orEmpty().map { it.id to it.name },
+                                    colorTargets = viewModel.document?.draft?.colorTargets.orEmpty().map { it.id to it.name },
                                     settings = viewModel.document?.draft?.settings.orEmpty().map { it.key to it.name },
                                     onEditLiteral = { field ->
                                         state.analysis?.revision?.let { selected = LiteralSelection(it, field) }
@@ -428,6 +462,19 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        colorTargetSelection?.let { selection ->
+                            key(selection) {
+                                ColorTargetProofDialog(
+                                    target = selection.target,
+                                    busy = viewModel.busy || state.isApplying,
+                                    error = viewModel.colorTargetError,
+                                    onSave = { replacement ->
+                                        viewModel.updateColorTarget(selection, replacement) { colorTargetSelection = null }
+                                    },
+                                    onDismiss = { colorTargetSelection = null },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -453,6 +500,8 @@ internal data class SettingDeclarationSelection(
 
 internal data class ImageTargetSelection(val macroId: String, val revision: Long, val target: AdvancedImageTarget)
 
+internal data class ColorTargetSelection(val macroId: String, val revision: Long, val target: AdvancedColorTarget)
+
 @Keep
 internal class SavedMacroProofViewModel(
     application: Application,
@@ -476,6 +525,8 @@ internal class SavedMacroProofViewModel(
     var declarationError by mutableStateOf<String?>(null)
         private set
     var targetError by mutableStateOf<String?>(null)
+        private set
+    var colorTargetError by mutableStateOf<String?>(null)
         private set
     var launchId by mutableStateOf<String?>(null)
         private set
@@ -553,6 +604,57 @@ internal class SavedMacroProofViewModel(
     fun beginSettingEdit() { declarationError = null }
 
     fun beginTargetEdit() { targetError = null }
+
+    fun beginColorTargetEdit() { colorTargetError = null }
+
+    fun updateColorTarget(
+        selection: ColorTargetSelection,
+        replacement: AdvancedColorTarget,
+        onSaved: () -> Unit,
+    ) {
+        val current = document ?: return
+        val state = editor?.state?.value ?: return
+        if (busy || state.isApplying) return
+        if (current.id != selection.macroId || current.revision != selection.revision) {
+            colorTargetError = "This macro changed; reopen the color target before editing it."
+            return
+        }
+        val targets = try {
+            require(current.draft.colorTargets.any { it.id == selection.target.id }) {
+                "This color target is no longer part of this macro."
+            }
+            require(replacement.id == selection.target.id && replacement.frameWidth == selection.target.frameWidth &&
+                replacement.frameHeight == selection.target.frameHeight) {
+                "The color target key and reference display cannot change during an edit."
+            }
+            validateAdvancedColorTarget(replacement)
+            putAdvancedColorTarget(current.draft.colorTargets, replacement)
+        } catch (error: Exception) {
+            colorTargetError = error.message ?: "This color target is invalid."
+            return
+        }
+        colorTargetError = null
+        if (targets == current.draft.colorTargets && state.source == current.draft.source) {
+            onSaved()
+            return
+        }
+        saving = true
+        viewModelScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    store.save(current.id, current.draft.copy(source = state.source, colorTargets = targets), current.revision)
+                }
+                document = saved
+                macros = macros.map { if (it.id == saved.id) it.copy(revision = saved.revision) else it }
+                message = "Saved color defaults and Python draft in revision ${saved.revision}. Changes apply on the next Play."
+                onSaved()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                colorTargetError = "Unable to save this color target: ${error.message}"
+            } finally { saving = false }
+        }
+    }
 
     fun updateTarget(
         selection: ImageTargetSelection, name: String, threshold: String,
@@ -700,6 +802,11 @@ internal class SavedMacroProofViewModel(
         generalDimensions = Point(dimensions),
     )
 
+    fun createColorConditionProof(dimensions: Point) = createPreparedProof(
+        "Mixed image and color proof", "mixed-colors.py", settings = emptyList(),
+        colorDimensions = Point(dimensions),
+    )
+
     fun createTypedSettingsProof() = createPreparedProof("Typed live settings proof", "live-settings.py", listOf(
         AdvancedSettingDeclaration("battle_count", "Battle count", AdvancedSettingValue.IntegerValue(1)),
         AdvancedSettingDeclaration("settle_seconds", "Delay before tapping (seconds)", AdvancedSettingValue.DecimalValue(0.5)),
@@ -711,6 +818,7 @@ internal class SavedMacroProofViewModel(
         name: String, assetName: String, settings: List<AdvancedSettingDeclaration>? = null,
         movingDimensions: Point? = null,
         generalDimensions: Point? = null,
+        colorDimensions: Point? = null,
     ) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
@@ -733,7 +841,8 @@ internal class SavedMacroProofViewModel(
                     val source = application.assets.open("advanced-proofs/$assetName")
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
                     val draft = sampleDraft(application)
-                    val targets = generalDimensions?.let { generalGestureTargets(application, it) }
+                    val targets = colorDimensions?.let { colorConditionImageTargets(application, it) }
+                        ?: generalDimensions?.let { generalGestureTargets(application, it) }
                         ?: movingDimensions?.let { dimensions ->
                         val pixels = (96 * application.resources.displayMetrics.density).roundToInt().coerceAtLeast(48)
                         require(dimensions.x / 2 >= pixels && dimensions.y >= pixels) {
@@ -749,13 +858,23 @@ internal class SavedMacroProofViewModel(
                             ) else geometry)
                         } + ready.copy(id = "captured", name = "Replace this with a captured crop", encodedImage = ready.encodedImage.copyOf(), geometry = geometry)
                     } ?: draft.imageTargets
-                    store.create(draft.copy(name = name, source = source, imageTargets = targets, settings = settings ?: draft.settings))
+                    val colors = colorDimensions?.let { dimensions ->
+                        val area = colorScreenProofRegion(dimensions)
+                        listOf(
+                            AdvancedColorTarget("red", "Red color band", COLOR_SCREEN_PROOF_RED_RGB,
+                                dimensions.x, dimensions.y, area, threshold = 5),
+                            AdvancedColorTarget("green", "Green color band", COLOR_SCREEN_PROOF_GREEN_RGB,
+                                dimensions.x, dimensions.y, area, threshold = 5),
+                        )
+                    } ?: draft.colorTargets
+                    store.create(draft.copy(name = name, source = source, imageTargets = targets,
+                        colorTargets = colors, settings = settings ?: draft.settings))
                 }
                 val summaries = withContext(Dispatchers.IO) { store.list() }
                 showDocument(created, summaries)
                 launchWithOverlay = true
                 launchMovingTarget = movingDimensions != null
-                launchGeneralOverlay = generalDimensions != null
+                launchGeneralOverlay = generalDimensions != null || colorDimensions != null
                 launchId = created.id
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -880,6 +999,23 @@ private fun generalGestureTargets(application: Application, dimensions: Point): 
             }
         } finally { bitmap.recycle() }
         AdvancedImageTarget(id, "${id.replaceFirstChar { it.uppercaseChar() }} gesture pattern", bytes, geometry = geometry)
+    }
+}
+
+private fun colorConditionImageTargets(application: Application, dimensions: Point): List<AdvancedImageTarget> {
+    val pixels = (96 * application.resources.displayMetrics.density).roundToInt().coerceAtLeast(48)
+    require(dimensions.x >= pixels && dimensions.y >= pixels) { "The display must fit a full color proof image target." }
+    val geometry = AdvancedImageGeometry(dimensions.x, dimensions.y, AdvancedScreenRect(0, 0, pixels, pixels))
+    return listOf(false, true).map { done ->
+        val bitmap = colorScreenProofPattern(pixels, done)
+        val bytes = try {
+            ByteArrayOutputStream().use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+                output.toByteArray()
+            }
+        } finally { bitmap.recycle() }
+        AdvancedImageTarget(if (done) "done" else "ready", if (done) "Done color proof pattern" else "Ready color proof pattern",
+            bytes, geometry = geometry)
     }
 }
 

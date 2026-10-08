@@ -30,18 +30,24 @@ class Capabilities:
         self._targets = frozenset(targets)
 
     def detect_image(self, target, *, threshold=None, region=None):
+        return self._detect_target("image", target, threshold=threshold, region=region)
+
+    def detect_color(self, target, *, threshold=None, region=None):
+        return self._detect_target("color", target, threshold=threshold, region=region)
+
+    def _detect_target(self, kind, target, *, threshold=None, region=None):
         if not isinstance(target, str) or target not in self._targets:
-            raise ValueError(f"Unknown owned image target: {target}")
+            raise ValueError(f"Unknown owned {kind} target: {target}")
         payload = {"target": target}
         if threshold is not None:
             if type(threshold) is not int or not 1 <= threshold <= 20:
-                raise ValueError("Image threshold must be an integer from 1 to 20")
+                raise ValueError(f"{kind.capitalize()} threshold must be an integer from 1 to 20")
             payload["threshold"] = threshold
         if region is not None:
             payload["region"] = self._region(region)
         # An omitted override leaves the fixed run snapshot's target default to
         # the host. Python only needs to know which target IDs this macro owns.
-        result = self._request("detect_image", payload)
+        result = self._request(f"detect_{kind}", payload)
         if not isinstance(result, dict) or "match" not in result:
             raise CapabilityError("Host detection did not return a match outcome")
         return self._match(result["match"])
@@ -71,11 +77,45 @@ class Capabilities:
                 validated[alias]["region"] = self._region(spec["region"])
         # Validate the entire batch before submitting any Android work.
         result = self._request("detect_images", {"images": validated})
+        return self._batch_matches(result, validated, "image")
+
+    def detect_screen(self, checks):
+        """Observe aliased image/color checks against one current screen capture."""
+        if not isinstance(checks, dict) or not checks:
+            raise ValueError("A screen condition requires a nonempty check alias dictionary")
+        if len(checks) > _MAX_IMAGE_BATCH_SIZE:
+            raise ValueError(f"A screen condition supports at most {_MAX_IMAGE_BATCH_SIZE} check aliases")
+        validated = {}
+        for alias, spec in checks.items():
+            if not isinstance(alias, str) or not alias:
+                raise ValueError("A screen check alias must be a nonempty string")
+            if not isinstance(spec, dict) or not {"kind", "target"} <= spec.keys() <= {"kind", "target", "threshold", "region"}:
+                raise ValueError("A screen check requires kind and target and only optional threshold and region overrides")
+            kind = spec["kind"]
+            if not isinstance(kind, str) or kind not in ("image", "color"):
+                raise ValueError("A screen check kind must be image or color")
+            target = spec["target"]
+            if not isinstance(target, str) or target not in self._targets:
+                raise ValueError(f"Unknown owned {kind} target: {target}")
+            validated[alias] = {"kind": kind, "target": target}
+            if "threshold" in spec:
+                threshold = spec["threshold"]
+                if type(threshold) is not int or not 1 <= threshold <= 20:
+                    raise ValueError(f"{kind.capitalize()} threshold must be an integer from 1 to 20")
+                validated[alias]["threshold"] = threshold
+            if spec.get("region") is not None:
+                validated[alias]["region"] = self._region(spec["region"])
+        # No partial captures: the entire mixed batch is detached and validated
+        # before its one request crosses into Android.
+        result = self._request("detect_screen", {"checks": validated})
+        return self._batch_matches(result, validated, "screen check")
+
+    def _batch_matches(self, result, validated, alias_kind):
         if not isinstance(result, dict) or set(result) != {"matches"}:
             raise CapabilityError("Host batch detection did not return match outcomes")
         matches = result["matches"]
         if not isinstance(matches, dict) or matches.keys() != validated.keys():
-            raise CapabilityError("Host batch detection returned different image aliases")
+            raise CapabilityError(f"Host batch detection returned different {alias_kind} aliases")
         observations = {alias: self._match(matches[alias]) for alias in validated}
         frame_dimensions = {
             (match["frameWidth"], match["frameHeight"])
@@ -162,6 +202,8 @@ class Capabilities:
             raise CapabilityError("Host detection returned invalid screen coordinates") from error
         if width <= 0 or height <= 0 or not (0 <= x < width and 0 <= y < height):
             raise CapabilityError("Host detection coordinates lie outside the captured screen")
+        if "threshold" in match and (type(match["threshold"]) is not int or not 1 <= match["threshold"] <= 20):
+            raise CapabilityError("Host detection returned an invalid threshold")
         # Each observation remains an independent ordinary Python value.
         return dict(match)
 

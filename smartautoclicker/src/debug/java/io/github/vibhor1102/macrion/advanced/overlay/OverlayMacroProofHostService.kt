@@ -235,6 +235,7 @@ internal class OverlayMacroProofHostService : Service() {
                     onStopRun = ::stopRun,
                     onSettingsUpdated = ::updateChosenValues,
                     onCaptureTarget = ::captureImageTarget,
+                    onCaptureColor = ::captureColorTarget,
                     onClose = ::close,
                     onAttached = { attached ->
                         if (!attached && active === session && !session.closing) {
@@ -331,50 +332,58 @@ internal class OverlayMacroProofHostService : Service() {
 
     /** Capture edits the saved macro while stopped; the next Play receives the new revision. */
     @MainThread
-    fun captureImageTarget() {
+    fun captureImageTarget() = captureScreenTarget(colorCapture = false)
+
+    @MainThread
+    fun captureColorTarget() = captureScreenTarget(colorCapture = true)
+
+    private fun captureScreenTarget(colorCapture: Boolean) {
         val session = active?.takeIf { !it.closing } ?: return
         if (!state.value.canCaptureTarget || session.capture != null) return
-        val operation = ImageCapture()
+        val operation = ScreenTargetCapture(colorCapture)
         session.capture = operation
         // Publish the gate before opening any dialog, so rapid Play/capture requests cannot race.
         mutableState.value = mutableState.value.copy(imageCaptureBusy = true)
         try {
             overlays.navigateTo(checkNotNull(session.overlayContext), AdvancedOverlayImageCaptureDialog(
-                targetNames = state.value.imageTargetNames,
+                targetNames = if (colorCapture) state.value.colorTargetNames else state.value.imageTargetNames,
                 onContinue = { id, name -> openCaptureSelector(session, operation, id, name) },
-                onCancelled = { cancelImageCapture(session, operation) },
+                onCancelled = { cancelTargetCapture(session, operation) },
                 onClose = ::close,
+                conflictingTargetIds = (if (colorCapture) state.value.imageTargetNames else state.value.colorTargetNames).keys,
+                colorCapture = colorCapture,
             ), hideCurrent = true)
-            event("Image capture opened; Play is blocked until capture is saved or cancelled.")
+            event("${operation.label} capture opened; Play is blocked until capture is saved or cancelled.")
         } catch (error: Exception) {
-            cancelImageCapture(session, operation)
-            event("Unable to open image capture: ${error.message}")
+            cancelTargetCapture(session, operation)
+            event("Unable to open ${operation.label.lowercase()} capture: ${error.message}")
         }
     }
 
-    private fun openCaptureSelector(session: LoadedSession, operation: ImageCapture, id: String, name: String) {
+    private fun openCaptureSelector(session: LoadedSession, operation: ScreenTargetCapture, id: String, name: String) {
         if (!captureAllowed(session, operation)) return
         val menu = AdvancedOverlayImageCaptureMenu(
             onRequestScreenshot = { requestCaptureFrame(session, operation) },
-            onSave = { area, bitmap -> saveCapturedImage(session, operation, id, name, area, bitmap) },
-            onCancelled = { cancelImageCapture(session, operation) },
+            onSave = { area, bitmap -> saveCapturedTarget(session, operation, id, name, area, bitmap) },
+            onCancelled = { cancelTargetCapture(session, operation) },
             onClose = ::close,
+            colorCapture = operation.colorCapture,
         )
         operation.menu = menu
         try {
             overlays.navigateTo(checkNotNull(session.overlayContext), menu, hideCurrent = true)
         } catch (error: Exception) {
-            cancelImageCapture(session, operation)
-            event("Unable to open the image selector: ${error.message}")
+            cancelTargetCapture(session, operation)
+            event("Unable to open the capture selector: ${error.message}")
             overlays.navigateUpToRoot(checkNotNull(session.overlayContext))
         }
     }
 
-    private fun captureAllowed(session: LoadedSession, operation: ImageCapture): Boolean =
+    private fun captureAllowed(session: LoadedSession, operation: ScreenTargetCapture): Boolean =
         active === session && !session.closing && session.allowed.get() &&
             session.capture === operation && !operation.cancelled
 
-    private fun requestCaptureFrame(session: LoadedSession, operation: ImageCapture) {
+    private fun requestCaptureFrame(session: LoadedSession, operation: ScreenTargetCapture) {
         if (!captureAllowed(session, operation) || operation.request?.isActive == true || operation.save?.isActive == true) return
         operation.request = scope.launch(start = CoroutineStart.LAZY) {
             var detached: Bitmap? = null
@@ -408,14 +417,14 @@ internal class OverlayMacroProofHostService : Service() {
                     }
                     if (detached == null) delay(20L)
                 }
-                check(captureAllowed(session, operation)) { "The image capture has ended." }
+                check(captureAllowed(session, operation)) { "The target capture has ended." }
                 val bitmap = checkNotNull(detached) { "No screen capture arrived within two seconds." }
                 if (operation.menu?.showCapture(bitmap) == true) detached = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (captureAllowed(session, operation)) {
-                    val message = "Unable to capture an image: ${error.message}"
+                    val message = "Unable to capture a ${operation.label.lowercase()} target: ${error.message}"
                     operation.menu?.showError(message)
                     event(message)
                 }
@@ -427,8 +436,8 @@ internal class OverlayMacroProofHostService : Service() {
     }
 
     /** The menu transfers an independent crop here. Confirm commits a save, even if Close follows. */
-    private fun saveCapturedImage(
-        session: LoadedSession, operation: ImageCapture, id: String, name: String, area: Rect, bitmap: Bitmap,
+    private fun saveCapturedTarget(
+        session: LoadedSession, operation: ScreenTargetCapture, id: String, name: String, area: Rect, bitmap: Bitmap,
     ) {
         if (!captureAllowed(session, operation) || operation.save?.isActive == true) {
             bitmap.recycle()
@@ -439,30 +448,37 @@ internal class OverlayMacroProofHostService : Service() {
             try {
                 val document = withContext(NonCancellable + Dispatchers.IO) {
                     require(!ownedArea.isEmpty && Rect(0, 0, session.dimensions.x, session.dimensions.y).contains(ownedArea)) {
-                        "The selected image is outside the captured frame."
+                        "The selected target is outside the captured frame."
                     }
                     require(bitmap.width == ownedArea.width() && bitmap.height == ownedArea.height()) {
-                        "The selected image dimensions do not match its capture area."
+                        "The selected target dimensions do not match its capture area."
                     }
-                    require(bitmap.width.toLong() * bitmap.height <= MAX_CAPTURE_IMAGE_PIXELS) { "The selected image is too large." }
-                    val bytes = ByteArrayOutputStream().use { output ->
-                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "Unable to encode the selected image." }
-                        output.toByteArray()
-                    }
+                    require(bitmap.width.toLong() * bitmap.height <= MAX_CAPTURE_IMAGE_PIXELS) { "The selected target is too large." }
                     // Read the latest source at commit time, then optimistically publish. A
                     // simultaneous editor save must be reported rather than overwritten.
                     val current = session.store.load(session.macroId)
-                    val targets = putAdvancedCapturedImageTarget(
-                        current.draft.imageTargets, id, name, bytes,
-                        AdvancedImageGeometry(session.dimensions.x, session.dimensions.y,
-                            AdvancedScreenRect(ownedArea.left, ownedArea.top, ownedArea.right, ownedArea.bottom)),
-                    )
-                    session.store.save(current.id, current.draft.copy(imageTargets = targets), current.revision)
+                    val selectedArea = AdvancedScreenRect(ownedArea.left, ownedArea.top, ownedArea.right, ownedArea.bottom)
+                    val draft = if (operation.colorCapture) {
+                        current.draft.withCapturedColorTarget(
+                            id, name, bitmap, session.dimensions.x, session.dimensions.y, selectedArea,
+                        )
+                    } else {
+                        require(current.draft.colorTargets.none { it.id == id }) { "This key already belongs to a color target." }
+                        val bytes = ByteArrayOutputStream().use { output ->
+                            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "Unable to encode the selected image." }
+                            output.toByteArray()
+                        }
+                        current.draft.copy(imageTargets = putAdvancedCapturedImageTarget(
+                            current.draft.imageTargets, id, name, bytes,
+                            AdvancedImageGeometry(session.dimensions.x, session.dimensions.y, selectedArea),
+                        ))
+                    }
+                    session.store.save(current.id, draft, current.revision)
                 }
                 if (captureAllowed(session, operation)) {
                     session.lastDocument = document
                     updateDocument(document)
-                    event("Saved image target '$id' at revision ${document.revision}; the next Play uses it.")
+                    event("Saved ${operation.label.lowercase()} target '$id' at revision ${document.revision}; the next Play uses it.")
                     operation.menu?.complete {
                         // Re-enable Play only after the screenshot selector and identity
                         // dialog have actually been destroyed and the root overlay returned.
@@ -476,7 +492,7 @@ internal class OverlayMacroProofHostService : Service() {
                 throw cancelled
             } catch (error: Exception) {
                 if (captureAllowed(session, operation)) {
-                    val message = "Unable to save the captured image: ${error.message}"
+                    val message = "Unable to save the captured ${operation.label.lowercase()} target: ${error.message}"
                     operation.menu?.showError(message)
                     event(message)
                 }
@@ -487,7 +503,7 @@ internal class OverlayMacroProofHostService : Service() {
         operation.save?.start()
     }
 
-    private fun cancelImageCapture(session: LoadedSession, operation: ImageCapture) {
+    private fun cancelTargetCapture(session: LoadedSession, operation: ScreenTargetCapture) {
         if (session.capture !== operation || operation.cancelled) return
         operation.cancelled = true
         operation.request?.cancel()
@@ -497,7 +513,7 @@ internal class OverlayMacroProofHostService : Service() {
             if (active === session && !session.closing && session.capture === operation) {
                 session.capture = null
                 mutableState.value = mutableState.value.copy(imageCaptureBusy = false)
-                event("Image capture closed; any confirmed save has finished.")
+                event("${operation.label} capture closed; any confirmed save has finished.")
             }
         }
     }
@@ -520,6 +536,7 @@ internal class OverlayMacroProofHostService : Service() {
         val capabilities = ScreenProofCapabilities(
             recorder, actions, nativeDispatcher, session.ready, session.done, session.area, session.dimensions,
             ownedImageTargets = document.draft.imageTargets,
+            ownedColorTargets = document.draft.colorTargets,
             settingReader = { key ->
                 session.store.readSetting(document.id, declarations[key] ?: error("Unknown macro setting: $key"))
             },
@@ -638,6 +655,7 @@ internal class OverlayMacroProofHostService : Service() {
             macroName = document.draft.name, macroId = document.id, revision = document.revision,
             settings = document.draft.settings, chosenValues = document.settingValues(),
             imageTargetNames = document.draft.imageTargets.associate { it.id to it.name },
+            colorTargetNames = document.draft.colorTargets.associate { it.id to it.name },
         )
     }
 
@@ -695,7 +713,7 @@ internal class OverlayMacroProofHostService : Service() {
         var accessibilityObservation: Job? = null
         var cleanup: Job? = null
         var settingsUpdate: Job? = null
-        var capture: ImageCapture? = null
+        var capture: ScreenTargetCapture? = null
         var closing = false
         var error: String? = null
         val orientationListener: (android.content.Context) -> Unit = {
@@ -703,7 +721,8 @@ internal class OverlayMacroProofHostService : Service() {
         }
     }
 
-    private class ImageCapture {
+    private class ScreenTargetCapture(val colorCapture: Boolean) {
+        val label: String get() = if (colorCapture) "Color" else "Image"
         var menu: AdvancedOverlayImageCaptureMenu? = null
         var request: Job? = null
         var save: Job? = null

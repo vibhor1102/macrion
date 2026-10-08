@@ -270,7 +270,8 @@ def _valid_region(region):
 
 def _batch_image_results(detection):
     """Recognize named observations plus a pure Boolean predicate, never running it."""
-    if not _macro_call(detection, "check_images") or len(detection.args) != 2 or detection.keywords:
+    screen = _macro_call(detection, "check_screen")
+    if not (screen or _macro_call(detection, "check_images")) or len(detection.args) != 2 or detection.keywords:
         return None
     targets, predicate = detection.args
     if not isinstance(targets, ast.Dict) or not targets.keys or len(targets.keys) > 64 or \
@@ -291,8 +292,14 @@ def _batch_image_results(detection):
             if not isinstance(key, ast.Constant) or not isinstance(key.value, str) or key.value in fields:
                 return None
             fields[key.value] = value
-        if not {"target"} <= set(fields) or set(fields) - {"target", "threshold", "region"}:
+        required = {"target", "kind"} if screen else {"target"}
+        allowed = required | {"threshold", "region"}
+        if not required <= set(fields) or set(fields) - allowed:
             return None
+        if screen:
+            kind = fields["kind"]
+            if not isinstance(kind, ast.Constant) or kind.value not in ("image", "color"):
+                return None
         target = fields["target"]
         if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
             return None
@@ -354,12 +361,13 @@ def _image_group_results(node):
             check.args.kwonlyargs or check.args.vararg or check.args.kwarg:
         return None
     detection = check.body
-    if _macro_call(detection, "check_images"):
+    if _macro_call(detection, "check_images") or _macro_call(detection, "check_screen"):
         results = _batch_image_results(detection)
         if results is None:
             return None
     else:
-        if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or len(detection.keywords) > 2:
+        if not (_macro_call(detection, "detect_image") or _macro_call(detection, "detect_color")) or \
+                len(detection.args) != 1 or len(detection.keywords) > 2:
             return None
         arguments = {argument.arg: argument.value for argument in detection.keywords}
         if len(arguments) != len(detection.keywords) or set(arguments) - {"threshold", "region"}:
@@ -726,6 +734,7 @@ def _detection_keywords(fields):
 def _images_source(condition):
     """Discard the insert-time tree after rendering one ordinary Python check."""
     targets = {}
+    kinds = {}
     remaining = 64
 
     def visit(node, depth):
@@ -736,13 +745,13 @@ def _images_source(condition):
         if not isinstance(node, dict):
             raise ValueError("Choose a supported screen condition.")
         kind = node.get("kind")
-        if kind == "image":
+        if kind in ("image", "color"):
             if not {"kind", "alias", "target_id"} <= set(node) or \
                     set(node) - {"kind", "alias", "target_id", "threshold", "region"}:
-                raise ValueError("The image condition fields are invalid.")
+                raise ValueError("The screen condition fields are invalid.")
             alias, target = node["alias"], node["target_id"]
             if not isinstance(alias, str) or not alias or alias in targets or not isinstance(target, str) or not target:
-                raise ValueError("Each image condition needs a unique name and an owned target.")
+                raise ValueError("Each screen condition needs a unique name and an owned target.")
             options = {"target": target}
             if "threshold" in node:
                 _threshold_keyword(node)
@@ -751,6 +760,7 @@ def _images_source(condition):
                 _region_keyword(node)
                 options["region"] = {key: node["region"][key] for key in ("left", "top", "right", "bottom")}
             targets[alias] = options
+            kinds[alias] = kind
             return "found[" + repr(alias) + "]"
         if kind in ("all", "any"):
             children = node.get("children")
@@ -760,9 +770,13 @@ def _images_source(condition):
             return "(" + operator.join(visit(child, depth + 1) for child in children) + ")"
         if kind == "not" and set(node) == {"kind", "child"}:
             return "(not " + visit(node["child"], depth + 1) + ")"
-        raise ValueError("Choose an Image, All, Any, or Not condition.")
+        raise ValueError("Choose an Image, Color, All, Any, or Not condition.")
 
     expression = visit(condition, 1)
+    if "color" in kinds.values():
+        # Image-only output stays byte-for-byte compatible with older inserts.
+        targets = {alias: {"kind": kinds[alias], **options} for alias, options in targets.items()}
+        return "macro.check_screen(" + repr(targets) + ", lambda found: " + expression + ")"
     return "macro.check_images(" + repr(targets) + ", lambda found: " + expression + ")"
 
 
@@ -825,10 +839,11 @@ def _value_source(value, budget=None, depth=1):
         "none": set(), "bool": {"value"}, "int": {"value"}, "decimal": {"value"}, "text": {"value"},
         "reference": {"name"}, "setting": {"key"}, "image_check": {"target_id"},
         "image_wait": {"target_id", "timeout_seconds"}, "images_check": {"condition"},
+        "color_check": {"target_id"}, "color_wait": {"target_id", "timeout_seconds"},
         "images_wait": {"condition", "timeout_seconds"},
         "function_call": {"name"},
     }.get(kind)
-    optional = {"threshold", "region"} if kind in ("image_check", "image_wait") else \
+    optional = {"threshold", "region"} if kind in ("image_check", "image_wait", "color_check", "color_wait") else \
         {"arguments"} if kind == "function_call" else set()
     if keys is None or not {"kind", *keys} <= set(value) or set(value) - {"kind", *keys, *optional}:
         raise ValueError("The visual value fields are invalid.")
@@ -865,8 +880,9 @@ def _value_source(value, budget=None, depth=1):
             raise ValueError("Enter text for " + key + ".")
         if kind == "setting":
             return "macro.setting(" + repr(text) + ")"
-        detection = "macro.detect_image(" + repr(text) + _detection_keywords(value) + ")"
-    if kind in ("image_check", "images_check"):
+        method = "detect_color" if kind in ("color_check", "color_wait") else "detect_image"
+        detection = "macro." + method + "(" + repr(text) + _detection_keywords(value) + ")"
+    if kind in ("image_check", "color_check", "images_check"):
         return detection
     timeout = value["timeout_seconds"]
     if type(timeout) not in (int, float) or \
@@ -933,10 +949,11 @@ def _template_source(template, tree, block):
     if kind == "delay":
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"
-    if kind in ("execution_group", "image_execution_group", "images_execution_group"):
-        require_keys({"label", "policy", "target_id"} if kind == "image_execution_group" else
+    if kind in ("execution_group", "image_execution_group", "color_execution_group", "images_execution_group"):
+        single = kind in ("image_execution_group", "color_execution_group")
+        require_keys({"label", "policy", "target_id"} if single else
                      {"label", "policy", "condition"} if kind == "images_execution_group" else {"label", "policy"},
-                     {"threshold", "region"} if kind == "image_execution_group" else ())
+                     {"threshold", "region"} if single else ())
         policy = text("policy")
         if policy not in ("wait", "cancel", "concurrent"):
             raise ValueError("Choose Wait, Cancel, or Concurrent execution.")
@@ -944,8 +961,9 @@ def _template_source(template, tree, block):
         group = "with macro.execution_group(" + repr(text("label", nonempty=True)) + ", policy=" + repr(policy)
         if kind == "execution_group":
             return group + ") as " + binding + ":\n    pass"
+        method = "detect_color" if kind == "color_execution_group" else "detect_image"
         detection = (_images_source(template["condition"]) if kind == "images_execution_group" else
-                     "macro.detect_image(" + repr(text("target_id", nonempty=True)) + _detection_keywords(template) + ")")
+                     "macro." + method + "(" + repr(text("target_id", nonempty=True)) + _detection_keywords(template) + ")")
         return (group + ", entry_check=lambda: " + detection + ") as " +
                 binding + ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
     if kind == "cancellation_handler":
@@ -962,7 +980,7 @@ def _template_source(template, tree, block):
             raise ValueError("This fresh group result is not available in the selected source block.")
         result = binding + ".entry_result" + ("[" + repr(alias) + "]" if alias is not None else "")
         return "macro.tap(" + result + "['x'], " + result + "['y']" + duration_keyword() + ")"
-    if kind in ("if", "image_if", "images_if"):
+    if kind in ("if", "image_if", "color_if", "images_if"):
         if kind == "if":
             require_keys({"condition", "include_else"})
             condition = template.get("condition")
@@ -970,9 +988,10 @@ def _template_source(template, tree, block):
                     condition.get("kind") != "boolean" or type(condition.get("value")) is not bool:
                 raise ValueError("Choose a boolean condition for this visual step.")
             expression = repr(condition["value"])
-        elif kind == "image_if":
+        elif kind in ("image_if", "color_if"):
             require_keys({"target_id", "timeout_seconds", "include_else"}, {"threshold", "region"})
-            expression = ("macro.wait_for(lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) +
+            method = "detect_color" if kind == "color_if" else "detect_image"
+            expression = ("macro.wait_for(lambda: macro." + method + "(" + repr(text("target_id", nonempty=True)) +
                           _detection_keywords(template) + "), timeout=" + number("timeout_seconds") + ")")
         else:
             require_keys({"condition", "timeout_seconds", "include_else"})
