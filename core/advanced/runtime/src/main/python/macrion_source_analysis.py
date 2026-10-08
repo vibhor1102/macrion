@@ -249,6 +249,25 @@ def _statement_metadata(node, positions, tokens):
     }
 
 
+def _literal_region(node):
+    """Recognize a safe pixel rectangle without evaluating authored Python."""
+    if not isinstance(node, ast.Dict) or len(node.keys) != 4:
+        return False
+    fields = {}
+    for key, value in zip(node.keys, node.values):
+        if not isinstance(key, ast.Constant) or key.value not in ("left", "top", "right", "bottom") or \
+                key.value in fields or not isinstance(value, ast.Constant) or type(value.value) is not int:
+            return False
+        fields[key.value] = value.value
+    return _valid_region(fields)
+
+
+def _valid_region(region):
+    return isinstance(region, dict) and set(region) == {"left", "top", "right", "bottom"} and \
+        all(type(value) is int and 0 <= value <= 2147483647 for value in region.values()) and \
+        region["right"] > region["left"] and region["bottom"] > region["top"]
+
+
 def _batch_image_results(detection):
     """Recognize named observations plus a pure Boolean predicate, never running it."""
     if not _macro_call(detection, "check_images") or len(detection.args) != 2 or detection.keywords:
@@ -272,7 +291,7 @@ def _batch_image_results(detection):
             if not isinstance(key, ast.Constant) or not isinstance(key.value, str) or key.value in fields:
                 return None
             fields[key.value] = value
-        if not {"target"} <= set(fields) or set(fields) - {"target", "threshold"}:
+        if not {"target"} <= set(fields) or set(fields) - {"target", "threshold", "region"}:
             return None
         target = fields["target"]
         if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
@@ -282,6 +301,8 @@ def _batch_image_results(detection):
             if not isinstance(threshold, ast.Constant) or type(threshold.value) is not int or \
                     not 1 <= threshold.value <= 20:
                 return None
+        if "region" in fields and not _literal_region(fields["region"]):
+            return None
         images[alias.value] = target.value
 
     remaining = 64
@@ -338,13 +359,17 @@ def _image_group_results(node):
         if results is None:
             return None
     else:
-        if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or len(detection.keywords) > 1:
+        if not _macro_call(detection, "detect_image") or len(detection.args) != 1 or len(detection.keywords) > 2:
             return None
-        if detection.keywords:
-            argument = detection.keywords[0]
-            if argument.arg != "threshold" or not isinstance(argument.value, ast.Constant) or \
-                    type(argument.value.value) is not int or not 1 <= argument.value.value <= 20:
+        arguments = {argument.arg: argument.value for argument in detection.keywords}
+        if len(arguments) != len(detection.keywords) or set(arguments) - {"threshold", "region"}:
+            return None
+        if "threshold" in arguments:
+            threshold = arguments["threshold"]
+            if not isinstance(threshold, ast.Constant) or type(threshold.value) is not int or not 1 <= threshold.value <= 20:
                 return None
+        if "region" in arguments and not _literal_region(arguments["region"]):
+            return None
         target = detection.args[0]
         if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
             return None
@@ -684,6 +709,20 @@ def _threshold_keyword(fields):
     return ", threshold=" + str(threshold)
 
 
+def _region_keyword(fields):
+    if "region" not in fields:
+        return ""
+    region = fields["region"]
+    if not _valid_region(region):
+        raise ValueError("Enter nonnegative whole pixel bounds with Right after Left and Bottom after Top.")
+    # Stable ordering is useful when either editor inserts this ordinary Python.
+    return ", region=" + repr({key: region[key] for key in ("left", "top", "right", "bottom")})
+
+
+def _detection_keywords(fields):
+    return _threshold_keyword(fields) + _region_keyword(fields)
+
+
 def _images_source(condition):
     """Discard the insert-time tree after rendering one ordinary Python check."""
     targets = {}
@@ -699,7 +738,7 @@ def _images_source(condition):
         kind = node.get("kind")
         if kind == "image":
             if not {"kind", "alias", "target_id"} <= set(node) or \
-                    set(node) - {"kind", "alias", "target_id", "threshold"}:
+                    set(node) - {"kind", "alias", "target_id", "threshold", "region"}:
                 raise ValueError("The image condition fields are invalid.")
             alias, target = node["alias"], node["target_id"]
             if not isinstance(alias, str) or not alias or alias in targets or not isinstance(target, str) or not target:
@@ -708,6 +747,9 @@ def _images_source(condition):
             if "threshold" in node:
                 _threshold_keyword(node)
                 options["threshold"] = node["threshold"]
+            if "region" in node:
+                _region_keyword(node)
+                options["region"] = {key: node["region"][key] for key in ("left", "top", "right", "bottom")}
             targets[alias] = options
             return "found[" + repr(alias) + "]"
         if kind in ("all", "any"):
@@ -786,7 +828,7 @@ def _value_source(value, budget=None, depth=1):
         "images_wait": {"condition", "timeout_seconds"},
         "function_call": {"name"},
     }.get(kind)
-    optional = {"threshold"} if kind in ("image_check", "image_wait") else \
+    optional = {"threshold", "region"} if kind in ("image_check", "image_wait") else \
         {"arguments"} if kind == "function_call" else set()
     if keys is None or not {"kind", *keys} <= set(value) or set(value) - {"kind", *keys, *optional}:
         raise ValueError("The visual value fields are invalid.")
@@ -823,7 +865,7 @@ def _value_source(value, budget=None, depth=1):
             raise ValueError("Enter text for " + key + ".")
         if kind == "setting":
             return "macro.setting(" + repr(text) + ")"
-        detection = "macro.detect_image(" + repr(text) + _threshold_keyword(value) + ")"
+        detection = "macro.detect_image(" + repr(text) + _detection_keywords(value) + ")"
     if kind in ("image_check", "images_check"):
         return detection
     timeout = value["timeout_seconds"]
@@ -883,7 +925,7 @@ def _template_source(template, tree, block):
     if kind in ("execution_group", "image_execution_group", "images_execution_group"):
         require_keys({"label", "policy", "target_id"} if kind == "image_execution_group" else
                      {"label", "policy", "condition"} if kind == "images_execution_group" else {"label", "policy"},
-                     {"threshold"} if kind == "image_execution_group" else ())
+                     {"threshold", "region"} if kind == "image_execution_group" else ())
         policy = text("policy")
         if policy not in ("wait", "cancel", "concurrent"):
             raise ValueError("Choose Wait, Cancel, or Concurrent execution.")
@@ -892,7 +934,7 @@ def _template_source(template, tree, block):
         if kind == "execution_group":
             return group + ") as " + binding + ":\n    pass"
         detection = (_images_source(template["condition"]) if kind == "images_execution_group" else
-                     "macro.detect_image(" + repr(text("target_id", nonempty=True)) + _threshold_keyword(template) + ")")
+                     "macro.detect_image(" + repr(text("target_id", nonempty=True)) + _detection_keywords(template) + ")")
         return (group + ", entry_check=lambda: " + detection + ") as " +
                 binding + ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
     if kind == "cancellation_handler":
@@ -918,9 +960,9 @@ def _template_source(template, tree, block):
                 raise ValueError("Choose a boolean condition for this visual step.")
             expression = repr(condition["value"])
         elif kind == "image_if":
-            require_keys({"target_id", "timeout_seconds", "include_else"}, {"threshold"})
+            require_keys({"target_id", "timeout_seconds", "include_else"}, {"threshold", "region"})
             expression = ("macro.wait_for(lambda: macro.detect_image(" + repr(text("target_id", nonempty=True)) +
-                          _threshold_keyword(template) + "), timeout=" + number("timeout_seconds") + ")")
+                          _detection_keywords(template) + "), timeout=" + number("timeout_seconds") + ")")
         else:
             require_keys({"condition", "timeout_seconds", "include_else"})
             expression = "macro.wait_for(lambda: " + _images_source(template["condition"]) + ", timeout=" + number("timeout_seconds") + ")"

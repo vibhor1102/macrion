@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_capture_proof_title" translatable="false">Capture image target</string>
+    <string name="advanced_capture_proof_key" translatable="false">Target key</string>
+    <string name="advanced_capture_proof_name" translatable="false">Target name</string>
+    <string name="advanced_capture_proof_key_hint" translatable="false">1–64 letters, numbers, underscores or hyphens. Python uses this key.</string>
+    <string name="advanced_capture_proof_replace" translatable="false">This replaces the image for this key, keeping its detection threshold.</string>
+    <string name="advanced_capture_proof_next" translatable="false">Choose capture</string>
+    <string name="advanced_capture_proof_cancel" translatable="false">Cancel capture</string>
+    <string name="advanced_capture_proof_take" translatable="false">Take screenshot</string>
+    <string name="advanced_capture_proof_save" translatable="false">Save selected image</string>
+    <string name="advanced_capture_proof_retry" translatable="false">Retake screenshot</string>
+</resources>

@@ -60,7 +60,12 @@ internal class ImageReaderProxy @Inject constructor(
         copyImageRow = null
     }
 
-    fun getLastFrame(): Bitmap? {
+    fun getLastFrame(): Bitmap? = readFrame(allowCached = true)
+
+    /** Capture authoring must wait for new pixels after hiding its own controls. */
+    fun getFreshFrame(): Bitmap? = readFrame(allowCached = false)
+
+    private fun readFrame(allowCached: Boolean): Bitmap? {
         val reader = imageReader ?: run {
             Log.e(TAG, "Can't get last frame, ImageReader is null")
             return null
@@ -69,7 +74,7 @@ internal class ImageReaderProxy @Inject constructor(
         try {
             return reader.acquireLatestImage()
                 ?.use { image -> image.toBitmap().also { lastFrame = it } }
-                ?: lastFrame
+                ?: if (allowCached) lastFrame else null
         } catch (uoEx: UnsupportedOperationException) {
             Log.e(TAG, "Unsupported screen format", uoEx)
             return null

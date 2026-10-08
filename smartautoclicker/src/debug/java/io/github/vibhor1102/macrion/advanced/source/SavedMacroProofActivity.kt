@@ -8,7 +8,9 @@ import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Point
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -56,6 +58,8 @@ import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.screenProofPattern
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
@@ -101,9 +105,11 @@ class SavedMacroProofActivity : ComponentActivity() {
             LaunchedEffect(viewModel.launchId) {
                 viewModel.launchId?.let { id ->
                     val activity = if (viewModel.launchWithOverlay) OverlayMacroProofActivity::class.java else ScreenProofActivity::class.java
+                    val moving = viewModel.launchMovingTarget
                     viewModel.consumeLaunch()
                     startActivity(Intent(this@SavedMacroProofActivity, activity)
-                        .putExtra(ScreenProofActivity.EXTRA_MACRO_ID, id))
+                        .putExtra(ScreenProofActivity.EXTRA_MACRO_ID, id)
+                        .putExtra(OverlayMacroProofActivity.EXTRA_MOVING_TARGET, moving))
                 }
             }
             MacrionTheme {
@@ -176,6 +182,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.saved_macro_proof_functions)) }
                                 Text(stringResource(R.string.saved_macro_proof_functions_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createMovingTargetProof(capturedDisplaySize()) },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_moving)) }
+                                Text(stringResource(R.string.saved_macro_proof_moving_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -196,6 +208,11 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     enabled = !viewModel.busy && state.canEditStructure,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.overlay_macro_proof_open)) }
+                                OutlinedButton(
+                                    onClick = { viewModel.save(runAfter = true, overlay = true, moving = true) },
+                                    enabled = !viewModel.busy && state.canEditStructure,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.saved_macro_proof_open_moving)) }
                                 OutlinedButton(
                                     onClick = { viewModel.save(runAfter = false) },
                                     enabled = dirty && !viewModel.busy && !state.isApplying,
@@ -382,8 +399,8 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     target = selection.target,
                                     busy = viewModel.busy || state.isApplying,
                                     error = viewModel.targetError,
-                                    onSave = { name, threshold ->
-                                        viewModel.updateTarget(selection, name, threshold) { targetSelection = null }
+                                    onSave = { name, threshold, geometry ->
+                                        viewModel.updateTarget(selection, name, threshold, geometry) { targetSelection = null }
                                     },
                                     onDismiss = { targetSelection = null },
                                 )
@@ -393,6 +410,16 @@ class SavedMacroProofActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun capturedDisplaySize(): Point = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        windowManager.maximumWindowMetrics.bounds.let { Point(it.width(), it.height()) }
+    } else Point().also { windowManager.defaultDisplay.getRealSize(it) }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshSavedDocument()
     }
 }
 
@@ -432,12 +459,21 @@ internal class SavedMacroProofViewModel(
         private set
     var launchWithOverlay by mutableStateOf(false)
         private set
+    var launchMovingTarget by mutableStateOf(false)
+        private set
     val busy: Boolean get() = loading || saving || transferring
     private val dirty: Boolean get() = editor?.state?.value?.source != document?.draft?.source
 
     // Android can restore a file-picker result into a new host process. Wait for that result
     // before loading an editor so an initial sample load cannot replace an imported document.
     init { if (!transferring) load() }
+
+    /** Overlay capture can save a new target revision while this editor is in the background. */
+    fun refreshSavedDocument() {
+        val current = document ?: return
+        if (busy || dirty || editor?.state?.value?.isApplying == true) return
+        load(current.id, preserveMessage = true)
+    }
 
     fun load(id: String? = null, preserveMessage: Boolean = false) {
         if (busy || (id != null && (dirty || editor?.state?.value?.isApplying == true))) return
@@ -461,7 +497,7 @@ internal class SavedMacroProofViewModel(
         }
     }
 
-    fun save(runAfter: Boolean, overlay: Boolean = false) {
+    fun save(runAfter: Boolean, overlay: Boolean = false, moving: Boolean = false) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
         if (busy || state.isApplying || (runAfter && !state.canEditStructure)) return
@@ -478,6 +514,7 @@ internal class SavedMacroProofViewModel(
                 message = "Saved revision ${saved.revision}."
                 if (runAfter) {
                     launchWithOverlay = overlay
+                    launchMovingTarget = moving
                     launchId = saved.id
                 }
             } catch (cancelled: CancellationException) {
@@ -492,7 +529,10 @@ internal class SavedMacroProofViewModel(
 
     fun beginTargetEdit() { targetError = null }
 
-    fun updateTarget(selection: ImageTargetSelection, name: String, threshold: String, onSaved: () -> Unit) {
+    fun updateTarget(
+        selection: ImageTargetSelection, name: String, threshold: String,
+        geometry: AdvancedImageGeometry?, onSaved: () -> Unit,
+    ) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
         if (busy || state.isApplying) return
@@ -500,7 +540,7 @@ internal class SavedMacroProofViewModel(
             targetError = "This macro changed; reopen the target before editing it."
             return
         }
-        val targets = try { updateAdvancedImageTarget(current.draft.imageTargets, selection.target.id, name, threshold) }
+        val targets = try { updateAdvancedImageTarget(current.draft.imageTargets, selection.target.id, name, threshold, geometry) }
         catch (error: Exception) {
             targetError = error.message ?: "This image target is invalid."
             return
@@ -624,6 +664,10 @@ internal class SavedMacroProofViewModel(
 
     fun createFunctionReuseProof() = createPreparedProof("Reusable functions proof", "function-reuse.py", settings = emptyList())
 
+    fun createMovingTargetProof(dimensions: Point) = createPreparedProof(
+        "Moving image target proof", "moving-target.py", settings = emptyList(), movingDimensions = Point(dimensions),
+    )
+
     fun createTypedSettingsProof() = createPreparedProof("Typed live settings proof", "live-settings.py", listOf(
         AdvancedSettingDeclaration("battle_count", "Battle count", AdvancedSettingValue.IntegerValue(1)),
         AdvancedSettingDeclaration("settle_seconds", "Delay before tapping (seconds)", AdvancedSettingValue.DecimalValue(0.5)),
@@ -631,7 +675,10 @@ internal class SavedMacroProofViewModel(
         AdvancedSettingDeclaration("continue_run", "Continue proof", AdvancedSettingValue.BooleanValue(false)),
     ))
 
-    private fun createPreparedProof(name: String, assetName: String, settings: List<AdvancedSettingDeclaration>? = null) {
+    private fun createPreparedProof(
+        name: String, assetName: String, settings: List<AdvancedSettingDeclaration>? = null,
+        movingDimensions: Point? = null,
+    ) {
         val current = document ?: return
         val state = editor?.state?.value ?: return
         if (busy || state.isApplying) return
@@ -653,11 +700,27 @@ internal class SavedMacroProofViewModel(
                     val source = application.assets.open("advanced-proofs/$assetName")
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
                     val draft = sampleDraft(application)
-                    store.create(draft.copy(name = name, source = source, settings = settings ?: draft.settings))
+                    val targets = movingDimensions?.let { dimensions ->
+                        val pixels = (96 * application.resources.displayMetrics.density).roundToInt().coerceAtLeast(48)
+                        require(dimensions.x / 2 >= pixels && dimensions.y >= pixels) {
+                            "The controlled moving proof needs room for a full target in each screen half."
+                        }
+                        val geometry = AdvancedImageGeometry(
+                            dimensions.x, dimensions.y, AdvancedScreenRect(0, 0, pixels, pixels),
+                        )
+                        val ready = draft.imageTargets.first { it.id == "ready" }
+                        draft.imageTargets.map { target ->
+                            target.copy(geometry = if (target.id == "ready") geometry.copy(
+                                searchArea = AdvancedScreenRect(0, 0, dimensions.x / 2, dimensions.y),
+                            ) else geometry)
+                        } + ready.copy(id = "captured", name = "Replace this with a captured crop", encodedImage = ready.encodedImage.copyOf(), geometry = geometry)
+                    } ?: draft.imageTargets
+                    store.create(draft.copy(name = name, source = source, imageTargets = targets, settings = settings ?: draft.settings))
                 }
                 val summaries = withContext(Dispatchers.IO) { store.list() }
                 showDocument(created, summaries)
                 launchWithOverlay = true
+                launchMovingTarget = movingDimensions != null
                 launchId = created.id
             } catch (cancelled: CancellationException) {
                 throw cancelled

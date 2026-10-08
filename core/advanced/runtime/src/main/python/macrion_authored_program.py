@@ -90,8 +90,8 @@ class _Macro:
     def sleep(self, seconds):
         return self._runtime.sleep(seconds)
 
-    def detect_image(self, target, *, threshold=None):
-        return self._capabilities.detect_image(target, threshold=threshold)
+    def detect_image(self, target, *, threshold=None, region=None):
+        return self._capabilities.detect_image(target, threshold=threshold, region=region)
 
     def check_images(self, images, predicate):
         """Return one current image batch when an ordinary Python condition holds."""

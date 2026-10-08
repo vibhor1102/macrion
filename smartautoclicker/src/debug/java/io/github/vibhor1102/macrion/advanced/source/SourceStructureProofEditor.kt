@@ -167,6 +167,7 @@ private fun InsertDialog(
     var targetId by remember { mutableStateOf(imageTargets.firstOrNull()?.first.orEmpty()) }
     var timeout by remember { mutableStateOf("5") }
     var threshold by remember { mutableStateOf("") }
+    var region by remember { mutableStateOf(ProofRegionDraft()) }
     var count by remember { mutableStateOf("2") }
     var name by remember { mutableStateOf("routine") }
     var parameters by remember { mutableStateOf(emptyList<ProofParameterDraft>()) }
@@ -193,11 +194,11 @@ private fun InsertDialog(
         ProofTemplate.REPORT -> PythonSourceTemplate.Report(text)
         ProofTemplate.DELAY -> delayValue?.let { PythonSourceTemplate.Delay(it) }
         ProofTemplate.IF -> PythonSourceTemplate.If(condition, includeElse)
-        ProofTemplate.IMAGE_IF -> if (targetId.isNotBlank() && timeoutValue != null && thresholdValid) {
-            PythonSourceTemplate.ImageIf(targetId, timeoutValue, includeElse, thresholdValue)
+        ProofTemplate.IMAGE_IF -> if (targetId.isNotBlank() && timeoutValue != null && thresholdValid && region.isValid) {
+            PythonSourceTemplate.ImageIf(targetId, timeoutValue, includeElse, thresholdValue, region.toRegion())
         } else null
-        ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank() && thresholdValid) {
-            PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId, thresholdValue)
+        ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank() && thresholdValid && region.isValid) {
+            PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId, thresholdValue, region.toRegion())
         } else null
         ProofTemplate.IMAGES_IF -> timeoutValue?.let { seconds ->
             imagesCondition.toCondition()?.let { PythonSourceTemplate.ImagesIf(it, seconds, includeElse) }
@@ -280,6 +281,7 @@ private fun InsertDialog(
                             }
                         }
                         ProofThresholdField(threshold, { threshold = it })
+                        ProofRegionEditor(region, { region = it })
                         if (chosen == ProofTemplate.IMAGE_IF) {
                             ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
                             if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
@@ -438,6 +440,7 @@ private data class ProofValueDraft(
     val targetId: String = "",
     val timeout: String = "5",
     val threshold: String = "",
+    val region: ProofRegionDraft = ProofRegionDraft(),
     val imagesCondition: ProofImagesConditionDraft = defaultImagesCondition(emptyList()),
     val functionName: String = "routine",
     val arguments: List<ProofArgumentDraft> = emptyList(),
@@ -454,7 +457,7 @@ private data class ProofValueDraft(
         if (!withinBounds()) return null
         val thresholdValue = threshold.imageThresholdOverride()
         if (kind in listOf(ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT) &&
-            threshold.isNotBlank() && thresholdValue == null) return null
+            ((threshold.isNotBlank() && thresholdValue == null) || !region.isValid)) return null
         return when (kind) {
             ProofValueKind.NONE -> PythonSourceValue.NoneLiteral
             ProofValueKind.BOOLEAN -> PythonSourceValue.BooleanLiteral(boolean)
@@ -463,9 +466,9 @@ private data class ProofValueDraft(
             ProofValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
             ProofValueKind.REFERENCE -> reference.takeIf { it.isPythonProofIdentifier() }?.let { PythonSourceValue.Reference(it) }
             ProofValueKind.SETTING -> settingKey.takeIf(String::isNotBlank)?.let { PythonSourceValue.Setting(it) }
-            ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, thresholdValue) }
+            ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, thresholdValue, region.toRegion()) }
             ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeout.nonnegativeDouble()
-                ?.let { PythonSourceValue.ImageWait(targetId, it, thresholdValue) } else null
+                ?.let { PythonSourceValue.ImageWait(targetId, it, thresholdValue, region.toRegion()) } else null
             ProofValueKind.IMAGES_CHECK -> imagesCondition.toCondition()?.let { PythonSourceValue.ImagesCheck(it) }
             ProofValueKind.IMAGES_WAIT -> timeout.nonnegativeDouble()?.let { seconds ->
                 imagesCondition.toCondition()?.let { PythonSourceValue.ImagesWait(it, seconds) }
@@ -538,6 +541,7 @@ private fun ProofValueEditor(
                 }
             }
             ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) })
+            ProofRegionEditor(draft.region, { onChange(draft.copy(region = it)) })
             if (draft.kind == ProofValueKind.IMAGE_WAIT) {
                 ProofField(draft.timeout, { onChange(draft.copy(timeout = it)) },
                     R.string.source_structure_proof_timeout, draft.timeout.nonnegativeDouble() == null)
@@ -740,6 +744,7 @@ private data class ProofImagesConditionDraft(
     val alias: String = "image_1",
     val targetId: String = "",
     val threshold: String = "",
+    val region: ProofRegionDraft = ProofRegionDraft(),
     val children: List<ProofImagesConditionDraft> = emptyList(),
 ) {
     val nodeCount: Int get() = 1 + children.sumOf { it.nodeCount }
@@ -755,13 +760,13 @@ private data class ProofImagesConditionDraft(
         val images = images()
         if (images.isEmpty() || images.any {
                 it.alias.isBlank() || it.targetId.isBlank() ||
-                    (it.threshold.isNotBlank() && it.threshold.imageThresholdOverride() == null)
+                    (it.threshold.isNotBlank() && it.threshold.imageThresholdOverride() == null) || !it.region.isValid
             } || images.map { it.alias }.distinct().size != images.size) return null
         return toConditionNode()
     }
 
     private fun toConditionNode(): PythonSourceImageCondition? = when (kind) {
-        ProofImagesConditionKind.IMAGE -> PythonSourceImageCondition.Image(alias, targetId, threshold.imageThresholdOverride())
+        ProofImagesConditionKind.IMAGE -> PythonSourceImageCondition.Image(alias, targetId, threshold.imageThresholdOverride(), region.toRegion())
         ProofImagesConditionKind.ALL, ProofImagesConditionKind.ANY -> {
             val converted = children.map { it.toConditionNode() }
             if (converted.isEmpty() || converted.any { it == null }) null
@@ -867,6 +872,7 @@ private fun ProofImagesConditionNode(
                 }
             }
             ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) })
+            ProofRegionEditor(draft.region, { onChange(draft.copy(region = it)) })
         } else {
             draft.children.forEachIndexed { index, child ->
                 fun replacing(replacement: ProofImagesConditionDraft) = draft.copy(
@@ -895,6 +901,43 @@ private fun ProofThresholdField(value: String, onChange: (String) -> Unit) {
     ProofField(value, onChange, R.string.source_structure_proof_threshold_override,
         value.isNotBlank() && value.imageThresholdOverride() == null)
     Text(stringResource(R.string.source_structure_proof_threshold_notice), style = MaterialTheme.typography.bodySmall)
+}
+
+/** Temporary override form; a disabled override is omitted from the Python call. */
+private data class ProofRegionDraft(
+    val enabled: Boolean = false,
+    val left: String = "0",
+    val top: String = "0",
+    val right: String = "100",
+    val bottom: String = "100",
+) {
+    val isValid: Boolean get() = !enabled || toRegion() != null
+
+    fun toRegion(): PythonSourceRegion? {
+        if (!enabled) return null
+        val l = left.toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val t = top.toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val r = right.toIntOrNull()?.takeIf { it > l } ?: return null
+        val b = bottom.toIntOrNull()?.takeIf { it > t } ?: return null
+        return PythonSourceRegion(l, t, r, b)
+    }
+}
+
+@Composable
+private fun ProofRegionEditor(draft: ProofRegionDraft, onChange: (ProofRegionDraft) -> Unit) {
+    ProofCheck(draft.enabled, { onChange(draft.copy(enabled = it)) }, R.string.geometry_override_proof_enabled)
+    Text(stringResource(R.string.geometry_override_proof_notice), style = MaterialTheme.typography.bodySmall)
+    if (draft.enabled) {
+        ProofField(draft.left, { onChange(draft.copy(left = it)) }, R.string.geometry_override_proof_left,
+            draft.left.toIntOrNull()?.let { it >= 0 } != true)
+        ProofField(draft.top, { onChange(draft.copy(top = it)) }, R.string.geometry_override_proof_top,
+            draft.top.toIntOrNull()?.let { it >= 0 } != true)
+        ProofField(draft.right, { onChange(draft.copy(right = it)) }, R.string.geometry_override_proof_right,
+            draft.right.toIntOrNull()?.let { right -> draft.left.toIntOrNull()?.let { right > it } } != true)
+        ProofField(draft.bottom, { onChange(draft.copy(bottom = it)) }, R.string.geometry_override_proof_bottom,
+            draft.bottom.toIntOrNull()?.let { bottom -> draft.top.toIntOrNull()?.let { bottom > it } } != true)
+        if (!draft.isValid) Text(stringResource(R.string.geometry_override_proof_invalid), style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable

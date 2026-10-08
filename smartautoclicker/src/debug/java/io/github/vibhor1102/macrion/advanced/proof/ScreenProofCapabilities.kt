@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** Owned image targets are searched only within the controlled diagnostic screen's tap bounds. */
+/** Captured targets can search the display; gestures remain in the controlled diagnostic tap bounds. */
 internal class ScreenProofCapabilities(
     private val recorder: DisplayRecorder,
     private val actions: AndroidActionExecutor,
@@ -44,6 +44,7 @@ internal class ScreenProofCapabilities(
     private val encodedTargets = ownedImageTargets?.associate { it.id to it.encodedImage.copyOf() }
     private val targetThresholds = ownedImageTargets?.associate { it.id to it.threshold }
         ?: mapOf("ready" to AdvancedImageTarget.DEFAULT_THRESHOLD, "done" to AdvancedImageTarget.DEFAULT_THRESHOLD)
+    private val targetGeometry = ownedImageTargets?.associate { it.id to it.geometry } ?: emptyMap()
     private val nativeMutex = Mutex()
     private val gestureMutex = Mutex()
     private var detector: ImageDetector? = null
@@ -102,9 +103,13 @@ internal class ScreenProofCapabilities(
             }
             decodedPixels += pixels
             require(decodedPixels <= MAX_TOTAL_TARGET_PIXELS) { "The macro's decoded image assets are too large." }
-            targets[id] = checkNotNull(BitmapFactory.decodeByteArray(
+            val bitmap = checkNotNull(BitmapFactory.decodeByteArray(
                 bytes, 0, bytes.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
             )) { "The image asset for '$id' could not be decoded." }
+            targets[id] = bitmap
+            // Fail before launching Python if the asset and its recorded geometry disagree.
+            resolveScreenProofImageSearch(JSONObject(), targetGeometry[id], dimensions.x, dimensions.y,
+                bitmap.width, bitmap.height, area)
         }
     }
 
@@ -122,10 +127,11 @@ internal class ScreenProofCapabilities(
     private suspend fun detect(targetName: String, arguments: JSONObject): String = withContext(nativeDispatcher) {
         nativeMutex.withLock {
             detectionCheckpoint()
-            val target = targets[targetName] ?: throw IllegalArgumentException("Unknown diagnostic target: $targetName")
-            val threshold = resolveScreenProofImageThreshold(arguments, targetThresholds.getValue(targetName))
+            val check = resolveImageCheck(targetName, arguments)
             val match = withScreenFrame("advanced-screen-proof:$targetName") { activeDetector, frame ->
-                imageMatch(activeDetector.detectImage(target, area.width(), area.height(), area, threshold), frame, threshold)
+                val result = activeDetector.detectImage(check.target, check.search.templateWidth, check.search.templateHeight,
+                    check.search.area, check.threshold)
+                imageMatch(result, frame, check)
             }
             detectionCheckpoint()
             JSONObject().put("match", match).toString()
@@ -148,27 +154,36 @@ internal class ScreenProofCapabilities(
                 require(alias.isNotEmpty()) { "An image check alias must be nonempty." }
                 val options = images.get(alias) as? JSONObject
                     ?: throw IllegalArgumentException("Image check '$alias' must be an object.")
-                require(options.keys().asSequence().all { it == "target" || it == "threshold" }) {
-                    "Image check '$alias' contains an unsupported option."
-                }
                 val targetName = options.opt("target") as? String
                     ?: throw IllegalArgumentException("Image check '$alias' needs an owned target ID.")
-                val target = targets[targetName]
-                    ?: throw IllegalArgumentException("Unknown diagnostic target: $targetName")
-                ImageCheck(alias, target, resolveScreenProofImageThreshold(options, targetThresholds.getValue(targetName)))
+                alias to resolveImageCheck(targetName, options)
             }.toList()
             val matches = withScreenFrame("advanced-screen-proof:combined") { activeDetector, frame ->
                 JSONObject().apply {
-                    for (check in checks) {
+                    for ((alias, check) in checks) {
                         detectionCheckpoint()
-                        val result = activeDetector.detectImage(check.target, area.width(), area.height(), area, check.threshold)
-                        put(check.alias, imageMatch(result, frame, check.threshold))
+                        val result = activeDetector.detectImage(check.target, check.search.templateWidth, check.search.templateHeight,
+                            check.search.area, check.threshold)
+                        put(alias, imageMatch(result, frame, check))
                     }
                 }
             }
             detectionCheckpoint()
             JSONObject().put("matches", matches).toString()
         }
+    }
+
+    private fun resolveImageCheck(targetName: String, arguments: JSONObject): ImageCheck {
+        require(arguments.keys().asSequence().all { it == "target" || it == "threshold" || it == "region" }) {
+            "An image check contains an unsupported option."
+        }
+        val target = targets[targetName] ?: throw IllegalArgumentException("Unknown diagnostic target: $targetName")
+        return ImageCheck(
+            target = target,
+            threshold = resolveScreenProofImageThreshold(arguments, targetThresholds.getValue(targetName)),
+            search = resolveScreenProofImageSearch(arguments, targetGeometry[targetName], dimensions.x, dimensions.y,
+                target.width, target.height, area),
+        )
     }
 
     private suspend fun detectionCheckpoint() {
@@ -198,18 +213,18 @@ internal class ScreenProofCapabilities(
         }
     }
 
-    private fun imageMatch(result: DetectionResult, frame: Bitmap, threshold: Int): Any {
+    private fun imageMatch(result: DetectionResult, frame: Bitmap, image: ImageCheck): Any {
         if (!result.isDetected) return JSONObject.NULL
-        check(area.contains(result.position.x, result.position.y)) {
-            "The image engine returned a position outside the diagnostic target."
+        check(image.search.area.contains(result.position.x, result.position.y)) {
+            "The image engine returned a position outside the requested search region."
         }
         return JSONObject()
             .put("x", result.position.x).put("y", result.position.y)
             .put("frameWidth", frame.width).put("frameHeight", frame.height)
-            .put("threshold", threshold)
+            .put("threshold", image.threshold)
     }
 
-    private data class ImageCheck(val alias: String, val target: Bitmap, val threshold: Int)
+    private data class ImageCheck(val target: Bitmap, val threshold: Int, val search: ScreenProofImageSearch)
 
     private suspend fun tap(x: Int, y: Int): String = gestureMutex.withLock {
         withContext(Dispatchers.Main.immediate) {

@@ -43,6 +43,10 @@ FUNCTION_REUSE_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/function-reuse.py"
 ).read_text(encoding="utf-8")
+MOVING_TARGET_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/moving-target.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -83,6 +87,173 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_moving_proof_retains_defaults_batches_one_frame_and_taps_fresh_entries(self):
+        left = {"left": 0, "top": 0, "right": 50, "bottom": 200}
+        right = {"left": 50, "top": 0, "right": 100, "bottom": 200}
+        whole = {"left": 0, "top": 0, "right": 100, "bottom": 200}
+        phase = 0  # Left Ready, right Ready, then right Done.
+        frame = 0
+        captured_entry = None
+        batch_frames = []
+        tapped_entries = []
+
+        def observe(spec, observed_phase, captured_frame):
+            target = spec["target"]
+            self.assertIn(target, ("ready", "captured", "done"))
+            # Simulate independently owned target defaults at the host boundary.
+            search = spec.get("region", left if target == "ready" else whole)
+            x = 12 + captured_frame if observed_phase == 0 else 60 + 2 * captured_frame
+            visible = (target == "done") == (observed_phase == 2)
+            inside = search["left"] <= x < search["right"] and search["top"] <= 67 < search["bottom"]
+            return {
+                "x": x, "y": 67, "frameWidth": 100, "frameHeight": 200,
+                "capture": captured_frame,
+            } if visible and inside else None
+
+        def reply(operation, payload):
+            nonlocal phase, frame, captured_entry
+            if operation in ("detect_image", "detect_images"):
+                frame += 1
+                observed_phase = phase
+                if operation == "detect_image":
+                    target = payload["target"]
+                    expected_region = left if phase == 0 else right
+                    if target == "ready" and frame == 1:
+                        self.assertEqual({"target": "ready"}, payload,
+                                         "A None override must inherit the stored target search area")
+                    elif target == "ready":
+                        self.assertEqual({"target": "ready", "region": right}, payload)
+                    else:
+                        self.assertEqual({"target": target, "region": expected_region}, payload)
+                    match = observe(payload, observed_phase, frame)
+                    if target == "captured":
+                        captured_entry = match
+                    return {"match": match}
+                self.assertEqual(1, phase, "The batch must observe the moved Ready phase")
+                self.assertEqual({"images": {
+                    "old": {"target": "ready"},
+                    "new": {"target": "ready", "region": right},
+                    "crop": {"target": "captured", "region": right},
+                }}, payload)
+                matches = {alias: observe(spec, observed_phase, frame)
+                           for alias, spec in payload["images"].items()}
+                batch_frames.append((observed_phase, frame, matches))
+                return {"matches": matches}
+            self.assertEqual("tap", operation)
+            self.assertIn(phase, (0, 1), "The proof must tap exactly once in each Ready phase")
+            self.assertIsNotNone(captured_entry)
+            self.assertEqual({"x": float(captured_entry["x"]), "y": 67.0}, payload,
+                             "Execution must use its freshly admitted capture, not an earlier observation")
+            tapped_entries.append((phase, captured_entry["capture"], payload))
+            phase += 1
+            captured_entry = None
+            return {"completed": True}
+
+        result, output, bridge = self.run_program(MOVING_TARGET_SOURCE, Bridge(reply), {
+            "id": "moving-image-proof", "revision": 1, "name": "Moving image proof",
+            "targets": ["ready", "done", "captured"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([{"name": "Moving image roundtrip", "status": "completed"}], result["routines"])
+        self.assertEqual([], output.errors)
+        self.assertEqual([
+            "Stored default and per-use region override passed",
+            "Moving crop and same-frame region checks passed",
+            "Moving image proof passed: natural crop; defaults; overrides; shared frame; fresh taps",
+        ], output.messages)
+        self.assertEqual(2, phase)
+        self.assertEqual([
+            (0, 4, {"x": 16.0, "y": 67.0}),
+            (1, 7, {"x": 74.0, "y": 67.0}),
+        ], tapped_entries)
+        self.assertEqual(1, len(batch_frames), "The combined condition submits one whole-frame observation")
+        observed_phase, batch_frame, matches = batch_frames[0]
+        self.assertEqual((1, 6), (observed_phase, batch_frame))
+        self.assertIsNone(matches["old"])
+        self.assertEqual(matches["new"], matches["crop"])
+        self.assertEqual(batch_frame, matches["new"]["capture"])
+        self.assertEqual([
+            "detect_image", "detect_image", "detect_image", "detect_image", "tap",
+            "detect_image", "detect_images", "detect_image", "tap", "detect_image",
+        ], [operation for operation, _ in bridge.requests])
+        analysis = json.loads(analyze_source(MOVING_TARGET_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
+    def test_authored_region_none_and_omission_inherit_each_owned_targets_search_area(self):
+        right = {"left": 50, "top": 0, "right": 100, "bottom": 200}
+        match = {"x": 75, "y": 67, "frameWidth": 100, "frameHeight": 200}
+
+        def observe(spec):
+            # Ready's saved default is left; the captured target's is whole screen.
+            visible = spec.get("region") == right or spec["target"] == "captured"
+            return dict(match) if visible else None
+
+        def reply(operation, payload):
+            if operation == "detect_image":
+                return {"match": observe(payload)}
+            self.assertEqual("detect_images", operation)
+            return {"matches": {alias: observe(spec) for alias, spec in payload["images"].items()}}
+
+        result, output, bridge = self.run_program('''
+            def observe():
+                right = {"left": 50, "top": 0, "right": 100, "bottom": 200}
+                assert macro.detect_image("ready") is None
+                assert macro.detect_image("ready", region=None) is None
+                assert macro.detect_image("captured")["x"] == 75
+                assert macro.detect_image("captured", region=None)["x"] == 75
+                assert macro.detect_image("ready", region=right)["x"] == 75
+                found = macro.check_images({
+                    "default": {"target": "ready"},
+                    "none": {"target": "ready", "region": None},
+                    "full": {"target": "captured", "region": None},
+                    "override": {"target": "ready", "region": right},
+                }, lambda found: found["default"] is None and found["none"] is None
+                    and found["full"] is not None and found["override"] is not None)
+                assert found["full"] == found["override"]
+                macro.report("Stored search areas and per-use override retained")
+            macro.start_routine("Observe", observe)
+        ''', Bridge(reply), {
+            "id": "owned-region-proof", "revision": 1, "name": "Owned regions",
+            "targets": ["ready", "captured"], "settings": {},
+        })
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Stored search areas and per-use override retained"], output.messages)
+        self.assertEqual([
+            ("detect_image", {"target": "ready"}),
+            ("detect_image", {"target": "ready"}),
+            ("detect_image", {"target": "captured"}),
+            ("detect_image", {"target": "captured"}),
+            ("detect_image", {"target": "ready", "region": right}),
+            ("detect_images", {"images": {
+                "default": {"target": "ready"}, "none": {"target": "ready"},
+                "full": {"target": "captured"}, "override": {"target": "ready", "region": right},
+            }}),
+        ], bridge.requests)
+
+    def test_authored_malformed_later_region_rejects_the_whole_batch_before_host_work(self):
+        for region in (
+            '{"left": 0, "top": 0, "right": 50}',
+            '{"left": True, "top": 0, "right": 50, "bottom": 200}',
+            '{"left": 0, "top": 0, "right": 50.0, "bottom": 200}',
+            '{"left": 50, "top": 0, "right": 50, "bottom": 200}',
+            '{"left": -1, "top": 0, "right": 50, "bottom": 200}',
+            '{"left": 0, "top": 0, "right": 2147483648, "bottom": 200}',
+        ):
+            with self.subTest(region=region):
+                result, output, bridge = self.run_program(f'''
+                    def observe():
+                        macro.check_images({{
+                            "first": {{"target": "owned-ready"}},
+                            "later": {{"target": "owned-done", "region": {region}}},
+                        }}, lambda found: True)
+                    macro.start_routine("Observe", observe)
+                ''')
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], bridge.requests)
+                self.assertEqual(1, len(output.errors))
+                self.assertNotIn("completed", [routine["status"] for routine in result["routines"]])
+
     def test_prepared_functions_proof_reuses_helpers_across_peers_and_owned_screen_work(self):
         tapped = False
 

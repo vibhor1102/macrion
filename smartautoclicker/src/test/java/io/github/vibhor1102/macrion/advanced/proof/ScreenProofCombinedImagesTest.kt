@@ -6,7 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Point
 import android.graphics.Rect
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
@@ -38,6 +40,97 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ScreenProofCombinedImagesTest {
+    @Test
+    fun `captured targets use natural crop sizes and independent regions on one frame`() = runTest {
+        val fixture = fixture(capturedTargets = true)
+        try {
+            fixture.detector.position = { Point(it.centerX(), it.centerY()) }
+            val override = Rect(5, 5, 25, 25)
+            val request = request(
+                "normal" to image("ready"),
+                "override" to image("ready", 3).put("region", override.json()),
+                "finished" to image("done"),
+            )
+            val matches = JSONObject(fixture.capabilities.execute("detect_images", request.toString())).getJSONObject("matches")
+
+            assertEquals(listOf(
+                Search(2, 3, Rect(60, 50, 90, 80)),
+                Search(2, 3, override),
+                Search(4, 5, Rect(0, 0, 100, 100)),
+            ), fixture.detector.searches)
+            assertEquals(75, matches.getJSONObject("normal").getInt("x"))
+            assertEquals(65, matches.getJSONObject("normal").getInt("y"))
+            assertEquals(15, matches.getJSONObject("override").getInt("x"))
+            assertEquals(listOf(7, 3, 11), fixture.detector.thresholds)
+            assertEquals(1, fixture.captureCount)
+            assertEquals(1, fixture.detector.setCount)
+            assertEquals(1, fixture.detector.releaseCount)
+
+            // The single-image path uses the same geometry rules, without changing the target default.
+            val single = JSONObject(fixture.capabilities.execute("detect_image", image("ready").toString())).getJSONObject("match")
+            assertEquals(75, single.getInt("x"))
+            assertEquals(Search(2, 3, Rect(60, 50, 90, 80)), fixture.detector.searches.last())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `invalid image regions fail the complete batch and single request before capture`() = runTest {
+        val fixture = fixture(capturedTargets = true)
+        try {
+            val invalid = listOf(
+                JSONObject.NULL, true, "whole screen", Rect(-1, 0, 100, 100).json(),
+                Rect(0, 0, 101, 100).json(), Rect(0, 0, 1, 3).json(), Rect(0, 0, 2, 2).json(),
+                Rect(0, 0, 100, 100).json().put("right", Long.MAX_VALUE),
+                Rect(0, 0, 100, 100).json().put("left", false),
+            )
+            for (region in invalid) {
+                val options = image("ready").put("region", region)
+                val batch = request("first" to image("ready"), "invalid" to options).toString()
+                assertIllegalArgument(batch) { fixture.capabilities.execute("detect_images", batch) }
+                assertIllegalArgument(options.toString()) { fixture.capabilities.execute("detect_image", options.toString()) }
+                assertEquals(0, fixture.captureCount)
+                assertEquals(0, fixture.detector.setCount)
+                assertTrue(fixture.detector.searches.isEmpty())
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `asset and reference geometry must agree before the image engine starts`() = runTest {
+        for (geometry in listOf(
+            AdvancedImageGeometry(99, 100, AdvancedScreenRect(10, 10, 12, 13)),
+            AdvancedImageGeometry(100, 99, AdvancedScreenRect(10, 10, 12, 13)),
+            AdvancedImageGeometry(100, 100, AdvancedScreenRect(10, 10, 13, 13)),
+        )) {
+            val fixture = fixture(capturedTargets = true, initialize = false, readyGeometry = geometry)
+            try {
+                assertIllegalArgument("incompatible asset geometry") { fixture.capabilities.initialize() }
+                assertEquals(0, fixture.captureCount)
+                assertEquals(0, fixture.detector.initCount)
+                assertEquals(0, fixture.detector.setCount)
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a detected position outside the selected search region stays an engine error`() = runTest {
+        val fixture = fixture(capturedTargets = true)
+        try {
+            fixture.detector.position = { Point(99, 99) }
+            assertIllegalState { fixture.capabilities.execute("detect_image", image("ready").toString()) }
+            assertEquals(1, fixture.captureCount)
+            assertEquals(1, fixture.detector.releaseCount)
+        } finally {
+            fixture.close()
+        }
+    }
+
     @Test
     fun `one batch uses one frame with independent aliases and inherited or explicit thresholds`() = runTest {
         val fixture = fixture()
@@ -213,10 +306,15 @@ class ScreenProofCombinedImagesTest {
         }
     }
 
-    private suspend fun TestScope.fixture(frameColors: List<Int> = listOf(Color.RED)): Fixture {
+    private suspend fun TestScope.fixture(
+        frameColors: List<Int> = listOf(Color.RED),
+        capturedTargets: Boolean = false,
+        initialize: Boolean = true,
+        readyGeometry: AdvancedImageGeometry? = null,
+    ): Fixture {
         val frame = bitmap(100, 100, frameColors.first())
-        val ready = bitmap(2, 2, Color.RED)
-        val done = bitmap(2, 2, Color.BLUE)
+        val ready = bitmap(2, if (capturedTargets) 3 else 2, Color.RED)
+        val done = bitmap(if (capturedTargets) 4 else 2, if (capturedTargets) 5 else 2, Color.BLUE)
         val detector = FakeImageDetector()
         val recorder = mock<DisplayRecorder>()
         val result = Fixture(frame, detector)
@@ -234,14 +332,17 @@ class ScreenProofCombinedImagesTest {
             targetArea = Rect(10, 20, 30, 40),
             displaySize = Point(100, 100),
             ownedImageTargets = listOf(
-                AdvancedImageTarget("ready", "Ready", ready.png(), threshold = 7),
-                AdvancedImageTarget("done", "Done", done.png(), threshold = 11),
+                AdvancedImageTarget("ready", "Ready", ready.png(), threshold = 7,
+                    geometry = readyGeometry ?: if (capturedTargets) AdvancedImageGeometry(100, 100,
+                        AdvancedScreenRect(10, 10, 12, 13), AdvancedScreenRect(60, 50, 90, 80)) else null),
+                AdvancedImageTarget("done", "Done", done.png(), threshold = 11,
+                    geometry = if (capturedTargets) AdvancedImageGeometry(100, 100, AdvancedScreenRect(20, 20, 24, 25)) else null),
             ),
             detectorFactory = { detector },
             ensureSessionUsable = { check(result.usable) { "The session ended." } },
         )
         try {
-            result.capabilities.initialize()
+            if (initialize) result.capabilities.initialize()
         } finally {
             ready.recycle()
             done.recycle()
@@ -262,14 +363,17 @@ class ScreenProofCombinedImagesTest {
 
     private class FakeImageDetector : ImageDetector {
         private var screen: Bitmap? = null
+        var initCount = 0
         var setCount = 0
         var releaseCount = 0
         val thresholds = mutableListOf<Int>()
         val observedFrameColors = mutableListOf<Int>()
+        val searches = mutableListOf<Search>()
+        var position: (Rect) -> Point = { Point(15, 25) }
         var onSet: () -> Unit = {}
         var onDetect: (Int) -> Unit = {}
 
-        override fun init() = Unit
+        override fun init() { initCount += 1 }
         override fun close() = Unit
         override fun setScreenBitmap(screenBitmap: Bitmap, metadata: String) {
             check(screen == null)
@@ -286,14 +390,20 @@ class ScreenProofCombinedImagesTest {
             val color = checkNotNull(screen).getPixel(0, 0)
             thresholds += threshold
             observedFrameColors += color
+            searches += Search(conditionWidth, conditionHeight, Rect(detectionArea))
             onDetect(thresholds.lastIndex)
-            return DetectionResult(isDetected = conditionBitmap.getPixel(0, 0) == color, position = Point(15, 25))
+            return DetectionResult(isDetected = conditionBitmap.getPixel(0, 0) == color, position = position(detectionArea))
         }
         override fun loadTextDetectionModels(detectionModelPath: String, recognitionModels: Map<String, String>): Boolean = error("unused")
         override fun detectColor(conditionColor: Int, detectionArea: Rect, threshold: Int): DetectionResult = error("unused")
         override fun detectText(conditionText: String, recognitionModelId: String, detectionArea: Rect, threshold: Int): DetectionResult = error("unused")
         override fun detectNumber(detectionArea: Rect, threshold: Int, numberFormatType: NumberFormatType): DetectionResult = error("unused")
     }
+
+    private data class Search(val width: Int, val height: Int, val area: Rect)
+
+    private fun Rect.json(): JSONObject =
+        JSONObject().put("left", left).put("top", top).put("right", right).put("bottom", bottom)
 
     private fun bitmap(width: Int, height: Int, color: Int): Bitmap =
         Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }

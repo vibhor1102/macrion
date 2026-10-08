@@ -183,6 +183,37 @@ class ImageReaderProxyTests {
     }
 
     @Test
+    fun getFreshFrame_neverReturnsCachedPixelsWhileWaitingForRedraw() {
+        setupImageMock(mockImage, WIDTH, HEIGHT)
+        mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(WIDTH, HEIGHT)).thenReturn(mockBitmap)
+        mockWhen(mockBitmap.width).thenReturn(WIDTH)
+        mockWhen(mockBitmap.height).thenReturn(HEIGHT)
+        mockWhen(mockImageReader.acquireLatestImage()).thenReturn(mockImage).thenReturn(null)
+        imageReaderProxy.resize(SIZE)
+
+        assertEquals(mockBitmap, imageReaderProxy.getLastFrame())
+        assertNull(imageReaderProxy.getFreshFrame())
+        // Waiting for an authoring redraw must not break normal static-screen detection.
+        assertEquals(mockBitmap, imageReaderProxy.getLastFrame())
+        verify(mockImage).close()
+    }
+
+    @Test
+    fun getFreshFrame_returnsNewPixelsAndUpdatesTheOrdinaryDetectionCache() {
+        setupImageMock(mockImage, WIDTH, HEIGHT)
+        mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(WIDTH, HEIGHT)).thenReturn(mockBitmap)
+        mockWhen(mockBitmap.width).thenReturn(WIDTH)
+        mockWhen(mockBitmap.height).thenReturn(HEIGHT)
+        mockWhen(mockImageReader.acquireLatestImage()).thenReturn(null).thenReturn(mockImage).thenReturn(null)
+        imageReaderProxy.resize(SIZE)
+
+        assertNull(imageReaderProxy.getFreshFrame())
+        assertEquals(mockBitmap, imageReaderProxy.getFreshFrame())
+        assertEquals(mockBitmap, imageReaderProxy.getLastFrame())
+        verify(mockImage).close()
+    }
+
+    @Test
     fun getLastFrame_afterResize_doesNotReturnStaleFrame() {
         setupImageMock(mockImage, WIDTH, HEIGHT)
         mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(WIDTH, HEIGHT)).thenReturn(mockBitmap)

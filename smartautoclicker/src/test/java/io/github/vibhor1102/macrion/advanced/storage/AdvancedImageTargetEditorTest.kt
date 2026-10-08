@@ -9,6 +9,8 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,6 +101,112 @@ class AdvancedImageTargetEditorTest {
             }
         }
     }
+
+    @Test
+    fun `geometry edits retain assets and ordinary target edits preserve recorded geometry`() {
+        val geometry = geometry()
+        val targets = listOf(target("ready").copy(geometry = geometry))
+        val renamed = updateAdvancedImageTarget(targets, "ready", "Start", "7").single()
+        assertEquals(geometry, renamed.geometry)
+        val fullFrame = geometry.copy(searchArea = null)
+        val changed = updateAdvancedImageTarget(targets, "ready", "Start", "7", fullFrame).single()
+        assertEquals(fullFrame, changed.geometry)
+        assertSame(targets.single().encodedImage, changed.encodedImage)
+        assertEquals(geometry, targets.single().geometry)
+    }
+
+    @Test
+    fun `captured targets add and replace owned bytes without changing stable keys or order`() {
+        val bytes = byteArrayOf(4, 5, 6)
+        val targets = listOf(target("first"), target("ready").copy(threshold = 12), target("last"))
+        val replaced = putAdvancedCapturedImageTarget(targets, "ready", "Start", bytes, geometry())
+        bytes.fill(0)
+        assertEquals(listOf("first", "ready", "last"), replaced.map { it.id })
+        assertEquals(12, replaced[1].threshold)
+        assertEquals(geometry(), replaced[1].geometry)
+        assertArrayEquals(byteArrayOf(4, 5, 6), replaced[1].encodedImage)
+        assertNotSame(bytes, replaced[1].encodedImage)
+        assertSame(targets.first(), replaced.first())
+        assertArrayEquals(byteArrayOf(1, 2, 3), targets[1].encodedImage)
+
+        val added = putAdvancedCapturedImageTarget(replaced, "new_image", "New", byteArrayOf(7), geometry(), 3)
+        assertEquals(listOf("first", "ready", "last", "new_image"), added.map { it.id })
+        assertEquals(3, added.last().threshold)
+        assertEquals(3, replaced.size)
+        for (id in listOf("", "../image", "has spaces")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                putAdvancedCapturedImageTarget(targets, id, "Image", byteArrayOf(1), geometry())
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            putAdvancedCapturedImageTarget(targets + target("ready"), "ready", "Image", byteArrayOf(1), geometry())
+        }
+    }
+
+    @Test
+    fun `reference rectangles require positive frame bounds and search space for the crop`() {
+        val valid = geometry()
+        validateAdvancedImageGeometry(valid)
+        validateAdvancedImageGeometry(valid.copy(searchArea = null))
+        validateAdvancedImageGeometry(AdvancedImageGeometry(Int.MAX_VALUE, Int.MAX_VALUE,
+            AdvancedScreenRect(0, 0, Int.MAX_VALUE, Int.MAX_VALUE)))
+        val invalid = listOf(
+            valid.copy(frameWidth = 0), valid.copy(frameHeight = -1),
+            valid.copy(captureArea = AdvancedScreenRect(-1, 0, 20, 20)),
+            valid.copy(captureArea = AdvancedScreenRect(10, 20, 10, 40)),
+            valid.copy(captureArea = AdvancedScreenRect(10, 20, 30, 81)),
+            valid.copy(searchArea = AdvancedScreenRect(0, 0, 101, 80)),
+            valid.copy(searchArea = AdvancedScreenRect(0, 0, 19, 20)),
+            valid.copy(searchArea = AdvancedScreenRect(0, 0, 20, 19)),
+        )
+        invalid.forEach { candidate ->
+            assertThrows(candidate.toString(), IllegalArgumentException::class.java) {
+                validateAdvancedImageGeometry(candidate)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                putAdvancedCapturedImageTarget(emptyList(), "image", "Image", byteArrayOf(1), candidate)
+            }
+        }
+    }
+
+    @Test
+    fun `geometry metadata retains full frame separately from legacy and rejects numeric coercion`() {
+        assertNull(AdvancedMacroFormat.decodeImageGeometry(JSONObject()))
+        val fullFrame = geometry().copy(searchArea = null)
+        val encoded = AdvancedMacroFormat.encodeDraftMetadata(AdvancedMacroDraft("Macro", "",
+            listOf(target("ready").copy(geometry = fullFrame)))).getJSONArray("imageTargets").getJSONObject(0)
+        assertEquals(fullFrame, AdvancedMacroFormat.decodeImageGeometry(encoded))
+        val cropMetadata = encoded.getJSONObject("geometry")
+        assertEquals(false, cropMetadata.has("searchArea"))
+        for (value in listOf("100", 100.0, 100.5, true, JSONObject.NULL, Long.MAX_VALUE, 0, -1)) {
+            val malformed = JSONObject(encoded.toString())
+            malformed.getJSONObject("geometry").put("frameWidth", value)
+            assertThrows("frameWidth $value", IllegalArgumentException::class.java) {
+                AdvancedMacroFormat.decodeImageGeometry(malformed)
+            }
+        }
+        for (value in listOf("10", 10.0, 10.5, true, JSONObject.NULL, Long.MAX_VALUE, -1)) {
+            val malformed = JSONObject(encoded.toString())
+            malformed.getJSONObject("geometry").getJSONObject("captureArea").put("left", value)
+            assertThrows("capture left $value", IllegalArgumentException::class.java) {
+                AdvancedMacroFormat.decodeImageGeometry(malformed)
+            }
+        }
+        for (field in listOf("geometry", "captureArea", "searchArea")) {
+            val malformed = JSONObject(encoded.toString())
+            if (field == "geometry") malformed.put(field, JSONObject.NULL)
+            else malformed.getJSONObject("geometry").put(field, JSONObject.NULL)
+            assertThrows(field, IllegalArgumentException::class.java) {
+                AdvancedMacroFormat.decodeImageGeometry(malformed)
+            }
+        }
+        val missing = JSONObject(encoded.toString())
+        missing.getJSONObject("geometry").getJSONObject("captureArea").remove("bottom")
+        assertThrows(IllegalArgumentException::class.java) { AdvancedMacroFormat.decodeImageGeometry(missing) }
+    }
+
+    private fun geometry() = AdvancedImageGeometry(100, 80,
+        AdvancedScreenRect(10, 20, 30, 40), AdvancedScreenRect(0, 0, 90, 70))
 
     private fun target(id: String) = AdvancedImageTarget(id, id, byteArrayOf(1, 2, 3))
 }

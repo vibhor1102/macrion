@@ -17,11 +17,14 @@ internal data class OverlayMacroProofState(
     val chosenValues: Map<String, AdvancedSettingValue> = emptyMap(),
     val settingsSaving: Boolean = false,
     val settingsError: String? = null,
+    val imageTargetNames: Map<String, String> = emptyMap(),
+    val imageCaptureBusy: Boolean = false,
     val events: List<String> = emptyList(),
     val targetVisible: Boolean = true,
     val targetAreaValid: Boolean = false,
 ) {
     val isLoaded: Boolean get() = phase == OverlayMacroProofPhase.LOADED
     val isRunning: Boolean get() = run.isActive
-    val canPlay: Boolean get() = isLoaded && !isRunning && !settingsSaving && targetVisible && targetAreaValid
+    val canPlay: Boolean get() = isLoaded && !isRunning && !settingsSaving && !imageCaptureBusy && targetVisible && targetAreaValid
+    val canCaptureTarget: Boolean get() = canPlay
 }

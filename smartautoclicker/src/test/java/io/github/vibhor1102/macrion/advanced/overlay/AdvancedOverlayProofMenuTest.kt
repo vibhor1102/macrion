@@ -27,6 +27,7 @@ class AdvancedOverlayProofMenuTest {
     private var playCalls = 0
     private var stopCalls = 0
     private var closeCalls = 0
+    private var captureCalls = 0
     private val menu = AdvancedOverlayProofMenu(
         state = state,
         onPlay = {
@@ -36,6 +37,7 @@ class AdvancedOverlayProofMenuTest {
         onStopRun = { stopCalls++ },
         onSettingsUpdated = { _: Map<String, AdvancedSettingValue> -> },
         onClose = { closeCalls++ },
+        onCaptureTarget = { captureCalls++ },
     )
 
     @Test
@@ -45,8 +47,9 @@ class AdvancedOverlayProofMenuTest {
     }
 
     @Test
-    fun `Settings and Move keep normal shared debounce`() {
+    fun `Settings Capture and Move keep normal shared debounce`() {
         assertTrue(shouldDebounce(settingsButtonId()))
+        assertTrue(shouldDebounce(captureButtonId()))
         assertTrue(shouldDebounce(OverlaysR.id.btn_move))
     }
 
@@ -96,6 +99,81 @@ class AdvancedOverlayProofMenuTest {
     }
 
     @Test
+    fun `Capture dispatches only when the loaded macro has completely stopped`() {
+        assertTrue(state.value.canCaptureTarget)
+        click(captureButtonId())
+        assertEquals(1, captureCalls)
+        assertEquals(0, playCalls)
+        assertEquals(0, stopCalls)
+
+        for (status in listOf(PythonWorkerProofStatus.STARTING, PythonWorkerProofStatus.RUNNING, PythonWorkerProofStatus.STOPPING)) {
+            state.value = state.value.copy(run = PythonWorkerProofState(status = status))
+            assertFalse("Capture must be unavailable while $status", state.value.canCaptureTarget)
+            click(captureButtonId())
+        }
+        assertEquals(1, captureCalls)
+    }
+
+    @Test
+    fun `Capture rejects stale clicks while saving busy hidden or invalid`() {
+        val ready = state.value
+        val blockedStates = listOf(
+            ready.copy(settingsSaving = true),
+            ready.copy(imageCaptureBusy = true),
+            ready.copy(targetVisible = false),
+            ready.copy(targetAreaValid = false),
+        )
+        for (blocked in blockedStates) {
+            state.value = blocked
+            assertFalse(blocked.canCaptureTarget)
+            click(captureButtonId())
+        }
+        assertEquals(0, captureCalls)
+
+        state.value = ready
+        click(captureButtonId())
+        assertEquals(1, captureCalls)
+    }
+
+    @Test
+    fun `Capture remains unavailable in every unloaded phase`() {
+        for (phase in OverlayMacroProofPhase.entries.filter { it != OverlayMacroProofPhase.LOADED }) {
+            state.value = state.value.copy(phase = phase)
+            assertFalse("Capture must be unavailable in $phase", state.value.canCaptureTarget)
+            click(captureButtonId())
+        }
+        assertEquals(0, captureCalls)
+    }
+
+    @Test
+    fun `Capture is available after completion stop or a contained run error`() {
+        for (status in listOf(PythonWorkerProofStatus.COMPLETED, PythonWorkerProofStatus.STOPPED, PythonWorkerProofStatus.ERROR)) {
+            state.value = state.value.copy(run = PythonWorkerProofState(status = status))
+            assertTrue("Capture must be available again after $status", state.value.canCaptureTarget)
+            click(captureButtonId())
+        }
+        assertEquals(3, captureCalls)
+    }
+
+    @Test
+    fun `an image capture blocks Play but keeps Close available`() {
+        state.value = state.value.copy(imageCaptureBusy = true)
+        assertFalse(state.value.canPlay)
+        assertFalse(state.value.canCaptureTarget)
+        click(runButtonId())
+        click(captureButtonId())
+        click(closeButtonId())
+        assertEquals(0, playCalls)
+        assertEquals(0, captureCalls)
+        assertEquals(1, closeCalls)
+
+        state.value = state.value.copy(imageCaptureBusy = false)
+        assertTrue(state.value.canPlay)
+        click(runButtonId())
+        assertEquals(1, playCalls)
+    }
+
+    @Test
     fun `Stop key reaches host callback from toolbar and settings dialog`() {
         state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.RUNNING))
         val settings = AdvancedOverlayProofSettingsDialog(state, {}, { stopCalls++ })
@@ -121,6 +199,7 @@ class AdvancedOverlayProofMenuTest {
 
     private fun runButtonId(): Int = field("runButtonId")
     private fun settingsButtonId(): Int = field("settingsButtonId")
+    private fun captureButtonId(): Int = field("captureButtonId")
     private fun closeButtonId(): Int = field("closeButtonId")
 
     private fun field(name: String): Int = menu.javaClass.getDeclaredField(name).run {

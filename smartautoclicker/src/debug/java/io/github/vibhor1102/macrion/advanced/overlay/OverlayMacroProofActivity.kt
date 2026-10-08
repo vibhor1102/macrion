@@ -21,9 +21,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -75,18 +78,21 @@ class OverlayMacroProofActivity : ComponentActivity() {
     private val idleState = MutableStateFlow(OverlayMacroProofState())
     private val store by lazy { AdvancedMacroStore(File(filesDir, "advanced-macros-alpha")) }
     private val macroId: String get() = intent.getStringExtra(ScreenProofActivity.EXTRA_MACRO_ID).orEmpty()
+    private val movingTarget: Boolean get() = intent.getBooleanExtra(EXTRA_MOVING_TARGET, false)
     private var host by mutableStateOf<OverlayMacroProofHostService?>(null)
     private var document by mutableStateOf<AdvancedMacroDocument?>(null)
     private var loading by mutableStateOf(true)
     private var permissionPending by mutableStateOf(false)
     private var message by mutableStateOf<String?>(null)
     private var tapped by mutableStateOf(false)
+    private var targetPhase by mutableStateOf(0)
     private var readyBitmap by mutableStateOf<Bitmap?>(null)
     private var doneBitmap by mutableStateOf<Bitmap?>(null)
     private var targetArea = Rect()
     private var bound = false
     private var transferred = false
     private var resumed = false
+    private val ownedBitmaps = mutableListOf<Bitmap>()
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -121,16 +127,21 @@ class OverlayMacroProofActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val pixels = (96 * resources.displayMetrics.density).roundToInt().coerceAtLeast(48)
-        readyBitmap = screenProofPattern(pixels, false)
-        doneBitmap = screenProofPattern(pixels, true)
+        readyBitmap = screenProofPattern(pixels, false).also(ownedBitmaps::add)
+        doneBitmap = screenProofPattern(pixels, true).also(ownedBitmaps::add)
         bound = bindService(Intent(this, OverlayMacroProofHostService::class.java), connection, Context.BIND_AUTO_CREATE)
         lifecycleScope.launch {
             try {
                 require(macroId.isNotEmpty()) { "Open this proof from a saved macro." }
                 val loaded = withContext(Dispatchers.IO) { store.snapshot(macroId) }
-                val images = withContext(Dispatchers.IO) { decodeScreenProofImages(loaded) }
-                readyBitmap = images.first
-                doneBitmap = images.second
+                if (!movingTarget) {
+                    val images = withContext(Dispatchers.IO) { decodeScreenProofImages(loaded) }
+                    ownedBitmaps += listOf(images.first, images.second)
+                    readyBitmap = images.first
+                    doneBitmap = images.second
+                }
+                // The moving canvas is a fixed test fixture. Authoring a smaller crop
+                // must not replace and stretch the screen that crop was taken from.
                 document = loaded
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -141,7 +152,7 @@ class OverlayMacroProofActivity : ComponentActivity() {
         setContent {
             val state by (host?.state ?: idleState).collectAsStateWithLifecycle()
             LaunchedEffect(state.run.status) {
-                if (state.run.status == PythonWorkerProofStatus.STARTING) tapped = false
+                if (state.run.status == PythonWorkerProofStatus.STARTING) resetTarget()
             }
             MacrionTheme {
                 Scaffold(topBar = {
@@ -154,29 +165,45 @@ class OverlayMacroProofActivity : ComponentActivity() {
                         },
                     )
                 }) { padding ->
-                    // The target stays fixed when status and logs change or scroll below it.
+                    // Only the pattern moves; its permitted tap area stays fixed above the logs.
                     Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        (if (tapped) doneBitmap else readyBitmap)?.let { bitmap ->
+                        if (movingTarget) {
+                            Box(Modifier.fillMaxWidth().height(128.dp).onGloballyPositioned { coordinates ->
+                                updateTargetArea(coordinates.boundsInWindow())
+                            }) {
+                                (if (targetPhase == 2) doneBitmap else readyBitmap)?.let { bitmap ->
+                                    Image(bitmap.asImageBitmap(), stringResource(R.string.screen_proof_target),
+                                        Modifier.size(96.dp)
+                                            .align(if (targetPhase == 0) Alignment.CenterStart else Alignment.CenterEnd)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { targetPhase = (targetPhase + 1).coerceAtMost(2) },
+                                            ),
+                                    )
+                                }
+                            }
+                            Text(stringResource(when (targetPhase) {
+                                0 -> R.string.moving_screen_proof_target_left
+                                1 -> R.string.moving_screen_proof_target_right
+                                else -> R.string.moving_screen_proof_target_done
+                            }))
+                        } else (if (tapped) doneBitmap else readyBitmap)?.let { bitmap ->
                             Image(bitmap.asImageBitmap(), stringResource(R.string.screen_proof_target),
                                 Modifier.size(96.dp).onGloballyPositioned { coordinates ->
-                                    val area = coordinates.boundsInWindow()
-                                    val origin = IntArray(2)
-                                    window.decorView.getLocationOnScreen(origin)
-                                    targetArea = Rect(
-                                        area.left.roundToInt() + origin[0], area.top.roundToInt() + origin[1],
-                                        area.right.roundToInt() + origin[0], area.bottom.roundToInt() + origin[1],
-                                    )
-                                    syncTarget()
+                                    updateTargetArea(coordinates.boundsInWindow())
                                 }.clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null, onClick = { tapped = true },
                                 ),
                             )
                         }
-                        Text(stringResource(if (tapped) R.string.screen_proof_target_done else R.string.screen_proof_target_ready))
+                        if (!movingTarget) {
+                            Text(stringResource(if (tapped) R.string.screen_proof_target_done else R.string.screen_proof_target_ready))
+                        }
                         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            item { Text(stringResource(R.string.overlay_macro_proof_notice)) }
+                            item { Text(stringResource(if (movingTarget) R.string.moving_screen_proof_notice else R.string.overlay_macro_proof_notice)) }
                             item {
                                 Text(stringResource(R.string.overlay_macro_proof_phase, state.phase.name, state.run.status.name),
                                     style = MaterialTheme.typography.titleMedium)
@@ -198,6 +225,11 @@ class OverlayMacroProofActivity : ComponentActivity() {
                                     Text(stringResource(if (permissionPending) R.string.screen_proof_permission else R.string.overlay_macro_proof_load))
                                 }
                                 if (state.phase != OverlayMacroProofPhase.EMPTY && state.phase != OverlayMacroProofPhase.ERROR) {
+                                    if (movingTarget) {
+                                        TextButton(onClick = ::resetTarget, enabled = state.canPlay) {
+                                            Text(stringResource(R.string.moving_screen_proof_reset))
+                                        }
+                                    }
                                     TextButton(onClick = { host?.close() }) {
                                         Text(stringResource(R.string.overlay_macro_proof_close))
                                     }
@@ -216,7 +248,8 @@ class OverlayMacroProofActivity : ComponentActivity() {
     private fun requestCapture() {
         if (loading || permissionPending || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val pixels = (96 * resources.displayMetrics.density).roundToInt()
-        if (targetArea.width() != pixels || targetArea.height() != pixels) {
+        if (if (movingTarget) targetArea.width() < pixels || targetArea.height() < pixels
+            else targetArea.width() != pixels || targetArea.height() != pixels) {
             message = getString(R.string.screen_proof_target_visible)
             return
         }
@@ -229,7 +262,7 @@ class OverlayMacroProofActivity : ComponentActivity() {
             return
         }
         transferred = false
-        tapped = false
+        resetTarget()
         message = null
         permissionPending = true
         try {
@@ -242,6 +275,21 @@ class OverlayMacroProofActivity : ComponentActivity() {
             ScreenProofReservation.release(owner)
             message = getString(R.string.screen_proof_unavailable, error.message.orEmpty())
         }
+    }
+
+    private fun resetTarget() {
+        tapped = false
+        targetPhase = 0
+    }
+
+    private fun updateTargetArea(area: androidx.compose.ui.geometry.Rect) {
+        val origin = IntArray(2)
+        window.decorView.getLocationOnScreen(origin)
+        targetArea = Rect(
+            area.left.roundToInt() + origin[0], area.top.roundToInt() + origin[1],
+            area.right.roundToInt() + origin[0], area.bottom.roundToInt() + origin[1],
+        )
+        syncTarget()
     }
 
     private fun syncTarget() {
@@ -273,5 +321,11 @@ class OverlayMacroProofActivity : ComponentActivity() {
         if (bound) unbindService(connection)
         // The service owns copied images and the loaded session; unbinding does not unload it.
         super.onDestroy()
+        ownedBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+        ownedBitmaps.clear()
+    }
+
+    companion object {
+        const val EXTRA_MOVING_TARGET = "io.github.vibhor1102.macrion.advanced.overlay.MOVING_TARGET"
     }
 }

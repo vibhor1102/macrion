@@ -171,6 +171,71 @@ class CapabilityTests(unittest.TestCase):
             capabilities.detect_image("ready", 8)
         self.assertEqual([], bridge.requests)
 
+    def test_omitted_or_none_image_region_preserves_the_host_default(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": None}))
+        capabilities = Capabilities(runtime, bridge)
+        self.assertIsNone(capabilities.detect_image("ready"))
+        self.assertIsNone(capabilities.detect_image("done", region=None))
+        self.assertEqual([
+            (1, "detect_image", {"target": "ready"}),
+            (2, "detect_image", {"target": "done"}),
+        ], bridge.requests)
+
+    def test_image_region_override_is_sent_with_its_exact_integer_bounds(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": match()}))
+        capabilities = Capabilities(runtime, bridge)
+        region = {"left": 0, "top": 15, "right": 80, "bottom": 150}
+        self.assertEqual(match(), capabilities.detect_image("ready", threshold=8, region=region))
+        limit_region = {"left": 0, "top": 0, "right": 2_147_483_647, "bottom": 2_147_483_647}
+        self.assertEqual(match(), capabilities.detect_image("done", region=limit_region))
+        self.assertEqual([
+            (1, "detect_image", {"target": "ready", "threshold": 8, "region": region}),
+            (2, "detect_image", {"target": "done", "region": limit_region}),
+        ], bridge.requests)
+
+    @staticmethod
+    def invalid_regions():
+        region = {"left": 0, "top": 0, "right": 80, "bottom": 150}
+        yield from ([], "region", {}, {"left": 0}, {**region, "extra": 1})
+        for key in region:
+            yield {field: value for field, value in region.items() if field != key}
+            for value in (True, False, 1.0, "1", None, float("nan"), float("inf"), -1, 2_147_483_648):
+                yield {**region, key: value}
+        yield from (
+            {**region, "right": 0}, {**region, "left": 81},
+            {**region, "bottom": 0}, {**region, "top": 151},
+        )
+
+    def test_invalid_or_positional_region_never_reaches_the_host(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        for region in self.invalid_regions():
+            with self.subTest(region=region), self.assertRaises(ValueError):
+                capabilities.detect_image("ready", region=region)
+        with self.assertRaises(TypeError):
+            capabilities.detect_image("ready", {"left": 0, "top": 0, "right": 80, "bottom": 150})
+        self.assertEqual([], bridge.requests)
+
+    def test_single_region_payload_is_detached_before_request_checkpoint(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"match": None}))
+        capabilities = Capabilities(runtime, bridge)
+        region = {"left": 0, "top": 15, "right": 80, "bottom": 150}
+        expected_region = dict(region)
+        checkpoint = runtime.checkpoint
+
+        def mutate_original():
+            region["left"] = 90
+            region["extra"] = True
+            checkpoint()
+
+        with patch.object(runtime, "checkpoint", side_effect=mutate_original):
+            self.assertIsNone(capabilities.detect_image("ready", region=region))
+        self.assertEqual([(1, "detect_image", {"target": "ready", "region": expected_region})], bridge.requests)
+
     def test_image_batch_is_one_request_with_owned_defaults_and_alias_specific_overrides(self):
         runtime = self.runtime()
         host_matches = {"inherited": match(), "strict": dict(match(), threshold=1), "absent": None}
@@ -187,6 +252,61 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual([1], bridge.forgotten)
         self.assertEqual([], bridge.cancelled)
         self.assertIsNone(observed["absent"])
+
+    def test_batch_region_defaults_and_alias_specific_overrides_use_one_request(self):
+        runtime = self.runtime()
+        observed = {"inherited": None, "none": None, "bounded": match()}
+        bridge = Bridge(lambda *_: envelope({"matches": observed}))
+        capabilities = Capabilities(runtime, bridge)
+        region = {"left": 5, "top": 10, "right": 90, "bottom": 150}
+        images = {
+            "inherited": {"target": "ready"},
+            "none": {"target": "ready", "region": None},
+            "bounded": {"target": "done", "threshold": 1, "region": region},
+        }
+        self.assertEqual(observed, capabilities.detect_images(images))
+        self.assertEqual([(1, "detect_images", {"images": {
+            "inherited": {"target": "ready"},
+            "none": {"target": "ready"},
+            "bounded": {"target": "done", "threshold": 1, "region": region},
+        }})], bridge.requests)
+
+    def test_invalid_batch_region_never_submits_partial_host_work(self):
+        runtime = self.runtime()
+        bridge = Bridge()
+        capabilities = Capabilities(runtime, bridge)
+        for region in self.invalid_regions():
+            with self.subTest(region=region), self.assertRaises(ValueError):
+                capabilities.detect_images({
+                    "valid": {"target": "ready", "region": {"left": 0, "top": 0, "right": 50, "bottom": 50}},
+                    "invalid": {"target": "done", "region": region},
+                })
+        self.assertEqual([], bridge.requests)
+
+    def test_batch_region_payload_is_deeply_detached_before_request_checkpoint(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"matches": {"first": None, "second": None}}))
+        capabilities = Capabilities(runtime, bridge)
+        region = {"left": 0, "top": 0, "right": 80, "bottom": 150}
+        images = {
+            "first": {"target": "ready", "region": region},
+            "second": {"target": "done", "region": region},
+        }
+        expected = {
+            alias: {"target": spec["target"], "region": dict(region)}
+            for alias, spec in images.items()
+        }
+        checkpoint = runtime.checkpoint
+
+        def mutate_original():
+            region.clear()
+            images["first"]["target"] = "done"
+            images["second"]["region"] = None
+            checkpoint()
+
+        with patch.object(runtime, "checkpoint", side_effect=mutate_original):
+            self.assertEqual({"first": None, "second": None}, capabilities.detect_images(images))
+        self.assertEqual([(1, "detect_images", {"images": expected})], bridge.requests)
 
     def test_batch_observations_are_detached_between_aliases_and_later_captures(self):
         runtime = self.runtime()

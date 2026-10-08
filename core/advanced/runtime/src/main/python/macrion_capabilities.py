@@ -15,6 +15,7 @@ from macrion_runtime import GroupCancelled, MacroStopped
 
 
 _MAX_IMAGE_BATCH_SIZE = 64
+_MAX_REGION_COORDINATE = 2_147_483_647
 
 
 class CapabilityError(Exception):
@@ -27,7 +28,7 @@ class Capabilities:
         self._bridge = bridge
         self._targets = frozenset(targets)
 
-    def detect_image(self, target, *, threshold=None):
+    def detect_image(self, target, *, threshold=None, region=None):
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned image target: {target}")
         payload = {"target": target}
@@ -35,6 +36,8 @@ class Capabilities:
             if type(threshold) is not int or not 1 <= threshold <= 20:
                 raise ValueError("Image threshold must be an integer from 1 to 20")
             payload["threshold"] = threshold
+        if region is not None:
+            payload["region"] = self._region(region)
         # An omitted override leaves the fixed run snapshot's target default to
         # the host. Python only needs to know which target IDs this macro owns.
         result = self._request("detect_image", payload)
@@ -52,8 +55,8 @@ class Capabilities:
         for alias, spec in images.items():
             if not isinstance(alias, str) or not alias:
                 raise ValueError("An image alias must be a nonempty string")
-            if not isinstance(spec, dict) or not {"target"} <= spec.keys() <= {"target", "threshold"}:
-                raise ValueError("An image specification requires target and only an optional threshold")
+            if not isinstance(spec, dict) or not {"target"} <= spec.keys() <= {"target", "threshold", "region"}:
+                raise ValueError("An image specification requires target and only optional threshold and region overrides")
             target = spec["target"]
             if not isinstance(target, str) or target not in self._targets:
                 raise ValueError(f"Unknown owned image target: {target}")
@@ -63,6 +66,8 @@ class Capabilities:
                 if type(threshold) is not int or not 1 <= threshold <= 20:
                     raise ValueError("Image threshold must be an integer from 1 to 20")
                 validated[alias]["threshold"] = threshold
+            if spec.get("region") is not None:
+                validated[alias]["region"] = self._region(spec["region"])
         # Validate the entire batch before submitting any Android work.
         result = self._request("detect_images", {"images": validated})
         if not isinstance(result, dict) or set(result) != {"matches"}:
@@ -113,6 +118,18 @@ class Capabilities:
             raise CapabilityError("Host detection coordinates lie outside the captured screen")
         # Each observation remains an independent ordinary Python value.
         return dict(match)
+
+    @staticmethod
+    def _region(region):
+        if not isinstance(region, dict) or region.keys() != {"left", "top", "right", "bottom"}:
+            raise ValueError("An image search region requires exactly left, top, right and bottom")
+        if any(type(value) is not int or not 0 <= value <= _MAX_REGION_COORDINATE for value in region.values()):
+            raise ValueError("Image search region coordinates must be nonnegative 32-bit integers")
+        if region["left"] >= region["right"] or region["top"] >= region["bottom"]:
+            raise ValueError("An image search region must have positive width and height")
+        # The submitted observation owns its coordinates even if the author's
+        # original region dictionary changes before the host request completes.
+        return dict(region)
 
     def _request(self, operation, payload):
         runtime = self._runtime

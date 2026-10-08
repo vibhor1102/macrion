@@ -72,9 +72,23 @@ data class PythonSourceAnalysis(
     val rootBlock: PythonSourceBlock? = null,
 )
 
+/** Captured-screen pixel bounds; validated against the actual frame by the host. */
+data class PythonSourceRegion(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    init {
+        require(left >= 0 && top >= 0 && right > left && bottom > top) {
+            "Enter nonnegative whole pixel bounds with Right after Left and Bottom after Top."
+        }
+    }
+}
+
 /** Insert-time screen conditions, discarded after producing ordinary Python. */
 sealed interface PythonSourceImageCondition {
-    data class Image(val alias: String, val targetId: String, val threshold: Int? = null) : PythonSourceImageCondition
+    data class Image(
+        val alias: String,
+        val targetId: String,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceImageCondition
     data class All(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Any(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Not(val child: PythonSourceImageCondition) : PythonSourceImageCondition
@@ -89,8 +103,17 @@ sealed interface PythonSourceValue {
     data class TextLiteral(val value: String) : PythonSourceValue
     data class Reference(val name: String) : PythonSourceValue
     data class Setting(val key: String) : PythonSourceValue
-    data class ImageCheck(val targetId: String, val threshold: Int? = null) : PythonSourceValue
-    data class ImageWait(val targetId: String, val timeoutSeconds: Double, val threshold: Int? = null) : PythonSourceValue
+    data class ImageCheck(
+        val targetId: String,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceValue
+    data class ImageWait(
+        val targetId: String,
+        val timeoutSeconds: Double,
+        val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
+    ) : PythonSourceValue
     data class ImagesCheck(val condition: PythonSourceImageCondition) : PythonSourceValue
     data class ImagesWait(val condition: PythonSourceImageCondition, val timeoutSeconds: Double) : PythonSourceValue
     data class FunctionCall(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceValue
@@ -115,12 +138,14 @@ sealed interface PythonSourceTemplate {
         val timeoutSeconds: Double,
         val includeElse: Boolean = true,
         val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
     ) : PythonSourceTemplate
     data class ImageExecutionGroup(
         val label: String,
         val policy: String,
         val targetId: String,
         val threshold: Int? = null,
+        val region: PythonSourceRegion? = null,
     ) : PythonSourceTemplate
     data class ImagesIf(
         val condition: PythonSourceImageCondition,
@@ -358,9 +383,11 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
             .put("include_else", template.includeElse)
             .apply { template.threshold?.let { put("threshold", it) } }
+            .apply { template.region?.let { put("region", it.toJson()) } }
         is PythonSourceTemplate.ImageExecutionGroup -> put("kind", "image_execution_group")
             .put("label", template.label).put("policy", template.policy).put("target_id", template.targetId)
             .apply { template.threshold?.let { put("threshold", it) } }
+            .apply { template.region?.let { put("region", it.toJson()) } }
         is PythonSourceTemplate.ImagesIf -> put("kind", "images_if")
             .put("condition", template.condition.toJson()).put("timeout_seconds", template.timeoutSeconds)
             .put("include_else", template.includeElse)
@@ -423,9 +450,11 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
             is PythonSourceValue.Setting -> put("kind", "setting").put("key", value.key)
             is PythonSourceValue.ImageCheck -> put("kind", "image_check").put("target_id", value.targetId)
                 .apply { value.threshold?.let { put("threshold", it) } }
+                .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ImageWait -> put("kind", "image_wait").put("target_id", value.targetId)
                 .put("timeout_seconds", value.timeoutSeconds)
                 .apply { value.threshold?.let { put("threshold", it) } }
+                .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ImagesCheck -> put("kind", "images_check").put("condition", value.condition.toJson())
             is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
                 .put("timeout_seconds", value.timeoutSeconds)
@@ -451,6 +480,7 @@ private fun PythonSourceImageCondition.toJson(): JSONObject {
                         require(it in 1..20) { "An image threshold must be from 1 to 20 percent." }
                         put("threshold", it)
                     }
+                    condition.region?.let { put("region", it.toJson()) }
                 }
                 is PythonSourceImageCondition.All -> {
                     require(condition.children.isNotEmpty()) { "All conditions needs at least one child." }
@@ -466,6 +496,9 @@ private fun PythonSourceImageCondition.toJson(): JSONObject {
     }
     return visit(this, 1)
 }
+
+private fun PythonSourceRegion.toJson() = JSONObject()
+    .put("left", left).put("top", top).put("right", right).put("bottom", bottom)
 
 private fun JSONObject.toSpan() = PythonSourceSpan(getInt("start"), getInt("end"))
 

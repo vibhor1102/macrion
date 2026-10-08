@@ -25,7 +25,9 @@ internal object AdvancedMacroFormat {
             .put("imageTargets", JSONArray().also { images ->
                 draft.imageTargets.forEach { target ->
                     images.put(JSONObject().put("id", target.id).put("name", target.name)
-                        .put("threshold", target.threshold))
+                        .put("threshold", target.threshold).also { image ->
+                            target.geometry?.let { image.put("geometry", encodeImageGeometry(it)) }
+                        })
                 }
             })
             .put("settings", encodeSettings(draft.settings))
@@ -40,6 +42,49 @@ internal object AdvancedMacroFormat {
             "An image threshold must be between ${AdvancedImageTarget.MIN_THRESHOLD} and ${AdvancedImageTarget.MAX_THRESHOLD}"
         }
         return threshold.toInt()
+    }
+
+    /** An absent geometry field retains legacy diagnostic behavior; explicit null is malformed. */
+    fun decodeImageGeometry(metadata: JSONObject): AdvancedImageGeometry? {
+        if (!metadata.has("geometry")) return null
+        val geometry = metadata.get("geometry")
+        require(geometry is JSONObject) { "Invalid image geometry" }
+        require(geometry.has("captureArea")) { "Missing image capture area" }
+        val search = if (!geometry.has("searchArea")) null else {
+            decodeScreenRect(geometry.get("searchArea"), "search area")
+        }
+        return AdvancedImageGeometry(
+            frameWidth = geometryInteger(geometry, "frameWidth"),
+            frameHeight = geometryInteger(geometry, "frameHeight"),
+            captureArea = decodeScreenRect(geometry.get("captureArea"), "capture area"),
+            searchArea = search,
+        ).also(::validateAdvancedImageGeometry)
+    }
+
+    private fun encodeImageGeometry(geometry: AdvancedImageGeometry): JSONObject = JSONObject()
+        .put("frameWidth", geometry.frameWidth).put("frameHeight", geometry.frameHeight)
+        .put("captureArea", encodeScreenRect(geometry.captureArea)).also { json ->
+            geometry.searchArea?.let { json.put("searchArea", encodeScreenRect(it)) }
+        }
+
+    private fun encodeScreenRect(area: AdvancedScreenRect): JSONObject = JSONObject()
+        .put("left", area.left).put("top", area.top).put("right", area.right).put("bottom", area.bottom)
+
+    private fun decodeScreenRect(value: Any, label: String): AdvancedScreenRect {
+        require(value is JSONObject) { "Invalid image $label" }
+        return AdvancedScreenRect(
+            left = geometryInteger(value, "left"), top = geometryInteger(value, "top"),
+            right = geometryInteger(value, "right"), bottom = geometryInteger(value, "bottom"),
+        )
+    }
+
+    private fun geometryInteger(metadata: JSONObject, key: String): Int {
+        require(metadata.has(key)) { "Missing image geometry $key" }
+        val value = metadata.get(key)
+        require(value is Int || value is Long) { "Image geometry $key must be a whole number" }
+        val number = (value as Number).toLong()
+        require(number in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) { "Image geometry $key is out of range" }
+        return number.toInt()
     }
 
     private fun encodeSettings(declarations: List<AdvancedSettingDeclaration>): JSONArray =
@@ -128,6 +173,7 @@ internal object AdvancedMacroFormat {
             require(target.threshold in AdvancedImageTarget.MIN_THRESHOLD..AdvancedImageTarget.MAX_THRESHOLD) {
                 "An image threshold must be between ${AdvancedImageTarget.MIN_THRESHOLD} and ${AdvancedImageTarget.MAX_THRESHOLD}"
             }
+            target.geometry?.let(::validateAdvancedImageGeometry)
             totalImageBytes += target.encodedImage.size
         }
         require(totalImageBytes <= MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }

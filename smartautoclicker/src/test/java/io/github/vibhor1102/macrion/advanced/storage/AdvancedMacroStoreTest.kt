@@ -106,6 +106,55 @@ class AdvancedMacroStoreTest {
     }
 
     @Test
+    fun `captured geometry stays fixed in old Play snapshots and independent owned copies`() {
+        val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(10, 20, 30, 40),
+            AdvancedScreenRect(0, 0, 90, 70))
+        val created = store.create(draft().copy(imageTargets = listOf(
+            draft().imageTargets.single().copy(geometry = geometry),
+        )))
+        val oldRun = store.snapshot(created.id)
+        val duplicate = store.duplicate(created.id, "Independent captured copy")
+        val replacementGeometry = geometry.copy(captureArea = AdvancedScreenRect(40, 40, 60, 60), searchArea = null)
+        val bytes = byteArrayOf(8, 9)
+        val targets = putAdvancedCapturedImageTarget(created.draft.imageTargets, "ready", "Recaptured", bytes,
+            replacementGeometry, 13)
+        val source = "# unfinished draft\r\nif("
+        store.save(created.id, created.draft.copy(source = source, imageTargets = targets), 1)
+        bytes.fill(0)
+        targets.single().encodedImage.fill(0)
+
+        val nextRun = AdvancedMacroStore(root).snapshot(created.id)
+        assertEquals(source, nextRun.draft.source)
+        assertEquals(replacementGeometry, nextRun.draft.imageTargets.single().geometry)
+        assertEquals(13, nextRun.draft.imageTargets.single().threshold)
+        assertArrayEquals(byteArrayOf(8, 9), nextRun.draft.imageTargets.single().encodedImage)
+        assertEquals(geometry, oldRun.draft.imageTargets.single().geometry)
+        assertArrayEquals(byteArrayOf(1, 2, 3), oldRun.draft.imageTargets.single().encodedImage)
+        val reopenedCopy = AdvancedMacroStore(root).load(duplicate.id)
+        assertEquals(geometry, reopenedCopy.draft.imageTargets.single().geometry)
+        assertArrayEquals(byteArrayOf(1, 2, 3), reopenedCopy.draft.imageTargets.single().encodedImage)
+        assertEquals(1L, reopenedCopy.revision)
+    }
+
+    @Test
+    fun `stored geometry rejects malformed metadata instead of reverting to legacy target behavior`() {
+        val created = store.create(draft())
+        val manifestFile = File(root, "${created.id}/revision-1/manifest.json")
+        val legacyManifest = JSONObject(manifestFile.readText())
+        assertEquals(null, store.load(created.id).draft.imageTargets.single().geometry)
+        val metadata = JSONObject().put("frameWidth", 100).put("frameHeight", 80)
+            .put("captureArea", JSONObject().put("left", 10).put("top", 20).put("right", 30).put("bottom", 40))
+        for (invalid in listOf(JSONObject.NULL, "geometry", metadata.apply { put("frameWidth", 0) })) {
+            val malformed = JSONObject(legacyManifest.toString())
+            malformed.getJSONArray("imageTargets").getJSONObject(0).put("geometry", invalid)
+            manifestFile.writeText(malformed.toString())
+            assertThrows(AdvancedMacroStorageException::class.java) { store.load(created.id) }
+        }
+        manifestFile.writeText(legacyManifest.toString())
+        assertEquals(1L, store.load(created.id).revision)
+    }
+
+    @Test
     fun `failed publication leaves the previous complete revision and permits another save`() {
         var fail = false
         val failingStore = AdvancedMacroStore(root) {

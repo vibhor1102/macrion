@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 83)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 88)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -316,6 +316,90 @@ class PythonSourceAnalysisTest {
             )).applied)
         }
         assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `regions transport exact optional pixel bounds through single and combined image forms`() = runTest {
+        val region = PythonSourceRegion(0, 3, Int.MAX_VALUE, Int.MAX_VALUE)
+        val singleTemplates = listOf(region, null).flatMap { selected ->
+            listOf(
+                PythonSourceTemplate.Assign("observed", PythonSourceValue.ImageCheck("ready:🙂", region = selected)),
+                PythonSourceTemplate.Assign("observed", PythonSourceValue.ImageWait("ready:🙂", 5.0, 7, selected)),
+                PythonSourceTemplate.ImageIf("ready:🙂", 5.0, region = selected),
+                PythonSourceTemplate.ImageExecutionGroup("Ready", "wait", "ready:🙂", 7, selected),
+            )
+        }
+        val condition = PythonSourceImageCondition.All(listOf(
+            PythonSourceImageCondition.Image("ready:🙂", "target:ready", 3, region),
+            PythonSourceImageCondition.Not(PythonSourceImageCondition.Image("done", "target:done")),
+        ))
+        val templates = singleTemplates + listOf(
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImagesCheck(condition)),
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.ImagesWait(condition, 5.0)),
+            PythonSourceTemplate.ImagesIf(condition, 5.0),
+            PythonSourceTemplate.ImagesExecutionGroup("Together", "cancel", condition),
+        )
+        var calls = 0
+        fun assertRegion(value: JSONObject) {
+            assertEquals(setOf("left", "top", "right", "bottom"), value.keys().asSequence().toSet())
+            assertEquals(0, value.getInt("left"))
+            assertEquals(3, value.getInt("top"))
+            assertEquals(Int.MAX_VALUE, value.getInt("right"))
+            assertEquals(Int.MAX_VALUE, value.getInt("bottom"))
+            listOf("left", "top", "right", "bottom").forEach { assertTrue(value.get(it) is Int) }
+        }
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals("# exact draft\r\n", arguments.first())
+            val template = JSONObject(arguments.last()).getJSONObject("template")
+            val fields = if (template.has("value")) template.getJSONObject("value") else template
+            if (calls < 8) {
+                assertEquals("ready:🙂", fields.getString("target_id"))
+                if (calls < 4) assertRegion(fields.getJSONObject("region"))
+                else assertFalse(fields.has("region"))
+                if (calls % 4 in listOf(1, 3)) assertEquals(7, fields.getInt("threshold"))
+                else assertFalse(fields.has("threshold"))
+            } else {
+                assertFalse(fields.has("region"))
+                val children = fields.getJSONObject("condition").getJSONArray("children")
+                val first = children.getJSONObject(0)
+                assertEquals(setOf("kind", "alias", "target_id", "threshold", "region"), first.keys().asSequence().toSet())
+                assertEquals("ready:🙂", first.getString("alias"))
+                assertEquals(3, first.getInt("threshold"))
+                assertRegion(first.getJSONObject("region"))
+                val second = children.getJSONObject(1).getJSONObject("child")
+                assertEquals(setOf("kind", "alias", "target_id"), second.keys().asSequence().toSet())
+                assertEquals("done", second.getString("alias"))
+            }
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson("# exact draft\r\n"))
+                .put("rejection", "Fixture rejection").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { template ->
+            assertFalse(analyzer.applyStructure("# exact draft\r\n", PythonSourceStructureRequest.Insert(
+                "source-revision", "statement", null, template,
+            )).applied)
+        }
+        assertEquals(templates.size, calls)
+    }
+
+    @Test
+    fun `region construction rejects negative or empty rectangles`() {
+        val invalid = listOf(
+            intArrayOf(-1, 0, 10, 10), intArrayOf(0, -1, 10, 10),
+            intArrayOf(0, 0, -1, 10), intArrayOf(0, 0, 10, -1),
+            intArrayOf(0, 0, 0, 10), intArrayOf(0, 0, 10, 0),
+            intArrayOf(10, 0, 9, 10), intArrayOf(0, 10, 10, 9),
+            intArrayOf(Int.MAX_VALUE, 0, Int.MAX_VALUE, 10),
+        )
+        invalid.forEach { bounds ->
+            try {
+                PythonSourceRegion(bounds[0], bounds[1], bounds[2], bounds[3])
+                throw AssertionError("Expected invalid rectangle rejection")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
     }
 
     @Test

@@ -71,6 +71,7 @@ class AdvancedMacroPackageTest {
             assertEquals(expected.id, actual.id)
             assertEquals(expected.name, actual.name)
             assertEquals(expected.threshold, actual.threshold)
+            assertEquals(expected.geometry, actual.geometry)
             assertArrayEquals(expected.encodedImage, actual.encodedImage)
         }
         val reopened = AdvancedMacroStore(root).load(imported.id)
@@ -136,6 +137,56 @@ class AdvancedMacroPackageTest {
             val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
             manifest.getJSONArray("imageTargets").getJSONObject(0).put("threshold", value)
             assertImportRejected("image threshold $value",
+                zip(entries + ("manifest.json" to manifest.toString().toByteArray(Charsets.UTF_8))))
+        }
+    }
+
+    @Test
+    fun `portable captures retain exact frame crop and optional search area in independent copies`() {
+        val fullFrame = AdvancedImageGeometry(1080, 2400, AdvancedScreenRect(100, 200, 160, 240))
+        val bounded = AdvancedImageGeometry(1080, 2400, AdvancedScreenRect(300, 500, 360, 550),
+            AdvancedScreenRect(200, 400, 700, 1000))
+        val authored = draft().copy(imageTargets = draft().imageTargets.mapIndexed { index, target ->
+            target.copy(geometry = if (index == 0) fullFrame else bounded)
+        })
+        val original = store.create(authored, chosenValues())
+        val bytes = export(original.id)
+        val imported = store.importPackage(ByteArrayInputStream(bytes))
+        assertEquals(listOf(fullFrame, bounded), imported.draft.imageTargets.map { it.geometry })
+        val changed = updateAdvancedImageTarget(imported.draft.imageTargets, "ready", "Narrowed", "13",
+            fullFrame.copy(searchArea = AdvancedScreenRect(0, 0, 200, 400)))
+        store.save(imported.id, imported.draft.copy(imageTargets = changed), 1)
+        assertEquals(fullFrame, store.load(original.id).draft.imageTargets.first().geometry)
+        assertEquals(listOf(fullFrame, bounded), AdvancedMacroPackage.read(ByteArrayInputStream(bytes))
+            .draft.imageTargets.map { it.geometry })
+        assertArrayEquals(original.draft.imageTargets.first().encodedImage,
+            store.load(imported.id).draft.imageTargets.first().encodedImage)
+    }
+
+    @Test
+    fun `malformed portable capture geometry cannot publish an imported copy`() {
+        val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(10, 20, 30, 40))
+        val created = store.create(draft().copy(imageTargets = draft().imageTargets.map { it.copy(geometry = geometry) }))
+        val entries = unzip(export(created.id))
+        val changes = listOf<Pair<String, (JSONObject) -> Unit>>(
+            "null geometry" to { it.put("geometry", JSONObject.NULL) },
+            "missing crop" to { it.getJSONObject("geometry").remove("captureArea") },
+            "string frame width" to { it.getJSONObject("geometry").put("frameWidth", "100") },
+            "fractional frame width" to { it.getJSONObject("geometry").put("frameWidth", 100.5) },
+            "boolean frame width" to { it.getJSONObject("geometry").put("frameWidth", true) },
+            "null frame width" to { it.getJSONObject("geometry").put("frameWidth", JSONObject.NULL) },
+            "overflow frame width" to { it.getJSONObject("geometry").put("frameWidth", Long.MAX_VALUE) },
+            "empty crop" to { it.getJSONObject("geometry").getJSONObject("captureArea").put("right", 10) },
+            "crop outside frame" to { it.getJSONObject("geometry").getJSONObject("captureArea").put("bottom", 81) },
+            "fractional crop" to { it.getJSONObject("geometry").getJSONObject("captureArea").put("left", 10.5) },
+            "null search area" to { it.getJSONObject("geometry").put("searchArea", JSONObject.NULL) },
+            "search smaller than crop" to { it.getJSONObject("geometry").put("searchArea",
+                JSONObject().put("left", 0).put("top", 0).put("right", 19).put("bottom", 20)) },
+        )
+        changes.forEach { (description, change) ->
+            val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+            change(manifest.getJSONArray("imageTargets").getJSONObject(0))
+            assertImportRejected(description,
                 zip(entries + ("manifest.json" to manifest.toString().toByteArray(Charsets.UTF_8))))
         }
     }

@@ -35,10 +35,12 @@ internal class AdvancedOverlayProofMenu(
     private val onClose: () -> Unit,
     private val onAttached: (Boolean) -> Unit = {},
     private val onDisposed: () -> Unit = {},
+    private val onCaptureTarget: () -> Unit = {},
 ) : OverlayMenu(theme = UiR.style.AppTheme) {
 
     private val runButtonId = View.generateViewId()
     private val settingsButtonId = View.generateViewId()
+    private val captureButtonId = View.generateViewId()
     private val closeButtonId = View.generateViewId()
     private lateinit var menuView: ViewGroup
     private var stopKeyHandled = false
@@ -83,6 +85,7 @@ internal class AdvancedOverlayProofMenu(
             buttons = listOf(
                 OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow, R.string.overlay_macro_proof_play),
                 OverlayMenuButton(settingsButtonId, UiR.drawable.ic_settings_filled, R.string.overlay_macro_proof_settings),
+                OverlayMenuButton(captureButtonId, UiR.drawable.ic_capture, R.string.advanced_capture_proof_title),
                 OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
                 OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
             ),
@@ -116,7 +119,8 @@ internal class AdvancedOverlayProofMenu(
             runButton,
             current.isLoaded && (current.canPlay || current.isRunning),
         )
-        setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded)
+        setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded && !current.imageCaptureBusy)
+        setMenuItemViewEnabled(menuView.findOverlayView(captureButtonId), current.canCaptureTarget)
         setMenuItemViewEnabled(
             menuView.findOverlayView(closeButtonId),
             current.phase != OverlayMacroProofPhase.EMPTY,
@@ -129,12 +133,13 @@ internal class AdvancedOverlayProofMenu(
             runButtonId -> if (current.isLoaded) {
                 if (current.isRunning) onStopRun() else if (current.canPlay) onPlay()
             }
-            settingsButtonId -> if (current.isLoaded) {
+            settingsButtonId -> if (current.isLoaded && !current.imageCaptureBusy) {
                 overlayManager.navigateTo(
                     context,
                     AdvancedOverlayProofSettingsDialog(state, onSettingsUpdated, onStopRun),
                 )
             }
+            captureButtonId -> if (current.canCaptureTarget) onCaptureTarget()
             closeButtonId -> onClose()
         }
     }

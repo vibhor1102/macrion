@@ -157,6 +157,15 @@ class DisplayRecorder @Inject internal constructor(
         imageReaderProxy.getLastFrame()
     }
 
+    /**
+     * Acquire only a newly queued image, never the cached display bitmap. The
+     * result is still pooled: callers retaining it must copy it before another
+     * acquisition. Ordinary detection keeps [acquireLatestBitmap]'s behavior.
+     */
+    suspend fun acquireFreshBitmap(): Bitmap? = mutex.withLock {
+        imageReaderProxy.getFreshFrame()
+    }
+
     suspend fun takeScreenshot(): Bitmap? {
         var result: Bitmap?
         val startTimeMs: Long = System.currentTimeMillis()

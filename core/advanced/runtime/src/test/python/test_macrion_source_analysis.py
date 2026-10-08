@@ -616,6 +616,92 @@ class SourceAnalysisTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assert_rejected(source, self.insert(source, template=template))
 
+    def test_image_region_overrides_preserve_source_and_generate_all_four_image_forms(self):
+        source = "# 😀 keep exact formatting\r\ndef routine():\r\n\tpass  # retained\r\n"
+        target = "'); evil(); #\n🙂"
+        # Transport field order must not alter generated Python or expose raw source.
+        region = {"bottom": 2147483647, "right": 2147483647, "top": 0, "left": 0}
+        literal = "{'left': 0, 'top': 0, 'right': 2147483647, 'bottom': 2147483647}"
+        forms = (
+            ({"kind": "assign", "name": "observed", "value": {"kind": "image_check", "target_id": target}},
+             "observed = {check}\r\n"),
+            ({"kind": "assign", "name": "observed", "value": {"kind": "image_wait", "target_id": target, "timeout_seconds": 5}},
+             "observed = macro.wait_for(lambda: {check}, timeout=5)\r\n"),
+            ({"kind": "image_if", "target_id": target, "timeout_seconds": 5, "include_else": False},
+             "if macro.wait_for(lambda: {check}, timeout=5):\r\n\t\tpass\r\n"),
+            ({"kind": "image_execution_group", "label": "Ready", "policy": "wait", "target_id": target},
+             "with macro.execution_group('Ready', policy='wait', entry_check=lambda: {check}) as _macrion_group_1:\r\n"
+             "\t\tif _macrion_group_1.allowed:\r\n\t\t\tpass\r\n\t\telse:\r\n\t\t\tpass\r\n"),
+        )
+        for template, expected in forms:
+            for threshold in (None, 7):
+                with self.subTest(template=template, threshold=threshold):
+                    updated = json.loads(json.dumps(template))
+                    fields = updated.get("value", updated)
+                    fields["region"] = region
+                    if threshold is not None:
+                        fields["threshold"] = threshold
+                    result = self.insert(source, "statement/0/body", updated)
+                    self.assert_structure_applied(source, result)
+                    check = "macro.detect_image(" + repr(target) + ("" if threshold is None else ", threshold=7") + ", region=" + literal + ")"
+                    self.assertEqual(source + "\t" + expected.format(check=check), result["analysis"]["source"])
+
+    def test_combined_region_overrides_remain_per_alias_in_each_generated_form(self):
+        alias, target = "'); evil(); #\n😀", 'quoted "target"\n🙂'
+        region = {"left": 2, "top": 3, "right": 4, "bottom": 5}
+        condition = {"kind": "all", "children": [
+            {"kind": "image", "alias": alias, "target_id": target, "threshold": 7, "region": region},
+            {"kind": "not", "child": {"kind": "image", "alias": "missing", "target_id": target}},
+        ]}
+        check = "macro.check_images(" + repr({alias: {"target": target, "threshold": 7, "region": region},
+                                               "missing": {"target": target}}) + ", lambda found: (found[" + repr(alias) + "] and (not found['missing'])))"
+        forms = (
+            ({"kind": "assign", "name": "observed", "value": {"kind": "images_check", "condition": condition}},
+             "observed = " + check + "\n"),
+            ({"kind": "assign", "name": "observed", "value": {"kind": "images_wait", "condition": condition, "timeout_seconds": 5}},
+             "observed = macro.wait_for(lambda: " + check + ", timeout=5)\n"),
+            ({"kind": "images_if", "condition": condition, "timeout_seconds": 5, "include_else": False},
+             "if macro.wait_for(lambda: " + check + ", timeout=5):\n    pass\n"),
+            ({"kind": "images_execution_group", "label": "Together", "policy": "cancel", "condition": condition},
+             "with macro.execution_group('Together', policy='cancel', entry_check=lambda: " + check + ") as _macrion_group_1:\n"
+             "    if _macrion_group_1.allowed:\n        pass\n    else:\n        pass\n"),
+        )
+        source = "# untouched 😀\n"
+        for template, expected in forms:
+            with self.subTest(template=template):
+                result = self.insert(source, template=template)
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source + expected, result["analysis"]["source"])
+
+    def test_region_templates_reject_malformed_rectangles_without_modifying_source(self):
+        rectangle = {"left": 0, "top": 0, "right": 10, "bottom": 10}
+        invalid = [None, [], "screen", {}, {"left": 0, "top": 0, "right": 10},
+                   {**rectangle, "extra": 1}, {**rectangle, "right": 0}, {**rectangle, "bottom": 0},
+                   {**rectangle, "left": 11}, {**rectangle, "top": 11}]
+        for field in rectangle:
+            invalid.extend({**rectangle, field: value} for value in (True, False, 1.0, -1, 2147483648, "1", None))
+        source = "# unchanged 😀\r\nvalue  =  3  # keep\r\n"
+        forms = (
+            {"kind": "assign", "name": "observed", "value": {"kind": "image_check", "target_id": "ready"}},
+            {"kind": "assign", "name": "observed", "value": {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 5}},
+            {"kind": "image_if", "target_id": "ready", "timeout_seconds": 5, "include_else": False},
+            {"kind": "image_execution_group", "label": "Ready", "policy": "wait", "target_id": "ready"},
+        )
+        for region in invalid:
+            for template in forms:
+                with self.subTest(region=region, template=template):
+                    updated = json.loads(json.dumps(template))
+                    updated.get("value", updated)["region"] = region
+                    self.assert_rejected(source, self.insert(source, template=updated))
+            condition = {"kind": "image", "alias": "ready", "target_id": "ready", "region": region}
+            self.assert_rejected(source, self.insert(source, template={"kind": "images_if", "condition": condition,
+                                                                      "timeout_seconds": 5, "include_else": False}))
+        # A region is an image-use option, not an option on the logical group itself.
+        for template in ({"kind": "execution_group", "label": "Actions", "policy": "wait", "region": rectangle},
+                         {"kind": "images_if", "condition": {"kind": "image", "alias": "ready", "target_id": "ready"},
+                          "timeout_seconds": 5, "include_else": False, "region": rectangle}):
+            self.assert_rejected(source, self.insert(source, template=template))
+
     def test_shared_values_can_be_reused_as_condition_report_and_standalone_assignment(self):
         value = {"kind": "reference", "name": "observed"}
         source = "observed = None\n"
@@ -865,6 +951,70 @@ class SourceAnalysisTests(unittest.TestCase):
                 allowed = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
                 self.assertEqual([], allowed["image_results"])
                 self.assert_rejected(source, self.insert(source, allowed["id"], {"kind": "tap_group_result", "binding": "group"}))
+
+    def test_fresh_region_matches_keep_positive_alias_guarantees_and_exact_authored_source(self):
+        region = "{'bottom': 2147483647, 'left': 0, 'right': 2147483647, 'top': 0}"
+        checks = (
+            ("macro.detect_image('ready', region=" + region + ")", None),
+            ("macro.detect_image('ready', region=" + region + ", threshold=7)", None),
+            ("macro.check_images({'a': {'target': 'ready', 'region': " + region + "}, "
+             "'b': {'target': 'done', 'threshold': 7, 'region': {'left': 2, 'top': 3, 'right': 4, 'bottom': 5}}}, "
+             "lambda found: found['a'] and not found['b'])", "a"),
+        )
+        for check, alias in checks:
+            with self.subTest(check=check):
+                source = "# 😀 exact\r\nwith macro.execution_group('Ready', entry_check=lambda: " + check + ") as group:\r\n\tif group.allowed:\r\n\t\tpass  # keep\r\n"
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"])
+                allowed = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                expected = {"binding": "group", "target_id": "ready", "label": "Ready"}
+                if alias is not None:
+                    expected["alias"] = alias
+                self.assertEqual([expected], allowed["image_results"])
+                template = {"kind": "tap_group_result", "binding": "group"}
+                if alias is not None:
+                    template["alias"] = alias
+                    self.assert_rejected(source, self.insert(source, allowed["id"], {**template, "alias": "b"}))
+                result = self.insert(source, allowed["id"], template)
+                self.assert_structure_applied(source, result)
+                match = "group.entry_result" + ("" if alias is None else "['a']")
+                self.assertEqual(source + "\t\tmacro.tap(" + match + "['x'], " + match + "['y'])\r\n", result["analysis"]["source"])
+
+    def test_dynamic_or_malformed_region_literals_remain_valid_python_without_fresh_tap_projection(self):
+        rectangles = (
+            "bounds", "macro.setting('bounds')", "None", "'screen'", "[]", "{}",
+            "{'left': 0, 'top': 0, 'right': 10}",
+            "{'left': 0, 'top': 0, 'right': 10, 'bottom': 10, 'extra': 1}",
+            "{'left': 0, 'top': 0, 'right': 0, 'bottom': 10}",
+            "{'left': 0, 'top': 0, 'right': 10, 'bottom': 0}",
+            "{'left': True, 'top': 0, 'right': 10, 'bottom': 10}",
+            "{'left': 0.0, 'top': 0, 'right': 10, 'bottom': 10}",
+            "{'left': -1, 'top': 0, 'right': 10, 'bottom': 10}",
+            "{'left': 0, 'top': 0, 'right': 2147483648, 'bottom': 10}",
+            "{'left': 0, 'top': 0, 'right': 5 + 5, 'bottom': 10}",
+            "{'left': 0, 'top': 0, 'right': +10, 'bottom': 10}",
+            "{'left': 0, 'left': 1, 'top': 0, 'right': 10, 'bottom': 10}",
+            "{**bounds, 'left': 0, 'top': 0, 'right': 10, 'bottom': 10}",
+        )
+        for rectangle in rectangles:
+            checks = (
+                ("macro.detect_image('ready', region=" + rectangle + ")", None),
+                ("macro.check_images({'a': {'target': 'ready', 'region': " + rectangle + "}}, lambda found: found['a'])", "a"),
+            )
+            for check, alias in checks:
+                with self.subTest(check=check):
+                    source = "# preserve\nwith macro.execution_group('Ready', entry_check=lambda: " + check + ") as group:\n    if group.allowed:\n        pass  # keep\n"
+                    analysis = self.analyze(source)
+                    self.assertTrue(analysis["valid"], analysis["diagnostics"])
+                    allowed = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                    self.assertEqual([], allowed["image_results"])
+                    template = {"kind": "tap_group_result", "binding": "group"}
+                    if alias is not None:
+                        template["alias"] = alias
+                    self.assert_rejected(source, self.insert(source, allowed["id"], template))
+                    reported = self.insert(source, allowed["id"], {"kind": "report", "text": "Still editable"})
+                    self.assert_structure_applied(source, reported)
+                    self.assertEqual(source + "        macro.report('Still editable')\n", reported["analysis"]["source"])
 
     def test_combined_fresh_matches_offer_only_images_guaranteed_by_the_boolean_condition(self):
         checks = {
