@@ -54,20 +54,88 @@ def make_alert(path):
         output.writeframes(struct.pack(f"<{len(samples)}h", *samples))
 
 
+def discovered_wireless_serial(host, timeout=5):
+    """Find an already-connected TLS transport advertised by the configured phone."""
+    deadline = time.monotonic() + timeout
+    devices = capture(["adb", "devices"], timeout=min(2, timeout))
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    services = capture(["adb", "mdns", "services"], timeout=min(2, remaining))
+    if devices.returncode or services.returncode:
+        return None
+    online = {fields[0] for line in devices.stdout.splitlines()
+              if len(fields := line.split()) >= 2 and fields[1] == "device"}
+    matches = set()
+    for line in services.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            continue
+        name, kind, endpoint = fields
+        if kind.rstrip(".") != "_adb-tls-connect._tcp":
+            continue
+        endpoint_host, separator, port = endpoint.rpartition(":")
+        if not separator or endpoint_host != host or not port.isdecimal():
+            continue
+        if not 1 <= int(port) <= 65535:
+            continue
+        serial = f"{name.rstrip('.')}.{kind.rstrip('.')}"
+        # ADB versions report discovered transport names with or without the
+        # DNS root dot. Use the exact spelling from the online device list.
+        matches.update(online.intersection((serial, serial + ".")))
+    if len(matches) > 1:
+        raise Failure(f"Multiple online wireless ADB transports advertise {host}; "
+                      "use --device host:port to select the intended connection.")
+    if not matches:
+        return None
+    serial = next(iter(matches))
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    result = capture(["adb", "-s", serial, "shell", "echo", "macrion-ready"], timeout=min(3, remaining))
+    return serial if result.returncode == 0 and result.stdout.strip() == "macrion-ready" else None
+
+
 class Phone:
-    def __init__(self, serial, alert, stop, timeout=35, reminder=10, interval=2):
+    def __init__(self, serial, alert, stop, timeout=35, reminder=10, interval=2,
+                 discovery_host=None):
         self.serial, self.alert, self.stop = serial, alert, stop
+        self.configured_serial = serial
         self.timeout, self.reminder, self.interval = timeout, reminder, interval
+        self.discovery_host = discovery_host
 
     def command(self, *args):
         return ["adb", "-s", self.serial, *args]
 
-    def online(self, timeout=3):
-        result = capture(self.command("shell", "echo", "macrion-ready"), timeout=timeout)
+    def online(self, timeout=3, serial=None):
+        result = capture(["adb", "-s", self.serial if serial is None else serial,
+                          "shell", "echo", "macrion-ready"], timeout=timeout)
         return result.returncode == 0 and result.stdout.strip() == "macrion-ready"
 
+    def resolve_transport(self, timeout=6):
+        deadline = time.monotonic() + timeout
+        preferred = self.configured_serial if self.discovery_host is not None else self.serial
+        # A stalled fixed endpoint must leave time to discover its online TLS replacement.
+        primary_timeout = min(3, timeout) if self.discovery_host is None else min(2, timeout / 3)
+        if self.online(timeout=primary_timeout, serial=preferred):
+            self.serial = preferred
+            return True
+        remaining = deadline - time.monotonic()
+        if self.serial != preferred and remaining > 0:
+            if self.online(timeout=min(2, remaining / 2)):
+                return True
+            remaining = deadline - time.monotonic()
+        if self.discovery_host is not None and remaining > 0:
+            serial = discovered_wireless_serial(self.discovery_host, timeout=remaining)
+            if serial is not None:
+                if serial != self.serial:
+                    print(f"Using online wireless ADB discovery for {self.discovery_host}.", flush=True)
+                self.serial = serial
+                return True
+        return False
+
     def wait(self):
-        if self.online():
+        if self.resolve_transport():
             return
         start = time.monotonic()
         self.alert()
@@ -83,9 +151,11 @@ class Phone:
             remaining = self.timeout - (time.monotonic() - start)
             if remaining <= 0:
                 continue
-            capture(["adb", "connect", self.serial], timeout=min(2, remaining))
+            # Reconnect only the configured endpoint, never a TLS discovery name/new endpoint.
+            capture(["adb", "connect", self.configured_serial], timeout=min(2, remaining))
             remaining = self.timeout - (time.monotonic() - start)
-            if remaining > 0 and self.online(timeout=min(2, remaining)):
+            probe_timeout = 2 if self.discovery_host is None else 6
+            if remaining > 0 and self.resolve_transport(timeout=min(probe_timeout, remaining)):
                 return
             self.stop.wait(min(self.interval, max(0, self.timeout - (time.monotonic() - start))))
         raise Failure("Deployment cancelled", 130)
@@ -214,7 +284,7 @@ def apk_from_metadata(root):
 
 def options():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", default=DEVICE, help="Wireless ADB host:port")
+    parser.add_argument("--device", help=f"Wireless ADB host:port (default: {DEVICE}, with online TLS discovery)")
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--mode", choices=("debug", "performance", "test-only"),
                         default=os.environ.get("MACRION_DEBUG_MODE", DEFAULT_MODE),
@@ -227,6 +297,9 @@ def options():
     parser.add_argument("--skip-precompile", action="store_true", help="Skip device ART compilation for diagnostics")
     parser.add_argument("--verbose", action="store_true", help="Stream Gradle output (ADB recovery always stays quiet)")
     args = parser.parse_args()
+    args.device_explicit = args.device is not None
+    if not args.device_explicit:
+        args.device = DEVICE
     if args.mode not in ("debug", "performance", "test-only"):
         parser.error("MACRION_DEBUG_MODE must be debug, performance, or test-only")
     if args.workers < 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+:[0-9]+", args.device):
@@ -313,7 +386,10 @@ def deploy(args):
             capture([player, str(alert_file)], timeout=2)
 
         stop = threading.Event()
-        phone = Phone(args.device, alert, stop)
+        phone = Phone(args.device, alert, stop,
+                      discovery_host=None if args.device_explicit else DEVICE.rpartition(":")[0])
+        if not args.device_explicit:
+            phone.resolve_transport()
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             monitor = pool.submit(phone.wait)
             try:
