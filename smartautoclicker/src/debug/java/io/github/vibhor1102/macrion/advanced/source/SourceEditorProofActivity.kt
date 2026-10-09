@@ -248,6 +248,10 @@ internal fun SourceStatements(
                                 val keyword = field.id.substringAfterLast("/keyword/", "").takeIf(String::isNotEmpty)
                                 val targetPart = field.id.substringAfterLast("/expression/target/", "")
                                 Text(when {
+                                    field.id.endsWith("/expression/call") -> stringResource(R.string.method_call_authoring_proof_edit_call,
+                                        field.sourceText)
+                                    field.id.endsWith("/expression/receiver") -> stringResource(R.string.method_call_authoring_proof_edit_receiver,
+                                        field.sourceText)
                                     argumentIndex != null -> stringResource(R.string.operation_parameter_edit_argument,
                                         argumentIndex + 1, field.sourceText)
                                     keyword != null -> stringResource(R.string.operation_parameter_edit_keyword,

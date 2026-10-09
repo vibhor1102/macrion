@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal architecture proof controls, not approved production UI. -->
+    <string name="method_call_authoring_proof_call" translatable="false">Call method</string>
+    <string name="method_call_authoring_proof_value" translatable="false">Method result</string>
+    <string name="method_call_authoring_proof_name" translatable="false">Method name</string>
+    <string name="method_call_authoring_proof_receiver" translatable="false">Receiver value</string>
+    <string name="method_call_authoring_proof_notice" translatable="false">Call a method on this value using ordinary Python behavior, such as appending to a list, looking up a dictionary key or trimming text. The receiver is evaluated once before the arguments. A method can change the receiver and return a value.</string>
+    <string name="method_call_authoring_proof_edit_call" translatable="false">Edit method call: %1$s</string>
+    <string name="method_call_authoring_proof_edit_receiver" translatable="false">Edit receiver: %1$s</string>
+</resources>

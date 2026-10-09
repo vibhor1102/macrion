@@ -241,6 +241,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 ) { Text(stringResource(R.string.function_parameters_saved_proof_create)) }
                                 Text(stringResource(R.string.function_parameters_saved_proof_create_notice))
                                 OutlinedButton(
+                                    onClick = { selected = null; viewModel.createMethodCallsProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.method_calls_saved_proof_create)) }
+                                Text(stringResource(R.string.method_calls_saved_proof_create_notice))
+                                OutlinedButton(
                                     onClick = { selected = null; viewModel.createMovingTargetProof(capturedDisplaySize()) },
                                     enabled = !viewModel.busy && !state.isApplying,
                                     modifier = Modifier.fillMaxWidth(),
@@ -994,6 +1000,12 @@ internal class SavedMacroProofViewModel(
 
     fun createFunctionParametersProof() = createPreparedProof(
         "Function parameters proof", "function-parameters.py", settings = listOf(
+            AdvancedSettingDeclaration("reward_points", "Reward points", AdvancedSettingValue.IntegerValue(3)),
+        ), localOnly = true,
+    )
+
+    fun createMethodCallsProof() = createPreparedProof(
+        "Method calls proof", "method-calls.py", settings = listOf(
             AdvancedSettingDeclaration("reward_points", "Reward points", AdvancedSettingValue.IntegerValue(3)),
         ), localOnly = true,
     )

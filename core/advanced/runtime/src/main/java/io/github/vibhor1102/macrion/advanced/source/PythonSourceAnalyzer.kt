@@ -177,6 +177,11 @@ sealed interface PythonSourceValue {
     data class ImagesCheck(val condition: PythonSourceImageCondition) : PythonSourceValue
     data class ImagesWait(val condition: PythonSourceImageCondition, val timeoutSeconds: Double) : PythonSourceValue
     data class FunctionCall(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceValue
+    data class MethodCall(
+        val receiver: PythonSourceValue,
+        val method: String,
+        val arguments: List<PythonSourceArgument> = emptyList(),
+    ) : PythonSourceValue
     data class Binary(val left: PythonSourceValue, val operator: String, val right: PythonSourceValue) : PythonSourceValue
     data class Unary(val operator: String, val operand: PythonSourceValue) : PythonSourceValue
     data class ListLiteral(val items: List<PythonSourceValue>) : PythonSourceValue
@@ -296,6 +301,11 @@ sealed interface PythonSourceTemplate {
     data object Continue : PythonSourceTemplate
     data class Function(val name: String, val parameters: List<PythonSourceParameter> = emptyList()) : PythonSourceTemplate
     data class Call(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
+    data class MethodCall(
+        val receiver: PythonSourceValue,
+        val method: String,
+        val arguments: List<PythonSourceArgument> = emptyList(),
+    ) : PythonSourceTemplate
     data class Return(val value: PythonSourceValue? = null) : PythonSourceTemplate
     data class StartRoutine(val name: String, val label: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
 }
@@ -642,6 +652,11 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             }
         is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)
             .apply { if (template.arguments.isNotEmpty()) put("arguments", PythonSourceValueSerializer(63).arguments(template.arguments, 2)) }
+        is PythonSourceTemplate.MethodCall -> {
+            val expression = PythonSourceValue.MethodCall(template.receiver, template.method, template.arguments)
+            val serialized = PythonSourceValueSerializer().serialize(expression)
+            serialized.keys().forEach { key -> put(key, serialized.get(key)) }
+        }
         is PythonSourceTemplate.Return -> put("kind", "return")
             .apply { template.value?.let { put("value", it.toJson()) } }
         is PythonSourceTemplate.StartRoutine -> put("kind", "start_routine")
@@ -699,6 +714,12 @@ private class PythonSourceValueParser(private var remainingNodes: Int = 64) {
             "images_wait" -> PythonSourceValue.ImagesWait(value.getJSONObject("condition").toImageCondition(), value.getDouble("timeout_seconds"))
             "function_call" -> PythonSourceValue.FunctionCall(value.getString("name"),
                 value.optJSONArray("arguments")?.mapObjects {
+                    PythonSourceArgument(parse(it.getJSONObject("value"), depth + 1), it.nullableString("name"))
+                } ?: emptyList())
+            "method_call" -> PythonSourceValue.MethodCall(parse(value.getJSONObject("receiver"), depth + 1),
+                value.getString("method"), value.optJSONArray("arguments")?.also {
+                    require(it.length() <= 64) { "A visual call accepts at most 64 arguments." }
+                }?.mapObjects {
                     PythonSourceArgument(parse(it.getJSONObject("value"), depth + 1), it.nullableString("name"))
                 } ?: emptyList())
             "binary" -> PythonSourceValue.Binary(parse(value.getJSONObject("left"), depth + 1),
@@ -794,6 +815,9 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
             is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
                 .put("timeout_seconds", value.timeoutSeconds.timeoutJsonValue())
             is PythonSourceValue.FunctionCall -> put("kind", "function_call").put("name", value.name)
+                .apply { if (value.arguments.isNotEmpty()) put("arguments", arguments(value.arguments, depth + 1)) }
+            is PythonSourceValue.MethodCall -> put("kind", "method_call").put("method", value.method)
+                .put("receiver", serialize(value.receiver, depth + 1))
                 .apply { if (value.arguments.isNotEmpty()) put("arguments", arguments(value.arguments, depth + 1)) }
             is PythonSourceValue.Binary -> {
                 require(value.operator in binaryValueOperators) { "Choose a supported Python binary operator." }

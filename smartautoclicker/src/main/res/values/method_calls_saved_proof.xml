@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal architecture proof controls, not approved production UI. -->
+    <string name="method_calls_saved_proof_create" translatable="false">Create method calls proof</string>
+    <string name="method_calls_saved_proof_create_notice" translatable="false">Load the prepared macro and press Play: native append, dictionary get and chained text methods report total 9, rewards [3, 4], count 2, alias retained True and label ready. Change Reward points from 3 to 5 and replay for total 13 and [5, 6]. In Structure, edit the first append argument from the points reference to Integer 6, save and replay for total 14 and [6, 6]. No playground, screen targets or gestures are used.</string>
+</resources>

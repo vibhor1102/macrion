@@ -81,6 +81,10 @@ FUNCTION_PARAMETERS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/function-parameters.py"
 ).read_text(encoding="utf-8")
+METHOD_CALLS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/method-calls.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -121,6 +125,59 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_method_calls_mutates_shared_list_and_chains_native_methods_with_chosen_settings(self):
+        for chosen, expected_total in ((3, 9), (5, 13)):
+            with self.subTest(reward_points=chosen):
+                output = Output()
+                results = []
+                failures = []
+                runtimes = []
+
+                class ObservedRuntime(macrion_authored_program.Runtime):
+                    def __init__(self, on_event=None):
+                        super().__init__(on_event=on_event)
+                        runtimes.append(self)
+
+                def reply(operation, payload):
+                    self.assertEqual("read_setting", operation,
+                                     "This local method proof must not capture or inject screen input")
+                    self.assertEqual({"key": "reward_points"}, payload)
+                    return {"value": chosen}
+
+                bridge = Bridge(reply)
+                snapshot = {
+                    "id": "method-calls-proof", "revision": 1, "name": "Method calls proof",
+                    "targets": [], "settings": {"reward_points": 3},
+                }
+
+                def execute():
+                    try:
+                        results.append(run_source(METHOD_CALLS_SOURCE, json.dumps(snapshot), output, bridge))
+                    except BaseException as error:
+                        failures.append(error)
+
+                thread = threading.Thread(target=execute, daemon=True)
+                with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+                    thread.start()
+                    try:
+                        thread.join(3)
+                        self.assertFalse(thread.is_alive(), f"The method calls proof did not finish: {output.errors}")
+                    finally:
+                        if thread.is_alive() and runtimes:
+                            runtimes[0].stop_macro()
+                        thread.join(1)
+
+                self.assertFalse(thread.is_alive(), "The test must drain its managed peer even after failure")
+                self.assertEqual([], failures)
+                self.assertEqual([], output.errors)
+                self.assertEqual("completed", results[0]["status"])
+                self.assertEqual([{"name": "Native method calls", "status": "completed"}], results[0]["routines"])
+                self.assertEqual([("read_setting", {"key": "reward_points"})], bridge.requests)
+                self.assertEqual([
+                    f"Chosen reward points: {chosen}",
+                    f"Method calls proof passed: total {expected_total}; rewards [{chosen}, {chosen + 1}]; count 2; alias retained True; label ready",
+                ], output.messages)
+
     def test_prepared_function_parameters_evaluates_defaults_once_and_preserves_explicit_overrides(self):
         for chosen, expected_default in ((3, 7), (5, 9)):
             with self.subTest(reward_points=chosen):

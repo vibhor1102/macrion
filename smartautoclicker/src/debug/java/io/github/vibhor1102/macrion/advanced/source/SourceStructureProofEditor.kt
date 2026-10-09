@@ -292,6 +292,7 @@ private enum class ProofTemplate(val label: Int) {
     CONTINUE(R.string.control_flow_authoring_proof_continue),
     FUNCTION(R.string.source_structure_proof_function),
     CALL(R.string.source_structure_proof_call),
+    METHOD_CALL(R.string.method_call_authoring_proof_call),
     RETURN(R.string.function_authoring_proof_return),
     START_ROUTINE(R.string.source_structure_proof_start_routine),
     PARALLEL(R.string.source_structure_proof_parallel),
@@ -336,6 +337,8 @@ private fun InsertDialog(
     var name by remember { mutableStateOf("routine") }
     var parameters by remember { mutableStateOf(emptyList<ProofParameterDraft>()) }
     var arguments by remember { mutableStateOf(emptyList<ProofArgumentDraft>()) }
+    var methodDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.METHOD_CALL,
+        receiver = ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "rewards"))) }
     var returnValue by remember { mutableStateOf(true) }
     var label by remember { mutableStateOf("Parallel routine") }
     var groupLabel by remember { mutableStateOf("Screen actions") }
@@ -461,6 +464,9 @@ private fun InsertDialog(
         }
         ProofTemplate.CALL -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
             arguments.toArguments(entryResults)?.let { PythonSourceTemplate.Call(functionName, it) }
+        }
+        ProofTemplate.METHOD_CALL -> (methodDraft.toValue(entryResults) as? PythonSourceValue.MethodCall)?.let {
+            PythonSourceTemplate.MethodCall(it.receiver, it.method, it.arguments)
         }
         ProofTemplate.RETURN -> if (!selection.block.canReturn) null else if (!returnValue) {
             PythonSourceTemplate.Return()
@@ -752,6 +758,8 @@ private fun InsertDialog(
                             Text(stringResource(R.string.source_structure_proof_parallel_notice), style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    ProofTemplate.METHOD_CALL -> ProofValueEditor(methodDraft, { methodDraft = it },
+                        imageTargets, colorTargets, textTargets, settings, allowedKinds = setOf(ProofValueKind.METHOD_CALL))
                     ProofTemplate.RETURN -> {
                         ProofCheck(returnValue, { returnValue = it }, R.string.function_authoring_proof_return_value)
                         if (returnValue) ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, colorTargets, textTargets, settings)
@@ -798,6 +806,7 @@ private enum class ProofValueKind(val label: Int) {
     IMAGES_CHECK(R.string.combined_condition_proof_check),
     IMAGES_WAIT(R.string.combined_condition_proof_wait),
     FUNCTION_CALL(R.string.function_authoring_proof_call_value),
+    METHOD_CALL(R.string.method_call_authoring_proof_value),
     ARITHMETIC(R.string.control_flow_authoring_proof_arithmetic),
     COMPARISON(R.string.control_flow_authoring_proof_comparison),
     LOGIC(R.string.control_flow_authoring_proof_logic),
@@ -826,6 +835,8 @@ private data class ProofValueDraft(
     val region: ProofRegionDraft = ProofRegionDraft(),
     val imagesCondition: ProofImagesConditionDraft = defaultImagesCondition(emptyList()),
     val functionName: String = "routine",
+    val methodName: String = "append",
+    val receiver: ProofValueDraft? = null,
     val arguments: List<ProofArgumentDraft> = emptyList(),
     val operator: String = "+",
     val left: ProofValueDraft? = null,
@@ -840,6 +851,7 @@ private data class ProofValueDraft(
     private val hasNestedWaitTimeout: Boolean get() = kind.isWaitingKind() && !timeoutDraft.isLegacyTimeout()
     private val children: List<ProofValueDraft> get() = when (kind) {
         ProofValueKind.FUNCTION_CALL -> arguments.map { it.value }
+        ProofValueKind.METHOD_CALL -> listOfNotNull(receiver) + arguments.map { it.value }
         ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> listOfNotNull(left, right)
         ProofValueKind.UNARY -> listOfNotNull(operand)
         ProofValueKind.LIST, ProofValueKind.TUPLE -> items
@@ -853,7 +865,7 @@ private data class ProofValueDraft(
     val depth: Int get() = 1 + maxOf(children.maxOfOrNull { it.depth } ?: 0, if (hasNestedWaitTimeout) 1 else 0)
 
     fun withinBounds(): Boolean = nodeCount <= 64 && depth <= 8 &&
-        (kind != ProofValueKind.FUNCTION_CALL || arguments.size <= 64)
+        (kind !in setOf(ProofValueKind.FUNCTION_CALL, ProofValueKind.METHOD_CALL) || arguments.size <= 64)
 
     fun changeKind(next: ProofValueKind): ProofValueDraft {
         val options = proofOperators(next)
@@ -863,6 +875,8 @@ private data class ProofValueDraft(
             left = left ?: if (next.isBinaryKind()) ProofValueDraft(kind = ProofValueKind.INTEGER) else null,
             right = right ?: if (next.isBinaryKind()) ProofValueDraft(kind = ProofValueKind.INTEGER) else null,
             operand = operand ?: if (next == ProofValueKind.UNARY) ProofValueDraft(kind = ProofValueKind.BOOLEAN) else null,
+            receiver = receiver ?: if (next == ProofValueKind.METHOD_CALL)
+                ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "items") else null,
             collection = collection ?: if (next == ProofValueKind.ITEM_ACCESS)
                 ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "items") else null,
             itemKey = itemKey ?: if (next == ProofValueKind.ITEM_ACCESS)
@@ -920,6 +934,10 @@ private data class ProofValueDraft(
             }
             ProofValueKind.FUNCTION_CALL -> functionName.takeIf { it.isPythonProofIdentifier() }?.let { name ->
                 arguments.toArguments(entryResults)?.let { PythonSourceValue.FunctionCall(name, it) }
+            }
+            ProofValueKind.METHOD_CALL -> methodName.takeIf { it.isPythonProofIdentifier(allowReservedMacro = true) }?.let { method ->
+                val owner = receiver?.toValue(entryResults) ?: return null
+                arguments.toArguments(entryResults)?.let { PythonSourceValue.MethodCall(owner, method, it) }
             }
             ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> {
                 val l = left?.toValue(entryResults)
@@ -1078,6 +1096,10 @@ private fun PythonSourceValue.toProofDraft(): ProofValueDraft = when (this) {
     is PythonSourceValue.FunctionCall -> ProofValueDraft(kind = ProofValueKind.FUNCTION_CALL, functionName = name,
         arguments = arguments.map { ProofArgumentDraft(value = it.value.toProofDraft(), named = it.name != null,
             name = it.name.orEmpty()) })
+    is PythonSourceValue.MethodCall -> ProofValueDraft(kind = ProofValueKind.METHOD_CALL, methodName = method,
+        receiver = receiver.toProofDraft(),
+        arguments = arguments.map { ProofArgumentDraft(value = it.value.toProofDraft(), named = it.name != null,
+            name = it.name.orEmpty()) })
     is PythonSourceValue.Binary -> ProofValueDraft(
         kind = when (operator) {
             "and", "or" -> ProofValueKind.LOGIC
@@ -1109,6 +1131,7 @@ private fun ProofValueDraft.collectionSummary(): String {
         ProofValueKind.ENTRY_RESULT -> LocalProofEntryResults.current.firstOrNull { it.binding == entryBinding }?.label ?: entryBinding
         ProofValueKind.SETTING -> settingKey
         ProofValueKind.FUNCTION_CALL -> functionName
+        ProofValueKind.METHOD_CALL -> methodName
         else -> stringResource(kind.label)
     }.replace('\n', ' ').replace('\r', ' ').ifBlank { stringResource(kind.label) }
     return if (summary.length > 32) summary.take(32) + "…" else summary
@@ -1401,6 +1424,22 @@ private fun ProofValueEditor(
                 canReplace = { canReplace(draft.copy(arguments = it)) })
             Text(stringResource(R.string.function_authoring_proof_call_notice), style = MaterialTheme.typography.bodySmall)
         }
+        ProofValueKind.METHOD_CALL -> {
+            ProofField(draft.methodName, { onChange(draft.copy(methodName = it)) },
+                R.string.method_call_authoring_proof_name, !draft.methodName.isPythonProofIdentifier(allowReservedMacro = true))
+            draft.receiver?.let { receiver ->
+                ProofNestedForm {
+                    Text(stringResource(R.string.method_call_authoring_proof_receiver), style = MaterialTheme.typography.titleSmall)
+                    ProofValueEditor(receiver, { onChange(draft.copy(receiver = it)) },
+                        imageTargets, colorTargets, textTargets, settings,
+                        canReplace = { canReplace(draft.copy(receiver = it)) })
+                }
+            }
+            ProofArgumentsEditor(draft.arguments, { onChange(draft.copy(arguments = it)) },
+                imageTargets, colorTargets, textTargets, settings,
+                canReplace = { canReplace(draft.copy(arguments = it)) })
+            Text(stringResource(R.string.method_call_authoring_proof_notice), style = MaterialTheme.typography.bodySmall)
+        }
         ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC, ProofValueKind.UNARY -> {
             proofOperators(draft.kind).chunked(2).forEach { options ->
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1604,9 +1643,9 @@ private fun ProofNestedForm(content: @Composable () -> Unit) {
 private fun String.normalizedPythonName(): String = Normalizer.normalize(this, Normalizer.Form.NFKC)
 
 /** Catch invalid form names early; trusted Python parsing remains the final authority. */
-private fun String.isPythonProofIdentifier(): Boolean {
+private fun String.isPythonProofIdentifier(allowReservedMacro: Boolean = false): Boolean {
     val normalized = normalizedPythonName()
-    if (normalized.isEmpty() || normalized == "macro" || normalized in pythonProofKeywords) return false
+    if (normalized.isEmpty() || (!allowReservedMacro && normalized == "macro") || normalized in pythonProofKeywords) return false
     val points = normalized.codePoints().toArray()
     fun starts(point: Int): Boolean = point == '_'.code || Character.isUnicodeIdentifierStart(point) ||
         point in setOf(0x2118, 0x212E, 0x309B, 0x309C)

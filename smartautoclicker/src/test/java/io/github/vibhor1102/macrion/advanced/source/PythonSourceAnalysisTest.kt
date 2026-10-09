@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 161)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 172)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -1655,6 +1655,150 @@ class PythonSourceAnalysisTest {
         try {
             projectionAnalyzer.analyze("")
             throw AssertionError("Expected projected defaults to share one budget")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `method values project receiver chains arguments and fresh metadata on exact source fields`() = runTest {
+        val source = "queue.copy().append(2, label='ready')  # 🙂 exact\r\n"
+        val receiver = JSONObject().put("kind", "method_call").put("receiver", JSONObject()
+            .put("kind", "reference").put("name", "queue")).put("method", "copy")
+        val arguments = JSONArray().put(JSONObject().put("value", JSONObject().put("kind", "int").put("value", 2)))
+            .put(JSONObject().put("name", "label").put("value", JSONObject().put("kind", "text").put("value", "ready")))
+        val method = JSONObject().put("kind", "method_call").put("receiver", receiver).put("method", "append")
+            .put("arguments", arguments)
+        val inputs = listOf(
+            Triple("call", "queue.copy().append(2, label='ready')", method),
+            Triple("receiver", "queue.copy()", receiver),
+            Triple("argument/0", "2", JSONObject().put("kind", "int").put("value", 2)),
+            Triple("keyword/label", "'ready'", JSONObject().put("kind", "text").put("value", "ready")),
+        )
+        val expressions = JSONArray(inputs.map { (path, text, value) ->
+            JSONObject().put("id", "statement/0/expression/$path").put("source_text", text).put("value", value)
+                .put("span", JSONObject().put("start", source.indexOf(text)).put("end", source.indexOf(text) + text.length))
+                .put("entry_results", JSONArray().put(JSONObject().put("binding", "group").put("label", "Ready")))
+        })
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, args ->
+            if (calls++ == 0) {
+                assertEquals("analyze_source", function)
+                analysisJson(source).put("statements", JSONArray().put(statementJson("statement/0", "Expr", "append", source.length)
+                    .put("expressions", expressions))).toString()
+            } else {
+                assertEquals("apply_structure", function)
+                val request = JSONObject(args.last())
+                assertEquals("replace_expression", request.getString("operation"))
+                assertEquals("statement/0/expression/call", request.getString("field_id"))
+                val value = request.getJSONObject("value")
+                assertEquals("method_call", value.getString("kind"))
+                assertEquals("extend", value.getString("method"))
+                assertEquals("copy", value.getJSONObject("receiver").getString("method"))
+                assertEquals("label", value.getJSONArray("arguments").getJSONObject(1).getString("name"))
+                JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                    .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+            }
+        }, UnconfinedTestDispatcher(testScheduler))
+        val fields = analyzer.analyze(source).statements.single().expressions
+        assertEquals(inputs.map { "statement/0/expression/${it.first}" }, fields.map { it.id })
+        val projected = fields[0].value as PythonSourceValue.MethodCall
+        assertEquals("append", projected.method)
+        assertEquals(PythonSourceValue.MethodCall(PythonSourceValue.Reference("queue"), "copy"), projected.receiver)
+        assertEquals(listOf(PythonSourceArgument(PythonSourceValue.IntegerLiteral(2)),
+            PythonSourceArgument(PythonSourceValue.TextLiteral("ready"), "label")), projected.arguments)
+        fields.forEach { assertEquals(listOf(PythonSourceEntryResult("group", "Ready")), it.entryResults) }
+        analyzer.applyStructure(source, PythonSourceStructureRequest.ReplaceExpression("revision", fields[0].id,
+            projected.copy(method = "extend")))
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `method templates serialize ordinary receiver and ordered arguments with empty calls retained`() = runTest {
+        val requests = mutableListOf<JSONObject>()
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, args ->
+            assertEquals("apply_structure", function)
+            requests.add(JSONObject(args.last()).getJSONObject("template"))
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val templates = listOf(
+            PythonSourceTemplate.MethodCall(PythonSourceValue.Reference("items"), "clear"),
+            PythonSourceTemplate.MethodCall(PythonSourceValue.EntryResult("group"), "get", listOf(
+                PythonSourceArgument(PythonSourceValue.TextLiteral("x")),
+                PythonSourceArgument(PythonSourceValue.IntegerLiteral(4), "default"),
+            )),
+            PythonSourceTemplate.MethodCall(PythonSourceValue.TextLiteral(" READY "), "macro"),
+        )
+        templates.forEach { analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null, it)) }
+        assertEquals(3, requests.size)
+        assertTrue(requests.all { it.getString("kind") == "method_call" })
+        assertEquals("reference", requests[0].getJSONObject("receiver").getString("kind"))
+        assertFalse(requests[0].has("arguments"))
+        assertEquals("entry_result", requests[1].getJSONObject("receiver").getString("kind"))
+        assertEquals("group", requests[1].getJSONObject("receiver").getString("binding"))
+        assertFalse(requests[1].getJSONArray("arguments").getJSONObject(0).has("name"))
+        assertEquals("default", requests[1].getJSONArray("arguments").getJSONObject(1).getString("name"))
+        assertEquals("macro", requests[2].getString("method"))
+    }
+
+    @Test
+    fun `method transports count root receiver and inputs together and reject excessive depth and cycles`() = runTest {
+        val leaf = PythonSourceValue.IntegerLiteral(1)
+        fun value(nodes: Int) = PythonSourceValue.FunctionCall("choose", List(nodes - 1) { PythonSourceArgument(leaf) })
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        suspend fun edit(method: PythonSourceValue.MethodCall) = analyzer.applyStructure("",
+            PythonSourceStructureRequest.ReplaceExpression("revision", "statement/0/expression/call", method))
+        val bounded = PythonSourceValue.MethodCall(value(31), "append", listOf(PythonSourceArgument(value(32))))
+        edit(bounded)
+        edit(PythonSourceValue.MethodCall(PythonSourceValue.Reference("items"), "append", List(62) { PythonSourceArgument(leaf) }))
+        var depthEight: PythonSourceValue = PythonSourceValue.Reference("items")
+        repeat(7) { depthEight = PythonSourceValue.MethodCall(depthEight, "copy") }
+        edit(depthEight as PythonSourceValue.MethodCall)
+        val recursiveItems = mutableListOf<PythonSourceValue>()
+        val cyclic = PythonSourceValue.ListLiteral(recursiveItems).also { recursiveItems.add(it) }
+        val invalid = listOf(
+            bounded.copy(receiver = value(32)),
+            bounded.copy(arguments = listOf(PythonSourceArgument(value(33)))),
+            PythonSourceValue.MethodCall(PythonSourceValue.Reference("items"), "append", List(63) { PythonSourceArgument(leaf) }),
+            PythonSourceValue.MethodCall(PythonSourceValue.Reference("items"), "append", List(65) { PythonSourceArgument(leaf) }),
+            PythonSourceValue.MethodCall(depthEight, "copy"),
+            PythonSourceValue.MethodCall(cyclic, "copy"),
+        )
+        invalid.forEach { method ->
+            try {
+                edit(method)
+                throw AssertionError("Expected bounded method rejection")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        try {
+            analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null,
+                PythonSourceTemplate.MethodCall(value(32), "append", listOf(PythonSourceArgument(value(32))))))
+            throw AssertionError("Expected action method to count its receiver and arguments together")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().isNotEmpty())
+        }
+        assertEquals("Rejected methods must not reach the backend", 3, calls)
+
+        val method = JSONObject().put("kind", "method_call").put("method", "append")
+            .put("receiver", JSONObject().put("kind", "reference").put("name", "items"))
+            .put("arguments", JSONArray(List(63) { JSONObject().put("value", JSONObject().put("kind", "int").put("value", 1)) }))
+        val expression = JSONObject().put("id", "statement/0/expression/call").put("source_text", "")
+            .put("span", JSONObject().put("start", 0).put("end", 0)).put("value", method)
+        val projectionAnalyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson("").put("statements", JSONArray().put(statementJson("statement/0", "Expr", "append", 0)
+                .put("expressions", JSONArray().put(expression)))).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        try {
+            projectionAnalyzer.analyze("")
+            throw AssertionError("Expected projected method to count its root receiver and arguments")
         } catch (expected: IllegalArgumentException) {
             assertTrue(expected.message.orEmpty().isNotEmpty())
         }

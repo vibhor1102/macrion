@@ -650,6 +650,13 @@ def _project_value(node, budget=None, depth=1):
         arguments.extend({"name": _identifier(name), "value": _project_value(value, budget, depth + 1)}
                          for name, value in keywords.items())
         return {"kind": "function_call", "name": name, "arguments": arguments}
+    if isinstance(node.func, ast.Attribute):
+        receiver = _project_value(node.func.value, budget, depth + 1)
+        method = _method_identifier(node.func.attr)
+        arguments = [{"value": _project_value(argument, budget, depth + 1)} for argument in node.args]
+        arguments.extend({"name": _identifier(name), "value": _project_value(value, budget, depth + 1)}
+                         for name, value in keywords.items())
+        return {"kind": "method_call", "receiver": receiver, "method": method, "arguments": arguments}
     raise ValueError("This call needs the Python editor")
 
 
@@ -670,16 +677,28 @@ def _validate_entry_results(value, entries):
     visit(value)
 
 
-def _action_arguments(call):
-    """Offer exact inputs of known macro actions and ordinary named calls, never generic attributes."""
+def _action_arguments(call, entry_results):
+    """Offer exact inputs of known actions, named calls and fully recognized bounded methods."""
     known = {"report", "sleep", "tap", "swipe", "start_routine", "parallel"}
-    if not (isinstance(call.func, ast.Name) or any(_macro_call(call, method) for method in known)):
-        return []
+    named_or_macro = isinstance(call.func, ast.Name) or any(_macro_call(call, method) for method in known)
     if any(isinstance(argument, ast.Starred) for argument in call.args) or \
             any(option.arg is None for option in call.keywords) or \
             len({option.arg for option in call.keywords}) != len(call.keywords):
         return []
-    return [("argument/" + str(index), argument) for index, argument in enumerate(call.args)] + \
+    receiver_fields = []
+    if not named_or_macro:
+        if not isinstance(call.func, ast.Attribute):
+            return []
+        try:
+            method = _project_value(call)
+            if method["kind"] != "method_call":
+                return []
+            _value_source(method)
+            _validate_entry_results(method, entry_results)
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            return []
+        receiver_fields = [("call", call), ("receiver", call.func.value)]
+    return receiver_fields + [("argument/" + str(index), argument) for index, argument in enumerate(call.args)] + \
         [("keyword/" + option.arg, option.value) for option in call.keywords]
 
 
@@ -732,7 +751,7 @@ def _expression_fields(statement, statement_id, positions, tokens, entry_results
         else:
             candidates.append(("iterable", statement.iter))
     elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
-        candidates.extend(_action_arguments(statement.value))
+        candidates.extend(_action_arguments(statement.value, entry_results))
     fields = []
     for path, node in candidates:
         span = positions.span(node)
@@ -1171,6 +1190,16 @@ def _identifier(value):
     return name
 
 
+def _method_identifier(value):
+    # Member names do not bind or replace the reserved macro runtime reference.
+    if not isinstance(value, str) or not value:
+        raise ValueError("Choose a Python method name.")
+    name = unicodedata.normalize("NFKC", value)
+    if not name.isidentifier() or keyword.iskeyword(name):
+        raise ValueError("Choose a Python method name.")
+    return name
+
+
 def _threshold_keyword(fields):
     """Only a validated whole per-use threshold may become a detection keyword."""
     if "threshold" not in fields:
@@ -1320,6 +1349,7 @@ def _value_source(value, budget=None, depth=1):
         "text_check": {"target_id"}, "text_wait": {"target_id", "timeout_seconds"},
         "images_wait": {"condition", "timeout_seconds"},
         "function_call": {"name"},
+        "method_call": {"receiver", "method"},
         "binary": {"left", "operator", "right"}, "unary": {"operator", "operand"},
         "list": {"items"}, "tuple": {"items"}, "dictionary": {"entries"},
         "item_access": {"collection", "key"},
@@ -1327,7 +1357,7 @@ def _value_source(value, budget=None, depth=1):
     }.get(kind)
     optional = {"threshold", "region"} if kind in ("image_check", "image_wait", "color_check", "color_wait") else \
         {"min_similarity", "region"} if kind in ("text_check", "text_wait") else \
-        {"arguments"} if kind == "function_call" else set()
+        {"arguments"} if kind in ("function_call", "method_call") else set()
     if keys is None or not {"kind", *keys} <= set(value) or set(value) - {"kind", *keys, *optional}:
         raise ValueError("The visual value fields are invalid.")
     if kind == "none":
@@ -1380,6 +1410,13 @@ def _value_source(value, budget=None, depth=1):
         return "(" + operator + " (" + _value_source(value["operand"], budget, depth + 1) + "))"
     if kind == "function_call":
         return _identifier(value["name"]) + "(" + _arguments_source(value.get("arguments", []), budget, depth + 1) + ")"
+    if kind == "method_call":
+        # Native Python resolves this bound member before evaluating arguments;
+        # parenthesizing also protects literals, arithmetic and chained calls.
+        receiver = _value_source(value["receiver"], budget, depth + 1)
+        method = _method_identifier(value["method"])
+        return "(" + receiver + ")." + method + "(" + \
+            _arguments_source(value.get("arguments", []), budget, depth + 1) + ")"
     if kind in ("bool", "int", "decimal", "text"):
         literal = value["value"]
         if kind == "bool" and type(literal) is not bool or \
@@ -1592,6 +1629,9 @@ def _template_source(template, tree, block):
     if kind == "call":
         require_keys({"name"}, {"arguments"})
         return _value_source({**template, "kind": "function_call"})
+    if kind == "method_call":
+        require_keys({"receiver", "method"}, {"arguments"})
+        return _value_source(template)
     if kind == "return":
         require_keys(set(), {"value"})
         if not block["can_return"]:
@@ -1641,6 +1681,7 @@ def apply_structure(source, request_json):
         expected = copy.deepcopy(tree)
         expected_structure = _structure(expected, positions)
         operation = request.get("operation")
+        method_expression_owner = None
         if operation == "insert":
             block_id = request.get("block_id")
             if not isinstance(block_id, str) or block_id not in structure:
@@ -1698,6 +1739,18 @@ def apply_structure(source, request_json):
                 replacement = source[start:end]
                 replacement_node = ast.parse(replacement.strip(), filename=_FILENAME, mode="eval").body
             expected = _replace_expression_tree(expected, positions, field["span"], replacement_node)
+            # A method's exact receiver/argument fields belong to one recognized
+            # bounded call. Editing one child must not silently grow its total
+            # receiver-plus-arguments budget beyond the visual contract.
+            statement_identity = field["id"].split("/expression/", 1)[0]
+            method_block, method_index = statement_identity.rsplit("/", 1)
+            method_statement = structure[method_block]["nodes"][int(method_index)]
+            if isinstance(method_statement, ast.Expr) and isinstance(method_statement.value, ast.Call):
+                try:
+                    if _project_value(method_statement.value)["kind"] == "method_call":
+                        method_expression_owner = (method_block, int(method_index))
+                except (ValueError, TypeError, OverflowError, RecursionError):
+                    pass
         elif operation == "replace_parameters":
             field = next((field for field in _parameter_fields(original) if field["id"] == request.get("field_id")), None)
             if field is None:
@@ -1760,6 +1813,12 @@ def apply_structure(source, request_json):
             # The requested fresh references must remain authorized after the edit.
             candidate_structure = _structure(actual, _Positions(changed))
             _validate_entry_results(scope_value, candidate_structure[scope_owner]["entry_results"])
+            if method_expression_owner is not None:
+                method_block, method_index = method_expression_owner
+                method_statement = candidate_structure[method_block]["nodes"][method_index]
+                method_value = _project_value(method_statement.value)
+                _value_source(method_value)
+                _validate_entry_results(method_value, candidate_structure[method_block]["entry_results"])
         patch = {"span": {"start": positions.utf16[start], "end": positions.utf16[end]},
                  "expected_text": source[start:end], "replacement_text": replacement}
         return _json({"applied": True, "analysis": candidate, "rejection": None, "source_patch": patch})

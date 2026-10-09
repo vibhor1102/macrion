@@ -2166,7 +2166,7 @@ class SourceAnalysisTests(unittest.TestCase):
 
     def test_comment_bearing_multiline_and_unsupported_expressions_keep_literal_and_code_fallback(self):
         sources = ("x = (a +\n     2)\n", "x = (a +  # keep meaning\n     2)\n",
-                   "x = (1 < choose() < 3)\n", "x = [item + 1 for item in items]\n", "x = obj.method(2)\n",
+                   "x = (1 < choose() < 3)\n", "x = [item + 1 for item in items]\n", "x = obj.member.method(2)\n",
                    "x = lambda: 2\n", "x = macro\n", "x = 9223372036854775808\n",
                    "x = -9223372036854775809\n", "x = 1e999\n")
         for source in sources:
@@ -2757,7 +2757,7 @@ class SourceAnalysisTests(unittest.TestCase):
         self.assert_rejected(source, self.replace_expression(source, field, replacement, revision="stale"))
 
     def test_unknown_attribute_actions_unpacking_and_comment_bearing_arguments_keep_source_fallback(self):
-        calls = ("object.tap(1, 2)", "macro.unknown(1)", "consume(*items, value=2)",
+        calls = ("object.member.tap(1, 2)", "macro.unknown(1)", "consume(*items, value=2)",
                  "consume(1, **options)", "macro.tap(*coordinates, duration=2)",
                  "macro.tap((left +  # retain\n           2), right)")
         for call in calls:
@@ -3222,6 +3222,244 @@ class SourceAnalysisTests(unittest.TestCase):
             parameters = field["parameters"] + [{"name": "items", "default": {"kind": "function_call", "name": "mark"}}]
             result = self.replace_parameters(source, field, parameters)
             self.assert_structure_applied(source, result)
+            self.assertFalse(marker.exists())
+
+
+    def test_method_values_project_native_collection_text_item_function_and_chained_receivers(self):
+        source = ("values.append(3)\n"
+                  "clean = text.strip().lower()\n"
+                  "found = routes[index].get('x', default=choose())\n"
+                  "copied = [1, 2].copy()\n"
+                  "removed = make_items().pop()\n"
+                  "name = ('A', 'B').count('A')\n"
+                  "size = (2.0).as_integer_ratio()\n")
+        analysis = self.analyze(source)
+        self.assertTrue(analysis["valid"])
+        for statement in analysis["statements"]:
+            field = next(field for field in statement["expressions"]
+                         if field["id"].endswith("/expression/call") or field["id"].endswith("/expression/value"))
+            self.assertEqual("method_call", field["value"]["kind"])
+            result = self.replace_expression(source, field, field["value"])
+            self.assert_structure_applied(source, result)
+            self.assertEqual(source, result["analysis"]["source"])
+        chain = analysis["statements"][1]["expressions"][0]["value"]
+        self.assertEqual("lower", chain["method"])
+        self.assertEqual("method_call", chain["receiver"]["kind"])
+        self.assertEqual("strip", chain["receiver"]["method"])
+        lookup = analysis["statements"][2]["expressions"][0]["value"]
+        self.assertEqual("item_access", lookup["receiver"]["kind"])
+        self.assertEqual("default", lookup["arguments"][1]["name"])
+
+    def test_method_templates_and_values_keep_native_mutation_aliases_return_values_and_chaining(self):
+        source = "items = [1]\nalias = items\n"
+        appended = self.insert(source, template={"kind": "method_call", "receiver": {"kind": "reference", "name": "items"},
+                                               "method": "append", "arguments": [{"value": {"kind": "int", "value": 2}}]})
+        self.assert_structure_applied(source, appended)
+        popped = self.insert(appended["analysis"]["source"], template={"kind": "assign", "name": "removed", "value": {
+            "kind": "method_call", "receiver": {"kind": "reference", "name": "items"}, "method": "pop"}})
+        self.assert_structure_applied(appended["analysis"]["source"], popped)
+        clean = {"kind": "method_call", "receiver": {"kind": "method_call", "receiver": {"kind": "text", "value": " READY "},
+                                                     "method": "strip"}, "method": "lower"}
+        cleaned = self.insert(popped["analysis"]["source"], template={"kind": "assign", "name": "clean", "value": clean})
+        self.assert_structure_applied(popped["analysis"]["source"], cleaned)
+        namespace = {}
+        exec(cleaned["analysis"]["source"], namespace)
+        self.assertIs(namespace["items"], namespace["alias"])
+        self.assertEqual([1], namespace["items"])
+        self.assertEqual(2, namespace["removed"])
+        self.assertEqual("ready", namespace["clean"])
+        # The action stays an ordinary call, without converting the mutation to
+        # assignment or manufacturing a copied collection.
+        self.assertIsInstance(ast.parse(appended["analysis"]["source"]).body[-1], ast.Expr)
+
+    def test_method_rendering_evaluates_receiver_and_bound_member_before_arguments_in_keyword_order(self):
+        value = {"kind": "method_call", "receiver": {"kind": "function_call", "name": "receiver"}, "method": "run",
+                 "arguments": [
+                     {"value": {"kind": "function_call", "name": "argument", "arguments": [
+                         {"value": {"kind": "text", "value": "first"}}]}},
+                     {"name": "second", "value": {"kind": "function_call", "name": "argument", "arguments": [
+                         {"value": {"kind": "text", "value": "second"}}]}},
+                     {"name": "third", "value": {"kind": "function_call", "name": "argument", "arguments": [
+                         {"value": {"kind": "text", "value": "third"}}]}},
+                 ]}
+        events = []
+        class Probe:
+            def __getattribute__(self, name):
+                if name == "run":
+                    events.append("bound lookup")
+                return object.__getattribute__(self, name)
+            def run(self, *arguments, **keywords):
+                events.append((arguments, list(keywords.items())))
+                return "original bound method"
+        probe = Probe()
+        def receiver():
+            events.append("receiver")
+            return probe
+        def argument(name):
+            events.append(name)
+            # Bound resolution already happened; changing the receiver's member
+            # while evaluating an input must not replace this selected method.
+            probe.run = lambda *args, **kwargs: "new method"
+            return name
+        result = eval(analyzer._value_source(value), {"receiver": receiver, "argument": argument})
+        self.assertEqual("original bound method", result)
+        self.assertEqual(["receiver", "bound lookup", "first", "second", "third",
+                          (("first",), [("second", "second"), ("third", "third")])], events)
+
+    def test_method_exact_receiver_argument_and_whole_call_edits_preserve_external_unicode_crlf_comments(self):
+        source = ("# 🙂 keep\r\ndef update():\r\n"
+                  "\trésumé[ index ].append( choose(), flag=2 )  # exact\r\n"
+                  "\treturn résumé\r\n")
+        analysis = self.analyze(source)
+        fields = analysis["statements"][0]["blocks"][0]["statements"][0]["expressions"]
+        self.assertEqual(["call", "receiver", "argument/0", "keyword/flag"],
+                         [field["id"].split("/expression/")[1] for field in fields])
+        for field in fields:
+            unchanged = self.replace_expression(source, field, field["value"])
+            self.assert_structure_applied(source, unchanged)
+            self.assertEqual(source, unchanged["analysis"]["source"])
+        changes = ((fields[1], {"kind": "item_access", "collection": {"kind": "reference", "name": "routes"},
+                               "key": {"kind": "text", "value": "finished"}}),
+                   (fields[2], {"kind": "method_call", "receiver": {"kind": "text", "value": " READY "}, "method": "strip"}),
+                   (fields[3], {"kind": "bool", "value": True}))
+        for field, value in changes:
+            result = self.replace_expression(source, field, value)
+            self.assert_structure_applied(source, result)
+            self.assertEqual(source.replace(field["source_text"], analyzer._value_source(value)), result["analysis"]["source"])
+        renamed = copy.deepcopy(fields[0]["value"])
+        renamed["method"] = "extend"
+        result = self.replace_expression(source, fields[0], renamed)
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace(fields[0]["source_text"], analyzer._value_source(renamed)), result["analysis"]["source"])
+
+    def test_method_noops_retain_parentheses_numeric_spelling_and_normalized_member_names(self):
+        source = "value = ((2.0)).as_integer_ratio()\nname = object.K( adjustment=(-0.0) )\nobject.macro()\n"
+        analysis = self.analyze(source)
+        self.assertEqual("K", analysis["statements"][1]["expressions"][0]["value"]["method"])
+        for statement in analysis["statements"]:
+            for field in statement["expressions"]:
+                value = copy.deepcopy(field["value"])
+                if value.get("kind") == "method_call" and value["method"] == "K":
+                    value["arguments"][0]["value"]["value"] = "-0.0"
+                result = self.replace_expression(source, field, value)
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source, result["analysis"]["source"])
+
+    def test_method_multiline_and_comment_layout_keeps_safe_exact_child_fields(self):
+        source = "values.append(\n    1,  # exact argument comment\n    flag=2,\n)\n"
+        analysis = self.analyze(source)
+        fields = analysis["statements"][0]["expressions"]
+        self.assertEqual(["receiver", "argument/0", "keyword/flag"],
+                         [field["id"].split("/expression/")[1] for field in fields])
+        receiver = fields[0]
+        changed = self.replace_expression(source, receiver, {"kind": "reference", "name": "queue"})
+        self.assert_structure_applied(source, changed)
+        self.assertEqual(source.replace("values", "queue"), changed["analysis"]["source"])
+        source = "values.append((first +  # exact nested comment\n               second))\n"
+        fields = self.analyze(source)["statements"][0]["expressions"]
+        self.assertEqual(["receiver"], [field["id"].split("/expression/")[1] for field in fields])
+
+    def test_method_projection_keeps_reserved_macro_patterns_and_unsupported_receivers_unpacking_as_source(self):
+        sources = ("object.member.append(1)\n", "items[1:].append(1)\n", "items.append(*values, flag=1)\n",
+                   "items.extend(1, **options)\n", "items.append(lambda: 1)\n", "macro.unknown(1)\n",
+                   "macro.detect_image('ready')\n", "macro.setting('value')\n")
+        for source in sources:
+            with self.subTest(source=source):
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"])
+                self.assertEqual([], list(expressions_in(analysis)))
+                self.assertEqual(source, analysis["source"])
+                self.assertTrue(list(fields_in(analysis)))
+        source = "value = macro.setting('name').strip()\nmacro.report(items.pop())\n"
+        analysis = self.analyze(source)
+        self.assertEqual("setting", analysis["statements"][0]["expressions"][0]["value"]["receiver"]["kind"])
+        self.assertEqual(["argument/0"], [field["id"].split("/expression/")[1]
+                                         for field in analysis["statements"][1]["expressions"]])
+        self.assertEqual("method_call", analysis["statements"][1]["expressions"][0]["value"]["kind"])
+
+    def test_method_templates_validate_members_receivers_argument_rules_and_exact_fields(self):
+        leaf = {"kind": "int", "value": 1}
+        base = {"kind": "method_call", "receiver": {"kind": "reference", "name": "items"}, "method": "append",
+                "arguments": [{"value": leaf}]}
+        invalid = ({**base, "method": "for"}, {**base, "method": "append()\nraise RuntimeError()"},
+                   {**base, "method": None}, {**base, "receiver": "items"},
+                   {**base, "receiver": {"kind": "reference", "name": "macro"}},
+                   {**base, "receiver": {"kind": "attribute", "source": "object.member"}},
+                   {**base, "source": "evil()"}, {**base, "arguments": None},
+                   {**base, "arguments": [{"name": "first", "value": leaf}, {"value": leaf}]},
+                   {**base, "arguments": [{"name": "first", "value": leaf}, {"name": "first", "value": leaf}]},
+                   {**base, "arguments": [{"name": "first", "value": leaf}, {"name": "K", "value": leaf},
+                                         {"name": "K", "value": leaf}]},
+                   {**base, "arguments": [{"value": leaf, "unpack": True}]})
+        for template in invalid:
+            with self.subTest(template=template):
+                self.assert_rejected("# exact\r\n", self.insert("# exact\r\n", template=template))
+        macro_member = {**base, "method": "macro"}
+        self.assert_structure_applied("", self.insert("", template=macro_member))
+
+    def test_method_call_templates_and_child_edits_share_root_receiver_arguments_budget_and_depth(self):
+        leaf = {"kind": "int", "value": 1}
+        reference = {"kind": "reference", "name": "items"}
+        def expression(nodes):
+            return {"kind": "function_call", "name": "choose", "arguments": [{"value": leaf}] * (nodes - 1)}
+        bounded = {"kind": "method_call", "receiver": expression(31), "method": "append",
+                   "arguments": [{"value": expression(32)}]}
+        result = self.insert("", template=bounded)
+        self.assert_structure_applied("", result)
+        call = next(field for field in expressions_in(result["analysis"]) if field["id"].endswith("/expression/call"))
+        self.assert_structure_applied(result["analysis"]["source"], self.replace_expression(result["analysis"]["source"], call, call["value"]))
+        receiver = next(field for field in expressions_in(result["analysis"]) if field["id"].endswith("/expression/receiver"))
+        self.assert_rejected(result["analysis"]["source"], self.replace_expression(result["analysis"]["source"], receiver, expression(32)))
+        argument = next(field for field in expressions_in(result["analysis"]) if field["id"].endswith("/expression/argument/0"))
+        self.assert_rejected(result["analysis"]["source"], self.replace_expression(result["analysis"]["source"], argument, expression(33)))
+        excessive = ({**bounded, "receiver": expression(32)},
+                     {**bounded, "arguments": [{"value": expression(33)}]},
+                     {"kind": "method_call", "receiver": reference, "method": "append", "arguments": [{"value": leaf}] * 65})
+        for template in excessive:
+            self.assert_rejected("", self.insert("", template=template))
+        deep = reference
+        for _ in range(7):
+            deep = {"kind": "method_call", "receiver": deep, "method": "copy"}
+        self.assert_structure_applied("", self.insert("", template=deep))
+        deep = {"kind": "method_call", "receiver": deep, "method": "copy"}
+        self.assert_rejected("", self.insert("", template=deep))
+        oversized_source = "items.append(" + ", ".join("1" for _ in range(63)) + ")\n"
+        self.assertEqual([], list(expressions_in(self.analyze(oversized_source))))
+
+    def test_method_fresh_receivers_and_arguments_keep_original_and_regenerated_group_scope(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        values.append(1)\n    else:\n        values.append(2)\n")
+        allowed, denied = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"]
+        fresh = {"kind": "entry_result", "binding": "group"}
+        template = {"kind": "method_call", "receiver": fresh, "method": "get",
+                    "arguments": [{"value": {"kind": "text", "value": "x"}}]}
+        self.assert_structure_applied(source, self.insert(source, allowed["id"], template))
+        self.assert_rejected(source, self.insert(source, denied["id"], template))
+        allowed_receiver = next(field for field in allowed["statements"][0]["expressions"] if field["id"].endswith("/expression/receiver"))
+        denied_receiver = next(field for field in denied["statements"][0]["expressions"] if field["id"].endswith("/expression/receiver"))
+        self.assert_structure_applied(source, self.replace_expression(source, allowed_receiver, fresh))
+        self.assert_rejected(source, self.replace_expression(source, denied_receiver, fresh))
+        # Fresh values nested under a method still obey regenerated ownership:
+        # creating this binding shadows the actual group before its default reads.
+        shadowing = {"kind": "assign", "name": "group", "value": template}
+        self.assert_rejected(source, self.insert(source, allowed["id"], shadowing))
+        source_only = source.replace("values.append(2)", "group.entry_result.get('x')")
+        denied_statement = self.analyze(source_only)["statements"][0]["blocks"][0]["statements"][0]["blocks"][1]["statements"][0]
+        self.assertEqual([], denied_statement["expressions"])
+
+    def test_method_analysis_and_source_edits_never_resolve_receivers_members_or_arguments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "not-created"
+            source = ("def mark():\n    open(" + repr(str(marker)) + ", 'w').write('bad')\n"
+                      "mark().append(mark(), value=mark())\n")
+            field = next(field for field in self.analyze(source)["statements"][1]["expressions"]
+                         if field["id"].endswith("/expression/call"))
+            same = self.replace_expression(source, field, field["value"])
+            self.assert_structure_applied(source, same)
+            value = copy.deepcopy(field["value"])
+            value["method"] = "extend"
+            changed = self.replace_expression(source, field, value)
+            self.assert_structure_applied(source, changed)
             self.assertFalse(marker.exists())
 
 
