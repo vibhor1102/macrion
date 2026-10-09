@@ -110,6 +110,18 @@ class SourceAnalysisTests(unittest.TestCase):
         request.update(overrides)
         return json.loads(analyzer.apply_structure(source, json.dumps(request)))
 
+    def replace_group_options(self, source, statement_id="statement/0", name="Updated", policy="cancel", **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "replace_execution_group_options",
+                   "statement_id": statement_id, "name": name, "policy": policy}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
+    def replace_matched_tap(self, source, statement_id, binding, alias=None, **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "replace_tap_group_result",
+                   "statement_id": statement_id, "binding": binding, "alias": alias}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
     def assert_structure_applied(self, source, result):
         self.assertTrue(result["applied"], result["rejection"])
         self.assertTrue(result["analysis"]["valid"], result["analysis"]["diagnostics"])
@@ -175,6 +187,234 @@ class SourceAnalysisTests(unittest.TestCase):
                     result["analysis"]["source"],
                 )
                 self.assertEqual(["With"], [statement["kind"] for statement in result["analysis"]["statements"]])
+
+    def test_execution_group_options_project_literal_names_policies_and_exact_call_only(self):
+        fixtures = (
+            ("with macro.execution_group('Battle'):\n    pass\n", "Battle", "wait"),
+            ("with macro.execution_group(name='Battle', policy='cancel') as group:\n    pass\n", "Battle", "cancel"),
+            ("with macro.execution_group('Battle', policy='concurrent', entry_check=lambda: ready(3)) as group:\n"
+             "    if group.allowed:\n        pass\n", "Battle", "concurrent"),
+            ("with macro.execution_group('Battle', entry_check=ready):\n    pass\n", "Battle", "wait"),
+            ("with macro.execution_group('Battle', entry_check=None):\n    pass\n", "Battle", "wait"),
+        )
+        for source, name, policy in fixtures:
+            with self.subTest(source=source):
+                group = self.analyze(source)["statements"][0]["execution_group"]
+                self.assertEqual(name, group["name"])
+                self.assertEqual(policy, group["policy"])
+                self.assertEqual(group["source_text"], source_at(source, group["span"]))
+                self.assertTrue(group["source_text"].startswith("macro.execution_group("))
+                self.assertNotIn(" as group", group["source_text"])
+                self.assertNotIn("pass", group["source_text"])
+
+    def test_execution_group_option_edit_preserves_binding_condition_comments_and_nested_body(self):
+        source = ("# 😀 untouched\r\ndef battle():\r\n\twith macro.execution_group(\r\n"
+                  "\t\tname = 'Battle',  # group name\r\n"
+                  "\t\tentry_check=lambda: ready(points=3),  # fresh condition\r\n"
+                  "\t\tpolicy = 'wait',  # admission\r\n\t) as group:  # binding\r\n"
+                  "\t\tif group.allowed:\r\n\t\t\tmacro.report('go')  # retained\r\n"
+                  "\t\telse:\r\n\t\t\tmacro.report('skip')\r\n")
+        result = self.replace_group_options(source, "statement/0/body/0", "Popup ' 🙂", "concurrent")
+        self.assert_structure_applied(source, result)
+        expected = source.replace("'Battle'", repr("Popup ' 🙂")).replace("'wait'", "'concurrent'")
+        self.assertEqual(expected, result["analysis"]["source"])
+        group = result["analysis"]["statements"][0]["blocks"][0]["statements"][0]["execution_group"]
+        self.assertEqual("Popup ' 🙂", group["name"])
+        self.assertEqual("concurrent", group["policy"])
+
+    def test_execution_group_edit_adds_omitted_policy_without_rebuilding_parentheses_or_comments(self):
+        fixtures = (
+            "with macro.execution_group(('Battle')) as group:\n    pass\n",
+            "with macro.execution_group(name=('Battle'), entry_check=ready,) as group:\n    pass\n",
+            "with macro.execution_group(\n    'Battle',  # name\n    entry_check=ready,  # fresh\n) as group:\n    pass\n",
+            "with macro.execution_group(\n    'Battle'  # name\n) as group:\n    pass\n",
+        )
+        for source in fixtures:
+            with self.subTest(source=source):
+                result = self.replace_group_options(source, name="Battle")
+                self.assert_structure_applied(source, result)
+                changed = result["analysis"]["source"]
+                self.assertEqual(source, changed.replace("policy='cancel'", "").replace(", )", ")"))
+                self.assertEqual("cancel", result["analysis"]["statements"][0]["execution_group"]["policy"])
+
+    def test_execution_group_unchanged_values_leave_all_original_spelling_and_default_policy_intact(self):
+        fixtures = (
+            "with macro.execution_group(\"Battle\") as group:\n    pass  # keep\n",
+            "with macro.execution_group(name = ('Bat' 'tle'), policy = (\"wait\")):\n    pass\n",
+        )
+        for source in fixtures:
+            with self.subTest(source=source):
+                result = self.replace_group_options(source, name="Battle", policy="wait")
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source, result["analysis"]["source"])
+                self.assertEqual(result["source_patch"]["expected_text"], result["source_patch"]["replacement_text"])
+
+    def test_execution_group_edit_refuses_dynamic_or_exotic_options_and_bindings(self):
+        headers = (
+            "macro.execution_group(label)", "macro.execution_group(f'Battle {count}')",
+            "macro.execution_group('Battle', policy=policy)", "macro.execution_group('Battle', policy='priority')",
+            "macro.execution_group('Battle', unknown=True)", "macro.execution_group(*names)",
+            "macro.execution_group('Battle', **options)", "macro.execution_group('Battle', name='Duplicate')",
+            "macro.execution_group()", "macro.execution_group('   ')",
+            "macro.execution_group('Battle', entry_check=build_check())",
+            "macro.execution_group('Battle', entry_check=lambda argument: argument)",
+            "macro.execution_group('Battle'), another_context()",
+            "macro.execution_group('Battle') as (first, second)",
+            "macro.execution_group('Battle') as macro",
+            "macro.execution_group(('Bat'  # keep name comment\n 'tle'))",
+        )
+        for header in headers:
+            with self.subTest(header=header):
+                source = "with " + header + ":\n    pass\n"
+                self.assertIsNone(self.analyze(source)["statements"][0]["execution_group"])
+                self.assert_rejected(source, self.replace_group_options(source))
+
+    def test_execution_group_edits_reject_stale_ids_revision_and_invalid_options(self):
+        source = "with macro.execution_group('Battle'):\n    pass\n"
+        cases = (
+            self.replace_group_options(source, revision="stale"),
+            self.replace_group_options(source, statement_id="statement/0/body/0"),
+            self.replace_group_options(source, name=""), self.replace_group_options(source, name="  \n"),
+            self.replace_group_options(source, name=3), self.replace_group_options(source, policy="pause"),
+            self.replace_group_options(source, policy=True),
+        )
+        for result in cases:
+            self.assert_rejected(source, result)
+            self.assertIsNone(result["source_patch"])
+
+    def test_matched_tap_projection_requires_both_coordinates_from_one_guaranteed_current_match(self):
+        header = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        ")
+        call = "macro.tap(group.entry_result['x'], group.entry_result['y'], duration=0.2)"
+        source = header + call + "\n"
+        statement = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]["statements"][0]
+        tap = statement["matched_tap"]
+        self.assertEqual("group", tap["binding"])
+        self.assertIsNone(tap["alias"])
+        self.assertEqual(call, tap["source_text"])
+        self.assertEqual(call, source_at(source, tap["span"]))
+        calls = (
+            "macro.tap(10, 20)", "macro.tap(group.entry_result['x'], group.entry_result['x'])",
+            "macro.tap(group.entry_result['x'] + 1, group.entry_result['y'])",
+            "macro.tap(group.entry_result['x'], other.entry_result['y'])",
+            "macro.tap(group.entry_result['missing']['x'], group.entry_result['missing']['y'])",
+            "macro.tap(group.entry_result['x'], group.entry_result['y'], *args)",
+            "macro.tap(group.entry_result['x'], group.entry_result['y'], **options)",
+        )
+        for call in calls:
+            with self.subTest(call=call):
+                invalid = header + call + "\n"
+                selected = list(statements_in(self.analyze(invalid)["statements"]))[-1]
+                self.assertIsNone(selected["matched_tap"])
+                self.assert_rejected(invalid, self.replace_matched_tap(invalid, selected["id"], "group"))
+
+    def test_matched_tap_retarget_is_atomic_and_preserves_comments_duration_other_keywords_and_body(self):
+        source = ("# 🙂 retain\r\nwith macro.execution_group('Together', entry_check=lambda: macro.check_images(\r\n"
+                  "    {'a': {'target': 'ready'}, 'b': {'target': 'other'}}, lambda found: found['a'] and found['b'])) as group:\r\n"
+                  "    if group.allowed:\r\n        macro.tap(\r\n"
+                  "            (group.entry_result['a']['x']),  # x match\r\n"
+                  "            group.entry_result['a']['y'],  # y match\r\n"
+                  "            duration=macro.setting('hold'), extra=3,  # retained options\r\n"
+                  "        )  # step\r\n        macro.report('finished')\r\n")
+        identity = "statement/0/body/0/body/0"
+        result = self.replace_matched_tap(source, identity, "group", "b")
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("group.entry_result['a']['x']", "group.entry_result['b']['x']").replace(
+            "group.entry_result['a']['y']", "group.entry_result['b']['y']"), result["analysis"]["source"])
+        selected = next(statement for statement in statements_in(result["analysis"]["statements"]) if statement["id"] == identity)
+        self.assertEqual("b", selected["matched_tap"]["alias"])
+        self.assertEqual(selected["matched_tap"]["span"], result["source_patch"]["span"])
+
+    def test_matched_tap_retarget_can_switch_between_nested_bindings_and_single_or_batch_matches(self):
+        source = ("with macro.execution_group('Outer', entry_check=lambda: macro.check_images(\n"
+                  "    {'a': {'target': 'ready'}}, lambda found: found['a'])) as outer:\n"
+                  "    if outer.allowed:\n"
+                  "        with macro.execution_group('Inner', entry_check=lambda: macro.detect_text('start')) as inner:\n"
+                  "            if inner.allowed:\n"
+                  "                macro.tap(outer.entry_result['a']['x'], outer.entry_result['a']['y'], duration=0.2)\n")
+        identity = "statement/0/body/0/body/0/body/0/body/0"
+        result = self.replace_matched_tap(source, identity, "inner")
+        self.assert_structure_applied(source, result)
+        expected = source.replace("outer.entry_result['a']['x']", "inner.entry_result['x']").replace(
+            "outer.entry_result['a']['y']", "inner.entry_result['y']")
+        self.assertEqual(expected, result["analysis"]["source"])
+        restored = self.replace_matched_tap(expected, identity, "outer", "a")
+        self.assert_structure_applied(expected, restored)
+        self.assertEqual(source, restored["analysis"]["source"])
+
+    def test_matched_tap_unchanged_match_preserves_exact_authored_quotes_and_parentheses(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        macro.tap((group.entry_result)[\"x\"], ((group.entry_result))[\"y\"], duration = .2)\n")
+        result = self.replace_matched_tap(source, "statement/0/body/0/body/0", "group")
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source, result["analysis"]["source"])
+
+    def test_matched_tap_rejects_unavailable_matches_comments_inside_coordinates_and_stale_authority(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        macro.tap(group.entry_result['x'], group.entry_result['y'])\n")
+        identity = "statement/0/body/0/body/0"
+        fixtures = (
+            self.replace_matched_tap(source, identity, "other"), self.replace_matched_tap(source, identity, "group", "missing"),
+            self.replace_matched_tap(source, identity, "group", ""), self.replace_matched_tap(source, identity, "group", 3),
+            self.replace_matched_tap(source, identity, "group", revision="stale"),
+            self.replace_matched_tap(source, "statement/0/body/0", "group"),
+        )
+        for result in fixtures:
+            self.assert_rejected(source, result)
+        commented = source.replace("group.entry_result['x']", "group.entry_result[\n            'x'  # interior\n        ]")
+        self.assertIsNone(list(statements_in(self.analyze(commented)["statements"]))[-1]["matched_tap"])
+        self.assert_rejected(commented, self.replace_matched_tap(commented, identity, "group"))
+        for changed in (source.replace("if group.allowed:", "if other_condition:"),
+                        source.replace("if group.allowed:", "if group.allowed:").replace(
+                            "        macro.tap", "        group = other\n        macro.tap")):
+            with self.subTest(source=changed):
+                selected = list(statements_in(self.analyze(changed)["statements"]))[-1]
+                self.assertIsNone(selected["matched_tap"])
+                self.assert_rejected(changed, self.replace_matched_tap(changed, selected["id"], "group"))
+
+    def test_value_execution_group_template_accepts_immediate_conditions_and_parameterized_helpers(self):
+        fixtures = (
+            ({"kind": "image_check", "target_id": "ready"}, "macro.detect_image('ready')"),
+            ({"kind": "color_check", "target_id": "green"}, "macro.detect_color('green')"),
+            ({"kind": "text_check", "target_id": "start"}, "macro.detect_text('start')"),
+            ({"kind": "function_call", "name": "ready", "arguments": [
+                {"value": {"kind": "setting", "key": "points"}},
+                {"name": "limit", "value": {"kind": "int", "value": 2}}]}, "ready(macro.setting('points'), limit=2)"),
+        )
+        for condition, predicate in fixtures:
+            with self.subTest(condition=condition):
+                template = {"kind": "value_execution_group", "label": "Ready", "policy": "cancel", "condition": condition}
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                self.assertEqual("with macro.execution_group('Ready', policy='cancel', entry_check=lambda: " +
+                    predicate + ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n"
+                    "    else:\n        pass\n", result["analysis"]["source"])
+
+    def test_value_execution_group_template_plain_none_and_batch_conditions_share_existing_behavior(self):
+        for condition in (None, {"kind": "none"}):
+            result = self.insert("", template={"kind": "value_execution_group", "label": "Battle", "policy": "wait",
+                                              "condition": condition})
+            self.assert_structure_applied("", result)
+            self.assertEqual("with macro.execution_group('Battle', policy='wait') as _macrion_group_1:\n    pass\n",
+                             result["analysis"]["source"])
+        condition = {"kind": "images_check", "condition": {"kind": "image", "alias": "button", "target_id": "ready"}}
+        result = self.insert("", template={"kind": "value_execution_group", "label": "Battle", "policy": "wait",
+                                          "condition": condition})
+        self.assert_structure_applied("", result)
+        group = result["analysis"]["statements"][0]
+        self.assertEqual("images_check", self.expression(result["analysis"],
+            source_at(result["analysis"]["source"], group["expressions"][0]["span"]))["value"]["kind"])
+
+    def test_value_execution_group_template_rejects_bounded_waits_arbitrary_expressions_and_malformed_none(self):
+        conditions = (
+            {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 3},
+            {"kind": "bool", "value": True}, {"kind": "reference", "name": "ready"},
+            {"kind": "none", "unexpected": 3}, {"kind": "function_call", "name": "macro"},
+        )
+        for condition in conditions:
+            with self.subTest(condition=condition):
+                self.assert_rejected("", self.insert("", template={"kind": "value_execution_group", "label": "Battle",
+                                                                    "policy": "wait", "condition": condition}))
 
     def test_execution_group_templates_do_not_require_a_screen_condition_or_guard(self):
         for policy in ("wait", "cancel", "concurrent"):

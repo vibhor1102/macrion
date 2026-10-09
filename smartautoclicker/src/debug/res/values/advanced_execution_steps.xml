@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_step_execution_group">Execution group</string>
+    <string name="advanced_step_group_name">Name</string>
+    <string name="advanced_step_default_group_name">Screen actions</string>
+    <string name="advanced_step_execution_policy">When another group is running</string>
+    <string name="advanced_step_entry_check">Entry check</string>
+    <string name="advanced_step_no_entry_check">No check</string>
+    <string name="advanced_step_fresh_match">Target</string>
+    <string name="advanced_step_tap_match">Tap matched target</string>
+    <string name="advanced_step_cancellation_handler">Handle cancellation</string>
+    <string name="advanced_step_immediate_check">Choose an immediate check.</string>
+    <string name="advanced_step_run">Run</string>
+    <string name="advanced_step_skipped">Skipped</string>
+    <string name="advanced_step_on_cancellation">On cancellation</string>
+    <string name="advanced_step_tap_target">Tap %1$s</string>
+</resources>

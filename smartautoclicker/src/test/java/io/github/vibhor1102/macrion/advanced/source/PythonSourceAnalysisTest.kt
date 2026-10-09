@@ -100,6 +100,107 @@ class PythonSourceAnalysisTest {
     }
 
     @Test
+    fun `execution group projection and option transport retain exact call authority`() = runTest {
+        val call = "macro.execution_group('Battle', entry_check=ready)"
+        val source = "with $call as group:\n    pass  # retained\n"
+        val start = source.indexOf(call)
+        val groupJson = JSONObject().put("name", "Battle").put("policy", "wait")
+            .put("span", JSONObject().put("start", start).put("end", start + call.length))
+            .put("source_text", call)
+        val requests = mutableListOf<JSONObject>()
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            if (function == "analyze_source") {
+                analysisJson(source).put("statements", JSONArray().put(
+                    statementJson("statement/0", "With", "Battle", source.length)
+                        .put("execution_group", groupJson))).toString()
+            } else {
+                assertEquals("apply_structure", function)
+                assertEquals(source, arguments.first())
+                requests += JSONObject(arguments.last())
+                JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                    .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+            }
+        }, UnconfinedTestDispatcher(testScheduler))
+        val projected = analyzer.analyze(source).statements.single()
+        assertEquals(PythonSourceExecutionGroup("Battle", "wait", PythonSourceSpan(start, start + call.length), call),
+            projected.executionGroup)
+        val name = "Popup ' 🙂\nrecovery"
+        analyzer.applyStructure(source,
+            PythonSourceStructureRequest.ReplaceExecutionGroupOptions("captured", projected.id, name, "cancel"))
+        val request = requests.single()
+        assertEquals(setOf("revision", "operation", "statement_id", "name", "policy"), request.keys().asSequence().toSet())
+        assertEquals("captured", request.getString("revision"))
+        assertEquals("replace_execution_group_options", request.getString("operation"))
+        assertEquals("statement/0", request.getString("statement_id"))
+        assertEquals(name, request.getString("name"))
+        assertEquals("cancel", request.getString("policy"))
+    }
+
+    @Test
+    fun `value execution group transport keeps optional conditions and helper arguments as data`() = runTest {
+        val conditions = listOf<PythonSourceValue?>(null, PythonSourceValue.NoneLiteral, PythonSourceValue.TextCheck("start"),
+            PythonSourceValue.FunctionCall("ready", listOf(PythonSourceArgument(PythonSourceValue.Setting("points")),
+                PythonSourceArgument(PythonSourceValue.IntegerLiteral(2), "limit"))))
+        val templates = mutableListOf<JSONObject>()
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            templates += JSONObject(arguments.last()).getJSONObject("template")
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        conditions.forEach { analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null,
+            PythonSourceTemplate.ValueExecutionGroup("Ready ' 🙂", "concurrent", it))) }
+        templates.forEach { template ->
+            assertEquals(setOf("kind", "label", "policy", "condition"), template.keys().asSequence().toSet())
+            assertEquals("value_execution_group", template.getString("kind"))
+            assertEquals("Ready ' 🙂", template.getString("label"))
+            assertEquals("concurrent", template.getString("policy"))
+        }
+        assertTrue(templates[0].isNull("condition"))
+        assertEquals("none", templates[1].getJSONObject("condition").getString("kind"))
+        assertEquals("text_check", templates[2].getJSONObject("condition").getString("kind"))
+        val helper = templates[3].getJSONObject("condition")
+        assertEquals("function_call", helper.getString("kind"))
+        assertEquals("ready", helper.getString("name"))
+        assertEquals("points", helper.getJSONArray("arguments").getJSONObject(0).getJSONObject("value").getString("key"))
+        assertEquals("limit", helper.getJSONArray("arguments").getJSONObject(1).getString("name"))
+    }
+
+    @Test
+    fun `matched tap projection and replacement transport address one whole call atomically`() = runTest {
+        val call = "macro.tap(group.entry_result['x'], group.entry_result['y'], duration=0.2)"
+        val source = "$call\n"
+        val tapJson = JSONObject().put("binding", "group").put("alias", JSONObject.NULL)
+            .put("span", JSONObject().put("start", 0).put("end", call.length)).put("source_text", call)
+        val requests = mutableListOf<JSONObject>()
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            if (function == "analyze_source") {
+                analysisJson(source).put("statements", JSONArray().put(
+                    statementJson("statement/0", "Expr", "Tap", source.length).put("matched_tap", tapJson))).toString()
+            } else {
+                assertEquals("apply_structure", function)
+                assertEquals(source, arguments.first())
+                requests += JSONObject(arguments.last())
+                JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                    .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+            }
+        }, UnconfinedTestDispatcher(testScheduler))
+        val selected = analyzer.analyze(source).statements.single()
+        assertEquals(PythonSourceMatchedTap("group", null, PythonSourceSpan(0, call.length), call), selected.matchedTap)
+        analyzer.applyStructure(source, PythonSourceStructureRequest.ReplaceTapGroupResult("captured", selected.id, "other", "button ' 🙂"))
+        analyzer.applyStructure(source, PythonSourceStructureRequest.ReplaceTapGroupResult("captured", selected.id, "other"))
+        requests.forEach { request ->
+            assertEquals(setOf("revision", "operation", "statement_id", "binding", "alias"), request.keys().asSequence().toSet())
+            assertEquals("captured", request.getString("revision"))
+            assertEquals("replace_tap_group_result", request.getString("operation"))
+            assertEquals("statement/0", request.getString("statement_id"))
+            assertEquals("other", request.getString("binding"))
+        }
+        assertEquals("button ' 🙂", requests[0].getString("alias"))
+        assertTrue(requests[1].isNull("alias"))
+    }
+
+    @Test
     fun `sibling move transport sends exact revision direction and atomic receipt`() = runTest {
         val source = "# 😀 outside\r\nmacro.report('First')\r\nmacro.sleep(1)\r\n"
         val first = "macro.report('First')"

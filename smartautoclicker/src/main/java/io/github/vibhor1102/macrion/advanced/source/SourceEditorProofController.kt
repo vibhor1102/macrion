@@ -203,6 +203,56 @@ internal class SourceEditorProofController(
         )
     }
 
+    fun replaceExecutionGroupOptions(statement: PythonSourceStatement, name: String, policy: String) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        val group = statement.executionGroup
+        if (!current.canEditStructure || analysis == null || !analysis.statements.containsStatement(statement) ||
+            statement.id.isEmpty() || group == null || group.span.start < 0 || group.span.end < group.span.start ||
+            group.span.end > current.source.length ||
+            current.source.substring(group.span.start, group.span.end) != group.sourceText
+        ) {
+            mutableState.value = current.copy(message = "This execution group is no longer available for structural editing.")
+            return
+        }
+        if (name.isBlank() || policy !in listOf("wait", "cancel", "concurrent")) {
+            mutableState.value = current.copy(message = "Enter a group name and choose Wait, Cancel, or Concurrent.")
+            return
+        }
+        applyStructure(current,
+            PythonSourceStructureRequest.ReplaceExecutionGroupOptions(analysis.revision, statement.id, name, policy),
+            "Updated the execution group in the Python source.",
+            expectedSpan = group.span,
+            expectedText = group.sourceText)
+    }
+
+    fun replaceTapGroupResult(statement: PythonSourceStatement, binding: String, alias: String? = null) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        val tap = statement.matchedTap
+        val block = analysis?.blockContaining(statement)
+        if (!current.canEditStructure || analysis == null || block == null || statement.id.isEmpty() ||
+            tap == null || tap.span.start < 0 || tap.span.end < tap.span.start || tap.span.end > current.source.length ||
+            current.source.substring(tap.span.start, tap.span.end) != tap.sourceText
+        ) {
+            mutableState.value = current.copy(message = "This matched tap is no longer available for structural editing.")
+            return
+        }
+        if (block.imageResults.none { it.binding == tap.binding && it.alias == tap.alias } ||
+            block.imageResults.none { it.binding == binding && it.alias == alias }
+        ) {
+            mutableState.value = current.copy(message = "This fresh group result is not available here.")
+            return
+        }
+        applyStructure(current,
+            PythonSourceStructureRequest.ReplaceTapGroupResult(analysis.revision, statement.id, binding, alias),
+            "Updated the matched tap in the Python source.",
+            expectedSpan = tap.span,
+            expectedText = tap.sourceText)
+    }
+
     fun deleteStatement(statement: PythonSourceStatement) {
         if (closed) return
         val current = mutableState.value
@@ -359,6 +409,16 @@ private fun List<PythonSourceStatement>.containsBlock(block: PythonSourceBlock):
 
 private fun List<PythonSourceStatement>.containsStatement(selected: PythonSourceStatement): Boolean = any { statement ->
     statement === selected || statement.blocks.any { it.statements.containsStatement(selected) }
+}
+
+private fun PythonSourceAnalysis.blockContaining(selected: PythonSourceStatement): PythonSourceBlock? {
+    fun find(block: PythonSourceBlock): PythonSourceBlock? {
+        if (block.statements.any { it === selected }) return block
+        return block.statements.firstNotNullOfOrNull { statement -> statement.blocks.firstNotNullOfOrNull(::find) }
+    }
+    return rootBlock?.let(::find) ?: statements.firstNotNullOfOrNull { statement ->
+        statement.blocks.firstNotNullOfOrNull(::find)
+    }
 }
 
 private fun PythonSourceStructureResult.hasExactSourcePatch(source: String): Boolean {

@@ -130,6 +130,8 @@ internal fun AdvancedStepEditorScreen(
     var selectedValue by fields.state<StepValueSelection?>("selectedValue") { null }
     var selectedArgument by fields.state<Int?>("selectedArgument") { null }
     var editingParameters by fields.state("editingParameters") { false }
+    var editingGroupPolicy by fields.state("editingGroupPolicy") { false }
+    var selectingFreshMatch by fields.state("selectingFreshMatch") { false }
     var deleting by fields.state("deleting") { false }
     var insertionPrepared by fields.state("insertionPrepared") { false }
     var deletionPrepared by fields.state("deletionPrepared") { false }
@@ -139,9 +141,18 @@ internal fun AdvancedStepEditorScreen(
     val conflictMessage = stringResource(R.string.advanced_step_conflict)
     val failedMessage = stringResource(R.string.advanced_step_failed)
     val staleMessage = stringResource(R.string.advanced_step_stale)
+    val defaultGroupName = stringResource(R.string.advanced_step_default_group_name)
     val editRequest = request as? AdvancedStepRequest.Edit
     val statement = if (deletionPrepared) null
         else editRequest?.let { state.analysis?.statements?.findStep(it.statement.id) }
+    val parentBlock = when (request) {
+        is AdvancedStepRequest.Edit -> state.analysis?.findStepBlock(request.parentBlock.id)
+        is AdvancedStepRequest.Insert -> state.analysis?.findStepBlock(request.block.id)
+    }
+    val freshMatches = parentBlock?.imageResults.orEmpty()
+    val matchedTap = statement?.matchedTap?.let { tap ->
+        freshMatches.firstOrNull { it.binding == tap.binding && it.alias == tap.alias }
+    }
     val initialRevisionMatches = state.source != initialSource || state.analysis?.revision == request.revision
     val ready = state.canEditStructure && initialRevisionMatches && !busy
     val editable = ready && !insertionPrepared && !deletionPrepared
@@ -231,6 +242,7 @@ internal fun AdvancedStepEditorScreen(
         val selected = when (valueSelection) {
             is StepValueSelection.Expression -> expression?.value
             is StepValueSelection.Draft -> draft?.values?.get(valueSelection.key)
+            StepValueSelection.GroupName -> statement?.executionGroup?.let { PythonSourceValue.TextLiteral(it.name) }
         }
         if (selected != null) key(valueSelection) {
             AdvancedValueEditorScreen(
@@ -246,6 +258,17 @@ internal fun AdvancedStepEditorScreen(
                 onOpenPython = ::openPython,
                 registerBackHandler = registerChildBack,
                 uiState = fields.child("value"),
+                purpose = when {
+                    valueSelection == StepValueSelection.GroupName ||
+                        valueSelection is StepValueSelection.Draft && valueSelection.key == "groupName" -> AdvancedValueEditorPurpose.TEXT
+                    valueSelection is StepValueSelection.Draft && draft?.kind == NewStepKind.ExecutionGroup &&
+                        valueSelection.key == "condition" -> AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION
+                    statement?.executionGroup != null && expression?.id?.endsWith("/expression/entry_predicate") == true ->
+                        AdvancedValueEditorPurpose.ENTRY_CONDITION
+                    statement?.executionGroup != null && expression?.id?.endsWith("/expression/keyword/entry_check") == true ->
+                        AdvancedValueEditorPurpose.HELPER_CALLBACK
+                    else -> AdvancedValueEditorPurpose.VALUE
+                },
                 onApply = { value ->
                     when (valueSelection) {
                         is StepValueSelection.Draft -> {
@@ -266,10 +289,78 @@ internal fun AdvancedStepEditorScreen(
                             }) { selectedValue = null }
                             false
                         }
+                        StepValueSelection.GroupName -> {
+                            val current = controller.state.value.analysis?.statements
+                                ?.findStep(editRequest?.statement?.id.orEmpty())
+                            val group = current?.executionGroup
+                            val name = (value as? PythonSourceValue.TextLiteral)?.value
+                            if (group == null || name == null) error = staleMessage
+                            else mutate("Updated the execution group", {
+                                controller.replaceExecutionGroupOptions(current, name, group.policy)
+                            }) { selectedValue = null }
+                            false
+                        }
                     }
                 },
             )
         }
+        PythonDiscardConfirmation()
+        return
+    }
+
+    if (editingGroupPolicy) {
+        AdvancedExecutionPolicyScreen(
+            current = draft?.policy ?: statement?.executionGroup?.policy ?: "wait",
+            enabled = editable,
+            busy = busy || state.isApplying || state.isAnalyzing,
+            error = error,
+            onSelect = { policy ->
+                if (editRequest == null) {
+                    draft = draft?.copy(policy = policy)
+                    editingGroupPolicy = false
+                } else {
+                    val current = controller.state.value.analysis?.statements?.findStep(editRequest.statement.id)
+                    val group = current?.executionGroup
+                    if (group == null) error = staleMessage
+                    else mutate("Updated the execution group", {
+                        controller.replaceExecutionGroupOptions(current, group.name, policy)
+                    }) { editingGroupPolicy = false }
+                }
+            },
+            onDismiss = { editingGroupPolicy = false; error = null },
+            registerBackHandler = registerChildBack,
+        )
+        PythonDiscardConfirmation()
+        return
+    }
+
+    if (selectingFreshMatch) {
+        val current = draft?.match ?: matchedTap
+        AdvancedFreshMatchScreen(
+            results = freshMatches,
+            imageTargets = imageTargets,
+            colorTargets = colorTargets,
+            textTargets = textTargets,
+            currentBinding = current?.binding,
+            currentAlias = current?.alias,
+            enabled = editable,
+            busy = busy || state.isApplying || state.isAnalyzing,
+            error = error,
+            onSelect = { result ->
+                if (editRequest == null) {
+                    draft = draft?.copy(match = result)
+                    selectingFreshMatch = false
+                } else {
+                    val step = controller.state.value.analysis?.statements?.findStep(editRequest.statement.id)
+                    if (step?.matchedTap == null) error = staleMessage
+                    else mutate("Updated the matched tap", {
+                        controller.replaceTapGroupResult(step, result.binding, result.alias)
+                    }) { selectingFreshMatch = false }
+                }
+            },
+            onDismiss = { selectingFreshMatch = false; error = null },
+            registerBackHandler = registerChildBack,
+        )
         PythonDiscardConfirmation()
         return
     }
@@ -407,7 +498,8 @@ internal fun AdvancedStepEditorScreen(
                     val block = (request as AdvancedStepRequest.Insert).block
                     items(NewStepKind.entries.filter { it.category == chosenCategory && it.allowedIn(block) }) { kind ->
                         AdvancedStepMenuRow(stringResource(kind.title), kind.icon, enabled = ready) {
-                            draft = NewStepDraft.create(kind)
+                            draft = NewStepDraft.create(kind, defaultGroupName).copy(
+                                match = if (kind == NewStepKind.TapMatch) freshMatches.firstOrNull() else null)
                         }
                     }
                 }
@@ -434,11 +526,23 @@ internal fun AdvancedStepEditorScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
+                if (current.kind == NewStepKind.ExecutionGroup) item {
+                    AdvancedStepValueRow(stringResource(R.string.advanced_step_execution_policy),
+                        advancedExecutionPolicyLabel(current.policy), editable) { editingGroupPolicy = true }
+                }
+                if (current.kind == NewStepKind.TapMatch) item {
+                    AdvancedStepValueRow(stringResource(R.string.advanced_step_fresh_match),
+                        advancedFreshMatchSummary(current.match, imageTargets, colorTargets, textTargets), editable) {
+                        selectingFreshMatch = true
+                    }
+                }
                 items(current.kind.fields, key = { it.key }) { field ->
                     val value = current.values.getValue(field.key)
                     AdvancedStepValueRow(
                         label = stringResource(field.label),
-                        summary = advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings),
+                        summary = if (current.kind == NewStepKind.ExecutionGroup && field.key == "condition" &&
+                            value == PythonSourceValue.NoneLiteral) stringResource(R.string.advanced_step_no_entry_check)
+                            else advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings),
                         enabled = editable,
                     ) { fields.resetChild("value"); selectedValue = StepValueSelection.Draft(field.key, field.label) }
                 }
@@ -467,7 +571,26 @@ internal fun AdvancedStepEditorScreen(
                     }
                 }
             } else if (statement != null) {
-                items(statement.expressions, key = { it.id }) { field ->
+                statement.executionGroup?.let { group ->
+                    item {
+                        AdvancedStepValueRow(stringResource(R.string.advanced_step_group_name), group.name, editable) {
+                            fields.resetChild("value"); selectedValue = StepValueSelection.GroupName
+                        }
+                    }
+                    item {
+                        AdvancedStepValueRow(stringResource(R.string.advanced_step_execution_policy),
+                            advancedExecutionPolicyLabel(group.policy), editable) { editingGroupPolicy = true }
+                    }
+                }
+                matchedTap?.let { match -> item {
+                    AdvancedStepValueRow(stringResource(R.string.advanced_step_fresh_match),
+                        advancedFreshMatchSummary(match, imageTargets, colorTargets, textTargets), editable) {
+                        selectingFreshMatch = true
+                    }
+                } }
+                items(statement.expressions.filterNot { field -> matchedTap != null &&
+                    field.id.substringAfter("/expression/") in setOf("argument/0", "argument/1", "keyword/x", "keyword/y") },
+                    key = { it.id }) { field ->
                     AdvancedStepValueRow(
                         label = field.stepFieldLabel(statement),
                         summary = advancedValueSummary(field.value, imageTargets, colorTargets, textTargets, settings),
@@ -522,6 +645,7 @@ private sealed interface StepValueSelection {
     val label: Int
     data class Expression(val id: String, override val label: Int) : StepValueSelection
     data class Draft(val key: String, override val label: Int) : StepValueSelection
+    data object GroupName : StepValueSelection { override val label = R.string.advanced_step_group_name }
 }
 
 private enum class StepCategory(@StringRes val title: Int, @DrawableRes val icon: Int) {
@@ -544,6 +668,7 @@ private enum class NewStepKind(
         NewStepField("x", R.string.advanced_step_x, PythonSourceValue.IntegerLiteral(100)),
         NewStepField("y", R.string.advanced_step_y, PythonSourceValue.IntegerLiteral(100)),
     )),
+    TapMatch(StepCategory.Actions, R.string.advanced_step_tap_match, UiR.drawable.ic_click),
     Sleep(StepCategory.Actions, R.string.advanced_step_sleep, UiR.drawable.ic_wait, listOf(
         NewStepField("seconds", R.string.advanced_step_seconds, PythonSourceValue.DecimalLiteral(1.0)),
     )),
@@ -560,6 +685,11 @@ private enum class NewStepKind(
     While(StepCategory.Flow, R.string.advanced_step_while, UiR.drawable.ic_condition, listOf(
         NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.BooleanLiteral(true)),
     )),
+    ExecutionGroup(StepCategory.Flow, R.string.advanced_step_execution_group, UiR.drawable.ic_folder, listOf(
+        NewStepField("groupName", R.string.advanced_step_group_name, PythonSourceValue.TextLiteral("Screen actions")),
+        NewStepField("condition", R.string.advanced_step_entry_check, PythonSourceValue.NoneLiteral),
+    )),
+    CancellationHandler(StepCategory.Flow, R.string.advanced_step_cancellation_handler, UiR.drawable.ic_cancel),
     Break(StepCategory.Flow, R.string.advanced_step_break, UiR.drawable.ic_stop),
     Continue(StepCategory.Flow, R.string.advanced_step_continue, UiR.drawable.ic_play_arrow),
     Function(StepCategory.Functions, R.string.advanced_step_function, R.drawable.ic_advanced_function, needsName = true),
@@ -576,6 +706,7 @@ private enum class NewStepKind(
         Break -> block.canBreak
         Continue -> block.canContinue
         Return -> block.canReturn
+        TapMatch -> block.imageResults.isNotEmpty()
         else -> true
     }
 }
@@ -587,6 +718,8 @@ private data class NewStepDraft(
     val values: Map<String, PythonSourceValue>,
     val arguments: List<PythonSourceArgument> = emptyList(),
     val parameters: List<PythonSourceParameter> = emptyList(),
+    val policy: String = "wait",
+    val match: PythonSourceImageResult? = null,
 ) {
     fun toTemplate(): PythonSourceTemplate? {
         if (kind.needsName && !name.isAdvancedIdentifier()) return null
@@ -600,12 +733,17 @@ private data class NewStepDraft(
         ) return null
         return when (kind) {
             NewStepKind.Tap -> PythonSourceTemplate.Tap(values.getValue("x"), values.getValue("y"))
+            NewStepKind.TapMatch -> match?.let { PythonSourceTemplate.TapGroupResult(it.binding, it.alias) }
             NewStepKind.Sleep -> PythonSourceTemplate.DelayValue(values.getValue("seconds"))
             NewStepKind.Report -> PythonSourceTemplate.ReportValue(values.getValue("value"))
             NewStepKind.Stop -> PythonSourceTemplate.StopMacro
             NewStepKind.If -> PythonSourceTemplate.ValueIf(values.getValue("condition"), includeElse = true)
             NewStepKind.Repeat -> PythonSourceTemplate.RepeatValue(values.getValue("count"))
             NewStepKind.While -> PythonSourceTemplate.While(values.getValue("condition"))
+            NewStepKind.ExecutionGroup -> (values["groupName"] as? PythonSourceValue.TextLiteral)?.value
+                ?.takeIf(String::isNotBlank)?.let { PythonSourceTemplate.ValueExecutionGroup(it, policy,
+                    values["condition"]?.takeUnless { value -> value == PythonSourceValue.NoneLiteral }) }
+            NewStepKind.CancellationHandler -> PythonSourceTemplate.CancellationHandler
             NewStepKind.Break -> PythonSourceTemplate.Break
             NewStepKind.Continue -> PythonSourceTemplate.Continue
             NewStepKind.Function -> PythonSourceTemplate.Function(name, parameters)
@@ -617,10 +755,11 @@ private data class NewStepDraft(
     }
 
     companion object {
-        fun create(kind: NewStepKind) = NewStepDraft(
+        fun create(kind: NewStepKind, defaultGroupName: String) = NewStepDraft(
             kind = kind,
             name = "",
-            values = kind.fields.associate { it.key to it.initial },
+            values = kind.fields.associate { it.key to if (it.key == "groupName")
+                PythonSourceValue.TextLiteral(defaultGroupName) else it.initial },
         )
     }
 }
@@ -763,22 +902,27 @@ private fun PythonSourceAnalysis.findStepBlock(id: String): PythonSourceBlock? {
 }
 
 @StringRes
-private fun PythonSourceStatement.stepTitleResource(): Int = when (kind) {
-    "If" -> R.string.advanced_step_if
-    "For" -> R.string.advanced_step_repeat
-    "While" -> R.string.advanced_step_while
-    "FunctionDef" -> R.string.advanced_step_function
-    "Return" -> R.string.advanced_step_return
-    "Assign", "AnnAssign", "AugAssign" -> R.string.advanced_step_assign
-    "Break" -> R.string.advanced_step_break
-    "Continue" -> R.string.advanced_step_continue
-    else -> when {
-        title.startsWith("macro.tap(") -> R.string.advanced_step_tap
-        title.startsWith("macro.sleep(") -> R.string.advanced_step_sleep
-        title.startsWith("macro.report(") -> R.string.advanced_step_report
-        title.startsWith("macro.stop(") -> R.string.advanced_step_stop
-        title.startsWith("macro.start_routine(") -> R.string.advanced_step_start
-        else -> R.string.advanced_step_edit
+private fun PythonSourceStatement.stepTitleResource(): Int = when {
+    executionGroup != null -> R.string.advanced_step_execution_group
+    matchedTap != null -> R.string.advanced_step_tap_match
+    kind == "Try" && blocks.any { it.label == "Except macro.GroupCancelled" } -> R.string.advanced_step_cancellation_handler
+    else -> when (kind) {
+        "If" -> R.string.advanced_step_if
+        "For" -> R.string.advanced_step_repeat
+        "While" -> R.string.advanced_step_while
+        "FunctionDef" -> R.string.advanced_step_function
+        "Return" -> R.string.advanced_step_return
+        "Assign", "AnnAssign", "AugAssign" -> R.string.advanced_step_assign
+        "Break" -> R.string.advanced_step_break
+        "Continue" -> R.string.advanced_step_continue
+        else -> when {
+            title.startsWith("macro.tap(") -> R.string.advanced_step_tap
+            title.startsWith("macro.sleep(") -> R.string.advanced_step_sleep
+            title.startsWith("macro.report(") -> R.string.advanced_step_report
+            title.startsWith("macro.stop(") -> R.string.advanced_step_stop
+            title.startsWith("macro.start_routine(") -> R.string.advanced_step_start
+            else -> R.string.advanced_step_edit
+        }
     }
 }
 

@@ -65,6 +65,9 @@ internal class AdvancedFormDraftState {
         children.values.any { it.hasEdits() }
 }
 
+/** Entry admission uses an immediate predicate; waiting belongs before the group's execution turn. */
+internal enum class AdvancedValueEditorPurpose { VALUE, TEXT, ENTRY_CONDITION, OPTIONAL_ENTRY_CONDITION, HELPER_CALLBACK }
+
 /** A transactional value form. Child pages edit only this form's working value. */
 @Composable
 internal fun AdvancedValueEditorScreen(
@@ -81,6 +84,7 @@ internal fun AdvancedValueEditorScreen(
     error: String? = null,
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
     uiState: AdvancedFormDraftState? = null,
+    purpose: AdvancedValueEditorPurpose = AdvancedValueEditorPurpose.VALUE,
 ) {
     val retained = uiState ?: remember(initialValue) { AdvancedFormDraftState() }
     var draft by retained.state("draft") { initialValue.toAdvancedValueDraft() }
@@ -132,7 +136,7 @@ internal fun AdvancedValueEditorScreen(
         ValuePage.SOURCE -> {
             ValuePageScaffold(stringResource(R.string.advanced_value_source), { page = null },
                 registerBackHandler = registerBackHandler) {
-                ValueKind.entries.filter { it != ValueKind.PRESERVED }.forEach { kind ->
+                ValueKind.entries.filter { it.allowedFor(purpose) }.forEach { kind ->
                     ValueRow(stringResource(kind.label), icon = kind.icon) {
                         if (kind != draft.kind) draft = kind.defaultDraft()
                         page = null
@@ -162,13 +166,16 @@ internal fun AdvancedValueEditorScreen(
         null -> Unit
     }
 
-    val value = draft.toValue()
+    val rawValue = draft.toValue()
+    val value = rawValue?.takeIf { it.allowedFor(purpose) }
     ValuePageScaffold(title, onDismiss, busy, value != null, onApply = {
         value?.let { if (onApply(it)) onDismiss() }
     }, error = error, registerBackHandler = registerBackHandler) {
-        ValueRow(stringResource(R.string.advanced_value_source), stringResource(draft.kind.label), draft.kind.icon,
-            enabled = !busy) { page = ValuePage.SOURCE }
-        HorizontalDivider()
+        if (purpose != AdvancedValueEditorPurpose.TEXT && purpose != AdvancedValueEditorPurpose.HELPER_CALLBACK) {
+            ValueRow(stringResource(R.string.advanced_value_source), stringResource(draft.kind.label), draft.kind.icon,
+                enabled = !busy) { page = ValuePage.SOURCE }
+            HorizontalDivider()
+        }
         when (draft.kind) {
             ValueKind.NUMBER, ValueKind.TEXT, ValueKind.VARIABLE, ValueKind.FUNCTION -> {
                 val label = when (draft.kind) {
@@ -177,8 +184,8 @@ internal fun AdvancedValueEditorScreen(
                     else -> R.string.advanced_value_name
                 }
                 val validation = when {
-                    draft.kind == ValueKind.NUMBER && value == null -> R.string.advanced_value_invalid_number
-                    draft.kind in setOf(ValueKind.VARIABLE, ValueKind.FUNCTION) && value == null -> R.string.advanced_value_invalid_name
+                    draft.kind == ValueKind.NUMBER && rawValue == null -> R.string.advanced_value_invalid_number
+                    draft.kind in setOf(ValueKind.VARIABLE, ValueKind.FUNCTION) && rawValue == null -> R.string.advanced_value_invalid_name
                     else -> null
                 }
                 OutlinedTextField(
@@ -218,7 +225,7 @@ internal fun AdvancedValueEditorScreen(
                     resources.firstOrNull { it.first == draft.text }?.second ?: draft.text.ifBlank {
                         stringResource(R.string.advanced_value_choose)
                     }, draft.kind.icon, enabled = !busy) { page = ValuePage.RESOURCE }
-                Column(Modifier.selectableGroup()) { listOf(false, true).forEach { wait ->
+                if (purpose == AdvancedValueEditorPurpose.VALUE || draft.wait) Column(Modifier.selectableGroup()) { listOf(false, true).forEach { wait ->
                     ListItem(headlineContent = { Text(stringResource(if (wait) R.string.advanced_value_wait
                         else R.string.advanced_value_check_now)) }, leadingContent = {
                         RadioButton(draft.wait == wait, null, enabled = !busy)
@@ -246,7 +253,31 @@ internal fun AdvancedValueEditorScreen(
             }
             ValueKind.NONE -> Unit
         }
+        if (rawValue != null && value == null) Text(
+            stringResource(R.string.advanced_step_immediate_check),
+            color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
     }
+}
+
+private fun PythonSourceValue.allowedFor(purpose: AdvancedValueEditorPurpose): Boolean = when (purpose) {
+    AdvancedValueEditorPurpose.VALUE -> true
+    AdvancedValueEditorPurpose.TEXT -> this is PythonSourceValue.TextLiteral
+    AdvancedValueEditorPurpose.HELPER_CALLBACK -> this is PythonSourceValue.Reference
+    AdvancedValueEditorPurpose.ENTRY_CONDITION -> isImmediateEntryCondition()
+    AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION -> this == PythonSourceValue.NoneLiteral || isImmediateEntryCondition()
+}
+
+private fun PythonSourceValue.isImmediateEntryCondition(): Boolean = this is PythonSourceValue.ImageCheck ||
+    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck ||
+    this is PythonSourceValue.ImagesCheck || this is PythonSourceValue.FunctionCall
+
+private fun ValueKind.allowedFor(purpose: AdvancedValueEditorPurpose): Boolean = when (purpose) {
+    AdvancedValueEditorPurpose.VALUE -> this != ValueKind.PRESERVED
+    AdvancedValueEditorPurpose.TEXT -> this == ValueKind.TEXT
+    AdvancedValueEditorPurpose.HELPER_CALLBACK -> this == ValueKind.VARIABLE
+    AdvancedValueEditorPurpose.ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.FUNCTION)
+    AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR,
+        ValueKind.FUNCTION, ValueKind.NONE)
 }
 
 /** Summaries deliberately omit per-use details, which belong to the focused editor. */

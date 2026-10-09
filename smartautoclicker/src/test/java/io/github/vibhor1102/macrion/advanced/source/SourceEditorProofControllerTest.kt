@@ -725,6 +725,207 @@ class SourceEditorProofControllerTest {
     }
 
     @Test
+    fun `execution group option edit saves only its exact call and preserves the receipt`() = runTest {
+        val call = "macro.execution_group('Battle', policy='wait', entry_check=ready)"
+        val original = "# 🙂 keep\r\ndef battle():\r\n    with $call as group:\r\n        pass  # retain\r\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = groupAnalysis(original, call, nested = true)
+            val selected = initial.statements.single().blocks.single().statements.single()
+            val group = selected.executionGroup!!
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.replaceExecutionGroupOptions(selected, "Recovery", "cancel")
+            runCurrent()
+            val request = proof.service.structures.single()
+            val expectedRequest = PythonSourceStructureRequest.ReplaceExecutionGroupOptions(
+                initial.revision, selected.id, "Recovery", "cancel")
+            assertEquals(expectedRequest, request.request)
+            assertEquals(original, request.source)
+            assertTrue(proof.saved.isEmpty())
+
+            val replacement = call.replace("'Battle'", "'Recovery'").replace("'wait'", "'cancel'")
+            val edited = original.replaceRange(group.span.start, group.span.end, replacement)
+            val patch = PythonSourceTextPatch(group.span, group.sourceText, replacement)
+            val projected = groupAnalysis(edited, replacement, nested = true)
+            request.result.complete(PythonSourceStructureResult(true, projected, null, patch))
+            runCurrent()
+            assertEquals(edited, proof.state.source)
+            assertEquals(projected, proof.state.analysis)
+            assertEquals(patch, proof.state.lastSourcePatch)
+            assertEquals(expectedRequest, proof.state.lastStructureRequest)
+            assertEquals(listOf(edited), proof.saved)
+        }
+    }
+
+    @Test
+    fun `execution group copies invalid spans stale source and unsupported options cannot authorize editing`() = runTest {
+        val call = "macro.execution_group('Battle')"
+        val original = "with $call as group:\n    pass\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val base = groupAnalysis(original, call)
+            val selected = base.statements.single()
+            val group = selected.executionGroup!!
+            val invalid = selected.copy(id = "invalid", executionGroup = group.copy(span = PythonSourceSpan(0, original.length + 1)))
+            val mismatch = selected.copy(id = "mismatch", executionGroup = group.copy(sourceText = "wrong call"))
+            val unsupported = selected.copy(id = "unsupported", executionGroup = null)
+            val initial = base.copy(statements = listOf(selected, invalid, mismatch, unsupported))
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.replaceExecutionGroupOptions(selected.copy(), "Recovery", "cancel")
+            proof.controller.replaceExecutionGroupOptions(invalid, "Recovery", "cancel")
+            proof.controller.replaceExecutionGroupOptions(mismatch, "Recovery", "cancel")
+            proof.controller.replaceExecutionGroupOptions(unsupported, "Recovery", "cancel")
+            proof.controller.replaceExecutionGroupOptions(selected, "  ", "cancel")
+            proof.controller.replaceExecutionGroupOptions(selected, "Recovery", "suspend")
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertTrue(proof.saved.isEmpty())
+            val draft = "with unfinished(\n"
+            proof.controller.setSource(draft)
+            proof.controller.replaceExecutionGroupOptions(selected, "Recovery", "cancel")
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertEquals(draft, proof.state.source)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
+    fun `execution group response cannot alter its body or overwrite newer typing`() = runTest {
+        val call = "macro.execution_group('Battle')"
+        val original = "with $call as group:\n    macro.report('go')\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = groupAnalysis(original, call)
+            val selected = initial.statements.single()
+            val group = selected.executionGroup!!
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.replaceExecutionGroupOptions(selected, "Recovery", "cancel")
+            runCurrent()
+            val start = original.indexOf("'go'")
+            val wrong = original.replaceRange(start, start + 4, "'wrong'")
+            proof.service.structures.single().result.complete(PythonSourceStructureResult(true, analysis(wrong), null,
+                PythonSourceTextPatch(PythonSourceSpan(start, start + 4), "'go'", "'wrong'")))
+            runCurrent()
+            assertEquals(original, proof.state.source)
+            assertTrue(proof.saved.isEmpty())
+
+            proof.controller.replaceExecutionGroupOptions(selected, "Recovery", "cancel")
+            runCurrent()
+            val pending = proof.service.structures.last()
+            val draft = "# newer\n$original"
+            proof.controller.setSource(draft)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(draft))
+            runCurrent()
+            val current = proof.state
+            val replacement = "macro.execution_group('Recovery', policy='cancel')"
+            val edited = original.replaceRange(group.span.start, group.span.end, replacement)
+            pending.result.complete(PythonSourceStructureResult(true, groupAnalysis(edited, replacement), null,
+                PythonSourceTextPatch(group.span, group.sourceText, replacement)))
+            runCurrent()
+            assertEquals(current, proof.state)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
+    fun `matched tap replacement captures both coordinates in one authorized call receipt`() = runTest {
+        val call = "macro.tap(outer.entry_result['a']['x'], outer.entry_result['a']['y'], duration=0.2)"
+        val original = "# 🙂 keep\nwith outer_group:\n    if outer.allowed:\n        $call  # retained\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = matchedTapAnalysis(original, call)
+            val selected = initial.statements.single().blocks.single().statements.single().blocks.single().statements.single()
+            val tap = selected.matchedTap!!
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.replaceTapGroupResult(selected, "inner")
+            runCurrent()
+            val request = proof.service.structures.single()
+            val expectedRequest = PythonSourceStructureRequest.ReplaceTapGroupResult(initial.revision, selected.id, "inner")
+            assertEquals(expectedRequest, request.request)
+            assertEquals(original, request.source)
+            assertTrue(proof.saved.isEmpty())
+
+            val replacement = call.replace("outer.entry_result['a']", "inner.entry_result")
+            val edited = original.replaceRange(tap.span.start, tap.span.end, replacement)
+            val patch = PythonSourceTextPatch(tap.span, tap.sourceText, replacement)
+            request.result.complete(PythonSourceStructureResult(true, matchedTapAnalysis(edited, replacement, "inner", null), null, patch))
+            runCurrent()
+            assertEquals(edited, proof.state.source)
+            assertEquals(patch, proof.state.lastSourcePatch)
+            assertEquals(expectedRequest, proof.state.lastStructureRequest)
+            assertEquals(listOf(edited), proof.saved)
+        }
+    }
+
+    @Test
+    fun `matched tap editing refuses copied statements and unavailable bindings or aliases`() = runTest {
+        val call = "macro.tap(outer.entry_result['a']['x'], outer.entry_result['a']['y'])"
+        val original = "$call\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = matchedTapAnalysis(original, call)
+            val selected = initial.statements.single().blocks.single().statements.single().blocks.single().statements.single()
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.replaceTapGroupResult(selected.copy(), "inner")
+            proof.controller.replaceTapGroupResult(selected, "unknown")
+            proof.controller.replaceTapGroupResult(selected, "outer", "missing")
+            proof.controller.replaceTapGroupResult(selected, "outer")
+            proof.controller.replaceTapGroupResult(selected, "inner", "a")
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertTrue(proof.saved.isEmpty())
+        }
+    }
+
+    @Test
+    fun `matched tap editing rejects partial coordinate receipts and late results after newer typing`() = runTest {
+        val call = "macro.tap(outer.entry_result['a']['x'], outer.entry_result['a']['y'], duration=0.2)"
+        val original = "$call\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val initial = matchedTapAnalysis(original, call)
+            val selected = initial.statements.single().blocks.single().statements.single().blocks.single().statements.single()
+            val tap = selected.matchedTap!!
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            proof.controller.replaceTapGroupResult(selected, "inner")
+            runCurrent()
+            val coordinate = "outer.entry_result['a']['x']"
+            val start = original.indexOf(coordinate)
+            val partial = original.replaceRange(start, start + coordinate.length, "inner.entry_result['x']")
+            proof.service.structures.single().result.complete(PythonSourceStructureResult(true, analysis(partial), null,
+                PythonSourceTextPatch(PythonSourceSpan(start, start + coordinate.length), coordinate, "inner.entry_result['x']")))
+            runCurrent()
+            assertEquals(original, proof.state.source)
+            assertTrue(proof.saved.isEmpty())
+
+            proof.controller.replaceTapGroupResult(selected, "inner")
+            runCurrent()
+            val pending = proof.service.structures.last()
+            val draft = "# newer\n$original"
+            proof.controller.setSource(draft)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(draft))
+            runCurrent()
+            val current = proof.state
+            val replacement = call.replace("outer.entry_result['a']", "inner.entry_result")
+            val edited = original.replaceRange(tap.span.start, tap.span.end, replacement)
+            pending.result.complete(PythonSourceStructureResult(true, matchedTapAnalysis(edited, replacement, "inner", null), null,
+                PythonSourceTextPatch(tap.span, tap.sourceText, replacement)))
+            runCurrent()
+            assertEquals(current, proof.state)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
     fun `break and continue require loop authority from the current block`() = runTest {
         val original = "macro.report('ready')\n"
         withEditor(original) { proof ->
@@ -888,6 +1089,35 @@ class SourceEditorProofControllerTest {
             block.copy(statements = block.statements.map { it.copy(functionParameters = field) })
         }) else statement.copy(functionParameters = field)
         return current.copy(statements = listOf(projected))
+    }
+
+    private fun groupAnalysis(source: String, call: String, nested: Boolean = false): PythonSourceAnalysis {
+        val start = source.indexOf(call)
+        require(start >= 0)
+        val group = PythonSourceExecutionGroup("Battle", "wait", PythonSourceSpan(start, start + call.length), call)
+        val current = analysis(source, nested = nested)
+        val statement = current.statements.single()
+        val projected = if (nested) statement.copy(blocks = statement.blocks.map { block ->
+            block.copy(statements = block.statements.map { it.copy(kind = "With", executionGroup = group) })
+        }) else statement.copy(kind = "With", executionGroup = group)
+        return current.copy(statements = listOf(projected))
+    }
+
+    private fun matchedTapAnalysis(source: String, call: String, binding: String = "outer", alias: String? = "a"): PythonSourceAnalysis {
+        val start = source.indexOf(call)
+        require(start >= 0)
+        val tap = PythonSourceStatement("statement/0/body/0/body/0", "Expr", "Tap",
+            PythonSourceSpan(start, start + call.length), emptyList(), emptyList(),
+            matchedTap = PythonSourceMatchedTap(binding, alias, PythonSourceSpan(start, start + call.length), call))
+        val matches = listOf(PythonSourceImageResult("outer", "ready", alias = "a"), PythonSourceImageResult("inner", "start"))
+        val allowedBody = PythonSourceBlock("Body", listOf(tap), "statement/0/body/0/body", imageResults = matches)
+        val allowed = PythonSourceStatement("statement/0/body/0", "If", "if outer.allowed:",
+            PythonSourceSpan(0, source.length), emptyList(), listOf(allowedBody))
+        val group = PythonSourceStatement("statement/0", "With", "Group", PythonSourceSpan(0, source.length), emptyList(),
+            listOf(PythonSourceBlock("Body", listOf(allowed), "statement/0/body")))
+        val statements = listOf(group)
+        return PythonSourceAnalysis(source, "revision:$source", true, emptyList(), statements,
+            PythonSourceBlock("Program", statements, "statement"))
     }
 
     private fun analysis(

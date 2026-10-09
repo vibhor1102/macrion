@@ -49,6 +49,22 @@ data class PythonSourceFunctionParameters(
     val entryResults: List<PythonSourceEntryResult> = emptyList(),
 )
 
+/** Literal options of one recognized execution-group call; its body remains authored source. */
+data class PythonSourceExecutionGroup(
+    val name: String,
+    val policy: String,
+    val span: PythonSourceSpan,
+    val sourceText: String,
+)
+
+/** One tap whose coordinates use the same guaranteed fresh execution-group result. */
+data class PythonSourceMatchedTap(
+    val binding: String,
+    val alias: String?,
+    val span: PythonSourceSpan,
+    val sourceText: String,
+)
+
 data class PythonSourceBlock(
     val label: String,
     val statements: List<PythonSourceStatement>,
@@ -86,6 +102,8 @@ data class PythonSourceStatement(
     val insertBeforeRejection: String? = null,
     val expressions: List<PythonSourceExpression> = emptyList(),
     val functionParameters: PythonSourceFunctionParameters? = null,
+    val executionGroup: PythonSourceExecutionGroup? = null,
+    val matchedTap: PythonSourceMatchedTap? = null,
 )
 
 /** The complete source remains authoritative, including invalid drafts. */
@@ -288,6 +306,11 @@ sealed interface PythonSourceTemplate {
     ) : PythonSourceTemplate
     data class ExecutionGroup(val label: String, val policy: String) : PythonSourceTemplate
     data class HelperExecutionGroup(val label: String, val policy: String, val name: String) : PythonSourceTemplate
+    data class ValueExecutionGroup(
+        val label: String,
+        val policy: String,
+        val condition: PythonSourceValue? = null,
+    ) : PythonSourceTemplate
     data object CancellationHandler : PythonSourceTemplate
     data class Parallel(val name: String, val label: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
     data object StopMacro : PythonSourceTemplate
@@ -349,6 +372,20 @@ sealed interface PythonSourceStructureRequest {
         override val revision: String,
         val fieldId: String,
         val parameters: List<PythonSourceParameter>,
+    ) : PythonSourceStructureRequest
+
+    data class ReplaceExecutionGroupOptions(
+        override val revision: String,
+        val statementId: String,
+        val name: String,
+        val policy: String,
+    ) : PythonSourceStructureRequest
+
+    data class ReplaceTapGroupResult(
+        override val revision: String,
+        val statementId: String,
+        val binding: String,
+        val alias: String? = null,
     ) : PythonSourceStructureRequest
 }
 
@@ -458,6 +495,18 @@ class PythonSourceAnalyzer(
                     put("field_id", request.fieldId)
                     put("parameters", request.parameters.toParametersJson())
                 }
+                is PythonSourceStructureRequest.ReplaceExecutionGroupOptions -> {
+                    put("operation", "replace_execution_group_options")
+                    put("statement_id", request.statementId)
+                    put("name", request.name)
+                    put("policy", request.policy)
+                }
+                is PythonSourceStructureRequest.ReplaceTapGroupResult -> {
+                    put("operation", "replace_tap_group_result")
+                    put("statement_id", request.statementId)
+                    put("binding", request.binding)
+                    put("alias", request.alias ?: JSONObject.NULL)
+                }
             }
         }
         val result = JSONObject(backend.call("apply_structure", listOf(source, serialized.toString())))
@@ -553,6 +602,14 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
             },
             entryResults = field.toEntryResults(),
         )
+    },
+    executionGroup = optJSONObject("execution_group")?.let { group ->
+        PythonSourceExecutionGroup(group.getString("name"), group.getString("policy"),
+            group.getJSONObject("span").toSpan(), group.getString("source_text"))
+    },
+    matchedTap = optJSONObject("matched_tap")?.let { tap ->
+        PythonSourceMatchedTap(tap.getString("binding"), tap.nullableString("alias"),
+            tap.getJSONObject("span").toSpan(), tap.getString("source_text"))
     },
 )
 
@@ -656,6 +713,9 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("label", template.label).put("policy", template.policy)
         is PythonSourceTemplate.HelperExecutionGroup -> put("kind", "helper_execution_group")
             .put("label", template.label).put("policy", template.policy).put("name", template.name)
+        is PythonSourceTemplate.ValueExecutionGroup -> put("kind", "value_execution_group")
+            .put("label", template.label).put("policy", template.policy)
+            .put("condition", template.condition?.toJson() ?: JSONObject.NULL)
         PythonSourceTemplate.CancellationHandler -> put("kind", "cancellation_handler")
         is PythonSourceTemplate.Parallel -> put("kind", "parallel")
             .put("name", template.name).put("label", template.label)

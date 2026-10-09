@@ -220,6 +220,131 @@ class AdvancedEditorOutlineTest {
         assertEquals(initial.rows.map { it.key }, controller.clearFocus().rows.map { it.key })
     }
 
+    @Test
+    fun `recognized execution group name labels the row and focused branch`() {
+        val source = "with macro.execution_group('Collect reward', policy='wait') as group:\n    pass\n"
+        val pass = statement(source, "statement/0/body/0", "Pass", "pass")
+        val group = statement(source, "statement/0", "With", source.trimEnd(),
+            blocks = listOf(block("statement/0/body", pass))).let { statement ->
+            val policyStart = source.indexOf("'wait'")
+            statement.copy(fields = listOf(PythonSourceLiteral("policy", "text",
+                PythonSourceSpan(policyStart, policyStart + 6), "'wait'", "wait")),
+                executionGroup = PythonSourceExecutionGroup("Collect reward", "wait", statement.span, statement.title))
+        }
+        val controller = AdvancedEditorOutlineController()
+        val state = controller.update(analysis(source, group))
+        val row = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single()
+        assertEquals("Collect reward", row.summary)
+        assertEquals(AdvancedEditorSymbol.GROUP, row.symbol)
+        val body = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Add>().first()
+        assertEquals(listOf("Program", "Collect reward"), controller.focusBlock(body.blockKey).focusPath.map { it.title })
+    }
+
+    @Test
+    fun `generic with retains its existing literal or Group summary`() {
+        val source = "with open('progress.txt'):\n    pass\n"
+        val generic = statement(source, "statement/0", "With", source.trimEnd(),
+            blocks = listOf(block("statement/0/body", statement(source, "statement/0/body/0", "Pass", "pass"))))
+        val plain = AdvancedEditorOutlineController().update(analysis(source, generic))
+        assertEquals("Group", plain.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+
+        val start = source.indexOf("'progress.txt'")
+        val literal = generic.copy(fields = listOf(PythonSourceLiteral("name", "text",
+            PythonSourceSpan(start, start + "'progress.txt'".length), "'progress.txt'", "progress.txt")))
+        val legacy = AdvancedEditorOutlineController().update(analysis(source, literal))
+        assertEquals("progress.txt", legacy.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+    }
+
+    @Test
+    fun `matched tap uses the precise parent block match without leaking sibling aliases`() {
+        val source = "if group.allowed:\n    macro.tap(group.match('reward').center_x, group.match('reward').center_y)\n"
+        val tapText = source.lineSequence().drop(1).first().trim()
+        val tap = statement(source, "statement/0/body/0", "Expr", tapText).let { statement ->
+            statement.copy(matchedTap = PythonSourceMatchedTap("group", "reward", statement.span, tapText))
+        }
+        val body = block("statement/0/body", tap).copy(imageResults = listOf(
+            PythonSourceImageResult("group", "start_button", alias = "start"),
+            PythonSourceImageResult("group", "reward_button", alias = "reward"),
+            PythonSourceImageResult("other", "wrong_button", alias = "reward"),
+        ))
+        val condition = statement(source, "statement/0", "If", source.trimEnd(), blocks = listOf(body))
+        val state = AdvancedEditorOutlineController().update(analysis(source, condition))
+        val tapRow = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().last()
+        assertEquals("Tap reward_button", tapRow.summary)
+        assertEquals(AdvancedEditorSymbol.TAP, tapRow.symbol)
+
+        val outsideScope = AdvancedEditorOutlineController().update(analysis(source, tap))
+        assertEquals("Tap", outsideScope.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+    }
+
+    @Test
+    fun `ordinary coordinate tap retains its first coordinate summary`() {
+        val source = "macro.tap(100, 200)\n"
+        val start = source.indexOf("100")
+        val tap = statement(source, "statement/0", "Expr", source.trimEnd(), expressions = listOf(
+            PythonSourceExpression("statement/0/expression/argument/0", PythonSourceSpan(start, start + 3),
+                "100", PythonSourceValue.IntegerLiteral(100))))
+        val state = AdvancedEditorOutlineController().update(analysis(source, tap))
+        assertEquals("Tap 100", state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+    }
+
+    @Test
+    fun `cancellation handler is concise only for the exact macro cancellation branch`() {
+        val source = "try:\n    pass\nexcept macro.GroupCancelled:\n    pass\n"
+        val guarded = statement(source, "statement/0/body/0", "Pass", "pass")
+        val recovered = statement(source, "statement/0/handler/0", "Pass", "pass", startAt = source.indexOf("except"))
+        val handler = statement(source, "statement/0", "Try", source.trimEnd(), blocks = listOf(
+            block("statement/0/body", guarded),
+            block("statement/0/handler", recovered, label = "Except macro.GroupCancelled"),
+        ))
+        val state = AdvancedEditorOutlineController().update(analysis(source, handler))
+        assertEquals("Handle cancellation", state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+        assertEquals("Except macro.GroupCancelled", state.rows.filterIsInstance<AdvancedEditorOutlineRow.Branch>().single().label)
+
+        val generic = handler.copy(blocks = listOf(handler.blocks.first(), handler.blocks.last().copy(label = "Except Exception")))
+        val genericState = AdvancedEditorOutlineController().update(analysis(source, generic))
+        assertEquals("try:", genericState.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+    }
+
+    @Test
+    fun `exact scoped admission guard shows Run and Skipped without changing source blocks`() {
+        val source = "if group.allowed:\n    pass\nelse:\n    macro.report('Skipped')\n"
+        val condition = statement(source, "statement/0", "If", source.trimEnd(), blocks = listOf(
+            block("statement/0/body", statement(source, "statement/0/body/0", "Pass", "pass"))
+                .copy(entryResults = listOf(PythonSourceEntryResult("group", "Collect reward"))),
+            block("statement/0/orelse", statement(source, "statement/0/orelse/0", "Expr", "macro.report('Skipped')"), label = "Else"),
+        ))
+        val controller = AdvancedEditorOutlineController()
+        val state = controller.update(analysis(source, condition))
+        val row = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().first()
+        val branch = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Branch>().single()
+        assertEquals("Run", row.summary)
+        assertEquals("Skipped", branch.label)
+        assertEquals("Else", branch.block.label)
+        assertEquals("if group.allowed:", row.statement.title)
+        assertEquals(listOf("Program", "Run · Skipped"), controller.focusBlock(branch.blockKey).focusPath.map { it.title })
+    }
+
+    @Test
+    fun `unrelated conditions and unrecognized allowed checks keep ordinary If and Else labels`() {
+        listOf(
+            "if group.allowed:" to emptyList(),
+            "if other.allowed:" to listOf(PythonSourceEntryResult("group")),
+            "if ready:" to listOf(PythonSourceEntryResult("group")),
+            "if group.allowed is True:" to listOf(PythonSourceEntryResult("group")),
+        ).forEach { (header, entries) ->
+            val source = "$header\n    pass\nelse:\n    macro.stop_macro()\n"
+            val condition = statement(source, "statement/0", "If", source.trimEnd(), blocks = listOf(
+                block("statement/0/body", statement(source, "statement/0/body/0", "Pass", "pass"))
+                    .copy(entryResults = entries),
+                block("statement/0/orelse", statement(source, "statement/0/orelse/0", "Expr", "macro.stop_macro()"), label = "Else"),
+            ))
+            val state = AdvancedEditorOutlineController().update(analysis(source, condition))
+            assertEquals(header, "If", state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().first().summary)
+            assertEquals(header, "Else", state.rows.filterIsInstance<AdvancedEditorOutlineRow.Branch>().single().label)
+        }
+    }
+
     private fun groupAnalysis(source: String): PythonSourceAnalysis {
         val group = "if ready:\n    pass"
         val statements = mutableListOf<PythonSourceStatement>()

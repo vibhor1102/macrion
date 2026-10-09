@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_execution_policy_title">Execution</string>
+    <string name="advanced_execution_policy_wait">Wait</string>
+    <string name="advanced_execution_policy_cancel">Cancel running</string>
+    <string name="advanced_execution_policy_concurrent">Concurrent</string>
+    <string name="advanced_fresh_match_title">Fresh match</string>
+    <string name="advanced_fresh_match_empty">No fresh matches here</string>
+    <string name="advanced_fresh_match_choose">Choose match</string>
+</resources>

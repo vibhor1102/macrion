@@ -410,6 +410,99 @@ def _macro_call(node, method):
         node.func.attr == method and isinstance(node.func.value, ast.Name) and node.func.value.id == "macro"
 
 
+def _execution_group_option_nodes(node, positions, tokens):
+    """Admit one ordinary call with static options, without interpreting its body."""
+    if not isinstance(node, ast.With) or len(node.items) != 1:
+        return None
+    item = node.items[0]
+    call = item.context_expr
+    if not _macro_call(call, "execution_group") or len(call.args) > 1 or \
+            any(isinstance(argument, ast.Starred) for argument in call.args) or \
+            (item.optional_vars is not None and
+             (not isinstance(item.optional_vars, ast.Name) or item.optional_vars.id == "macro")):
+        return None
+    keywords = {argument.arg: argument.value for argument in call.keywords}
+    if len(keywords) != len(call.keywords) or set(keywords) - {"name", "policy", "entry_check"} or \
+            (call.args and "name" in keywords):
+        return None
+    name = call.args[0] if call.args else keywords.get("name")
+    policy = keywords.get("policy")
+    if not isinstance(name, ast.Constant) or type(name.value) is not str or not name.value.strip() or \
+            (policy is not None and (not isinstance(policy, ast.Constant) or
+                                    type(policy.value) is not str or
+                                    policy.value not in ("wait", "cancel", "concurrent"))):
+        return None
+    check = keywords.get("entry_check")
+    if check is not None and not (isinstance(check, ast.Constant) and check.value is None) and \
+            not isinstance(check, ast.Name) and not (
+                isinstance(check, ast.Lambda) and not (check.args.posonlyargs or check.args.args or
+                check.args.defaults or check.args.kwonlyargs or check.args.vararg or check.args.kwarg)):
+        return None
+    # Comments around the options remain byte-for-byte. A concatenated literal
+    # containing an interior comment cannot be safely replaced as one literal.
+    for value in (name, policy):
+        if value is not None:
+            span = positions.span(value)
+            if any(kind == tokenize.COMMENT and start < span["end"] and end > span["start"]
+                   for kind, start, end in tokens):
+                return None
+    return call, name, policy
+
+
+def _execution_group_options(node, positions, tokens):
+    admitted = _execution_group_option_nodes(node, positions, tokens)
+    if admitted is None:
+        return None
+    call, name, policy = admitted
+    span = positions.span(call)
+    return {"name": name.value, "policy": policy.value if policy is not None else "wait",
+            "span": span, "source_text": positions.text(span)}
+
+
+def _matched_tap_coordinate(node, axis):
+    if not isinstance(node, ast.Subscript) or not isinstance(node.slice, ast.Constant) or node.slice.value != axis:
+        return None
+    result, alias = node.value, None
+    if isinstance(result, ast.Subscript):
+        if not isinstance(result.slice, ast.Constant) or type(result.slice.value) is not str or not result.slice.value:
+            return None
+        alias = result.slice.value
+        result = result.value
+    if not isinstance(result, ast.Attribute) or result.attr != "entry_result" or not isinstance(result.value, ast.Name):
+        return None
+    return result.value.id, alias
+
+
+def _matched_tap_nodes(node, positions, tokens, image_results):
+    """Only two coordinates from the same positively guaranteed result are a matched tap."""
+    if not isinstance(node, ast.Expr) or not _macro_call(node.value, "tap"):
+        return None
+    call = node.value
+    if len(call.args) != 2 or any(isinstance(argument, ast.Starred) for argument in call.args) or \
+            any(option.arg is None for option in call.keywords) or \
+            len({option.arg for option in call.keywords}) != len(call.keywords):
+        return None
+    match = _matched_tap_coordinate(call.args[0], "x")
+    if match is None or _matched_tap_coordinate(call.args[1], "y") != match or not any(
+            result["binding"] == match[0] and result.get("alias") == match[1] for result in image_results):
+        return None
+    for coordinate in call.args:
+        span = positions.span(coordinate)
+        if any(kind == tokenize.COMMENT and start < span["end"] and end > span["start"]
+               for kind, start, end in tokens):
+            return None
+    return call, match
+
+
+def _matched_tap(node, positions, tokens, image_results):
+    admitted = _matched_tap_nodes(node, positions, tokens, image_results)
+    if admitted is None:
+        return None
+    call, (binding, alias) = admitted
+    span = positions.span(call)
+    return {"binding": binding, "alias": alias, "span": span, "source_text": positions.text(span)}
+
+
 def _execution_group_entry(node):
     """Recognize the owner of raw entry data, without asserting a positive image alias."""
     if not isinstance(node, ast.With) or len(node.items) != 1:
@@ -1014,6 +1107,8 @@ def _statements(nodes, path, positions, tokens, structure):
             "expressions": _expression_fields(node, identity, positions, tokens, structure[path]["entry_results"]),
             "function_parameters": _function_parameters(node, identity, positions, tokens,
                                                          structure[path]["entry_results"]),
+            "execution_group": _execution_group_options(node, positions, tokens),
+            "matched_tap": _matched_tap(node, positions, tokens, structure[path]["image_results"]),
             "blocks": blocks,
             **_statement_metadata(node, positions, tokens),
         })
@@ -1617,6 +1712,24 @@ def _template_source(template, tree, block):
         return ("with macro.execution_group(" + repr(text("label", nonempty=True)) + ", policy=" + repr(policy) +
                 ", entry_check=" + identifier() + ") as " + binding + ":\n    if " + binding +
                 ".allowed:\n        pass\n    else:\n        pass")
+    if kind == "value_execution_group":
+        require_keys({"label", "policy", "condition"})
+        label = text("label", nonempty=True)
+        if not label.strip():
+            raise ValueError("Enter a group name.")
+        policy = text("policy")
+        if policy not in ("wait", "cancel", "concurrent"):
+            raise ValueError("Choose Wait, Cancel, or Concurrent execution.")
+        binding = _unique_name("_macrion_group_", tree)
+        group = "with macro.execution_group(" + repr(label) + ", policy=" + repr(policy)
+        condition = template["condition"]
+        if condition is None or condition == {"kind": "none"}:
+            return group + ") as " + binding + ":\n    pass"
+        if not isinstance(condition, dict) or condition.get("kind") not in _WAIT_PREDICATE_KINDS:
+            raise ValueError("Choose an immediate detection or condition helper call.")
+        predicate = _value_source(condition)
+        return (group + ", entry_check=lambda: " + predicate + ") as " + binding +
+                ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
     if kind in ("execution_group", "image_execution_group", "color_execution_group", "text_execution_group", "images_execution_group"):
         single = kind in ("image_execution_group", "color_execution_group", "text_execution_group")
         is_text = kind == "text_execution_group"
@@ -1881,6 +1994,91 @@ def apply_structure(source, request_json):
                 replacement = source[start:end]
                 replacement_node.args = copy.deepcopy(structure[owner]["nodes"][int(index)].args)
             expected_structure[owner]["nodes"][int(index)].args = replacement_node.args
+        elif operation == "replace_execution_group_options":
+            identity = request.get("statement_id")
+            matches = [(block_id, index, node) for block_id, block in structure.items()
+                       for index, node in enumerate(block["nodes"])
+                       if identity == block_id + "/" + str(index)]
+            if len(matches) != 1:
+                return reject("The selected execution group no longer exists.")
+            owner, index, node = matches[0]
+            admitted = _execution_group_option_nodes(node, positions, tokens)
+            if admitted is None:
+                return reject("These execution-group options need the Python editor.")
+            name, policy = request.get("name"), request.get("policy")
+            if type(name) is not str or not name.strip() or \
+                    type(policy) is not str or policy not in ("wait", "cancel", "concurrent"):
+                return reject("Enter a group name and choose Wait, Cancel, or Concurrent.")
+            call, name_node, policy_node = admitted
+            call_span = positions.span(call)
+            start, end = positions.python_index(call_span["start"]), positions.python_index(call_span["end"])
+            replacement = source[start:end]
+            edits = []
+            expected_call = expected_structure[owner]["nodes"][index].items[0].context_expr
+            if name != name_node.value:
+                name_span = positions.span(name_node)
+                edits.append((positions.python_index(name_span["start"]) - start,
+                              positions.python_index(name_span["end"]) - start, repr(name)))
+                if expected_call.args:
+                    expected_call.args[0] = ast.Constant(name)
+                else:
+                    next(option for option in expected_call.keywords if option.arg == "name").value = ast.Constant(name)
+            if policy_node is not None and policy != policy_node.value:
+                policy_span = positions.span(policy_node)
+                edits.append((positions.python_index(policy_span["start"]) - start,
+                              positions.python_index(policy_span["end"]) - start, repr(policy)))
+                next(option for option in expected_call.keywords if option.arg == "policy").value = ast.Constant(policy)
+            elif policy_node is None and policy != "wait":
+                # The AST literal span excludes parentheses around its value.
+                # Append at the call's own closing delimiter instead, retaining
+                # those parentheses, trailing commas and all interior comments.
+                significant = [(kind, token_start, token_end) for kind, token_start, token_end in tokens
+                               if token_start >= call_span["start"] and token_end <= call_span["end"] and
+                               kind not in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+                                            tokenize.INDENT, tokenize.DEDENT)]
+                trailing_comma = len(significant) >= 2 and positions.text(
+                    {"start": significant[-2][1], "end": significant[-2][2]}) == ","
+                insertion = end - start - 1
+                edits.append((insertion, insertion, ("" if trailing_comma else ", ") + "policy=" + repr(policy)))
+                expected_call.keywords.append(ast.keyword(arg="policy", value=ast.Constant(policy)))
+            for edit_start, edit_end, text in sorted(edits, reverse=True):
+                replacement = replacement[:edit_start] + text + replacement[edit_end:]
+            scope_owner, scope_value = owner, None
+        elif operation == "replace_tap_group_result":
+            identity = request.get("statement_id")
+            matches = [(block_id, index, node) for block_id, block in structure.items()
+                       for index, node in enumerate(block["nodes"])
+                       if identity == block_id + "/" + str(index)]
+            if len(matches) != 1:
+                return reject("The selected matched tap no longer exists.")
+            owner, index, node = matches[0]
+            results = structure[owner]["image_results"]
+            admitted = _matched_tap_nodes(node, positions, tokens, results)
+            if admitted is None:
+                return reject("This tap does not use one guaranteed fresh group result.")
+            binding, alias = _identifier(request.get("binding")), request.get("alias")
+            if alias is not None and (type(alias) is not str or not alias):
+                return reject("Choose a named fresh match or the whole single-target match.")
+            if not any(result["binding"] == binding and result.get("alias") == alias for result in results):
+                return reject("This fresh group result is not available in the selected source block.")
+            call, match = admitted
+            call_span = positions.span(call)
+            start, end = positions.python_index(call_span["start"]), positions.python_index(call_span["end"])
+            replacement = source[start:end]
+            if (binding, alias) != match:
+                result = binding + ".entry_result" + ("[" + repr(alias) + "]" if alias is not None else "")
+                edits = []
+                expected_call = expected_structure[owner]["nodes"][index].value
+                for coordinate_index, axis in enumerate(("x", "y")):
+                    coordinate = call.args[coordinate_index]
+                    span = positions.span(coordinate)
+                    rendered = result + "[" + repr(axis) + "]"
+                    edits.append((positions.python_index(span["start"]) - start,
+                                  positions.python_index(span["end"]) - start, rendered))
+                    expected_call.args[coordinate_index] = ast.parse(rendered, filename=_FILENAME, mode="eval").body
+                for edit_start, edit_end, text in sorted(edits, reverse=True):
+                    replacement = replacement[:edit_start] + text + replacement[edit_end:]
+            scope_owner, scope_value = owner, None
         elif operation == "move":
             identity = request.get("statement_id")
             direction = request.get("direction")
@@ -1945,7 +2143,7 @@ def apply_structure(source, request_json):
             else:
                 del expected_nodes[index]
         else:
-            return reject("Choose an insert, move, delete, supported expression, or function parameter edit.")
+            return reject("Choose an insert, move, delete, supported expression, function parameter, execution-group, or matched-tap edit.")
 
         changed = source[:start] + replacement + source[end:]
         candidate = _analyze(changed)

@@ -210,13 +210,13 @@ class AdvancedEditorOutlineController {
             statements.forEach { statement ->
                 val key = statementKeys.getValue(statement.id)
                 val expanded = statement.blocks.isNotEmpty() && key !in collapsed
-                val (symbol, summary) = describe(statement)
+                val (symbol, summary) = describe(statement, body)
                 rows += AdvancedEditorOutlineRow.Step(key, statement, body, bodyKey, depth, summary, symbol,
                     expanded, ancestors)
                 if (expanded) statement.blocks.forEachIndexed { index, child ->
                     val childKey = blockKeys.getValue(child.id)
                     if (index > 0 || child.label != "Body") {
-                        rows += AdvancedEditorOutlineRow.Branch("$childKey/header", child.label, statement, child,
+                        rows += AdvancedEditorOutlineRow.Branch("$childKey/header", branchLabel(statement, child), statement, child,
                             childKey, depth, ancestors)
                     }
                     flatten(child, depth + 1, ancestors + key)
@@ -257,7 +257,7 @@ class AdvancedEditorOutlineController {
             if (blockKeys[block.id] == requestedKey) return path
             block.statements.forEach { statement ->
                 statement.blocks.forEach { child ->
-                    val title = describe(statement).second.let { if (child.label == "Body") it else "$it · ${child.label}" }
+                    val title = describe(statement, block).second.let { if (child.label == "Body") it else "$it · ${branchLabel(statement, child)}" }
                     val found = visit(child, path + AdvancedEditorOutlineAncestor(title,
                         blockKeys.getValue(child.id), child, statement))
                     if (found != null) return found
@@ -276,7 +276,7 @@ class AdvancedEditorOutlineController {
         return null
     }
 
-    private fun describe(statement: PythonSourceStatement): Pair<AdvancedEditorSymbol, String> {
+    private fun describe(statement: PythonSourceStatement, parentBlock: PythonSourceBlock): Pair<AdvancedEditorSymbol, String> {
         fun value(path: String): PythonSourceValue? = statement.expressions.firstOrNull { it.id.endsWith("/$path") }?.value
         fun short(value: PythonSourceValue?): String = when (value) {
             is PythonSourceValue.Reference -> value.name
@@ -296,7 +296,7 @@ class AdvancedEditorOutlineController {
         fun summary(label: String, detail: String = "") = if (detail.isBlank()) label else "$label $detail"
         val title = statement.title.trim()
         return when (statement.kind) {
-            "If" -> AdvancedEditorSymbol.IF to summary("If", short(value("test")))
+            "If" -> AdvancedEditorSymbol.IF to if (isAdmissionGuard(statement)) "Run" else summary("If", short(value("test")))
             "While" -> AdvancedEditorSymbol.WHILE to summary("While", short(value("test")))
             "For", "AsyncFor" -> if (value("count") != null) {
                 AdvancedEditorSymbol.REPEAT to summary("Repeat", short(value("count")))
@@ -304,7 +304,9 @@ class AdvancedEditorOutlineController {
             "FunctionDef", "AsyncFunctionDef" -> AdvancedEditorSymbol.FUNCTION to
                 (functionHeader.find(title)?.groupValues?.get(1) ?: "Function")
             "With", "AsyncWith" -> AdvancedEditorSymbol.GROUP to
-                (statement.fields.firstOrNull { it.kind == "text" }?.displayValue ?: "Group")
+                (statement.executionGroup?.name ?: statement.fields.firstOrNull { it.kind == "text" }?.displayValue ?: "Group")
+            "Try" -> AdvancedEditorSymbol.CODE to if (statement.blocks.any { it.label == "Except macro.GroupCancelled" })
+                "Handle cancellation" else title
             "Assign", "AnnAssign", "AugAssign" -> AdvancedEditorSymbol.ASSIGN to
                 summary("Set", title.substringBefore('=').substringBefore(':').trim().removeSuffix("+").trim())
             "Return" -> AdvancedEditorSymbol.RETURN to "Return"
@@ -312,7 +314,14 @@ class AdvancedEditorOutlineController {
             "Continue" -> AdvancedEditorSymbol.CONTINUE to "Continue"
             "Import", "ImportFrom" -> AdvancedEditorSymbol.IMPORT to "Import"
             "Expr" -> when (macroCall.find(title)?.takeIf { it.range.first == 0 }?.groupValues?.get(1)) {
-                "tap" -> AdvancedEditorSymbol.TAP to summary("Tap", short(value("argument/0")))
+                "tap" -> {
+                    val target = statement.matchedTap?.let { tap ->
+                        parentBlock.imageResults.singleOrNull { result ->
+                            result.binding == tap.binding && result.alias == tap.alias
+                        }?.targetId
+                    }
+                    AdvancedEditorSymbol.TAP to summary("Tap", target ?: short(value("argument/0")))
+                }
                 "swipe" -> AdvancedEditorSymbol.SWIPE to "Swipe"
                 "sleep", "wait_for" -> AdvancedEditorSymbol.WAIT to "Wait"
                 "report" -> AdvancedEditorSymbol.REPORT to summary("Report", short(value("argument/0")))
@@ -325,6 +334,15 @@ class AdvancedEditorOutlineController {
             else -> AdvancedEditorSymbol.CODE to title
         }
     }
+
+    /** Only the parser's positive scoped-result metadata identifies a generated admission guard. */
+    private fun isAdmissionGuard(statement: PythonSourceStatement): Boolean = statement.kind == "If" &&
+        statement.blocks.firstOrNull { it.label == "Body" }?.entryResults.orEmpty().any { result ->
+            statement.title.trim() == "if ${result.binding}.allowed:"
+        }
+
+    private fun branchLabel(owner: PythonSourceStatement, block: PythonSourceBlock): String =
+        if (block.label == "Else" && isAdmissionGuard(owner)) "Skipped" else block.label
 
     private data class IndexedStatement(val statement: PythonSourceStatement, val key: String, val parentKey: String)
 

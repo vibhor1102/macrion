@@ -543,7 +543,9 @@ private fun OutlineRow(
     val expanded = stringResource(R.string.advanced_native_expanded)
     val summary = when (row) {
         is AdvancedEditorOutlineRow.Step -> displaySummary ?: row.summary
-        is AdvancedEditorOutlineRow.Branch -> row.label
+        is AdvancedEditorOutlineRow.Branch -> if (row.label == "Skipped")
+            stringResource(R.string.advanced_step_skipped) else if (row.label == "Except macro.GroupCancelled")
+            stringResource(R.string.advanced_step_on_cancellation) else row.label
         is AdvancedEditorOutlineRow.Add -> stringResource(R.string.advanced_native_add)
     }
     Box(Modifier.fillMaxWidth().drawBehind {
@@ -623,8 +625,18 @@ private fun PythonSourceAnalysis.hasBlockIdentity(selected: PythonSourceBlock): 
 }
 
 /** Resolve only known resource values; ordinary variable/function names keep their identity. */
+@Composable
 private fun displaySummary(row: AdvancedEditorOutlineRow, draft: AdvancedMacroDraft): String? {
     if (row !is AdvancedEditorOutlineRow.Step) return null
+    if (row.summary == "Run" && row.statement.kind == "If") return stringResource(R.string.advanced_step_run)
+    if (row.summary == "Handle cancellation" && row.statement.kind == "Try")
+        return stringResource(R.string.advanced_step_cancellation_handler)
+    row.statement.matchedTap?.let { tap ->
+        val match = row.parentBlock.imageResults.singleOrNull { it.binding == tap.binding && it.alias == tap.alias }
+        if (match != null) return stringResource(R.string.advanced_step_tap_target,
+            advancedFreshMatchSummary(match, draft.imageTargets.map { it.id to it.name },
+                draft.colorTargets.map { it.id to it.name }, draft.textTargets.map { it.id to it.name }))
+    }
     val names = row.statement.expressions.mapNotNull { expression ->
         val value = expression.value
         when (value) {
