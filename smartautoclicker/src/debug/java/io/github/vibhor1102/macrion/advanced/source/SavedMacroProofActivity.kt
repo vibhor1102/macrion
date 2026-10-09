@@ -241,6 +241,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 ) { Text(stringResource(R.string.general_overlay_proof_create)) }
                                 Text(stringResource(R.string.general_overlay_proof_create_notice))
                                 OutlinedButton(
+                                    onClick = { selected = null; viewModel.createOperationValuesProof(capturedDisplaySize()) },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.operation_value_saved_proof_create)) }
+                                Text(stringResource(R.string.operation_value_saved_proof_create_notice))
+                                OutlinedButton(
                                     onClick = { selected = null; viewModel.createColorConditionProof(capturedDisplaySize()) },
                                     enabled = !viewModel.busy && !state.isApplying,
                                     modifier = Modifier.fillMaxWidth(),
@@ -975,6 +981,16 @@ internal class SavedMacroProofViewModel(
     fun createGeneralGestureProof(dimensions: Point) = createPreparedProof(
         "General overlay and gesture proof", "general-gestures.py", settings = emptyList(),
         generalDimensions = Point(dimensions),
+    )
+
+    fun createOperationValuesProof(dimensions: Point) = createPreparedProof(
+        "Operation values proof", "operation-values.py", settings = listOf(
+            AdvancedSettingDeclaration("settle_seconds", "Settle delay (seconds)", AdvancedSettingValue.DecimalValue(0.2)),
+            AdvancedSettingDeclaration("search_seconds", "Search timeout (seconds)", AdvancedSettingValue.DecimalValue(5.0)),
+            AdvancedSettingDeclaration("hold_seconds", "Long press duration (seconds)", AdvancedSettingValue.DecimalValue(1.0)),
+            AdvancedSettingDeclaration("swipe_seconds", "Swipe duration (seconds)", AdvancedSettingValue.DecimalValue(0.6)),
+            AdvancedSettingDeclaration("tap_offset", "Tap offset (pixels)", AdvancedSettingValue.IntegerValue(8)),
+        ), generalDimensions = Point(dimensions),
     )
 
     fun createColorConditionProof(dimensions: Point) = createPreparedProof(

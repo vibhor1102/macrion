@@ -238,7 +238,15 @@ internal fun SourceStatements(
                     ) {
                         if (onEditExpression != null) statement.expressions.forEach { field ->
                             TextButton(enabled = canEdit, onClick = { onEditExpression(field) }) {
-                                Text(stringResource(R.string.control_flow_authoring_proof_expression_field, field.sourceText))
+                                val argumentIndex = field.id.substringAfterLast("/argument/", "").toIntOrNull()
+                                val keyword = field.id.substringAfterLast("/keyword/", "").takeIf(String::isNotEmpty)
+                                Text(when {
+                                    argumentIndex != null -> stringResource(R.string.operation_parameter_edit_argument,
+                                        argumentIndex + 1, field.sourceText)
+                                    keyword != null -> stringResource(R.string.operation_parameter_edit_keyword,
+                                        keyword, field.sourceText)
+                                    else -> stringResource(R.string.control_flow_authoring_proof_expression_field, field.sourceText)
+                                })
                             }
                         }
                         statement.fields.filter { literal ->

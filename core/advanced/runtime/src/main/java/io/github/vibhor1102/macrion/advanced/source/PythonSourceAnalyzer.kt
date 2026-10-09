@@ -37,6 +37,7 @@ data class PythonSourceExpression(
     val span: PythonSourceSpan,
     val sourceText: String,
     val value: PythonSourceValue,
+    val entryResults: List<PythonSourceEntryResult> = emptyList(),
 )
 
 data class PythonSourceBlock(
@@ -49,7 +50,11 @@ data class PythonSourceBlock(
     val canReturn: Boolean = false,
     val canBreak: Boolean = false,
     val canContinue: Boolean = false,
+    val entryResults: List<PythonSourceEntryResult> = emptyList(),
 )
+
+/** The raw fresh observation of an execution group, available only under its allowed branch. */
+data class PythonSourceEntryResult(val binding: String, val label: String? = null)
 
 /** A recognized group's fresh entry match, available only under its allowed branch. */
 data class PythonSourceImageResult(
@@ -168,6 +173,8 @@ sealed interface PythonSourceValue {
     data class TupleLiteral(val items: List<PythonSourceValue>) : PythonSourceValue
     data class DictionaryLiteral(val entries: List<PythonSourceDictionaryEntry>) : PythonSourceValue
     data class ItemAccess(val collection: PythonSourceValue, val key: PythonSourceValue) : PythonSourceValue
+    data class EntryResult(val binding: String) : PythonSourceValue
+    data class WaitValue(val detection: PythonSourceValue, val timeout: PythonSourceValue) : PythonSourceValue
 }
 
 /** Ordered dictionary entries preserve ordinary Python key/value evaluation and duplicate keys. */
@@ -198,6 +205,7 @@ sealed interface PythonSourceTemplate {
     ) : PythonSourceTemplate
     data class TapObservedResult(val name: String, val duration: PythonSourceValue? = null) : PythonSourceTemplate
     data class Delay(val seconds: Double) : PythonSourceTemplate
+    data class DelayValue(val value: PythonSourceValue) : PythonSourceTemplate
     data class If(val condition: Boolean, val includeElse: Boolean = true) : PythonSourceTemplate
     data class ImageIf(
         val targetId: String,
@@ -468,7 +476,8 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
     insertBeforeRejection = nullableString("insert_before_rejection"),
     expressions = optJSONArray("expressions")?.mapObjects {
         PythonSourceExpression(it.getString("id"), it.getJSONObject("span").toSpan(),
-            it.getString("source_text"), PythonSourceValueParser().parse(it.getJSONObject("value")))
+            it.getString("source_text"), PythonSourceValueParser().parse(it.getJSONObject("value")),
+            it.toEntryResults())
     } ?: emptyList(),
 )
 
@@ -485,7 +494,12 @@ private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = Python
     canReturn = optBoolean("can_return", false),
     canBreak = optBoolean("can_break", false),
     canContinue = optBoolean("can_continue", false),
+    entryResults = toEntryResults(),
 )
+
+private fun JSONObject.toEntryResults(): List<PythonSourceEntryResult> = optJSONArray("entry_results")?.mapObjects {
+    PythonSourceEntryResult(it.getString("binding"), it.nullableString("label"))
+} ?: emptyList()
 
 private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
     when (val template = this@toJson) {
@@ -509,11 +523,12 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceTemplate.TapObservedResult -> put("kind", "tap_observed_result").put("name", template.name)
             .apply { template.duration?.let { put("duration", it.toJson()) } }
         is PythonSourceTemplate.Delay -> put("kind", "delay").put("seconds", template.seconds)
+        is PythonSourceTemplate.DelayValue -> put("kind", "delay_value").put("value", template.value.toJson())
         is PythonSourceTemplate.If -> put("kind", "if")
             .put("condition", JSONObject().put("kind", "boolean").put("value", template.condition))
             .put("include_else", template.includeElse)
         is PythonSourceTemplate.ImageIf -> put("kind", "image_if")
-            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
+            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds.timeoutJsonValue())
             .put("include_else", template.includeElse)
             .apply { template.threshold?.let { put("threshold", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
@@ -522,7 +537,7 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .apply { template.threshold?.let { put("threshold", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
         is PythonSourceTemplate.ColorIf -> put("kind", "color_if")
-            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
+            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds.timeoutJsonValue())
             .put("include_else", template.includeElse)
             .apply { template.threshold?.let { put("threshold", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
@@ -531,7 +546,7 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .apply { template.threshold?.let { put("threshold", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
         is PythonSourceTemplate.TextIf -> put("kind", "text_if")
-            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds)
+            .put("target_id", template.targetId).put("timeout_seconds", template.timeoutSeconds.timeoutJsonValue())
             .put("include_else", template.includeElse)
             .apply { template.minSimilarity?.let { put("min_similarity", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
@@ -540,7 +555,7 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .apply { template.minSimilarity?.let { put("min_similarity", it) } }
             .apply { template.region?.let { put("region", it.toJson()) } }
         is PythonSourceTemplate.ImagesIf -> put("kind", "images_if")
-            .put("condition", template.condition.toJson()).put("timeout_seconds", template.timeoutSeconds)
+            .put("condition", template.condition.toJson()).put("timeout_seconds", template.timeoutSeconds.timeoutJsonValue())
             .put("include_else", template.includeElse)
         is PythonSourceTemplate.ImagesExecutionGroup -> put("kind", "images_execution_group")
             .put("label", template.label).put("policy", template.policy).put("condition", template.condition.toJson())
@@ -584,6 +599,9 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
 }
 
 private fun PythonSourceValue.toJson(): JSONObject = PythonSourceValueSerializer().serialize(this)
+
+/** Retain the one numeric spelling JSONObject otherwise reduces to integer zero. */
+private fun Double.timeoutJsonValue(): Any = if (toRawBits() == Long.MIN_VALUE) "-0.0" else this
 
 private val binaryValueOperators = setOf("+", "-", "*", "/", "//", "%", "**", "and", "or",
     "==", "!=", "<", "<=", ">", ">=", "is", "is not", "in", "not in")
@@ -633,6 +651,10 @@ private class PythonSourceValueParser(private var remainingNodes: Int = 64) {
             })
             "item_access" -> PythonSourceValue.ItemAccess(parse(value.getJSONObject("collection"), depth + 1),
                 parse(value.getJSONObject("key"), depth + 1))
+            "entry_result" -> PythonSourceValue.EntryResult(value.getString("binding"))
+            "wait_value" -> PythonSourceValue.WaitValue(parse(value.getJSONObject("detection"), depth + 1).also {
+                require(it.isDetectionCheck()) { "A wait needs a supported detection check." }
+            }, parse(value.getJSONObject("timeout"), depth + 1))
             else -> throw IllegalArgumentException("Unsupported projected visual value.")
         }
     }
@@ -688,26 +710,26 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 .apply { value.threshold?.let { put("threshold", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ImageWait -> put("kind", "image_wait").put("target_id", value.targetId)
-                .put("timeout_seconds", value.timeoutSeconds)
+                .put("timeout_seconds", value.timeoutSeconds.timeoutJsonValue())
                 .apply { value.threshold?.let { put("threshold", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ColorCheck -> put("kind", "color_check").put("target_id", value.targetId)
                 .apply { value.threshold?.let { put("threshold", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ColorWait -> put("kind", "color_wait").put("target_id", value.targetId)
-                .put("timeout_seconds", value.timeoutSeconds)
+                .put("timeout_seconds", value.timeoutSeconds.timeoutJsonValue())
                 .apply { value.threshold?.let { put("threshold", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.TextCheck -> put("kind", "text_check").put("target_id", value.targetId)
                 .apply { value.minSimilarity?.let { put("min_similarity", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.TextWait -> put("kind", "text_wait").put("target_id", value.targetId)
-                .put("timeout_seconds", value.timeoutSeconds)
+                .put("timeout_seconds", value.timeoutSeconds.timeoutJsonValue())
                 .apply { value.minSimilarity?.let { put("min_similarity", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
             is PythonSourceValue.ImagesCheck -> put("kind", "images_check").put("condition", value.condition.toJson())
             is PythonSourceValue.ImagesWait -> put("kind", "images_wait").put("condition", value.condition.toJson())
-                .put("timeout_seconds", value.timeoutSeconds)
+                .put("timeout_seconds", value.timeoutSeconds.timeoutJsonValue())
             is PythonSourceValue.FunctionCall -> put("kind", "function_call").put("name", value.name)
                 .apply { if (value.arguments.isNotEmpty()) put("arguments", arguments(value.arguments, depth + 1)) }
             is PythonSourceValue.Binary -> {
@@ -729,9 +751,18 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 }))
             is PythonSourceValue.ItemAccess -> put("kind", "item_access")
                 .put("collection", serialize(value.collection, depth + 1)).put("key", serialize(value.key, depth + 1))
+            is PythonSourceValue.EntryResult -> put("kind", "entry_result").put("binding", value.binding)
+            is PythonSourceValue.WaitValue -> {
+                require(value.detection.isDetectionCheck()) { "A wait needs a supported detection check." }
+                put("kind", "wait_value").put("detection", serialize(value.detection, depth + 1))
+                    .put("timeout", serialize(value.timeout, depth + 1))
+            }
         }
     }
 }
+
+private fun PythonSourceValue.isDetectionCheck(): Boolean = this is PythonSourceValue.ImageCheck ||
+    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck || this is PythonSourceValue.ImagesCheck
 
 private fun PythonSourceImageCondition.toJson(): JSONObject {
     var remainingNodes = 64

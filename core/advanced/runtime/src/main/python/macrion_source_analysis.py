@@ -410,6 +410,35 @@ def _macro_call(node, method):
         node.func.attr == method and isinstance(node.func.value, ast.Name) and node.func.value.id == "macro"
 
 
+def _execution_group_entry(node):
+    """Recognize the owner of raw entry data, without asserting a positive image alias."""
+    if not isinstance(node, ast.With) or len(node.items) != 1:
+        return None
+    item = node.items[0]
+    call = item.context_expr
+    if not isinstance(item.optional_vars, ast.Name) or item.optional_vars.id == "macro" or \
+            not _macro_call(call, "execution_group") or len(call.args) > 1 or \
+            any(isinstance(argument, ast.Starred) for argument in call.args):
+        return None
+    keywords = {argument.arg: argument.value for argument in call.keywords}
+    if len(keywords) != len(call.keywords) or set(keywords) - {"name", "policy", "entry_check"} or \
+            (call.args and "name" in keywords):
+        return None
+    policy = keywords.get("policy")
+    if policy is not None and (not isinstance(policy, ast.Constant) or policy.value not in ("wait", "cancel", "concurrent")):
+        return None
+    check = keywords.get("entry_check")
+    if not isinstance(check, ast.Lambda) or check.args.posonlyargs or check.args.args or check.args.defaults or \
+            check.args.kwonlyargs or check.args.vararg or check.args.kwarg:
+        return None
+    binding = item.optional_vars.id
+    if any(binding in _written_names(child) for child in node.body):
+        return None
+    label = call.args[0] if call.args else keywords.get("name")
+    return {"binding": binding,
+            "label": label.value if isinstance(label, ast.Constant) and type(label.value) is str else None}
+
+
 def _written_names(node):
     """Conservative explicit writes; nested function/class bodies own their scopes."""
     names = set()
@@ -538,6 +567,8 @@ def _project_value(node, budget=None, depth=1):
         return {"kind": kind} if kind == "none" else {"kind": kind, "value": value}
     if isinstance(node, ast.Name):
         return {"kind": "reference", "name": _identifier(node.id)}
+    if isinstance(node, ast.Attribute) and node.attr == "entry_result" and isinstance(node.value, ast.Name):
+        return {"kind": "entry_result", "binding": _identifier(node.value.id)}
     if isinstance(node, (ast.List, ast.Tuple)):
         # A Starred item deliberately falls back to source editing below.
         return {"kind": "list" if isinstance(node, ast.List) else "tuple",
@@ -606,11 +637,13 @@ def _project_value(node, budget=None, depth=1):
         # details must not consume the surrounding expression's value-node budget.
         detection = _project_value(predicate.body, depth=1)
         timeout = _project_value(keywords["timeout"], depth=1)
-        if detection["kind"] not in ("image_check", "color_check", "text_check", "images_check") or \
-                timeout["kind"] not in ("int", "decimal") or timeout["value"] < 0:
+        if detection["kind"] not in ("image_check", "color_check", "text_check", "images_check"):
             raise ValueError("This detection wait needs the Python editor")
-        return {**detection, "kind": detection["kind"].replace("_check", "_wait"),
-                "timeout_seconds": timeout["value"]}
+        if timeout["kind"] in ("int", "decimal") and timeout["value"] >= 0:
+            return {**detection, "kind": detection["kind"].replace("_check", "_wait"),
+                    "timeout_seconds": timeout["value"]}
+        return {"kind": "wait_value", "detection": _project_value(predicate.body, budget, depth + 1),
+                "timeout": _project_value(keywords["timeout"], budget, depth + 1)}
     if isinstance(node.func, ast.Name):
         name = _identifier(node.func.id)
         arguments = [{"value": _project_value(argument, budget, depth + 1)} for argument in node.args]
@@ -620,7 +653,37 @@ def _project_value(node, budget=None, depth=1):
     raise ValueError("This call needs the Python editor")
 
 
-def _expression_fields(statement, statement_id, positions, tokens):
+def _validate_entry_results(value, entries):
+    """Authorize transient fresh-result references using the current parser's lexical scope."""
+    allowed = {entry["binding"] for entry in entries}
+
+    def visit(item):
+        if isinstance(item, dict):
+            if item.get("kind") == "entry_result" and item.get("binding") not in allowed:
+                raise ValueError("This fresh group result is not available in the selected source block.")
+            for child in item.values():
+                visit(child)
+        elif isinstance(item, list):
+            for child in item:
+                visit(child)
+
+    visit(value)
+
+
+def _action_arguments(call):
+    """Offer exact inputs of known macro actions and ordinary named calls, never generic attributes."""
+    known = {"report", "sleep", "tap", "swipe", "start_routine", "parallel"}
+    if not (isinstance(call.func, ast.Name) or any(_macro_call(call, method) for method in known)):
+        return []
+    if any(isinstance(argument, ast.Starred) for argument in call.args) or \
+            any(option.arg is None for option in call.keywords) or \
+            len({option.arg for option in call.keywords}) != len(call.keywords):
+        return []
+    return [("argument/" + str(index), argument) for index, argument in enumerate(call.args)] + \
+        [("keyword/" + option.arg, option.value) for option in call.keywords]
+
+
+def _expression_fields(statement, statement_id, positions, tokens, entry_results):
     candidates = []
     if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
         candidates.append(("value", statement.value))
@@ -634,6 +697,8 @@ def _expression_fields(statement, statement_id, positions, tokens):
             candidates.append(("count", statement.iter.args[0]))
         else:
             candidates.append(("iterable", statement.iter))
+    elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+        candidates.extend(_action_arguments(statement.value))
     fields = []
     for path, node in candidates:
         span = positions.span(node)
@@ -647,10 +712,11 @@ def _expression_fields(statement, statement_id, positions, tokens):
         try:
             value = _project_value(node)
             _value_source(value)  # Validate the complete folded value's depth/node budget too.
+            _validate_entry_results(value, entry_results)
         except (ValueError, TypeError, OverflowError, RecursionError):
             continue
         fields.append({"id": statement_id + "/expression/" + path, "span": span,
-                       "source_text": positions.text(span), "value": value})
+                       "source_text": positions.text(span), "value": value, "entry_results": entry_results})
     return fields
 
 
@@ -658,9 +724,12 @@ def _structure(tree, positions):
     """Map parser-owned list identities; no arbitrary source span is accepted."""
     blocks = {}
 
-    def visit(nodes, identity, is_module=False, groups=None, image_results=None, can_return=False, in_loop=False):
+    def visit(nodes, identity, is_module=False, groups=None, image_results=None, entry_groups=None, entry_results=None,
+              can_return=False, in_loop=False):
         groups = groups or {}
         image_results = image_results or {}
+        entry_groups = entry_groups or {}
+        entry_results = entry_results or {}
         reason = None
         indent = ""
         if not is_module:
@@ -676,42 +745,58 @@ def _structure(tree, positions):
         blocks[identity] = {"id": identity, "nodes": nodes, "module": is_module,
                             "indent": indent, "insert_rejection": reason,
                             "image_results": list(image_results.values()), "can_return": can_return,
-                            "can_break": in_loop, "can_continue": in_loop}
+                            "entry_results": list(entry_results.values()), "can_break": in_loop, "can_continue": in_loop}
         for index, node in enumerate(nodes):
             statement_id = identity + "/" + str(index)
             child_groups = groups
             child_results = image_results
+            child_entry_groups = entry_groups
+            child_entry_results = entry_results
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 child_groups = {}
                 child_results = {}
+                child_entry_groups = {}
+                child_entry_results = {}
             if getattr(node, "body", None):
                 body_groups = child_groups
                 body_results = child_results
+                body_entry_groups = child_entry_groups
+                body_entry_results = child_entry_results
                 results = _image_group_results(node)
                 if results:
                     body_groups = {**child_groups, results[0]["binding"]: results}
+                entry = _execution_group_entry(node)
+                if entry is not None:
+                    body_entry_groups = {**child_entry_groups, entry["binding"]: entry}
                 if isinstance(node, ast.If) and isinstance(node.test, ast.Attribute) and \
                         node.test.attr == "allowed" and isinstance(node.test.value, ast.Name):
                     results = child_groups.get(node.test.value.id)
                     if results is not None:
                         body_results = {**child_results, **{
                             (result["binding"], result.get("alias")): result for result in results}}
+                    entry = child_entry_groups.get(node.test.value.id)
+                    if entry is not None:
+                        body_entry_results = {**child_entry_results, entry["binding"]: entry}
                 body_can_return = True if isinstance(node, ast.FunctionDef) else \
                     False if isinstance(node, (ast.AsyncFunctionDef, ast.ClassDef)) else can_return
                 body_in_loop = False if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else \
                     True if isinstance(node, (ast.For, ast.AsyncFor, ast.While)) else in_loop
                 visit(node.body, statement_id + "/body", groups=body_groups, image_results=body_results,
+                      entry_groups=body_entry_groups, entry_results=body_entry_results,
                       can_return=body_can_return, in_loop=body_in_loop)
             for handler_index, handler in enumerate(getattr(node, "handlers", ())):
                 visit(handler.body, statement_id + "/handler/" + str(handler_index),
-                      groups=child_groups, image_results=child_results, can_return=can_return, in_loop=in_loop)
+                      groups=child_groups, image_results=child_results, entry_groups=child_entry_groups,
+                      entry_results=child_entry_results, can_return=can_return, in_loop=in_loop)
             for attribute in ("orelse", "finalbody"):
                 if getattr(node, attribute, None):
                     visit(getattr(node, attribute), statement_id + "/" + attribute,
-                          groups=child_groups, image_results=child_results, can_return=can_return, in_loop=in_loop)
+                          groups=child_groups, image_results=child_results, entry_groups=child_entry_groups,
+                          entry_results=child_entry_results, can_return=can_return, in_loop=in_loop)
             for case_index, case in enumerate(getattr(node, "cases", ())):
                 visit(case.body, statement_id + "/case/" + str(case_index),
-                      groups=child_groups, image_results=child_results, can_return=can_return, in_loop=in_loop)
+                      groups=child_groups, image_results=child_results, entry_groups=child_entry_groups,
+                      entry_results=child_entry_results, can_return=can_return, in_loop=in_loop)
 
     visit(tree.body, "statement", is_module=True)
     return blocks
@@ -720,6 +805,7 @@ def _structure(tree, positions):
 def _block_metadata(block):
     return {"id": block["id"], "can_insert": block["insert_rejection"] is None,
             "insert_rejection": block["insert_rejection"], "image_results": block["image_results"],
+            "entry_results": block["entry_results"],
             "can_return": block["can_return"], "can_break": block["can_break"],
             "can_continue": block["can_continue"]}
 
@@ -763,7 +849,7 @@ def _statements(nodes, path, positions, tokens, structure):
             "title": _title(node, positions),
             "span": positions.span(node),
             "fields": _literal_fields(node, identity, positions, tokens),
-            "expressions": _expression_fields(node, identity, positions, tokens),
+            "expressions": _expression_fields(node, identity, positions, tokens, structure[path]["entry_results"]),
             "blocks": blocks,
             **_statement_metadata(node, positions, tokens),
         })
@@ -780,6 +866,7 @@ def _analyze(source):
         "statements": [],
         "root_block": {"id": "statement", "label": "Program", "can_insert": False,
                        "insert_rejection": "Fix the Python draft before adding a visual step.", "image_results": [],
+                       "entry_results": [],
                        "can_return": False, "can_break": False, "can_continue": False},
     }
     try:
@@ -841,6 +928,21 @@ def _replace_expression_tree(tree, positions, span, replacement):
 
 
 def _same_expression_value(left, right):
+    if isinstance(left, dict) and isinstance(right, dict) and set(left) == set(right):
+        if left.get("kind") in ("image_wait", "color_wait", "text_wait", "images_wait") and \
+                left.get("kind") == right.get("kind"):
+            a, b = left["timeout_seconds"], right["timeout_seconds"]
+            # Legacy waits have one numeric timeout field, rather than an int or
+            # decimal value kind. JSONObject can serialize Double(2.0) as 2.
+            # Preserve the original expression for that unchanged numeric value,
+            # but keep the sign of zero meaningful just like decimal literals.
+            if type(a) not in (int, float) or type(b) not in (int, float) or a != b or \
+                    (a == 0 and math.copysign(1, a) != math.copysign(1, b)):
+                return False
+            return all(_same_expression_value(left[key], right[key]) for key in left if key != "timeout_seconds")
+        return all(_same_expression_value(left[key], right[key]) for key in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(_same_expression_value(a, b) for a, b in zip(left, right))
     # Decimal signed zero compares equal in ordinary dict equality. JSON preserves
     # that distinction, while sorted keys tolerate ordinary transport key ordering.
     return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
@@ -1118,6 +1220,7 @@ def _value_source(value, budget=None, depth=1):
         "binary": {"left", "operator", "right"}, "unary": {"operator", "operand"},
         "list": {"items"}, "tuple": {"items"}, "dictionary": {"entries"},
         "item_access": {"collection", "key"},
+        "entry_result": {"binding"}, "wait_value": {"detection", "timeout"},
     }.get(kind)
     optional = {"threshold", "region"} if kind in ("image_check", "image_wait", "color_check", "color_wait") else \
         {"min_similarity", "region"} if kind in ("text_check", "text_wait") else \
@@ -1126,6 +1229,16 @@ def _value_source(value, budget=None, depth=1):
         raise ValueError("The visual value fields are invalid.")
     if kind == "none":
         return "None"
+    if kind == "entry_result":
+        return _identifier(value["binding"]) + ".entry_result"
+    if kind == "wait_value":
+        detection = value["detection"]
+        if not isinstance(detection, dict) or detection.get("kind") not in ("image_check", "color_check", "text_check", "images_check"):
+            raise ValueError("A wait needs a supported detection check.")
+        rendered = _value_source(detection, budget, depth + 1)
+        timeout = _value_source(value["timeout"], budget, depth + 1)
+        # The timeout is an argument, evaluated once by Python before polling.
+        return "macro.wait_for(lambda: " + rendered + ", timeout=" + timeout + ")"
     if kind in ("list", "tuple"):
         items = value["items"]
         if not isinstance(items, list):
@@ -1203,6 +1316,8 @@ def _value_source(value, budget=None, depth=1):
     if kind in ("image_check", "color_check", "text_check", "images_check"):
         return detection
     timeout = value["timeout_seconds"]
+    if timeout == "-0.0":
+        timeout = -0.0
     if type(timeout) not in (int, float) or \
             (type(timeout) is float and not math.isfinite(timeout)) or timeout < 0:
         raise ValueError("Enter a finite nonnegative detection timeout.")
@@ -1211,6 +1326,7 @@ def _value_source(value, budget=None, depth=1):
 
 def _template_source(template, tree, block):
     """Only trusted templates produce code. Strings are always Python literals."""
+    _validate_entry_results(template, block["entry_results"])
     if not isinstance(template, dict):
         raise ValueError("Select a supported visual step.")
 
@@ -1226,6 +1342,8 @@ def _template_source(template, tree, block):
 
     def number(key):
         value = template.get(key)
+        if key == "timeout_seconds" and value == "-0.0":
+            value = -0.0
         if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)) or value < 0:
             raise ValueError("Enter a finite nonnegative number for " + key + ".")
         return repr(value)
@@ -1267,6 +1385,9 @@ def _template_source(template, tree, block):
     if kind == "delay":
         require_keys({"seconds"})
         return "macro.sleep(" + number("seconds") + ")"
+    if kind == "delay_value":
+        require_keys({"value"})
+        return "macro.sleep(" + _value_source(template["value"]) + ")"
     if kind in ("execution_group", "image_execution_group", "color_execution_group", "text_execution_group", "images_execution_group"):
         single = kind in ("image_execution_group", "color_execution_group", "text_execution_group")
         is_text = kind == "text_execution_group"
@@ -1402,6 +1523,8 @@ def apply_structure(source, request_json):
             if not isinstance(block_id, str) or block_id not in structure:
                 return reject("The selected source block no longer exists.")
             block = structure[block_id]
+            scope_owner = block_id
+            scope_value = request.get("template")
             if block["insert_rejection"]:
                 return reject(block["insert_rejection"])
             before = request.get("before_statement_id")
@@ -1437,6 +1560,10 @@ def apply_structure(source, request_json):
             field = next((field for field in _expressions(original) if field["id"] == request.get("field_id")), None)
             if field is None:
                 return reject("The selected supported expression no longer exists.")
+            owner = field["id"].split("/expression/", 1)[0].rsplit("/", 1)[0]
+            _validate_entry_results(request.get("value"), structure[owner]["entry_results"])
+            scope_owner = owner
+            scope_value = request.get("value")
             replacement = _value_source(request.get("value"))
             replacement_node = ast.parse(replacement, filename=_FILENAME, mode="eval").body
             start = positions.python_index(field["span"]["start"])
@@ -1479,6 +1606,11 @@ def apply_structure(source, request_json):
         actual = ast.parse(changed, filename=_FILENAME, mode="exec")
         if ast.dump(expected, include_attributes=False) != ast.dump(actual, include_attributes=False):
             return reject("The edit would also change surrounding Python code; use the Python editor for this layout.")
+        if operation != "delete":
+            # A new assignment/function/loop binding may shadow its group's name.
+            # The requested fresh references must remain authorized after the edit.
+            candidate_structure = _structure(actual, _Positions(changed))
+            _validate_entry_results(scope_value, candidate_structure[scope_owner]["entry_results"])
         patch = {"span": {"start": positions.utf16[start], "end": positions.utf16[end]},
                  "expected_text": source[start:end], "replacement_text": replacement}
         return _json({"applied": True, "analysis": candidate, "rejection": None, "source_patch": patch})

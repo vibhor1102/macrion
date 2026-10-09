@@ -4,6 +4,7 @@
 """Trusted tests of source projection and edits; authored snippets are never run."""
 
 import ast
+import copy
 import json
 import math
 from pathlib import Path
@@ -2506,6 +2507,280 @@ class SourceAnalysisTests(unittest.TestCase):
             loop = self.insert(program, template={"kind": "for_each", "name": "item", "iterable": selected["value"]})
             self.assert_structure_applied(program, loop)
             self.assertFalse(marker.exists())
+
+    def test_raw_fresh_entry_value_is_scoped_to_allowed_body_and_composes_with_item_arithmetic(self):
+        source = ("# 🙂 retained\r\n"
+                  "with macro.execution_group('Fresh', entry_check=lambda: macro.detect_image('ready')) as group:\r\n"
+                  "\tbefore = group.entry_result\r\n"
+                  "\tif group.allowed:\r\n"
+                  "\t\tx = group.entry_result['x'] + 2  # retain\r\n"
+                  "\t\tmacro.tap(x, group.entry_result['y'], duration=0.2)\r\n"
+                  "\telse:\r\n\t\tdenied = group.entry_result\r\n"
+                  "after = group.entry_result\r\n")
+        analysis = self.analyze(source)
+        group_body = analysis["statements"][0]["blocks"][0]
+        self.assertEqual([], group_body["entry_results"])
+        allowed, denied = group_body["statements"][1]["blocks"]
+        entry = {"binding": "group", "label": "Fresh"}
+        self.assertEqual([entry], allowed["entry_results"])
+        self.assertEqual([], denied["entry_results"])
+        self.assertEqual([], analysis["root_block"]["entry_results"])
+        fields = list(expressions_in(analysis))
+        self.assertFalse(any(field["source_text"] == "group.entry_result" for field in fields))
+        field = self.expression(analysis, "group.entry_result['x'] + 2")
+        self.assertEqual([entry], field["entry_results"])
+        self.assertEqual({"kind": "entry_result", "binding": "group"}, field["value"]["left"]["collection"])
+        replacement = {"kind": "binary", "operator": "+", "left": field["value"]["left"],
+                       "right": {"kind": "setting", "key": "offset"}}
+        changed = self.replace_expression(source, field, replacement)
+        self.assert_structure_applied(source, changed)
+        self.assertEqual(source.replace("group.entry_result['x'] + 2",
+                                       "(((group.entry_result)['x']) + (macro.setting('offset')))"),
+                         changed["analysis"]["source"])
+        inserted = self.insert(source, allowed["id"], {"kind": "report_value", "value": field["value"]["left"]})
+        self.assert_structure_applied(source, inserted)
+
+    def test_raw_entry_scope_resets_at_definitions_but_retains_outer_owners_in_nested_allowed_groups(self):
+        source = ("with macro.execution_group('Outer', entry_check=lambda: ready) as outer:\n"
+                  "    if outer.allowed:\n"
+                  "        def helper():\n            value = outer.entry_result\n"
+                  "        async def async_helper():\n            value = outer.entry_result\n"
+                  "        class Helper:\n            value = outer.entry_result\n"
+                  "        with macro.execution_group('Inner', entry_check=lambda: popup) as inner:\n"
+                  "            before = outer.entry_result\n"
+                  "            if inner.allowed:\n                value = [outer.entry_result, inner.entry_result]\n"
+                  "            else:\n                value = outer.entry_result\n")
+        analysis = self.analyze(source)
+        allowed = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        for definition in allowed["statements"][:3]:
+            block = definition["blocks"][0]
+            self.assertEqual([], block["entry_results"])
+            self.assertEqual([], block["statements"][0]["expressions"])
+            self.assert_rejected(source, self.insert(source, block["id"], {"kind": "report_value",
+                                                                        "value": {"kind": "entry_result", "binding": "outer"}}))
+        nested = allowed["statements"][3]["blocks"][0]
+        self.assertEqual([{"binding": "outer", "label": "Outer"}], nested["entry_results"])
+        inner_allowed, inner_denied = nested["statements"][1]["blocks"]
+        self.assertEqual([{"binding": "outer", "label": "Outer"}, {"binding": "inner", "label": "Inner"}],
+                         inner_allowed["entry_results"])
+        self.assertEqual([{"binding": "outer", "label": "Outer"}], inner_denied["entry_results"])
+        field = self.expression(analysis, "[outer.entry_result, inner.entry_result]")
+        self.assertEqual(inner_allowed["entry_results"], field["entry_results"])
+        self.assert_structure_applied(source, self.replace_expression(source, field, field["value"]))
+
+    def test_raw_entry_binding_mutations_and_forged_scope_cannot_authorize_fresh_values(self):
+        base = ("with macro.execution_group('Fresh', entry_check=lambda: ready) as group:\n"
+                "    if group.allowed:\n        value = 1\n")
+        entry = {"kind": "entry_result", "binding": "group"}
+        analysis = self.analyze(base)
+        allowed = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        field = self.expression(analysis, "1")
+        self.assert_structure_applied(base, self.replace_expression(base, field, entry))
+        self.assert_rejected(base, self.insert(base, "statement", {"kind": "report_value", "value": entry},
+                                              entry_results=[{"binding": "group", "label": "Forged"}]))
+        for mutation in ("group = other", "group.entry_result = other", "group.entry_result['x'] = 4", "del group", "group += other"):
+            with self.subTest(mutation=mutation):
+                source = base + "        " + mutation + "\n"
+                changed_analysis = self.analyze(source)
+                body = changed_analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+                self.assertEqual([], body["entry_results"])
+                literal = self.expression(changed_analysis, "1")
+                self.assert_rejected(source, self.replace_expression(source, literal, entry,
+                                    entry_results=[{"binding": "group", "label": "Forged"}]))
+                self.assert_rejected(source, self.insert(source, body["id"], {"kind": "delay_value", "value": entry}))
+        unrelated = "value = object.entry_result\n"
+        self.assertEqual([], list(expressions_in(self.analyze(unrelated))))
+        self.assert_rejected(base, self.replace_expression(base, field, {"kind": "entry_result", "binding": "other"}))
+        self.assert_rejected(base, self.replace_expression(base, field, entry, revision="stale"))
+        plain = "with macro.execution_group('Plain') as group:\n    if group.allowed:\n        value = 1\n"
+        self.assert_rejected(plain, self.replace_expression(plain, self.expression(self.analyze(plain), "1"), entry))
+        self.assertEqual([{"binding": "group", "label": "Fresh"}], allowed["entry_results"])
+
+    def test_raw_mixed_or_entry_is_available_without_promising_a_positive_alias(self):
+        check = ("macro.check_screen({'ready': {'kind': 'image', 'target': 'ready'}, "
+                 "'label': {'kind': 'text', 'target': 'start'}}, lambda found: found['ready'] or found['label'])")
+        source = ("with macro.execution_group('Either', entry_check=lambda: " + check + ") as group:\n"
+                  "    if group.allowed:\n        observed = group.entry_result\n")
+        analysis = self.analyze(source)
+        body = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual([], body["image_results"])
+        self.assertEqual([{"binding": "group", "label": "Either"}], body["entry_results"])
+        field = self.expression(analysis, "group.entry_result")
+        self.assertEqual({"kind": "entry_result", "binding": "group"}, field["value"])
+        selected = {"kind": "item_access", "collection": field["value"], "key": {"kind": "text", "value": "ready"}}
+        self.assert_structure_applied(source, self.replace_expression(source, field, selected))
+        self.assert_rejected(source, self.insert(source, body["id"], {"kind": "tap_group_result", "binding": "group", "alias": "ready"}))
+
+    def test_new_fresh_entry_references_must_keep_authority_in_the_regenerated_program(self):
+        source = ("with macro.execution_group('Fresh', entry_check=lambda: ready) as group:\n"
+                  "    if group.allowed:\n        pass\n")
+        body = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        entry = {"kind": "entry_result", "binding": "group"}
+        templates = [
+            {"kind": "assign", "name": "group", "value": entry},
+            {"kind": "for_each", "name": "group", "iterable": entry},
+            {"kind": "function", "name": "helper", "parameters": [{"name": "group", "default": entry}]},
+        ]
+        for template in templates[:2]:
+            with self.subTest(template=template):
+                self.assert_rejected(source, self.insert(source, body["id"], template))
+        # A parameter belongs to the new function; its default reads the parent
+        # once at definition time and does not shadow the surrounding group.
+        self.assert_structure_applied(source, self.insert(source, body["id"], templates[2]))
+        self.assert_structure_applied(source, self.insert(source, body["id"],
+                                     {"kind": "assign", "name": "saved", "value": entry}))
+
+    def test_dynamic_waits_and_delays_render_ordinary_values_and_literal_waits_stay_compatible(self):
+        checks = [{"kind": "image_check", "target_id": "ready"}, {"kind": "color_check", "target_id": "red"},
+                  {"kind": "text_check", "target_id": "start", "min_similarity": 90},
+                  {"kind": "images_check", "condition": {"kind": "all", "children": [
+                      {"kind": "image", "alias": "a", "target_id": "ready"},
+                      {"kind": "color", "alias": "b", "target_id": "red"}]}}]
+        timeout = {"kind": "binary", "operator": "+", "left": {"kind": "setting", "key": "timeout"},
+                   "right": {"kind": "function_call", "name": "extra_seconds", "arguments": []}}
+        for check in checks:
+            with self.subTest(kind=check["kind"]):
+                wait = {"kind": "wait_value", "detection": check, "timeout": timeout}
+                result = self.insert("", template={"kind": "assign", "name": "observed", "value": wait})
+                self.assert_structure_applied("", result)
+                field = next(expressions_in(result["analysis"]))
+                self.assertEqual(wait, field["value"])
+                self.assert_structure_applied(result["analysis"]["source"],
+                                             self.replace_expression(result["analysis"]["source"], field, wait))
+                conditional = self.insert("", template={"kind": "value_if", "value": wait, "include_else": True})
+                self.assert_structure_applied("", conditional)
+                legacy = {**check, "kind": check["kind"].replace("_check", "_wait"), "timeout_seconds": 2.5}
+                old = self.insert("", template={"kind": "assign", "name": "observed", "value": legacy})
+                self.assert_structure_applied("", old)
+                self.assertEqual(legacy, next(expressions_in(old["analysis"]))["value"])
+        delay = self.insert("# keep\r\n", template={"kind": "delay_value", "value": timeout})
+        self.assert_structure_applied("# keep\r\n", delay)
+        self.assertEqual("# keep\r\nmacro.sleep(((macro.setting('timeout')) + (extra_seconds())))\r\n",
+                         delay["analysis"]["source"])
+        self.assertEqual(timeout, next(expressions_in(delay["analysis"]))["value"])
+
+    def test_legacy_wait_timeout_transport_retains_unchanged_source_and_signed_zero(self):
+        detectors = ("macro.detect_image('ready')", "macro.detect_color('red')", "macro.detect_text('start')",
+                     "macro.check_images({'a': {'target': 'ready'}}, lambda found: found['a'])")
+        for detector in detectors:
+            for spelling in ("2.0", "2e0", "2", "-0.0"):
+                with self.subTest(detector=detector, spelling=spelling):
+                    text = "macro.wait_for(lambda: " + detector + ", timeout = " + spelling + " )"
+                    source = "# 🙂 retain\r\nobserved = [" + text + "]  # exact\r\n"
+                    field = self.expression(self.analyze(source), "[" + text + "]")
+                    value = copy.deepcopy(field["value"])
+                    # Emulate JSONObject's integral Double transport and the
+                    # explicit sentinel used for its negative-zero exception.
+                    value["items"][0]["timeout_seconds"] = "-0.0" if spelling == "-0.0" else 2
+                    result = self.replace_expression(source, field, value)
+                    self.assert_structure_applied(source, result)
+                    self.assertEqual(source, result["analysis"]["source"])
+                    if spelling == "-0.0":
+                        value["items"][0]["timeout_seconds"] = 0
+                        changed = self.replace_expression(source, field, value)
+                        self.assert_structure_applied(source, changed)
+                        self.assertNotEqual(source, changed["analysis"]["source"])
+        template = {"kind": "image_if", "target_id": "ready", "timeout_seconds": "-0.0", "include_else": False}
+        inserted = self.insert("", template=template)
+        self.assert_structure_applied("", inserted)
+        self.assertIn("timeout=-0.0", inserted["analysis"]["source"])
+        for invalid in ("0.0", "-1.0", "nan", True):
+            with self.subTest(invalid=invalid):
+                self.assert_rejected("", self.insert("", template={**template, "timeout_seconds": invalid}))
+
+    def test_wait_timeout_evaluates_once_outside_repeated_predicate_and_analysis_executes_nothing(self):
+        calls = []
+        class MacroProbe:
+            def detect_image(self, target):
+                calls.append(("detect", target))
+                return {"x": 4, "y": 7} if calls.count(("detect", target)) == 3 else None
+            def wait_for(self, predicate, timeout):
+                self.assert_timeout = timeout
+                return next(found for _ in range(3) if (found := predicate()))
+            def sleep(self, seconds):
+                calls.append(("sleep", seconds))
+        def seconds():
+            calls.append("timeout")
+            return 3
+        typed = {"kind": "wait_value", "detection": {"kind": "image_check", "target_id": "ready"},
+                 "timeout": {"kind": "function_call", "name": "seconds", "arguments": []}}
+        macro = MacroProbe()
+        self.assertEqual({"x": 4, "y": 7}, eval(analyzer._value_source(typed), {"macro": macro, "seconds": seconds}))
+        self.assertEqual(3, macro.assert_timeout)
+        self.assertEqual(["timeout", ("detect", "ready"), ("detect", "ready"), ("detect", "ready")], calls)
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "must-not-exist"
+            source = ("def seconds():\n    open(" + repr(str(marker)) + ", 'w').write('bad')\n    return 2\n"
+                      "observed = macro.wait_for(lambda: macro.detect_image('ready'), timeout=seconds())\n"
+                      "macro.sleep(seconds())\n")
+            analysis = self.analyze(source)
+            field = self.expression(analysis, "macro.wait_for(lambda: macro.detect_image('ready'), timeout=seconds())")
+            self.assertEqual(typed, field["value"])
+            self.assert_structure_applied(source, self.replace_expression(source, field, typed))
+            self.assert_structure_applied(source, self.insert(source, template={"kind": "delay_value", "value": typed["timeout"]}))
+            self.assertFalse(marker.exists())
+
+    def test_known_action_arguments_reopen_exact_fields_without_changing_call_order_or_sibling_values(self):
+        source = ("# 🙂 keep\r\nmacro.tap(  x + 2, y, duration = macro.setting('hold') )  # target\r\n"
+                  "macro.swipe(1, 2, 3, 4, duration=0.4)\r\n"
+                  "macro.report(['done', total])\r\nmacro.sleep(round_delay)\r\n"
+                  "consume(first, fallback = choose(2))\r\n")
+        analysis = self.analyze(source)
+        fields = list(expressions_in(analysis))
+        self.assertEqual(12, len(fields))
+        self.assertEqual(["argument/0", "argument/1", "keyword/duration"],
+                         [field["id"].split("/expression/")[1] for field in analysis["statements"][0]["expressions"]])
+        field = self.expression(analysis, "macro.setting('hold')")
+        replacement = {"kind": "binary", "operator": "+", "left": field["value"], "right": {"kind": "decimal", "value": 0.1}}
+        result = self.replace_expression(source, field, replacement)
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("macro.setting('hold')", "((macro.setting('hold')) + (0.1))"), result["analysis"]["source"])
+        argument = self.expression(analysis, "choose(2)")
+        changed = self.replace_expression(source, argument, {"kind": "none"})
+        self.assert_structure_applied(source, changed)
+        self.assertEqual(source.replace("choose(2)", "None"), changed["analysis"]["source"])
+        unchanged = self.replace_expression(source, field, field["value"])
+        self.assert_structure_applied(source, unchanged)
+        self.assertEqual(source, unchanged["analysis"]["source"])
+        self.assert_rejected(source, self.replace_expression(source, field, replacement, revision="stale"))
+
+    def test_unknown_attribute_actions_unpacking_and_comment_bearing_arguments_keep_source_fallback(self):
+        calls = ("object.tap(1, 2)", "macro.unknown(1)", "consume(*items, value=2)",
+                 "consume(1, **options)", "macro.tap(*coordinates, duration=2)",
+                 "macro.tap((left +  # retain\n           2), right)")
+        for call in calls:
+            with self.subTest(call=call):
+                source = call + "\n"
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"])
+                fields = list(expressions_in(analysis))
+                if call.startswith("macro.tap((left"):
+                    self.assertEqual(["right"], [field["source_text"] for field in fields])
+                else:
+                    self.assertEqual([], fields)
+                self.assertEqual(source, analysis["source"])
+
+    def test_wait_value_limits_include_detection_timeout_and_reject_invalid_wrappers(self):
+        check = {"kind": "image_check", "target_id": "ready"}
+        timeout = {"kind": "function_call", "name": "seconds", "arguments": [{"value": {"kind": "none"}}] * 61}
+        value = {"kind": "wait_value", "detection": check, "timeout": timeout}
+        accepted = self.insert("", template={"kind": "assign", "name": "observed", "value": value})
+        self.assert_structure_applied("", accepted)
+        self.assertEqual(value, next(expressions_in(accepted["analysis"]))["value"])
+        too_wide = {**value, "timeout": {**timeout, "arguments": timeout["arguments"] + [{"value": {"kind": "none"}}]}}
+        deep_timeout = {"kind": "reference", "name": "timeout"}
+        for _ in range(6):
+            deep_timeout = {"kind": "unary", "operator": "+", "operand": deep_timeout}
+        boundary = {"kind": "wait_value", "detection": check, "timeout": deep_timeout}
+        self.assert_structure_applied("", self.insert("", template={"kind": "assign", "name": "observed", "value": boundary}))
+        invalid = [too_wide, {**boundary, "timeout": {"kind": "unary", "operator": "+", "operand": deep_timeout}},
+                   {"kind": "wait_value", "detection": {"kind": "reference", "name": "ready"}, "timeout": {"kind": "int", "value": 2}},
+                   {"kind": "wait_value", "detection": {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 2},
+                    "timeout": {"kind": "int", "value": 2}},
+                   {**value, "source": "evil()"}]
+        for typed in invalid:
+            with self.subTest(value=typed):
+                self.assert_rejected("", self.insert("", template={"kind": "assign", "name": "observed", "value": typed}))
 
     def test_invalid_or_nonliteral_replacement_leaves_the_original_program_intact(self):
         source = "delay = 3\n"

@@ -69,6 +69,10 @@ COLLECTIONS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/collections.py"
 ).read_text(encoding="utf-8")
+OPERATION_VALUES_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/operation-values.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -109,6 +113,114 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_operation_values_uses_selected_bounds_and_fresh_arithmetic_gesture_arguments(self):
+        phase = "ready"
+        checks = {"ready": 0, "held": 0, "done": 0}
+        selected = {
+            "settle_seconds": 0.2, "search_seconds": 5.0,
+            "hold_seconds": 1.0, "swipe_seconds": 0.6, "tap_offset": 8,
+        }
+        waits = []
+        positive_sleeps = []
+        runtimes = []
+        results = []
+        failures = []
+        output = Output()
+
+        class ObservedRuntime(macrion_authored_program.Runtime):
+            def __init__(self, on_event=None):
+                super().__init__(on_event=on_event)
+                runtimes.append(self)
+
+            def wait_for(self, predicate, timeout, poll_interval=0.02):
+                waits.append(timeout)
+                return super().wait_for(predicate, timeout, poll_interval)
+
+            def sleep(self, seconds):
+                if seconds > 0:
+                    positive_sleeps.append(seconds)
+                return super().sleep(seconds)
+
+        def observed(x):
+            return {"x": x, "y": 67, "frameWidth": 400, "frameHeight": 800}
+
+        def reply(operation, payload):
+            nonlocal phase
+            if operation == "read_setting":
+                self.assertEqual({"key": payload["key"]}, payload)
+                return {"value": selected[payload["key"]]}
+            if operation == "detect_image":
+                target = payload["target"]
+                self.assertEqual({"target": target}, payload)
+                self.assertEqual(phase, target, "Next detection must follow the completed gesture")
+                checks[target] += 1
+                if target == "ready":
+                    return {"match": observed(12 if checks[target] == 1 else 40)}
+                if target == "held":
+                    return {"match": observed(65 if checks[target] == 1 else 100)}
+                return {"match": observed(200)}
+            if operation == "tap":
+                self.assertEqual("ready", phase)
+                self.assertEqual(2, checks["ready"])
+                self.assertEqual({"x": 48.0, "y": 67.0, "durationMs": 1000}, payload,
+                                 "Offset arithmetic must use fresh admission x=40, not earlier x=12")
+                phase = "held"
+            else:
+                self.assertEqual("swipe", operation)
+                self.assertEqual("held", phase)
+                self.assertEqual(2, checks["held"])
+                self.assertEqual({
+                    "startX": 100.0, "startY": 67.0,
+                    "endX": 200.0, "endY": 67.0, "durationMs": 600,
+                }, payload, "Computed swipe must use fresh x=100 plus one quarter of the current frame")
+                phase = "done"
+            return {"completed": True}
+
+        bridge = Bridge(reply)
+        snapshot = {
+            "id": "operation-values-proof", "revision": 1, "name": "Operation values proof",
+            "targets": ["ready", "held", "done"], "settings": selected,
+        }
+
+        def execute():
+            try:
+                results.append(run_source(OPERATION_VALUES_SOURCE, json.dumps(snapshot), output, bridge))
+            except BaseException as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=execute, daemon=True)
+        with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+            thread.start()
+            try:
+                thread.join(3)
+                self.assertFalse(thread.is_alive(), f"The operation values proof did not finish: {output.errors}")
+            finally:
+                if thread.is_alive() and runtimes:
+                    runtimes[0].stop_macro()
+                thread.join(1)
+
+        self.assertFalse(thread.is_alive(), "The test must drain its managed peer even after failure")
+        self.assertEqual([], failures)
+        self.assertEqual([], output.errors)
+        self.assertEqual("done", phase)
+        self.assertEqual("completed", results[0]["status"])
+        self.assertEqual([{"name": "Operation values roundtrip", "status": "completed"}], results[0]["routines"])
+        self.assertEqual([5.0, 5.0, 5.0], waits)
+        self.assertEqual([0.2], positive_sleeps)
+        self.assertEqual([
+            "tap_offset", "search_seconds", "settle_seconds", "hold_seconds",
+            "search_seconds", "swipe_seconds", "search_seconds",
+        ], [payload["key"] for operation, payload in bridge.requests if operation == "read_setting"])
+        self.assertEqual([
+            "detect_image", "detect_image", "tap", "detect_image", "detect_image", "swipe", "detect_image",
+        ], [operation for operation, _ in bridge.requests if operation != "read_setting"])
+        self.assertEqual([
+            "Operation values: tap offset 8 pixels",
+            "Fresh Ready long press completed",
+            "Fresh Held swipe completed",
+            "Operation values proof passed: offset 8; bounded waits; derived delay; fresh long press and swipe",
+        ], output.messages)
+
     def test_prepared_collections_iterates_in_order_and_completes_its_only_peer_without_screen_work(self):
         outputs = Output()
         results = []

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="operation_parameter_edit_argument">Edit argument %1$d: %2$s</string>
+    <string name="operation_parameter_edit_keyword">Edit %1$s: %2$s</string>
+</resources>

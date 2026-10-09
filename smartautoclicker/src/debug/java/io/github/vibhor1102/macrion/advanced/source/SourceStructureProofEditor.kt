@@ -15,11 +15,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -146,6 +148,23 @@ private data class DeleteSelection(val revision: String, val statement: PythonSo
 
 private data class ExpressionSelection(val revision: String, val field: PythonSourceExpression)
 
+/** Only recognized fresh entries in this source suite are offered by nested value forms. */
+private val LocalProofEntryResults = staticCompositionLocalOf<List<PythonSourceEntryResult>> { emptyList() }
+
+@Composable
+private fun ProofScopedValueDialog(
+    entryResults: List<PythonSourceEntryResult>,
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalProofEntryResults provides entryResults) {
+        ProofEditorDialog(onDismissRequest, title, text, confirmButton, dismissButton)
+    }
+}
+
 @Composable
 private fun ExpressionDialog(
     selection: ExpressionSelection,
@@ -158,12 +177,19 @@ private fun ExpressionDialog(
     onApply: (PythonSourceValue) -> Unit,
 ) {
     var draft by remember { mutableStateOf(selection.field.value.toProofDraft()) }
-    val value = draft.toValue()
-    ProofEditorDialog(
+    val value = draft.toValue(selection.field.entryResults)
+    ProofScopedValueDialog(
+        entryResults = selection.field.entryResults,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.control_flow_authoring_proof_edit_expression)) },
         text = {
             Column(Modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val argumentIndex = selection.field.id.substringAfterLast("/argument/", "").toIntOrNull()
+                val keyword = selection.field.id.substringAfterLast("/keyword/", "")
+                if (argumentIndex != null) Text(stringResource(R.string.operation_value_authoring_proof_argument, argumentIndex + 1),
+                    style = MaterialTheme.typography.titleSmall)
+                else if (keyword.isNotEmpty()) Text(stringResource(R.string.operation_value_authoring_proof_keyword, keyword),
+                    style = MaterialTheme.typography.titleSmall)
                 Text(selection.field.sourceText, style = MaterialTheme.typography.bodySmall)
                 ProofValueEditor(draft, { draft = it }, imageTargets, colorTargets, textTargets, settings)
                 if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
@@ -233,14 +259,14 @@ private fun InsertDialog(
 ) {
     var chosen by remember { mutableStateOf(ProofTemplate.REPORT) }
     var text by remember { mutableStateOf("Visual authoring verified") }
-    var delay by remember { mutableStateOf("1") }
+    var delay by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = "1.0")) }
     var condition by remember { mutableStateOf(true) }
     var includeElse by remember { mutableStateOf(true) }
     var targetId by remember { mutableStateOf(imageTargets.firstOrNull()?.first.orEmpty()) }
     var colorTargetId by remember { mutableStateOf(colorTargets.firstOrNull()?.first.orEmpty()) }
     var textTargetId by remember { mutableStateOf(textTargets.firstOrNull()?.first.orEmpty()) }
     var minSimilarity by remember { mutableStateOf("") }
-    var timeout by remember { mutableStateOf("5") }
+    var timeout by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = "5.0")) }
     var threshold by remember { mutableStateOf("") }
     var region by remember { mutableStateOf(ProofRegionDraft()) }
     var name by remember { mutableStateOf("routine") }
@@ -281,8 +307,9 @@ private fun InsertDialog(
     var iterableDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.LIST)) }
     var whileDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.BOOLEAN)) }
 
-    val delayValue = delay.nonnegativeDouble()
-    val timeoutValue = timeout.nonnegativeDouble()
+    val entryResults = selection.block.entryResults
+    val delayValue = delay.toDurationValue(entryResults)
+    val timeoutValue = timeout.toDurationValue(entryResults)
     val thresholdValue = threshold.imageThresholdOverride()
     val thresholdValid = threshold.isBlank() || thresholdValue != null
     val similarityValue = minSimilarity.textSimilarityOverride()
@@ -290,39 +317,54 @@ private fun InsertDialog(
     val tapDrafts = listOf(xDraft, yDraft) + if (tapDurationEnabled) listOf(tapDurationDraft) else emptyList()
     val swipeDrafts = listOf(xDraft, yDraft, endXDraft, endYDraft) +
         if (swipeDurationEnabled) listOf(swipeDurationDraft) else emptyList()
-    val tapValues = tapDrafts.toGestureValues()
-    val swipeValues = swipeDrafts.toGestureValues()
-    val tapDuration = if (tapDurationEnabled) tapDurationDraft.toValue() else null
+    val tapValues = tapDrafts.toGestureValues(entryResults)
+    val swipeValues = swipeDrafts.toGestureValues(entryResults)
+    val tapDuration = if (tapDurationEnabled) tapDurationDraft.toValue(entryResults) else null
     val tapDurationValid = !tapDurationEnabled || tapDuration != null
     val template: PythonSourceTemplate? = when (chosen) {
         ProofTemplate.REPORT -> PythonSourceTemplate.Report(text)
-        ProofTemplate.DELAY -> delayValue?.let { PythonSourceTemplate.Delay(it) }
+        ProofTemplate.DELAY -> delayValue?.let {
+            if (it is PythonSourceValue.DecimalLiteral) PythonSourceTemplate.Delay(it.value)
+            else PythonSourceTemplate.DelayValue(it)
+        }
         ProofTemplate.TAP -> tapValues?.let { PythonSourceTemplate.Tap(it[0], it[1], it.getOrNull(2)) }
         ProofTemplate.SWIPE -> swipeValues?.let {
             PythonSourceTemplate.Swipe(it[0], it[1], it[2], it[3], it.getOrNull(4))
         }
         ProofTemplate.IF -> PythonSourceTemplate.If(condition, includeElse)
         ProofTemplate.IMAGE_IF -> if (targetId.isNotBlank() && timeoutValue != null && thresholdValid && region.isValid) {
-            PythonSourceTemplate.ImageIf(targetId, timeoutValue, includeElse, thresholdValue, region.toRegion())
+            if (timeoutValue is PythonSourceValue.DecimalLiteral) PythonSourceTemplate.ImageIf(
+                targetId, timeoutValue.value, includeElse, thresholdValue, region.toRegion())
+            else timeout.toWaitValue(PythonSourceValue.ImageCheck(targetId, thresholdValue, region.toRegion()), entryResults)
+                    ?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
         } else null
         ProofTemplate.IMAGE_GROUP -> if (targetId.isNotBlank() && groupLabel.isNotBlank() && thresholdValid && region.isValid) {
             PythonSourceTemplate.ImageExecutionGroup(groupLabel, policy.value, targetId, thresholdValue, region.toRegion())
         } else null
         ProofTemplate.COLOR_IF -> if (colorTargetId.isNotBlank() && timeoutValue != null && thresholdValid && region.isValid) {
-            PythonSourceTemplate.ColorIf(colorTargetId, timeoutValue, includeElse, thresholdValue, region.toRegion())
+            if (timeoutValue is PythonSourceValue.DecimalLiteral) PythonSourceTemplate.ColorIf(
+                colorTargetId, timeoutValue.value, includeElse, thresholdValue, region.toRegion())
+            else timeout.toWaitValue(PythonSourceValue.ColorCheck(colorTargetId, thresholdValue, region.toRegion()), entryResults)
+                    ?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
         } else null
         ProofTemplate.COLOR_GROUP -> if (colorTargetId.isNotBlank() && groupLabel.isNotBlank() && thresholdValid && region.isValid) {
             PythonSourceTemplate.ColorExecutionGroup(groupLabel, policy.value, colorTargetId, thresholdValue, region.toRegion())
         } else null
         ProofTemplate.TEXT_IF -> if (textTargetId.isNotBlank() && timeoutValue != null && similarityValid && region.isValid) {
-            PythonSourceTemplate.TextIf(textTargetId, timeoutValue, includeElse, similarityValue, region.toRegion())
+            if (timeoutValue is PythonSourceValue.DecimalLiteral) PythonSourceTemplate.TextIf(
+                textTargetId, timeoutValue.value, includeElse, similarityValue, region.toRegion())
+            else timeout.toWaitValue(PythonSourceValue.TextCheck(textTargetId, similarityValue, region.toRegion()), entryResults)
+                    ?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
         } else null
         ProofTemplate.TEXT_GROUP -> if (textTargetId.isNotBlank() && groupLabel.isNotBlank() && similarityValid && region.isValid) {
             PythonSourceTemplate.TextExecutionGroup(groupLabel, policy.value, textTargetId, similarityValue, region.toRegion())
         } else null
-        ProofTemplate.IMAGES_IF -> timeoutValue?.let { seconds ->
-            imagesCondition.toCondition()?.let { PythonSourceTemplate.ImagesIf(it, seconds, includeElse) }
-        }
+        ProofTemplate.IMAGES_IF -> if (timeoutValue != null) imagesCondition.toCondition()?.let { condition ->
+            if (timeoutValue is PythonSourceValue.DecimalLiteral) PythonSourceTemplate.ImagesIf(condition,
+                timeoutValue.value, includeElse)
+            else timeout.toWaitValue(PythonSourceValue.ImagesCheck(condition), entryResults)
+                    ?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
+        } else null
         ProofTemplate.IMAGES_GROUP -> if (groupLabel.isNotBlank()) imagesCondition.toCondition()
             ?.let { PythonSourceTemplate.ImagesExecutionGroup(groupLabel, policy.value, it) } else null
         ProofTemplate.GROUP -> groupLabel.takeIf(String::isNotBlank)
@@ -331,37 +373,38 @@ private fun InsertDialog(
         ProofTemplate.TAP_RESULT -> selection.block.imageResults.firstOrNull {
             it.binding == resultBinding && it.alias == resultAlias
         }?.takeIf { tapDurationValid }?.let { PythonSourceTemplate.TapGroupResult(it.binding, it.alias, tapDuration) }
-        ProofTemplate.REPEAT -> repeatDraft.toValue()?.let { PythonSourceTemplate.RepeatValue(it) }
-        ProofTemplate.FOR_EACH -> if (forEachName.isPythonProofIdentifier()) iterableDraft.toValue()
+        ProofTemplate.REPEAT -> repeatDraft.toValue(entryResults)?.let { PythonSourceTemplate.RepeatValue(it) }
+        ProofTemplate.FOR_EACH -> if (forEachName.isPythonProofIdentifier()) iterableDraft.toValue(entryResults)
             ?.let { PythonSourceTemplate.ForEach(forEachName, it) } else null
-        ProofTemplate.WHILE -> whileDraft.toValue()?.let { PythonSourceTemplate.While(it) }
+        ProofTemplate.WHILE -> whileDraft.toValue(entryResults)?.let { PythonSourceTemplate.While(it) }
         ProofTemplate.BREAK -> PythonSourceTemplate.Break.takeIf { selection.block.canBreak }
         ProofTemplate.CONTINUE -> PythonSourceTemplate.Continue.takeIf { selection.block.canContinue }
         ProofTemplate.FUNCTION -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
             parameters.toParameters()?.let { PythonSourceTemplate.Function(functionName, it) }
         }
         ProofTemplate.CALL -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
-            arguments.toArguments()?.let { PythonSourceTemplate.Call(functionName, it) }
+            arguments.toArguments(entryResults)?.let { PythonSourceTemplate.Call(functionName, it) }
         }
         ProofTemplate.RETURN -> if (!selection.block.canReturn) null else if (!returnValue) {
             PythonSourceTemplate.Return()
-        } else valueDraft.toValue()?.let { PythonSourceTemplate.Return(it) }
+        } else valueDraft.toValue(entryResults)?.let { PythonSourceTemplate.Return(it) }
         ProofTemplate.START_ROUTINE -> if (name.isPythonProofIdentifier() && label.isNotBlank()) {
-            arguments.toArguments()?.let { PythonSourceTemplate.StartRoutine(name, label, it) }
+            arguments.toArguments(entryResults)?.let { PythonSourceTemplate.StartRoutine(name, label, it) }
         } else null
         ProofTemplate.PARALLEL -> if (name.isPythonProofIdentifier() && label.isNotBlank()) {
-            arguments.toArguments()?.let { PythonSourceTemplate.Parallel(name, label, it) }
+            arguments.toArguments(entryResults)?.let { PythonSourceTemplate.Parallel(name, label, it) }
         } else null
         ProofTemplate.STOP_MACRO -> PythonSourceTemplate.StopMacro
-        ProofTemplate.ASSIGN -> if (variableName.isPythonProofIdentifier()) valueDraft.toValue()
+        ProofTemplate.ASSIGN -> if (variableName.isPythonProofIdentifier()) valueDraft.toValue(entryResults)
             ?.let { PythonSourceTemplate.Assign(variableName, it) } else null
-        ProofTemplate.VALUE_IF -> valueDraft.toValue()?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
-        ProofTemplate.REPORT_VALUE -> valueDraft.toValue()?.let { PythonSourceTemplate.ReportValue(it) }
+        ProofTemplate.VALUE_IF -> valueDraft.toValue(entryResults)?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
+        ProofTemplate.REPORT_VALUE -> valueDraft.toValue(entryResults)?.let { PythonSourceTemplate.ReportValue(it) }
         ProofTemplate.TAP_OBSERVED -> variableName.takeIf { it.isPythonProofIdentifier() && tapDurationValid }
             ?.let { PythonSourceTemplate.TapObservedResult(it, tapDuration) }
     }
 
-    ProofEditorDialog(
+    ProofScopedValueDialog(
+        entryResults = entryResults,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.source_structure_proof_insert_title)) },
         text = {
@@ -394,8 +437,10 @@ private fun InsertDialog(
                         text, { text = it }, R.string.source_structure_proof_text,
                     )
                     ProofTemplate.DELAY -> {
-                        ProofField(delay, { delay = it }, R.string.source_structure_proof_seconds, delayValue == null)
-                        if (delayValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
+                        Text(stringResource(R.string.operation_value_authoring_proof_delay_notice),
+                            style = MaterialTheme.typography.bodySmall)
+                        ProofValueEditor(delay, { delay = it }, imageTargets, colorTargets, textTargets, settings)
+                        if (delayValue == null) Text(stringResource(R.string.operation_value_authoring_proof_duration_invalid))
                     }
                     ProofTemplate.TAP, ProofTemplate.SWIPE -> {
                         Text(stringResource(R.string.gesture_authoring_proof_coordinates_notice),
@@ -449,8 +494,7 @@ private fun InsertDialog(
                         else ProofThresholdField(threshold, { threshold = it }, isColor)
                         ProofRegionEditor(region, { region = it })
                         if (chosen == ProofTemplate.IMAGE_IF || chosen == ProofTemplate.COLOR_IF || chosen == ProofTemplate.TEXT_IF) {
-                            ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
-                            if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
+                            ProofWaitTimeoutEditor(timeout, { timeout = it }, imageTargets, colorTargets, textTargets, settings)
                         } else {
                             ProofField(groupLabel, { groupLabel = it }, R.string.source_structure_proof_group_label, groupLabel.isBlank())
                             Text(stringResource(if (isText) R.string.text_authoring_proof_group_notice
@@ -491,8 +535,7 @@ private fun InsertDialog(
                     ProofTemplate.IMAGES_IF, ProofTemplate.IMAGES_GROUP -> {
                         ProofImagesConditionEditor(imagesCondition, { imagesCondition = it }, imageTargets, colorTargets, textTargets)
                         if (chosen == ProofTemplate.IMAGES_IF) {
-                            ProofField(timeout, { timeout = it }, R.string.source_structure_proof_timeout, timeoutValue == null)
-                            if (timeoutValue == null) Text(stringResource(R.string.source_structure_proof_nonnegative_number))
+                            ProofWaitTimeoutEditor(timeout, { timeout = it }, imageTargets, colorTargets, textTargets, settings)
                         } else {
                             ProofField(groupLabel, { groupLabel = it }, R.string.source_structure_proof_group_label,
                                 groupLabel.isBlank())
@@ -616,6 +659,7 @@ private enum class ProofValueKind(val label: Int) {
     DICTIONARY(R.string.collection_authoring_proof_dictionary),
     ITEM_ACCESS(R.string.collection_authoring_proof_item_access),
     REFERENCE(R.string.source_structure_proof_value_reference),
+    ENTRY_RESULT(R.string.operation_value_authoring_proof_entry_result),
     SETTING(R.string.source_structure_proof_value_setting),
     IMAGE_CHECK(R.string.source_structure_proof_value_image_check),
     IMAGE_WAIT(R.string.source_structure_proof_value_image_wait),
@@ -648,7 +692,8 @@ private data class ProofValueDraft(
     val colorTargetId: String = "",
     val textTargetId: String = "",
     val minSimilarity: String = "",
-    val timeout: String = "5",
+    val timeout: ProofValueDraft? = null,
+    val entryBinding: String = "",
     val threshold: String = "",
     val region: ProofRegionDraft = ProofRegionDraft(),
     val imagesCondition: ProofImagesConditionDraft = defaultImagesCondition(emptyList()),
@@ -663,6 +708,8 @@ private data class ProofValueDraft(
     val collection: ProofValueDraft? = null,
     val itemKey: ProofValueDraft? = null,
 ) {
+    val timeoutDraft: ProofValueDraft get() = timeout ?: ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = "5.0")
+    private val hasNestedWaitTimeout: Boolean get() = kind.isWaitingKind() && !timeoutDraft.isLegacyTimeout()
     private val children: List<ProofValueDraft> get() = when (kind) {
         ProofValueKind.FUNCTION_CALL -> arguments.map { it.value }
         ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> listOfNotNull(left, right)
@@ -670,10 +717,12 @@ private data class ProofValueDraft(
         ProofValueKind.LIST, ProofValueKind.TUPLE -> items
         ProofValueKind.DICTIONARY -> entries.flatMap { listOf(it.key, it.value) }
         ProofValueKind.ITEM_ACCESS -> listOfNotNull(collection, itemKey)
+        ProofValueKind.IMAGE_WAIT, ProofValueKind.COLOR_WAIT, ProofValueKind.TEXT_WAIT, ProofValueKind.IMAGES_WAIT ->
+            if (hasNestedWaitTimeout) listOf(timeoutDraft) else emptyList()
         else -> emptyList()
     }
-    val nodeCount: Int get() = 1 + children.sumOf { it.nodeCount }
-    val depth: Int get() = 1 + (children.maxOfOrNull { it.depth } ?: 0)
+    val nodeCount: Int get() = 1 + children.sumOf { it.nodeCount } + if (hasNestedWaitTimeout) 1 else 0
+    val depth: Int get() = 1 + maxOf(children.maxOfOrNull { it.depth } ?: 0, if (hasNestedWaitTimeout) 1 else 0)
 
     fun withinBounds(): Boolean = nodeCount <= 64 && depth <= 8 &&
         (kind != ProofValueKind.FUNCTION_CALL || arguments.size <= 64)
@@ -690,10 +739,12 @@ private data class ProofValueDraft(
                 ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "items") else null,
             itemKey = itemKey ?: if (next == ProofValueKind.ITEM_ACCESS)
                 ProofValueDraft(kind = ProofValueKind.INTEGER, integer = "0") else null,
+            timeout = timeout ?: if (next.isWaitingKind())
+                ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = "5.0") else null,
         )
     }
 
-    fun toValue(): PythonSourceValue? {
+    fun toValue(entryResults: List<PythonSourceEntryResult>? = null): PythonSourceValue? {
         if (!withinBounds()) return null
         val thresholdValue = threshold.imageThresholdOverride()
         if (kind in listOf(ProofValueKind.IMAGE_CHECK, ProofValueKind.IMAGE_WAIT, ProofValueKind.COLOR_CHECK, ProofValueKind.COLOR_WAIT) &&
@@ -708,47 +759,83 @@ private data class ProofValueDraft(
             ProofValueKind.DECIMAL -> decimal.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { PythonSourceValue.DecimalLiteral(it) }
             ProofValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
             ProofValueKind.LIST, ProofValueKind.TUPLE -> {
-                val values = items.map { it.toValue() ?: return null }
+                val values = items.map { it.toValue(entryResults) ?: return null }
                 if (kind == ProofValueKind.LIST) PythonSourceValue.ListLiteral(values)
                 else PythonSourceValue.TupleLiteral(values)
             }
             ProofValueKind.DICTIONARY -> PythonSourceValue.DictionaryLiteral(entries.map {
-                PythonSourceDictionaryEntry(it.key.toValue() ?: return null, it.value.toValue() ?: return null)
+                PythonSourceDictionaryEntry(it.key.toValue(entryResults) ?: return null, it.value.toValue(entryResults) ?: return null)
             })
             ProofValueKind.ITEM_ACCESS -> {
-                val source = collection?.toValue()
-                val key = itemKey?.toValue()
+                val source = collection?.toValue(entryResults)
+                val key = itemKey?.toValue(entryResults)
                 if (source == null || key == null) null else PythonSourceValue.ItemAccess(source, key)
             }
             ProofValueKind.REFERENCE -> reference.takeIf { it.isPythonProofIdentifier() }?.let { PythonSourceValue.Reference(it) }
+            ProofValueKind.ENTRY_RESULT -> entryBinding.takeIf { binding -> binding.isPythonProofIdentifier() &&
+                (entryResults == null || entryResults.any { it.binding == binding }) }?.let { PythonSourceValue.EntryResult(it) }
             ProofValueKind.SETTING -> settingKey.takeIf(String::isNotBlank)?.let { PythonSourceValue.Setting(it) }
             ProofValueKind.IMAGE_CHECK -> targetId.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, thresholdValue, region.toRegion()) }
-            ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeout.nonnegativeDouble()
-                ?.let { PythonSourceValue.ImageWait(targetId, it, thresholdValue, region.toRegion()) } else null
+            ProofValueKind.IMAGE_WAIT -> if (targetId.isNotBlank()) timeoutDraft
+                .toWaitValue(PythonSourceValue.ImageCheck(targetId, thresholdValue, region.toRegion()), entryResults) else null
             ProofValueKind.COLOR_CHECK -> colorTargetId.takeIf(String::isNotBlank)
                 ?.let { PythonSourceValue.ColorCheck(it, thresholdValue, region.toRegion()) }
-            ProofValueKind.COLOR_WAIT -> if (colorTargetId.isNotBlank()) timeout.nonnegativeDouble()
-                ?.let { PythonSourceValue.ColorWait(colorTargetId, it, thresholdValue, region.toRegion()) } else null
+            ProofValueKind.COLOR_WAIT -> if (colorTargetId.isNotBlank()) timeoutDraft
+                .toWaitValue(PythonSourceValue.ColorCheck(colorTargetId, thresholdValue, region.toRegion()), entryResults) else null
             ProofValueKind.TEXT_CHECK -> textTargetId.takeIf(String::isNotBlank)
                 ?.let { PythonSourceValue.TextCheck(it, similarityValue, region.toRegion()) }
-            ProofValueKind.TEXT_WAIT -> if (textTargetId.isNotBlank()) timeout.nonnegativeDouble()
-                ?.let { PythonSourceValue.TextWait(textTargetId, it, similarityValue, region.toRegion()) } else null
+            ProofValueKind.TEXT_WAIT -> if (textTargetId.isNotBlank()) timeoutDraft
+                .toWaitValue(PythonSourceValue.TextCheck(textTargetId, similarityValue, region.toRegion()), entryResults) else null
             ProofValueKind.IMAGES_CHECK -> imagesCondition.toCondition()?.let { PythonSourceValue.ImagesCheck(it) }
-            ProofValueKind.IMAGES_WAIT -> timeout.nonnegativeDouble()?.let { seconds ->
-                imagesCondition.toCondition()?.let { PythonSourceValue.ImagesWait(it, seconds) }
+            ProofValueKind.IMAGES_WAIT -> imagesCondition.toCondition()?.let {
+                timeoutDraft.toWaitValue(PythonSourceValue.ImagesCheck(it), entryResults)
             }
             ProofValueKind.FUNCTION_CALL -> functionName.takeIf { it.isPythonProofIdentifier() }?.let { name ->
-                arguments.toArguments()?.let { PythonSourceValue.FunctionCall(name, it) }
+                arguments.toArguments(entryResults)?.let { PythonSourceValue.FunctionCall(name, it) }
             }
             ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> {
-                val l = left?.toValue()
-                val r = right?.toValue()
+                val l = left?.toValue(entryResults)
+                val r = right?.toValue(entryResults)
                 if (l == null || r == null || proofOperators(kind).none { it.value == operator }) null
                 else PythonSourceValue.Binary(l, operator, r)
             }
-            ProofValueKind.UNARY -> operand?.toValue()?.takeIf { proofOperators(kind).any { it.value == operator } }
+            ProofValueKind.UNARY -> operand?.toValue(entryResults)?.takeIf { proofOperators(kind).any { it.value == operator } }
                 ?.let { PythonSourceValue.Unary(operator, it) }
         }
+    }
+}
+
+private fun ProofValueKind.isWaitingKind(): Boolean = this in setOf(ProofValueKind.IMAGE_WAIT,
+    ProofValueKind.COLOR_WAIT, ProofValueKind.TEXT_WAIT, ProofValueKind.IMAGES_WAIT)
+
+/** Keep the original numeric wait projection for its original literal form. */
+private fun ProofValueDraft.isLegacyTimeout(): Boolean = kind == ProofValueKind.DECIMAL && decimal.nonnegativeDouble() != null
+
+private fun ProofValueDraft.toDurationValue(entryResults: List<PythonSourceEntryResult>? = null): PythonSourceValue? =
+    toValue(entryResults)?.takeUnless { value ->
+        value is PythonSourceValue.DecimalLiteral && value.value < 0.0 ||
+            value is PythonSourceValue.IntegerLiteral && value.value < 0
+    }
+
+private fun ProofValueDraft.withinWaitBounds(): Boolean = withinBounds() &&
+    (isLegacyTimeout() || nodeCount + 2 <= 64 && depth + 1 <= 8)
+
+private fun ProofValueDraft.toWaitValue(
+    detection: PythonSourceValue,
+    entryResults: List<PythonSourceEntryResult>? = null,
+): PythonSourceValue? {
+    if (!withinWaitBounds()) return null
+    val duration = toDurationValue(entryResults) ?: return null
+    if (duration !is PythonSourceValue.DecimalLiteral) return PythonSourceValue.WaitValue(detection, duration)
+    return when (detection) {
+        is PythonSourceValue.ImageCheck -> PythonSourceValue.ImageWait(detection.targetId, duration.value,
+            detection.threshold, detection.region)
+        is PythonSourceValue.ColorCheck -> PythonSourceValue.ColorWait(detection.targetId, duration.value,
+            detection.threshold, detection.region)
+        is PythonSourceValue.TextCheck -> PythonSourceValue.TextWait(detection.targetId, duration.value,
+            detection.minSimilarity, detection.region)
+        is PythonSourceValue.ImagesCheck -> PythonSourceValue.ImagesWait(detection.condition, duration.value)
+        else -> null
     }
 }
 
@@ -829,22 +916,37 @@ private fun PythonSourceValue.toProofDraft(): ProofValueDraft = when (this) {
     is PythonSourceValue.ItemAccess -> ProofValueDraft(kind = ProofValueKind.ITEM_ACCESS,
         collection = collection.toProofDraft(), itemKey = key.toProofDraft())
     is PythonSourceValue.Reference -> ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = name)
+    is PythonSourceValue.EntryResult -> ProofValueDraft(kind = ProofValueKind.ENTRY_RESULT, entryBinding = binding)
     is PythonSourceValue.Setting -> ProofValueDraft(kind = ProofValueKind.SETTING, settingKey = key)
     is PythonSourceValue.ImageCheck -> ProofValueDraft(kind = ProofValueKind.IMAGE_CHECK, targetId = targetId,
         threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
     is PythonSourceValue.ImageWait -> ProofValueDraft(kind = ProofValueKind.IMAGE_WAIT, targetId = targetId,
-        timeout = timeoutSeconds.toString(), threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+        timeout = ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = timeoutSeconds.toString()),
+        threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
     is PythonSourceValue.ColorCheck -> ProofValueDraft(kind = ProofValueKind.COLOR_CHECK, colorTargetId = targetId,
         threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
     is PythonSourceValue.ColorWait -> ProofValueDraft(kind = ProofValueKind.COLOR_WAIT, colorTargetId = targetId,
-        timeout = timeoutSeconds.toString(), threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
+        timeout = ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = timeoutSeconds.toString()),
+        threshold = threshold?.toString().orEmpty(), region = region.toProofDraft())
     is PythonSourceValue.TextCheck -> ProofValueDraft(kind = ProofValueKind.TEXT_CHECK, textTargetId = targetId,
         minSimilarity = minSimilarity?.toString().orEmpty(), region = region.toProofDraft())
     is PythonSourceValue.TextWait -> ProofValueDraft(kind = ProofValueKind.TEXT_WAIT, textTargetId = targetId,
-        timeout = timeoutSeconds.toString(), minSimilarity = minSimilarity?.toString().orEmpty(), region = region.toProofDraft())
+        timeout = ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = timeoutSeconds.toString()),
+        minSimilarity = minSimilarity?.toString().orEmpty(), region = region.toProofDraft())
     is PythonSourceValue.ImagesCheck -> ProofValueDraft(kind = ProofValueKind.IMAGES_CHECK, imagesCondition = condition.toProofDraft())
     is PythonSourceValue.ImagesWait -> ProofValueDraft(kind = ProofValueKind.IMAGES_WAIT,
-        imagesCondition = condition.toProofDraft(), timeout = timeoutSeconds.toString())
+        imagesCondition = condition.toProofDraft(),
+        timeout = ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = timeoutSeconds.toString()))
+    is PythonSourceValue.WaitValue -> detection.toProofDraft().copy(
+        kind = when (detection) {
+            is PythonSourceValue.ImageCheck -> ProofValueKind.IMAGE_WAIT
+            is PythonSourceValue.ColorCheck -> ProofValueKind.COLOR_WAIT
+            is PythonSourceValue.TextCheck -> ProofValueKind.TEXT_WAIT
+            is PythonSourceValue.ImagesCheck -> ProofValueKind.IMAGES_WAIT
+            else -> ProofValueKind.IMAGE_WAIT
+        },
+        timeout = timeout.toProofDraft(),
+    )
     is PythonSourceValue.FunctionCall -> ProofValueDraft(kind = ProofValueKind.FUNCTION_CALL, functionName = name,
         arguments = arguments.map { ProofArgumentDraft(value = it.value.toProofDraft(), named = it.name != null,
             name = it.name.orEmpty()) })
@@ -862,9 +964,9 @@ private fun PythonSourceValue.toProofDraft(): ProofValueDraft = when (this) {
 private fun List<ProofValueDraft>.gestureValuesWithinBounds(): Boolean =
     sumOf { it.nodeCount } <= 64 && all { it.withinBounds() }
 
-private fun List<ProofValueDraft>.toGestureValues(): List<PythonSourceValue>? {
+private fun List<ProofValueDraft>.toGestureValues(entryResults: List<PythonSourceEntryResult>? = null): List<PythonSourceValue>? {
     if (!gestureValuesWithinBounds()) return null
-    return map { it.toValue() ?: return null }
+    return map { it.toValue(entryResults) ?: return null }
 }
 
 /** Keep collection rows readable without opening every nested value editor at once. */
@@ -876,6 +978,7 @@ private fun ProofValueDraft.collectionSummary(): String {
         ProofValueKind.DECIMAL -> decimal
         ProofValueKind.TEXT -> text
         ProofValueKind.REFERENCE -> reference
+        ProofValueKind.ENTRY_RESULT -> LocalProofEntryResults.current.firstOrNull { it.binding == entryBinding }?.label ?: entryBinding
         ProofValueKind.SETTING -> settingKey
         ProofValueKind.FUNCTION_CALL -> functionName
         else -> stringResource(kind.label)
@@ -920,6 +1023,28 @@ private fun ProofGestureDurationEditor(
 }
 
 @Composable
+private fun ProofWaitTimeoutEditor(
+    draft: ProofValueDraft,
+    onChange: (ProofValueDraft) -> Unit,
+    imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
+    textTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    canReplace: (ProofValueDraft) -> Boolean = { it.withinWaitBounds() },
+) {
+    val entryResults = LocalProofEntryResults.current
+    ProofNestedForm {
+        Text(stringResource(R.string.source_structure_proof_timeout), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.operation_value_authoring_proof_timeout_notice), style = MaterialTheme.typography.bodySmall)
+        ProofValueEditor(draft, onChange, imageTargets, colorTargets, textTargets, settings,
+            canReplace = { it.withinWaitBounds() && canReplace(it) })
+        if (!draft.withinWaitBounds() || draft.toDurationValue(entryResults) == null) {
+            Text(stringResource(R.string.operation_value_authoring_proof_duration_invalid), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
 private fun ProofValueEditor(
     draft: ProofValueDraft,
     onChange: (ProofValueDraft) -> Unit,
@@ -930,13 +1055,17 @@ private fun ProofValueEditor(
     literalOnly: Boolean = false,
     canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
 ) {
+    val entryResults = LocalProofEntryResults.current
     Text(stringResource(R.string.source_structure_proof_value_type), style = MaterialTheme.typography.titleSmall)
-    ProofValueKind.entries.filter { !literalOnly || it in proofDefaultValueKinds }.chunked(2).forEach { options ->
+    ProofValueKind.entries.filter { (!literalOnly || it in proofDefaultValueKinds) &&
+        (it != ProofValueKind.ENTRY_RESULT || entryResults.isNotEmpty()) }.chunked(2).forEach { options ->
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             options.forEach { option ->
                 val replacement = draft.changeKind(option).copy(
                     colorTargetId = draft.colorTargetId.ifBlank { colorTargets.firstOrNull()?.first.orEmpty() },
                     textTargetId = draft.textTargetId.ifBlank { textTargets.firstOrNull()?.first.orEmpty() },
+                    entryBinding = draft.entryBinding.takeIf { binding -> entryResults.any { it.binding == binding } }
+                        ?: entryResults.firstOrNull()?.binding.orEmpty(),
                     imagesCondition = if ((colorTargets.isNotEmpty() || textTargets.isNotEmpty()) &&
                         option in listOf(ProofValueKind.IMAGES_CHECK, ProofValueKind.IMAGES_WAIT) &&
                         draft.imagesCondition.leaves().all { it.targetId.isBlank() }) {
@@ -1072,6 +1201,19 @@ private fun ProofValueEditor(
                 R.string.source_structure_proof_variable_name, !draft.reference.isPythonProofIdentifier())
             Text(stringResource(R.string.source_structure_proof_reference_notice), style = MaterialTheme.typography.bodySmall)
         }
+        ProofValueKind.ENTRY_RESULT -> {
+            Text(stringResource(R.string.operation_value_authoring_proof_entry_notice), style = MaterialTheme.typography.bodySmall)
+            entryResults.forEach { result ->
+                TextButton(enabled = draft.entryBinding != result.binding,
+                    onClick = { onChange(draft.copy(entryBinding = result.binding)) }) {
+                    Text(result.label ?: result.binding)
+                }
+            }
+            entryResults.firstOrNull { it.binding == draft.entryBinding }?.let { result ->
+                Text(result.label ?: result.binding, style = MaterialTheme.typography.labelMedium)
+            } ?: Text(stringResource(R.string.operation_value_authoring_proof_no_entry),
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         ProofValueKind.SETTING -> {
             if (settings.isEmpty()) {
                 ProofField(draft.settingKey, { onChange(draft.copy(settingKey = it)) },
@@ -1099,8 +1241,9 @@ private fun ProofValueEditor(
             else ProofThresholdField(draft.threshold, { onChange(draft.copy(threshold = it)) }, isColor)
             ProofRegionEditor(draft.region, { onChange(draft.copy(region = it)) })
             if (isWait) {
-                ProofField(draft.timeout, { onChange(draft.copy(timeout = it)) },
-                    R.string.source_structure_proof_timeout, draft.timeout.nonnegativeDouble() == null)
+                ProofWaitTimeoutEditor(draft.timeoutDraft, { onChange(draft.copy(timeout = it)) },
+                    imageTargets, colorTargets, textTargets, settings,
+                    canReplace = { canReplace(draft.copy(timeout = it)) })
             }
             Text(stringResource(if (isText && isWait) R.string.text_authoring_proof_wait_notice
                 else if (isText) R.string.text_authoring_proof_check_notice
@@ -1112,8 +1255,9 @@ private fun ProofValueEditor(
         ProofValueKind.IMAGES_CHECK, ProofValueKind.IMAGES_WAIT -> {
             ProofImagesConditionEditor(draft.imagesCondition, { onChange(draft.copy(imagesCondition = it)) }, imageTargets, colorTargets, textTargets)
             if (draft.kind == ProofValueKind.IMAGES_WAIT) {
-                ProofField(draft.timeout, { onChange(draft.copy(timeout = it)) },
-                    R.string.source_structure_proof_timeout, draft.timeout.nonnegativeDouble() == null)
+                ProofWaitTimeoutEditor(draft.timeoutDraft, { onChange(draft.copy(timeout = it)) },
+                    imageTargets, colorTargets, textTargets, settings,
+                    canReplace = { canReplace(draft.copy(timeout = it)) })
             }
             Text(stringResource(if (draft.imagesCondition.hasText) R.string.text_authoring_proof_mixed_value_notice
                 else if (draft.imagesCondition.hasColors) R.string.color_authoring_proof_mixed_value_notice
@@ -1168,7 +1312,7 @@ private fun ProofValueEditor(
                 style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (draft.toValue() == null) {
+    if (draft.toValue(entryResults) == null) {
         Text(stringResource(R.string.source_structure_proof_value_invalid), style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -1212,7 +1356,7 @@ private fun List<ProofParameterDraft>.toParameters(): List<PythonSourceParameter
 private fun List<ProofArgumentDraft>.argumentsWithinBounds(): Boolean = size <= 64 &&
     1 + sumOf { it.value.nodeCount } <= 64 && 1 + (maxOfOrNull { it.value.depth } ?: 0) <= 8
 
-private fun List<ProofArgumentDraft>.toArguments(): List<PythonSourceArgument>? {
+private fun List<ProofArgumentDraft>.toArguments(entryResults: List<PythonSourceEntryResult>? = null): List<PythonSourceArgument>? {
     if (!argumentsWithinBounds()) return null
     val keywordNames = mutableSetOf<String>()
     var sawNamed = false
@@ -1227,7 +1371,7 @@ private fun List<ProofArgumentDraft>.toArguments(): List<PythonSourceArgument>? 
             if (sawNamed) return null
             null
         }
-        PythonSourceArgument(argument.value.toValue() ?: return null, name)
+        PythonSourceArgument(argument.value.toValue(entryResults) ?: return null, name)
     }
 }
 
@@ -1307,7 +1451,7 @@ private fun ProofArgumentsEditor(
     TextButton(enabled = arguments.size < 64 && canReplace(appended), onClick = { onChange(appended) }) {
         Text(stringResource(R.string.function_authoring_proof_add_argument))
     }
-    if (arguments.toArguments() == null) {
+    if (arguments.toArguments(LocalProofEntryResults.current) == null) {
         Text(stringResource(R.string.function_authoring_proof_arguments_invalid), style = MaterialTheme.typography.bodySmall)
     }
 }

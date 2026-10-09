@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal architecture proof controls, not approved production UI. -->
+    <string name="operation_value_saved_proof_create" translatable="false">Create operation values proof</string>
+    <string name="operation_value_saved_proof_create_notice" translatable="false">Load the prepared macro, open the gesture playground and press Play. Bounded waits and a derived delay precede a fresh offset long press and computed swipe: Ready → Held → Done, then the macro completes. Change Tap offset from 8 to 16 in Settings, reset the playground and replay to compare. Keep the overlay clear of the pattern.</string>
+</resources>

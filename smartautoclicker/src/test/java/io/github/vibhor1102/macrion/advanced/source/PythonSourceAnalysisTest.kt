@@ -1260,6 +1260,145 @@ class PythonSourceAnalysisTest {
         assertEquals(valid.size, calls)
     }
 
+    @Test
+    fun `operation values transport typed fresh observations and dynamic wait durations without generated code`() = runTest {
+        val observedX = PythonSourceValue.ItemAccess(PythonSourceValue.EntryResult("group"), PythonSourceValue.TextLiteral("x"))
+        val seconds = PythonSourceValue.Binary(PythonSourceValue.Setting("timeout"), "+",
+            PythonSourceValue.FunctionCall("extra_seconds"))
+        val wait = PythonSourceValue.WaitValue(PythonSourceValue.TextCheck("start", 90), seconds)
+        val templates = listOf(PythonSourceTemplate.DelayValue(seconds), PythonSourceTemplate.ReportValue(observedX),
+            PythonSourceTemplate.ValueIf(wait))
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            val request = JSONObject(arguments.last())
+            assertEquals("insert", request.getString("operation"))
+            val template = request.getJSONObject("template")
+            when (calls++) {
+                0 -> {
+                    assertEquals("delay_value", template.getString("kind"))
+                    val duration = template.getJSONObject("value")
+                    assertEquals("binary", duration.getString("kind"))
+                    assertEquals("timeout", duration.getJSONObject("left").getString("key"))
+                    assertEquals("extra_seconds", duration.getJSONObject("right").getString("name"))
+                }
+                1 -> {
+                    val lookup = template.getJSONObject("value")
+                    assertEquals("item_access", lookup.getString("kind"))
+                    assertEquals("entry_result", lookup.getJSONObject("collection").getString("kind"))
+                    assertEquals("group", lookup.getJSONObject("collection").getString("binding"))
+                    assertEquals("x", lookup.getJSONObject("key").getString("value"))
+                }
+                2 -> {
+                    val serialized = template.getJSONObject("value")
+                    assertEquals("wait_value", serialized.getString("kind"))
+                    assertEquals("text_check", serialized.getJSONObject("detection").getString("kind"))
+                    assertEquals(90, serialized.getJSONObject("detection").getInt("min_similarity"))
+                    assertEquals("binary", serialized.getJSONObject("timeout").getString("kind"))
+                    assertTrue(template.getBoolean("include_else"))
+                }
+            }
+            assertFalse(request.has("entry_results"))
+            JSONObject().put("applied", false).put("analysis", analysisJson("# exact\n"))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { analyzer.applyStructure("# exact\n",
+            PythonSourceStructureRequest.Insert("revision", "statement/0/body", null, it)) }
+        assertEquals(3, calls)
+    }
+
+    @Test
+    fun `projected operation inputs carry parser owned fresh scope and reopen dynamic wait children`() = runTest {
+        val text = "macro.wait_for(lambda: macro.detect_image('ready'), timeout=group.entry_result['timeout'])"
+        val source = "observed = $text\r\n"
+        val span = PythonSourceSpan(source.indexOf(text), source.indexOf(text) + text.length)
+        val entries = JSONArray().put(JSONObject().put("binding", "group").put("label", "Fresh:🙂"))
+        val timeout = JSONObject().put("kind", "item_access")
+            .put("collection", JSONObject().put("kind", "entry_result").put("binding", "group"))
+            .put("key", JSONObject().put("kind", "text").put("value", "timeout"))
+        val value = JSONObject().put("kind", "wait_value")
+            .put("detection", JSONObject().put("kind", "image_check").put("target_id", "ready"))
+            .put("timeout", timeout)
+        val expression = JSONObject().put("id", "statement/0/body/0/expression/value")
+            .put("span", JSONObject().put("start", span.start).put("end", span.end))
+            .put("source_text", text).put("value", value).put("entry_results", entries)
+        val child = statementJson("statement/0/body/0", "Assign", "observed", source.length)
+            .put("expressions", JSONArray().put(expression))
+        val body = JSONObject().put("id", "statement/0/body").put("label", "Body")
+            .put("entry_results", entries).put("statements", JSONArray().put(child))
+        val statement = statementJson("statement/0", "If", "if group.allowed", source.length)
+            .put("blocks", JSONArray().put(body))
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson(source).put("statements", JSONArray().put(statement)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val analysis = analyzer.analyze(source)
+        val block = analysis.statements.single().blocks.single()
+        assertEquals(listOf(PythonSourceEntryResult("group", "Fresh:🙂")), block.entryResults)
+        assertTrue(block.imageResults.isEmpty())
+        val projected = block.statements.single().expressions.single()
+        assertEquals(block.entryResults, projected.entryResults)
+        assertEquals(PythonSourceValue.WaitValue(PythonSourceValue.ImageCheck("ready"),
+            PythonSourceValue.ItemAccess(PythonSourceValue.EntryResult("group"), PythonSourceValue.TextLiteral("timeout"))), projected.value)
+        assertEquals(span, projected.span)
+        assertEquals(text, projected.sourceText)
+        assertTrue(analysis.rootBlock!!.entryResults.isEmpty())
+    }
+
+    @Test
+    fun `dynamic waits share full tree budgets and reject arbitrary checks before transport`() = runTest {
+        val check = PythonSourceValue.ImageCheck("ready")
+        var deepest: PythonSourceValue = PythonSourceValue.Reference("timeout")
+        repeat(6) { deepest = PythonSourceValue.Unary("+", deepest) }
+        val valid = listOf(PythonSourceValue.WaitValue(check, deepest),
+            PythonSourceValue.WaitValue(check, PythonSourceValue.FunctionCall("seconds",
+                List(61) { PythonSourceArgument(PythonSourceValue.NoneLiteral) })))
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        valid.forEach { analyzer.applyStructure("", PythonSourceStructureRequest.ReplaceExpression("revision", "field", it)) }
+        val invalid = listOf(PythonSourceValue.WaitValue(check, PythonSourceValue.Unary("+", deepest)),
+            PythonSourceValue.WaitValue(check, PythonSourceValue.FunctionCall("seconds",
+                List(62) { PythonSourceArgument(PythonSourceValue.NoneLiteral) })),
+            PythonSourceValue.WaitValue(PythonSourceValue.Reference("ready"), PythonSourceValue.IntegerLiteral(2)),
+            PythonSourceValue.WaitValue(PythonSourceValue.ImageWait("ready", 2.0), PythonSourceValue.IntegerLiteral(2)))
+        invalid.forEach {
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.ReplaceExpression("revision", "field", it))
+                throw AssertionError("Invalid dynamic wait values must be rejected")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        assertEquals(valid.size, calls)
+    }
+
+    @Test
+    fun `legacy wait values and conditional templates retain signed zero during JSON transport`() = runTest {
+        val condition = PythonSourceImageCondition.Image("a", "ready")
+        val values = listOf(PythonSourceValue.ImageWait("ready", -0.0),
+            PythonSourceValue.ColorWait("red", -0.0), PythonSourceValue.TextWait("start", -0.0),
+            PythonSourceValue.ImagesWait(condition, -0.0))
+        val templates = listOf(PythonSourceTemplate.ImageIf("ready", -0.0),
+            PythonSourceTemplate.ColorIf("red", -0.0), PythonSourceTemplate.TextIf("start", -0.0),
+            PythonSourceTemplate.ImagesIf(condition, -0.0))
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, arguments ->
+            val request = JSONObject(arguments.last())
+            val wait = request.optJSONObject("value") ?: request.getJSONObject("template")
+            assertEquals("-0.0", wait.get("timeout_seconds"))
+            assertEquals(Long.MIN_VALUE, wait.getDouble("timeout_seconds").toRawBits())
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        values.forEach { analyzer.applyStructure("", PythonSourceStructureRequest.ReplaceExpression("revision", "field", it)) }
+        templates.forEach { analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null, it)) }
+        assertEquals(8, calls)
+    }
+
     private fun analysisJson(source: String): JSONObject = JSONObject()
         .put("source", source).put("revision", "revision:$source").put("valid", true)
         .put("diagnostics", JSONArray()).put("statements", JSONArray())
