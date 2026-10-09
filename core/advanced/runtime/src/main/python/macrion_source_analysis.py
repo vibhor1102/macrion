@@ -754,6 +754,63 @@ def _expression_fields(statement, statement_id, positions, tokens, entry_results
     return fields
 
 
+def _function_parameters(node, statement_id, positions, tokens, entry_results):
+    """Project only simple arguments, owning exactly their balanced token interior."""
+    if not isinstance(node, ast.FunctionDef) or getattr(node, "type_params", ()):
+        return None
+    arguments = node.args
+    if arguments.posonlyargs or arguments.kwonlyargs or arguments.vararg or arguments.kwarg or \
+            any(argument.annotation is not None for argument in arguments.args) or len(arguments.args) > 64:
+        return None
+    try:
+        parameters = []
+        budget = [64]
+        default_start = len(arguments.args) - len(arguments.defaults)
+        for index, argument in enumerate(arguments.args):
+            parameter = {"name": _identifier(argument.arg)}
+            if index >= default_start:
+                parameter["default"] = _project_value(arguments.defaults[index - default_start], budget)
+            parameters.append(parameter)
+        _parameters_source(parameters)
+        _validate_entry_results(parameters, entry_results)
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return None
+
+    # FunctionDef's AST span starts at `def`, after every decorator. Ignore
+    # whitespace/continuation tokens, while strings inside defaults remain one
+    # token so their brackets cannot accidentally close the signature.
+    node_span = positions.span(node)
+    significant = [(kind, start, end) for kind, start, end in tokens
+                   if node_span["start"] <= start < node_span["end"] and
+                   kind not in (tokenize.INDENT, tokenize.DEDENT, tokenize.NEWLINE,
+                                tokenize.NL, tokenize.COMMENT)]
+    if len(significant) < 4:
+        return None
+    header = [positions.text({"start": start, "end": end}) for _, start, end in significant[:3]]
+    if header[0] != "def" or unicodedata.normalize("NFKC", header[1]) != node.name or header[2] != "(":
+        return None
+    stack = ["("]
+    closing = {")": "(", "]": "[", "}": "{"}
+    for kind, start, end in significant[3:]:
+        if kind != tokenize.OP:
+            continue
+        text = positions.text({"start": start, "end": end})
+        if text in ("(", "[", "{"):
+            stack.append(text)
+        elif text in closing:
+            if not stack or stack.pop() != closing[text]:
+                return None
+            if not stack:
+                span = {"start": significant[2][2], "end": start}
+                if any(token_kind == tokenize.COMMENT and token_start < span["end"] and token_end > span["start"]
+                       for token_kind, token_start, token_end in tokens):
+                    return None
+                return {"id": statement_id + "/parameters", "span": span,
+                        "source_text": positions.text(span), "parameters": parameters,
+                        "entry_results": entry_results}
+    return None
+
+
 def _structure(tree, positions):
     """Map parser-owned list identities; no arbitrary source span is accepted."""
     blocks = {}
@@ -884,6 +941,8 @@ def _statements(nodes, path, positions, tokens, structure):
             "span": positions.span(node),
             "fields": _literal_fields(node, identity, positions, tokens),
             "expressions": _expression_fields(node, identity, positions, tokens, structure[path]["entry_results"]),
+            "function_parameters": _function_parameters(node, identity, positions, tokens,
+                                                         structure[path]["entry_results"]),
             "blocks": blocks,
             **_statement_metadata(node, positions, tokens),
         })
@@ -938,6 +997,16 @@ def _expressions(analysis):
     def from_statements(statements):
         for statement in statements:
             yield from statement["expressions"]
+            for block in statement["blocks"]:
+                yield from from_statements(block["statements"])
+    return from_statements(analysis["statements"])
+
+
+def _parameter_fields(analysis):
+    def from_statements(statements):
+        for statement in statements:
+            if statement["function_parameters"] is not None:
+                yield statement["function_parameters"]
             for block in statement["blocks"]:
                 yield from from_statements(block["statements"])
     return from_statements(analysis["statements"])
@@ -1629,6 +1698,32 @@ def apply_structure(source, request_json):
                 replacement = source[start:end]
                 replacement_node = ast.parse(replacement.strip(), filename=_FILENAME, mode="eval").body
             expected = _replace_expression_tree(expected, positions, field["span"], replacement_node)
+        elif operation == "replace_parameters":
+            field = next((field for field in _parameter_fields(original) if field["id"] == request.get("field_id")), None)
+            if field is None:
+                return reject("The selected supported function parameters no longer exist.")
+            identity = field["id"].removesuffix("/parameters")
+            owner, index = identity.rsplit("/", 1)
+            scope_owner = owner
+            scope_value = request.get("parameters")
+            _validate_entry_results(scope_value, structure[owner]["entry_results"])
+            replacement = _parameters_source(scope_value)
+            rendered_source = "def _edited(" + replacement + "):\n    pass"
+            replacement_node = ast.parse(rendered_source, filename=_FILENAME, mode="exec").body[0]
+            # Project the rendered arguments before comparing, so decimal signed
+            # zero and folded waits survive ordinary JSON transport unchanged.
+            rendered_positions = _Positions(rendered_source)
+            rendered_field = _function_parameters(replacement_node, "edited", rendered_positions,
+                                                 _tokens(rendered_source, rendered_positions),
+                                                 structure[owner]["entry_results"])
+            if rendered_field is None:
+                return reject("The requested function parameters need the Python editor.")
+            start = positions.python_index(field["span"]["start"])
+            end = positions.python_index(field["span"]["end"])
+            if _same_expression_value(field["parameters"], rendered_field["parameters"]):
+                replacement = source[start:end]
+                replacement_node.args = copy.deepcopy(structure[owner]["nodes"][int(index)].args)
+            expected_structure[owner]["nodes"][int(index)].args = replacement_node.args
         elif operation == "delete":
             identity = request.get("statement_id")
             if not isinstance(identity, str):
@@ -1651,7 +1746,7 @@ def apply_structure(source, request_json):
             else:
                 del expected_nodes[index]
         else:
-            return reject("Choose an insert, delete, or supported expression edit.")
+            return reject("Choose an insert, delete, supported expression, or function parameter edit.")
 
         changed = source[:start] + replacement + source[end:]
         candidate = _analyze(changed)

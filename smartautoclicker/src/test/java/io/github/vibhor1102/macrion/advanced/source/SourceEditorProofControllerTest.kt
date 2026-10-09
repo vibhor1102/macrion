@@ -564,6 +564,131 @@ class SourceEditorProofControllerTest {
     }
 
     @Test
+    fun `nested parameter editing saves only the owned signature range with its new projection`() = runTest {
+        val original = "# 🙂 keep\r\ndef battle():\r\n    def reward(points=3):\r\n        return points  # retain\r\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val field = parameters(original, "points=3")
+            val initial = parametersAnalysis(original, field, nested = true)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val replacement = listOf(PythonSourceParameter("points", PythonSourceValue.IntegerLiteral(5)))
+            proof.controller.replaceParameters(field, replacement)
+            runCurrent()
+            val request = proof.service.structures.single()
+            assertEquals(original, request.source)
+            assertEquals(PythonSourceStructureRequest.ReplaceParameters(initial.revision, field.id, replacement), request.request)
+            assertTrue(proof.saved.isEmpty())
+
+            val replacementText = "points=5"
+            val edited = original.replaceRange(field.span.start, field.span.end, replacementText)
+            val projected = parametersAnalysis(edited, parameters(edited, replacementText), nested = true)
+            request.result.complete(PythonSourceStructureResult(true, projected, null,
+                PythonSourceTextPatch(field.span, field.sourceText, replacementText)))
+            runCurrent()
+            assertEquals(edited, proof.state.source)
+            assertEquals(projected, proof.state.analysis)
+            assertEquals(listOf(edited), proof.saved)
+        }
+    }
+
+    @Test
+    fun `empty parameter interior permits adding the first parameter`() = runTest {
+        val original = "def reward():\n    return 3\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val start = original.indexOf('(') + 1
+            val field = PythonSourceFunctionParameters("function/parameters", PythonSourceSpan(start, start), "", emptyList())
+            val initial = parametersAnalysis(original, field)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val values = listOf(PythonSourceParameter("points", PythonSourceValue.IntegerLiteral(3)))
+            proof.controller.replaceParameters(field, values)
+            runCurrent()
+            val edited = original.replaceRange(start, start, "points=3")
+            proof.service.structures.single().result.complete(PythonSourceStructureResult(true,
+                parametersAnalysis(edited, parameters(edited, "points=3")), null,
+                PythonSourceTextPatch(field.span, "", "points=3")))
+            runCurrent()
+            assertEquals(edited, proof.state.source)
+            assertEquals(listOf(edited), proof.saved)
+        }
+    }
+
+    @Test
+    fun `parameter copies invalid spans mismatched text and stale typing cannot authorize edits`() = runTest {
+        val original = "def reward(points=3):\n    return points\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val field = parameters(original, "points=3")
+            val invalidField = field.copy(span = PythonSourceSpan(0, original.length + 1))
+            val mismatchedField = field.copy(sourceText = "points=99")
+            val base = parametersAnalysis(original, field)
+            val initial = base.copy(statements = base.statements +
+                base.statements.single().copy(id = "invalid", functionParameters = invalidField) +
+                base.statements.single().copy(id = "mismatched", functionParameters = mismatchedField))
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val replacement = listOf(PythonSourceParameter("points", PythonSourceValue.IntegerLiteral(5)))
+            proof.controller.replaceParameters(field.copy(), replacement)
+            proof.controller.replaceParameters(invalidField, replacement)
+            proof.controller.replaceParameters(mismatchedField, replacement)
+            runCurrent()
+            assertTrue(proof.service.structures.isEmpty())
+            assertTrue(proof.saved.isEmpty())
+
+            val draft = "def reward(\n"
+            proof.controller.setSource(draft)
+            proof.controller.replaceParameters(field, replacement)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(draft, valid = false))
+            runCurrent()
+            proof.controller.replaceParameters(field, replacement)
+            assertTrue(proof.service.structures.isEmpty())
+            assertEquals(draft, proof.state.source)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
+    fun `parameter response cannot alter an unrelated exact range or overwrite newer typing`() = runTest {
+        val original = "def reward(points=3):\n    return points\n"
+        withEditor(original) { proof ->
+            runCurrent()
+            val field = parameters(original, "points=3")
+            val initial = parametersAnalysis(original, field)
+            proof.service.analyses.single().result.complete(initial)
+            runCurrent()
+            val replacement = listOf(PythonSourceParameter("points", PythonSourceValue.IntegerLiteral(5)))
+            proof.controller.replaceParameters(field, replacement)
+            runCurrent()
+            val start = original.indexOf("reward")
+            val wrong = original.replaceRange(start, start + "reward".length, "battle")
+            proof.service.structures.single().result.complete(PythonSourceStructureResult(true, analysis(wrong), null,
+                PythonSourceTextPatch(PythonSourceSpan(start, start + "reward".length), "reward", "battle")))
+            runCurrent()
+            assertEquals(original, proof.state.source)
+            assertTrue(proof.saved.isEmpty())
+
+            proof.controller.replaceParameters(field, replacement)
+            runCurrent()
+            val pending = proof.service.structures.last()
+            val draft = "# newer\ndef reward(points=7):\n    return points\n"
+            proof.controller.setSource(draft)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(draft))
+            runCurrent()
+            val current = proof.state
+            val edited = original.replaceRange(field.span.start, field.span.end, "points=5")
+            pending.result.complete(PythonSourceStructureResult(true, analysis(edited), null,
+                PythonSourceTextPatch(field.span, field.sourceText, "points=5")))
+            runCurrent()
+            assertEquals(current, proof.state)
+            assertEquals(listOf(draft), proof.saved)
+        }
+    }
+
+    @Test
     fun `break and continue require loop authority from the current block`() = runTest {
         val original = "macro.report('ready')\n"
         withEditor(original) { proof ->
@@ -710,6 +835,22 @@ class SourceEditorProofControllerTest {
         val projected = if (nested) statement.copy(blocks = statement.blocks.map { block ->
             block.copy(statements = block.statements.map { it.copy(expressions = listOf(field)) })
         }) else statement.copy(expressions = listOf(field))
+        return current.copy(statements = listOf(projected))
+    }
+
+    private fun parameters(source: String, text: String): PythonSourceFunctionParameters {
+        val start = source.indexOf(text)
+        require(start >= 0)
+        return PythonSourceFunctionParameters("function/parameters", PythonSourceSpan(start, start + text.length), text,
+            listOf(PythonSourceParameter("points", PythonSourceValue.IntegerLiteral(3))))
+    }
+
+    private fun parametersAnalysis(source: String, field: PythonSourceFunctionParameters, nested: Boolean = false): PythonSourceAnalysis {
+        val current = analysis(source, nested = nested)
+        val statement = current.statements.single()
+        val projected = if (nested) statement.copy(blocks = statement.blocks.map { block ->
+            block.copy(statements = block.statements.map { it.copy(functionParameters = field) })
+        }) else statement.copy(functionParameters = field)
         return current.copy(statements = listOf(projected))
     }
 

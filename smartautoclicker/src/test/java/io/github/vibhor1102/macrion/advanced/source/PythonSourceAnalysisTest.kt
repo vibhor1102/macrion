@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 122)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 161)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -1533,6 +1533,131 @@ class PythonSourceAnalysisTest {
         analyzer.applyStructure(source, PythonSourceStructureRequest.ReplaceExpression("revision",
             projected[1].id, PythonSourceValue.EntryResult("group")))
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun `function parameter projection retains exact interior defaults and outer fresh scope`() = runTest {
+        val source = "def helper( value=1, items=[] ):\r\n    return value  # 🙂 exact\r\n"
+        val text = " value=1, items=[] "
+        val field = JSONObject().put("id", "statement/0/parameters").put("source_text", text)
+            .put("span", JSONObject().put("start", source.indexOf(text)).put("end", source.indexOf(text) + text.length))
+            .put("parameters", JSONArray()
+                .put(JSONObject().put("name", "value").put("default", JSONObject().put("kind", "int").put("value", 1)))
+                .put(JSONObject().put("name", "items").put("default", JSONObject().put("kind", "list").put("items", JSONArray()))))
+            .put("entry_results", JSONArray().put(JSONObject().put("binding", "group").put("label", "Ready")))
+        val statement = statementJson("statement/0", "FunctionDef", "def helper", source.length)
+            .put("function_parameters", field)
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("analyze_source", function)
+            assertEquals(listOf(source), arguments)
+            analysisJson(source).put("statements", JSONArray().put(statement)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+
+        val projected = analyzer.analyze(source).statements.single().functionParameters!!
+        assertEquals("statement/0/parameters", projected.id)
+        assertEquals(text, projected.sourceText)
+        assertEquals(text, source.substring(projected.span.start, projected.span.end))
+        assertEquals(listOf(PythonSourceParameter("value", PythonSourceValue.IntegerLiteral(1)),
+            PythonSourceParameter("items", PythonSourceValue.ListLiteral(emptyList()))), projected.parameters)
+        assertEquals(listOf(PythonSourceEntryResult("group", "Ready")), projected.entryResults)
+
+        statement.put("function_parameters", JSONObject.NULL)
+        assertNull(analyzer.analyze(source).statements.single().functionParameters)
+        statement.remove("function_parameters")
+        assertNull(analyzer.analyze(source).statements.single().functionParameters)
+    }
+
+    @Test
+    fun `function parameter edits serialize ordered defaults empty signatures and exact field identity`() = runTest {
+        val source = "def helper(value=1):\n    return value\n"
+        val requests = mutableListOf<JSONObject>()
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            requests.add(JSONObject(arguments.last()))
+            JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val parameters = listOf(
+            PythonSourceParameter("required"),
+            PythonSourceParameter("fresh", PythonSourceValue.EntryResult("group")),
+            PythonSourceParameter("adjustment", PythonSourceValue.DecimalLiteral(-0.0)),
+            PythonSourceParameter("items", PythonSourceValue.ListLiteral(listOf(PythonSourceValue.IntegerLiteral(2)))),
+        )
+        analyzer.applyStructure(source, PythonSourceStructureRequest.ReplaceParameters("current", "statement/0/parameters", parameters))
+        analyzer.applyStructure(source, PythonSourceStructureRequest.ReplaceParameters("current", "statement/0/parameters", emptyList()))
+        assertEquals(2, requests.size)
+        requests.forEach { request ->
+            assertEquals("replace_parameters", request.getString("operation"))
+            assertEquals("current", request.getString("revision"))
+            assertEquals("statement/0/parameters", request.getString("field_id"))
+            assertFalse("No caller-supplied source range is accepted", request.has("span"))
+        }
+        val serialized = requests[0].getJSONArray("parameters")
+        assertEquals(4, serialized.length())
+        assertFalse(serialized.getJSONObject(0).has("default"))
+        assertEquals("entry_result", serialized.getJSONObject(1).getJSONObject("default").getString("kind"))
+        assertEquals("group", serialized.getJSONObject(1).getJSONObject("default").getString("binding"))
+        assertEquals("-0.0", serialized.getJSONObject(2).getJSONObject("default").getString("value"))
+        assertEquals("list", serialized.getJSONObject(3).getJSONObject("default").getString("kind"))
+        assertEquals(0, requests[1].getJSONArray("parameters").length())
+    }
+
+    @Test
+    fun `function parameter transports share default budgets depth and parameter count bounds`() = runTest {
+        val leaf = PythonSourceValue.IntegerLiteral(1)
+        fun value(nodes: Int) = PythonSourceValue.FunctionCall("choose", List(nodes - 1) { PythonSourceArgument(leaf) })
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        suspend fun edit(parameters: List<PythonSourceParameter>) = analyzer.applyStructure("",
+            PythonSourceStructureRequest.ReplaceParameters("revision", "statement/0/parameters", parameters))
+        val countBound = List(64) { PythonSourceParameter("value$it") }
+        val budgetBound = listOf(PythonSourceParameter("first", value(33)), PythonSourceParameter("second", value(31)))
+        var depthEight: PythonSourceValue = PythonSourceValue.Reference("value")
+        repeat(7) { depthEight = PythonSourceValue.FunctionCall("choose", listOf(PythonSourceArgument(depthEight))) }
+        edit(countBound)
+        edit(budgetBound)
+        edit(listOf(PythonSourceParameter("value", depthEight)))
+        val recursiveItems = mutableListOf<PythonSourceValue>()
+        val cyclic = PythonSourceValue.ListLiteral(recursiveItems).also { recursiveItems.add(it) }
+        val invalid = listOf(
+            countBound + PythonSourceParameter("excess"),
+            listOf(PythonSourceParameter("first", value(33)), PythonSourceParameter("second", value(32))),
+            listOf(PythonSourceParameter("value", PythonSourceValue.FunctionCall("choose", listOf(PythonSourceArgument(depthEight))))),
+            listOf(PythonSourceParameter("value", cyclic)),
+        )
+        invalid.forEach { parameters ->
+            try {
+                edit(parameters)
+                throw AssertionError("Expected bounded function parameter rejection")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        assertEquals("Rejected parameter edits must not reach the backend", 3, calls)
+
+        val projectedDefaults = JSONArray()
+            .put(JSONObject().put("name", "first").put("default", JSONObject().put("kind", "list")
+                .put("items", JSONArray(List(32) { JSONObject().put("kind", "int").put("value", 1) }))))
+            .put(JSONObject().put("name", "second").put("default", JSONObject().put("kind", "list")
+                .put("items", JSONArray(List(31) { JSONObject().put("kind", "int").put("value", 1) }))))
+        val field = JSONObject().put("id", "statement/0/parameters").put("source_text", "")
+            .put("span", JSONObject().put("start", 0).put("end", 0)).put("parameters", projectedDefaults)
+        val projectionAnalyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson("").put("statements", JSONArray().put(
+                statementJson("statement/0", "FunctionDef", "helper", 0).put("function_parameters", field),
+            )).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        try {
+            projectionAnalyzer.analyze("")
+            throw AssertionError("Expected projected defaults to share one budget")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().isNotEmpty())
+        }
     }
 
     private fun analysisJson(source: String): JSONObject = JSONObject()

@@ -77,6 +77,10 @@ MUTABLE_STATE_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/mutable-state.py"
 ).read_text(encoding="utf-8")
+FUNCTION_PARAMETERS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/function-parameters.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -117,6 +121,59 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_function_parameters_evaluates_defaults_once_and_preserves_explicit_overrides(self):
+        for chosen, expected_default in ((3, 7), (5, 9)):
+            with self.subTest(reward_points=chosen):
+                output = Output()
+                results = []
+                failures = []
+                runtimes = []
+
+                class ObservedRuntime(macrion_authored_program.Runtime):
+                    def __init__(self, on_event=None):
+                        super().__init__(on_event=on_event)
+                        runtimes.append(self)
+
+                def reply(operation, payload):
+                    self.assertEqual("read_setting", operation,
+                                     "This local defaults proof must not capture or inject screen input")
+                    self.assertEqual({"key": "reward_points"}, payload)
+                    return {"value": chosen}
+
+                bridge = Bridge(reply)
+                snapshot = {
+                    "id": "function-parameters-proof", "revision": 1, "name": "Function parameters proof",
+                    "targets": [], "settings": {"reward_points": 3},
+                }
+
+                def execute():
+                    try:
+                        results.append(run_source(FUNCTION_PARAMETERS_SOURCE, json.dumps(snapshot), output, bridge))
+                    except BaseException as error:
+                        failures.append(error)
+
+                thread = threading.Thread(target=execute, daemon=True)
+                with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+                    thread.start()
+                    try:
+                        thread.join(3)
+                        self.assertFalse(thread.is_alive(), f"The function parameters proof did not finish: {output.errors}")
+                    finally:
+                        if thread.is_alive() and runtimes:
+                            runtimes[0].stop_macro()
+                        thread.join(1)
+
+                self.assertFalse(thread.is_alive(), "The test must drain its managed peer even after failure")
+                self.assertEqual([], failures)
+                self.assertEqual([], output.errors)
+                self.assertEqual("completed", results[0]["status"])
+                self.assertEqual([{"name": "Function defaults", "status": "completed"}], results[0]["routines"])
+                self.assertEqual([("read_setting", {"key": "reward_points"})], bridge.requests)
+                self.assertEqual([
+                    f"Chosen reward points: {chosen}",
+                    f"Function parameters proof passed: defaults {expected_default} / {expected_default}; explicit override 3; default evaluations 1",
+                ], output.messages)
+
     def test_prepared_mutable_state_updates_nested_items_counter_and_list_alias_with_chosen_settings(self):
         for chosen, expected_total in ((3, 10), (5, 12)):
             with self.subTest(reward_points=chosen):

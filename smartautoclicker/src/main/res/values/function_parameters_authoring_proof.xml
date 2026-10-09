@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="function_parameters_authoring_proof_edit">Edit parameters</string>
+    <string name="function_parameters_authoring_proof_signature_notice">Change the parameters declared by this function. Keep its body and calls consistent with any parameter changes.</string>
+    <string name="function_parameters_authoring_proof_defaults_notice">A default is evaluated once when this definition runs, then reused by calls that omit that parameter. Put a changing value inside the function body when each call should read it again.</string>
+</resources>

@@ -40,6 +40,15 @@ data class PythonSourceExpression(
     val entryResults: List<PythonSourceEntryResult> = emptyList(),
 )
 
+/** One recognized function's parameter interior; its name and body remain authored source. */
+data class PythonSourceFunctionParameters(
+    val id: String,
+    val span: PythonSourceSpan,
+    val sourceText: String,
+    val parameters: List<PythonSourceParameter>,
+    val entryResults: List<PythonSourceEntryResult> = emptyList(),
+)
+
 data class PythonSourceBlock(
     val label: String,
     val statements: List<PythonSourceStatement>,
@@ -76,6 +85,7 @@ data class PythonSourceStatement(
     val canInsertBefore: Boolean = false,
     val insertBeforeRejection: String? = null,
     val expressions: List<PythonSourceExpression> = emptyList(),
+    val functionParameters: PythonSourceFunctionParameters? = null,
 )
 
 /** The complete source remains authoritative, including invalid drafts. */
@@ -310,6 +320,12 @@ sealed interface PythonSourceStructureRequest {
         val fieldId: String,
         val value: PythonSourceValue,
     ) : PythonSourceStructureRequest
+
+    data class ReplaceParameters(
+        override val revision: String,
+        val fieldId: String,
+        val parameters: List<PythonSourceParameter>,
+    ) : PythonSourceStructureRequest
 }
 
 /** The one exact source range the trusted structural operation proposes replacing. */
@@ -408,6 +424,11 @@ class PythonSourceAnalyzer(
                     put("field_id", request.fieldId)
                     put("value", request.value.toJson())
                 }
+                is PythonSourceStructureRequest.ReplaceParameters -> {
+                    put("operation", "replace_parameters")
+                    put("field_id", request.fieldId)
+                    put("parameters", request.parameters.toParametersJson())
+                }
             }
         }
         val result = JSONObject(backend.call("apply_structure", listOf(source, serialized.toString())))
@@ -489,6 +510,21 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
             it.getString("source_text"), PythonSourceValueParser().parse(it.getJSONObject("value")),
             it.toEntryResults())
     } ?: emptyList(),
+    functionParameters = if (isNull("function_parameters")) null else getJSONObject("function_parameters").let { field ->
+        val values = PythonSourceValueParser()
+        PythonSourceFunctionParameters(
+            id = field.getString("id"),
+            span = field.getJSONObject("span").toSpan(),
+            sourceText = field.getString("source_text"),
+            parameters = field.getJSONArray("parameters").also {
+                require(it.length() <= 64) { "A visual function accepts at most 64 parameters." }
+            }.mapObjects {
+                PythonSourceParameter(it.getString("name"),
+                    if (it.isNull("default")) null else values.parse(it.getJSONObject("default")))
+            },
+            entryResults = field.toEntryResults(),
+        )
+    },
 )
 
 private fun JSONObject.toBlock(statements: List<PythonSourceStatement>) = PythonSourceBlock(
@@ -602,15 +638,7 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         PythonSourceTemplate.Continue -> put("kind", "continue")
         is PythonSourceTemplate.Function -> put("kind", "function").put("name", template.name)
             .apply {
-                if (template.parameters.isNotEmpty()) {
-                    require(template.parameters.size <= 64) { "A visual function accepts at most 64 parameters." }
-                    val values = PythonSourceValueSerializer()
-                    put("parameters", JSONArray(template.parameters.map { parameter ->
-                        JSONObject().put("name", parameter.name).apply {
-                            parameter.defaultValue?.let { put("default", values.serialize(it)) }
-                        }
-                    }))
-                }
+                if (template.parameters.isNotEmpty()) put("parameters", template.parameters.toParametersJson())
             }
         is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)
             .apply { if (template.arguments.isNotEmpty()) put("arguments", PythonSourceValueSerializer(63).arguments(template.arguments, 2)) }
@@ -620,6 +648,16 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("name", template.name).put("label", template.label)
             .apply { if (template.arguments.isNotEmpty()) put("arguments", PythonSourceValueSerializer().arguments(template.arguments)) }
     }
+}
+
+private fun List<PythonSourceParameter>.toParametersJson(): JSONArray {
+    require(size <= 64) { "A visual function accepts at most 64 parameters." }
+    val values = PythonSourceValueSerializer()
+    return JSONArray(map { parameter ->
+        JSONObject().put("name", parameter.name).apply {
+            parameter.defaultValue?.let { put("default", values.serialize(it)) }
+        }
+    })
 }
 
 private fun PythonSourceValue.toJson(): JSONObject = PythonSourceValueSerializer().serialize(this)

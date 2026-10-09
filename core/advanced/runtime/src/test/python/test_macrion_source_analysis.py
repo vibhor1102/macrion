@@ -55,6 +55,18 @@ class SourceAnalysisTests(unittest.TestCase):
         request.update(overrides)
         return json.loads(analyzer.apply_structure(source, json.dumps(request)))
 
+    def function_parameters(self, analysis, identity="statement/0"):
+        matches = [statement["function_parameters"] for statement in statements_in(analysis["statements"])
+                   if statement["id"] == identity and statement["function_parameters"] is not None]
+        self.assertEqual(1, len(matches), f"Expected supported function parameters at {identity!r}, found {matches!r}")
+        return matches[0]
+
+    def replace_parameters(self, source, field, parameters, **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "replace_parameters",
+                   "field_id": field["id"], "parameters": parameters}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
     def analyze(self, source):
         result = json.loads(analyzer.analyze_source(source))
         self.assertEqual(source, result["source"])
@@ -3021,6 +3033,195 @@ class SourceAnalysisTests(unittest.TestCase):
                 result = self.insert(source, template=template)
                 self.assert_structure_applied(source, result)
                 self.assertTrue(result["analysis"]["valid"])
+            self.assertFalse(marker.exists())
+
+    def test_function_parameter_edit_owns_only_exact_unicode_crlf_header_interior(self):
+        source = ("# 🙂 exact\r\n@decorate(\"outside()\")\r\n"
+                  "def résumé ( value, items = [1, (2, 3)], text=\"[)]🙂\" ) -> tuple[str, int]: # keep\r\n"
+                  "\treturn (value, items)  # unchanged body\r\n"
+                  "résumé(4)  # unchanged call\r\n")
+        field = self.function_parameters(self.analyze(source))
+        self.assertEqual(" value, items = [1, (2, 3)], text=\"[)]🙂\" ", field["source_text"])
+        self.assertEqual(field["source_text"], source_at(source, field["span"]))
+        self.assertEqual(["value", "items", "text"], [parameter["name"] for parameter in field["parameters"]])
+        changed_parameters = copy.deepcopy(field["parameters"])
+        changed_parameters[1]["default"] = {"kind": "dictionary", "entries": []}
+        changed_parameters.append({"name": "enabled", "default": {"kind": "bool", "value": True}})
+        result = self.replace_parameters(source, field, changed_parameters)
+        self.assert_structure_applied(source, result)
+        replacement = analyzer._parameters_source(changed_parameters)
+        self.assertEqual(source.replace(field["source_text"], replacement), result["analysis"]["source"])
+        self.assertEqual(field["span"], result["source_patch"]["span"])
+        self.assertEqual(field["source_text"], result["source_patch"]["expected_text"])
+        self.assertEqual(replacement, result["source_patch"]["replacement_text"])
+        old, new = ast.parse(source), ast.parse(result["analysis"]["source"])
+        old.body[0].args = new.body[0].args
+        self.assertEqual(ast.dump(old), ast.dump(new))
+
+    def test_function_parameter_unchanged_apply_retains_multiline_parentheses_spacing_and_signed_zero(self):
+        source = ("def calculate(\r\n"
+                  "    count = (2.0),\r\n"
+                  "    adjustment = (-0.0),\r\n"
+                  "    enabled = first and second and third,\r\n"
+                  "    items = [1,\r\n        2],\r\n"
+                  ") -> int:\r\n    return count  # exact\r\n")
+        field = self.function_parameters(self.analyze(source))
+        same = self.replace_parameters(source, field, field["parameters"])
+        self.assert_structure_applied(source, same)
+        self.assertEqual(source, same["analysis"]["source"])
+        transported = copy.deepcopy(field["parameters"])
+        transported[0]["default"]["value"] = 2
+        transported[1]["default"]["value"] = "-0.0"
+        same = self.replace_parameters(source, field, transported)
+        self.assert_structure_applied(source, same)
+        self.assertEqual(source, same["analysis"]["source"])
+        transported[1]["default"]["value"] = 0.0
+        changed = self.replace_parameters(source, field, transported)
+        self.assert_structure_applied(source, changed)
+        self.assertNotEqual(source, changed["analysis"]["source"])
+        self.assertIn("adjustment=0.0", changed["analysis"]["source"])
+        self.assertTrue(changed["analysis"]["source"].endswith(") -> int:\r\n    return count  # exact\r\n"))
+        normalized_name_source = "def K( K = 2 ): return K\n"
+        normalized_field = self.function_parameters(self.analyze(normalized_name_source))
+        self.assertEqual("K", normalized_field["parameters"][0]["name"])
+        normalized_same = self.replace_parameters(normalized_name_source, normalized_field, normalized_field["parameters"])
+        self.assert_structure_applied(normalized_name_source, normalized_same)
+        self.assertEqual(normalized_name_source, normalized_same["analysis"]["source"])
+
+    def test_function_parameter_edit_supports_empty_signatures_inline_bodies_and_nested_definitions(self):
+        for source in ("def run( ): return 7  # exact\n", "@decorator\ndef run():\n    return 7\n"):
+            field = self.function_parameters(self.analyze(source))
+            self.assertEqual([], field["parameters"])
+            same = self.replace_parameters(source, field, [])
+            self.assert_structure_applied(source, same)
+            self.assertEqual(source, same["analysis"]["source"])
+            added = self.replace_parameters(source, field, [{"name": "count", "default": {"kind": "int", "value": 3}}])
+            self.assert_structure_applied(source, added)
+            updated = self.function_parameters(added["analysis"])
+            removed = self.replace_parameters(added["analysis"]["source"], updated, [])
+            self.assert_structure_applied(added["analysis"]["source"], removed)
+            self.assertIn("run()", removed["analysis"]["source"])
+        source = "def outer():\n    def inner(value=1):\n        return value\n    return inner()\n"
+        field = self.function_parameters(self.analyze(source), "statement/0/body/0")
+        result = self.replace_parameters(source, field, [{"name": "value", "default": {"kind": "int", "value": 4}}])
+        self.assert_structure_applied(source, result)
+        self.assertEqual(source.replace("value=1", "value=4"), result["analysis"]["source"])
+
+    def test_function_parameter_edit_keeps_default_outer_name_and_mutable_evaluation_semantics(self):
+        source = "value = 7\ndef collect(value=value, items=[]):\n    return (value, items)\n"
+        field = self.function_parameters(self.analyze(source), "statement/1")
+        self.assertEqual({"kind": "reference", "name": "value"}, field["parameters"][0]["default"])
+        self.assertEqual({"kind": "list", "items": []}, field["parameters"][1]["default"])
+        changed = copy.deepcopy(field["parameters"])
+        changed[0]["default"] = {"kind": "binary", "left": {"kind": "reference", "name": "value"},
+                                 "operator": "+", "right": {"kind": "int", "value": 1}}
+        result = self.replace_parameters(source, field, changed)
+        self.assert_structure_applied(source, result)
+        arguments = ast.parse(result["analysis"]["source"]).body[1].args
+        self.assertIsInstance(arguments.defaults[0], ast.BinOp)
+        self.assertIsInstance(arguments.defaults[1], ast.List)
+        self.assertEqual(source.split("\n", 1)[1].split(":", 1)[1],
+                         result["analysis"]["source"].split("\n", 1)[1].split(":", 1)[1])
+
+    def test_function_parameter_edit_does_not_rename_function_body_or_calls(self):
+        source = "def compute(value=1):\n    return value\ncompute(value=3)\n"
+        field = self.function_parameters(self.analyze(source))
+        result = self.replace_parameters(source, field, [{"name": "renamed", "default": {"kind": "int", "value": 2}}])
+        self.assert_structure_applied(source, result)
+        self.assertEqual("def compute(renamed=2):\n    return value\ncompute(value=3)\n", result["analysis"]["source"])
+
+    def test_unsupported_function_signatures_and_comments_retain_source_and_body_fields(self):
+        sources = ("def run(x, /, y=2):\n    return 3\n", "def run(*, x=2):\n    return 3\n",
+                   "def run(*args):\n    return 3\n", "def run(**kwargs):\n    return 3\n",
+                   "def run(x: int = 2):\n    return 3\n", "def run[T](x=2):\n    return 3\n",
+                   "async def run(x=2):\n    return 3\n", "def run(x=object.value):\n    return 3\n",
+                   "def run(\n    x=2,  # retained parameter comment\n):\n    return 3\n")
+        for source in sources:
+            with self.subTest(source=source):
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"])
+                self.assertIsNone(analysis["statements"][0]["function_parameters"])
+                self.assertEqual(source, analysis["source"])
+                self.assertTrue(any(field["source_text"] == "3" for field in fields_in(analysis)))
+                fake = {"id": "statement/0/parameters"}
+                self.assert_rejected(source, self.replace_parameters(source, fake, []))
+
+    def test_function_parameter_edits_reject_stale_wrong_fields_invalid_drafts_and_invalid_parameters(self):
+        source = "def run(value=1):\n    return value\n"
+        field = self.function_parameters(self.analyze(source))
+        self.assert_rejected(source, self.replace_parameters(source, field, [], revision="stale"))
+        self.assert_rejected(source, self.replace_parameters(source, field, [], field_id="statement/0"))
+        self.assert_rejected(source, self.replace_parameters(source, field, [], field_id="statement/0/expression/value"))
+        self.assert_rejected("def broken(\n", self.replace_parameters("def broken(\n", field, []))
+        invalid = (None, {}, [None], [{"name": "macro"}], [{"name": "a-b"}], [{"name": "for"}],
+                   [{"name": "a\nraise RuntimeError()"}], [{"name": "x", "default": None}],
+                   [{"name": "x", "annotation": "str"}], [{"name": "x"}, {"name": "x"}],
+                   [{"name": "K"}, {"name": "K"}],
+                   [{"name": "x", "default": {"kind": "int", "value": 1}}, {"name": "required"}],
+                   [{"name": "x", "default": {"kind": "raw", "source": "evil()"}}])
+        for parameters in invalid:
+            with self.subTest(parameters=parameters):
+                self.assert_rejected(source, self.replace_parameters(source, field, parameters))
+
+    def test_function_parameter_fresh_defaults_use_outer_allowed_scope_and_do_not_enter_function_body(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        def helper(value=1):\n            return value\n"
+                  "    else:\n        def denied(value=1):\n            return value\n")
+        allowed = self.function_parameters(self.analyze(source), "statement/0/body/0/body/0")
+        denied = self.function_parameters(self.analyze(source), "statement/0/body/0/orelse/0")
+        self.assertEqual([{"binding": "group", "label": "Ready"}], allowed["entry_results"])
+        self.assertEqual([], denied["entry_results"])
+        fresh = {"kind": "entry_result", "binding": "group"}
+        request = [{"name": "group", "default": fresh}]
+        result = self.replace_parameters(source, allowed, request)
+        self.assert_structure_applied(source, result)
+        updated = self.function_parameters(result["analysis"], "statement/0/body/0/body/0")
+        self.assertEqual(fresh, updated["parameters"][0]["default"])
+        body = result["analysis"]["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual([], body["entry_results"])
+        self.assert_rejected(source, self.replace_parameters(source, denied, request))
+        self.assert_rejected(source, self.replace_parameters(source, allowed,
+                             [{"name": "value", "default": {"kind": "entry_result", "binding": "other"}}]))
+        nested = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        def outer():\n            def inner(value=1):\n                return value\n")
+        nested_field = self.function_parameters(self.analyze(nested), "statement/0/body/0/body/0/body/0")
+        self.assertEqual([], nested_field["entry_results"])
+        self.assert_rejected(nested, self.replace_parameters(nested, nested_field, request))
+
+    def test_function_parameters_share_value_budget_and_parameter_count_and_individual_depth_bounds(self):
+        source = "def run():\n    pass\n"
+        field = self.function_parameters(self.analyze(source))
+        required = [{"name": "value" + str(index)} for index in range(64)]
+        self.assert_structure_applied(source, self.replace_parameters(source, field, required))
+        self.assert_rejected(source, self.replace_parameters(source, field, required + [{"name": "excess"}]))
+        leaf = {"kind": "int", "value": 1}
+        def value(nodes):
+            return {"kind": "function_call", "name": "choose", "arguments": [{"value": leaf}] * (nodes - 1)}
+        parameters = [{"name": "first", "default": value(33)}, {"name": "second", "default": value(31)}]
+        bounded = self.replace_parameters(source, field, parameters)
+        self.assert_structure_applied(source, bounded)
+        self.assertEqual(2, len(self.function_parameters(bounded["analysis"])["parameters"]))
+        excessive = [{"name": "first", "default": value(33)}, {"name": "second", "default": value(32)}]
+        self.assert_rejected(source, self.replace_parameters(source, field, excessive))
+        excessive_source = "def run(" + ", ".join(parameter["name"] + "=" + analyzer._value_source(parameter["default"])
+                                                for parameter in excessive) + "):\n    pass\n"
+        self.assertIsNone(self.analyze(excessive_source)["statements"][0]["function_parameters"])
+        deep = {"kind": "reference", "name": "value"}
+        for _ in range(7):
+            deep = {"kind": "function_call", "name": "choose", "arguments": [{"value": deep}]}
+        self.assert_structure_applied(source, self.replace_parameters(source, field, [{"name": "value", "default": deep}]))
+        deep = {"kind": "function_call", "name": "choose", "arguments": [{"value": deep}]}
+        self.assert_rejected(source, self.replace_parameters(source, field, [{"name": "value", "default": deep}]))
+
+    def test_function_parameter_projection_and_edits_do_not_evaluate_defaults_or_decorators(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "not-created"
+            source = ("def mark():\n    open(" + repr(str(marker)) + ", 'w').write('bad')\n"
+                      "@mark()\ndef run(value=mark()):\n    return value\n")
+            field = self.function_parameters(self.analyze(source), "statement/1")
+            parameters = field["parameters"] + [{"name": "items", "default": {"kind": "function_call", "name": "mark"}}]
+            result = self.replace_parameters(source, field, parameters)
+            self.assert_structure_applied(source, result)
             self.assertFalse(marker.exists())
 
 

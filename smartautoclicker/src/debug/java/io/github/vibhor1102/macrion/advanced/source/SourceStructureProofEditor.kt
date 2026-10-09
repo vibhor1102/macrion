@@ -48,10 +48,11 @@ internal fun SourceStructureProofEditor(
     var insertion by remember { mutableStateOf<InsertSelection?>(null) }
     var deletion by remember { mutableStateOf<DeleteSelection?>(null) }
     var expression by remember { mutableStateOf<ExpressionSelection?>(null) }
+    var parameters by remember { mutableStateOf<ParameterSelection?>(null) }
     val analysis = state.analysis
     val canChange = canEdit && state.canEditStructure
     val showingInlineForm = LocalProofEditorInlineDialogs.current &&
-        (insertion != null || deletion != null || expression != null)
+        (insertion != null || deletion != null || expression != null || parameters != null)
 
     if (!showingInlineForm) {
         if (analysis?.valid != true) {
@@ -67,6 +68,7 @@ internal fun SourceStructureProofEditor(
                 },
                 onDelete = { statement -> deletion = DeleteSelection(analysis.revision, statement) },
                 onEditExpression = { field -> expression = ExpressionSelection(analysis.revision, field) },
+                onEditParameters = { field -> parameters = ParameterSelection(analysis.revision, field) },
             )
         }
     }
@@ -81,6 +83,22 @@ internal fun SourceStructureProofEditor(
                     if (canChange && analysis?.revision == selection.revision) {
                         editor.replaceExpression(selection.field, value)
                         expression = null
+                    }
+                },
+            )
+        }
+    }
+
+    parameters?.let { selection ->
+        key(selection) {
+            ParametersDialog(
+                selection, imageTargets, colorTargets, textTargets, settings,
+                canApply = canChange && analysis?.revision == selection.revision,
+                onDismiss = { parameters = null },
+                onApply = { values ->
+                    if (canChange && analysis?.revision == selection.revision) {
+                        editor.replaceParameters(selection.field, values)
+                        parameters = null
                     }
                 },
             )
@@ -148,6 +166,8 @@ private data class DeleteSelection(val revision: String, val statement: PythonSo
 
 private data class ExpressionSelection(val revision: String, val field: PythonSourceExpression)
 
+private data class ParameterSelection(val revision: String, val field: PythonSourceFunctionParameters)
+
 /** Only recognized fresh entries in this source suite are offered by nested value forms. */
 private val LocalProofEntryResults = staticCompositionLocalOf<List<PythonSourceEntryResult>> { emptyList() }
 
@@ -207,6 +227,44 @@ private fun ExpressionDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.source_editor_proof_cancel)) }
         },
+    )
+}
+
+@Composable
+private fun ParametersDialog(
+    selection: ParameterSelection,
+    imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
+    textTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    canApply: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (List<PythonSourceParameter>) -> Unit,
+) {
+    var draft by remember { mutableStateOf(selection.field.parameters.map { parameter ->
+        ProofParameterDraft(parameter.name, parameter.defaultValue != null,
+            parameter.defaultValue?.toProofDraft() ?: ProofValueDraft(kind = ProofValueKind.NONE))
+    }) }
+    val values = draft.toParameters(selection.field.entryResults)
+    ProofScopedValueDialog(
+        entryResults = selection.field.entryResults,
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.function_parameters_authoring_proof_edit)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(selection.field.sourceText, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.function_parameters_authoring_proof_signature_notice),
+                    style = MaterialTheme.typography.bodySmall)
+                ProofParametersEditor(draft, { draft = it }, imageTargets, colorTargets, textTargets, settings)
+                if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = canApply && values != null, onClick = { values?.let(onApply) }) {
+                Text(stringResource(R.string.source_editor_proof_apply))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.source_editor_proof_cancel)) } },
     )
 }
 
@@ -399,7 +457,7 @@ private fun InsertDialog(
         ProofTemplate.BREAK -> PythonSourceTemplate.Break.takeIf { selection.block.canBreak }
         ProofTemplate.CONTINUE -> PythonSourceTemplate.Continue.takeIf { selection.block.canContinue }
         ProofTemplate.FUNCTION -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
-            parameters.toParameters()?.let { PythonSourceTemplate.Function(functionName, it) }
+            parameters.toParameters(entryResults)?.let { PythonSourceTemplate.Function(functionName, it) }
         }
         ProofTemplate.CALL -> name.takeIf { it.isPythonProofIdentifier() }?.let { functionName ->
             arguments.toArguments(entryResults)?.let { PythonSourceTemplate.Call(functionName, it) }
@@ -1406,16 +1464,18 @@ private data class ProofArgumentDraft(
     val name: String = "",
 )
 
-private fun List<ProofParameterDraft>.toParameters(): List<PythonSourceParameter>? {
-    if (size > 64 || any { !it.name.isPythonProofIdentifier() } ||
+private fun List<ProofParameterDraft>.parametersWithinBounds(): Boolean = size <= 64 &&
+    filter { it.hasDefault }.map { it.defaultValue }.valuesWithinBounds()
+
+private fun List<ProofParameterDraft>.toParameters(entryResults: List<PythonSourceEntryResult>? = null): List<PythonSourceParameter>? {
+    if (!parametersWithinBounds() || any { !it.name.isPythonProofIdentifier() } ||
         map { it.name.normalizedPythonName() }.distinct().size != size) return null
     var sawDefault = false
     val result = mutableListOf<PythonSourceParameter>()
     for (parameter in this) {
         if (parameter.hasDefault) {
             sawDefault = true
-            if (parameter.defaultValue.kind !in proofDefaultValueKinds) return null
-            val value = parameter.defaultValue.toValue() ?: return null
+            val value = parameter.defaultValue.toValue(entryResults) ?: return null
             result += PythonSourceParameter(parameter.name, value)
         } else {
             if (sawDefault) return null
@@ -1458,6 +1518,7 @@ private fun ProofParametersEditor(
 ) {
     Text(stringResource(R.string.function_authoring_proof_parameters), style = MaterialTheme.typography.titleSmall)
     Text(stringResource(R.string.function_authoring_proof_parameters_notice), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.function_parameters_authoring_proof_defaults_notice), style = MaterialTheme.typography.bodySmall)
     parameters.forEachIndexed { index, parameter ->
         fun replacing(replacement: ProofParameterDraft) = parameters.mapIndexed { position, old ->
             if (position == index) replacement else old
@@ -1471,19 +1532,21 @@ private fun ProofParametersEditor(
             ProofCheck(parameter.hasDefault, { onChange(replacing(parameter.copy(hasDefault = it))) },
                 R.string.function_authoring_proof_has_default)
             if (parameter.hasDefault) ProofValueEditor(parameter.defaultValue,
-                { onChange(replacing(parameter.copy(defaultValue = it))) }, imageTargets, colorTargets, textTargets, settings, literalOnly = true)
+                { onChange(replacing(parameter.copy(defaultValue = it))) }, imageTargets, colorTargets, textTargets, settings,
+                canReplace = { replacing(parameter.copy(defaultValue = it)).parametersWithinBounds() })
             TextButton(onClick = { onChange(parameters.filterIndexed { position, _ -> position != index }) }) {
                 Text(stringResource(R.string.function_authoring_proof_remove_parameter))
             }
         }
     }
-    TextButton(enabled = parameters.size < 64, onClick = {
+    TextButton(enabled = parameters.size < 64 && (!parameters.any { it.hasDefault } ||
+        parameters.filter { it.hasDefault }.sumOf { it.defaultValue.nodeCount } < 64), onClick = {
         var index = 1
         val names = parameters.map { it.name.normalizedPythonName() }
         while ("parameter_$index" in names) index++
         onChange(parameters + ProofParameterDraft("parameter_$index", hasDefault = parameters.any { it.hasDefault }))
     }) { Text(stringResource(R.string.function_authoring_proof_add_parameter)) }
-    if (parameters.toParameters() == null) {
+    if (parameters.toParameters(LocalProofEntryResults.current) == null) {
         Text(stringResource(R.string.function_authoring_proof_parameters_invalid), style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -194,6 +194,7 @@ internal fun SourceStatements(
     onInsert: ((PythonSourceBlock, String?) -> Unit)? = null,
     onDelete: ((PythonSourceStatement) -> Unit)? = null,
     onEditExpression: ((PythonSourceExpression) -> Unit)? = null,
+    onEditParameters: ((PythonSourceFunctionParameters) -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         statements.forEach { statement ->
@@ -236,6 +237,11 @@ internal fun SourceStatements(
                             .padding(start = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (onEditParameters != null) statement.functionParameters?.let { field ->
+                            TextButton(enabled = canEdit, onClick = { onEditParameters(field) }) {
+                                Text(stringResource(R.string.function_parameters_authoring_proof_edit))
+                            }
+                        }
                         if (onEditExpression != null) statement.expressions.forEach { field ->
                             TextButton(enabled = canEdit, onClick = { onEditExpression(field) }) {
                                 val argumentIndex = field.id.substringAfterLast("/argument/", "").toIntOrNull()
@@ -255,9 +261,11 @@ internal fun SourceStatements(
                             }
                         }
                         statement.fields.filter { literal ->
-                            onEditExpression == null || statement.expressions.none {
+                            (onEditExpression == null || statement.expressions.none {
                                 literal.span.start >= it.span.start && literal.span.end <= it.span.end
-                            }
+                            }) && (onEditParameters == null || statement.functionParameters?.let {
+                                literal.span.start < it.span.start || literal.span.end > it.span.end
+                            } != false)
                         }.forEach { field ->
                             TextButton(enabled = canEdit, onClick = { onEdit(field) }) {
                                 Text("${field.kind}: ${field.sourceText}")
@@ -265,7 +273,7 @@ internal fun SourceStatements(
                         }
                         statement.blocks.forEach { block ->
                             Text(block.label, style = MaterialTheme.typography.labelMedium)
-                            SourceStatements(block.statements, canEdit, onEdit, block, onInsert, onDelete, onEditExpression)
+                            SourceStatements(block.statements, canEdit, onEdit, block, onInsert, onDelete, onEditExpression, onEditParameters)
                         }
                     }
                 }

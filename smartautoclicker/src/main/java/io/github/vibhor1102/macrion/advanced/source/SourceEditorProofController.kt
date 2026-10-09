@@ -162,7 +162,29 @@ internal class SourceEditorProofController(
             current,
             PythonSourceStructureRequest.ReplaceExpression(analysis.revision, field.id, value),
             "Updated the selected expression in the Python source.",
-            expectedExpression = field,
+            expectedSpan = field.span,
+            expectedText = field.sourceText,
+        )
+    }
+
+    fun replaceParameters(field: PythonSourceFunctionParameters, parameters: List<PythonSourceParameter>) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        if (!current.canEditStructure || analysis == null || !analysis.statements.containsParameters(field) ||
+            field.id.isEmpty() || field.span.start < 0 || field.span.end < field.span.start ||
+            field.span.end > current.source.length ||
+            current.source.substring(field.span.start, field.span.end) != field.sourceText
+        ) {
+            mutableState.value = current.copy(message = "These function parameters are no longer available for structural editing.")
+            return
+        }
+        applyStructure(
+            current,
+            PythonSourceStructureRequest.ReplaceParameters(analysis.revision, field.id, parameters),
+            "Updated the function parameters in the Python source.",
+            expectedSpan = field.span,
+            expectedText = field.sourceText,
         )
     }
 
@@ -189,7 +211,8 @@ internal class SourceEditorProofController(
         current: SourceEditorProofState,
         request: PythonSourceStructureRequest,
         successMessage: String,
-        expectedExpression: PythonSourceExpression? = null,
+        expectedSpan: PythonSourceSpan? = null,
+        expectedText: String? = null,
     ) {
         val operation = ++generation
         val source = current.source
@@ -199,8 +222,8 @@ internal class SourceEditorProofController(
                 val result = service.applyStructure(source, request)
                 if (!isCurrent(operation, source)) return@launch
                 if (!result.applied || !result.analysis.valid || !result.hasExactSourcePatch(source) ||
-                    (expectedExpression != null && (result.sourcePatch?.span != expectedExpression.span ||
-                        result.sourcePatch?.expectedText != expectedExpression.sourceText))
+                    (expectedSpan != null && (result.sourcePatch?.span != expectedSpan ||
+                        result.sourcePatch?.expectedText != expectedText))
                 ) {
                     mutableState.value = mutableState.value.copy(
                         isApplying = false,
@@ -290,6 +313,10 @@ private fun List<PythonSourceStatement>.containsLiteral(field: PythonSourceLiter
 
 private fun List<PythonSourceStatement>.containsExpression(field: PythonSourceExpression): Boolean = any { statement ->
     statement.expressions.any { it === field } || statement.blocks.any { it.statements.containsExpression(field) }
+}
+
+private fun List<PythonSourceStatement>.containsParameters(field: PythonSourceFunctionParameters): Boolean = any { statement ->
+    statement.functionParameters === field || statement.blocks.any { it.statements.containsParameters(field) }
 }
 
 private fun PythonSourceAnalysis.containsBlock(block: PythonSourceBlock): Boolean =
