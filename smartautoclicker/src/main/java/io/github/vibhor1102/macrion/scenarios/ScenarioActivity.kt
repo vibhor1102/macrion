@@ -40,6 +40,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.library.AdvancedMacroLibraryViewModel
+import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
 import io.github.vibhor1102.macrion.scenarios.list.ScenarioListHost
 import io.github.vibhor1102.macrion.scenarios.list.ScenarioListViewModel
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
@@ -71,6 +73,7 @@ class ScenarioActivity : ComponentActivity() {
     private val scenarioCopyViewModel: ScenarioCopyViewModel by viewModels()
     private val backupViewModel: BackupViewModel by viewModels()
     private val conditionsMigrationViewModel: ConditionsMigrationViewModel by viewModels()
+    private val advancedLibraryViewModel: AdvancedMacroLibraryViewModel by viewModels()
     private lateinit var scenarioListHost: ScenarioListHost
     @Inject lateinit var localePluginLaunchFailureStore: LocalePluginLaunchFailureStore
     @Inject lateinit var localePluginNotifications: LocalePluginNotificationController
@@ -103,6 +106,7 @@ class ScenarioActivity : ComponentActivity() {
             conditionsMigrationViewModel = conditionsMigrationViewModel,
             permissionsController = scenarioViewModel.permissionController,
             onLaunchScenario = ::launchScenario,
+            advancedLibraryViewModel = if (AdvancedAlphaNavigation.isAvailable(this)) advancedLibraryViewModel else null,
             onDialogDismissed = { window.decorView.post { offerLocalCrashReport() } },
         )
         setContent {

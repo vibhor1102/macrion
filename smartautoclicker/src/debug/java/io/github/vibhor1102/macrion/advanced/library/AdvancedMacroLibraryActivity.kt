@@ -199,7 +199,7 @@ class AdvancedMacroLibraryActivity : ComponentActivity() {
                     }
                 }
                 viewModel.nameDraft?.let { draft ->
-                    NameDialog(draft, viewModel.working, viewModel.error, viewModel.status,
+                    AdvancedMacroNameDialog(draft, viewModel.working, viewModel.error, viewModel.status,
                         viewModel::changeName, viewModel::submitName, viewModel::dismissName)
                 }
                 viewModel.deleteDraft?.let { draft ->
@@ -268,7 +268,6 @@ class AdvancedMacroLibraryActivity : ComponentActivity() {
         const val EXTRA_MACRO_ID = "advanced.alpha.macroId"
     }
 }
-
 @Composable
 private fun MacroRow(
     macro: AdvancedMacroSummary,
@@ -309,55 +308,6 @@ private fun MacroRow(
                     }
                 }
             }
-        },
-    )
-}
-
-@Composable
-private fun NameDialog(
-    draft: AdvancedMacroNameDraft,
-    busy: Boolean,
-    error: String?,
-    status: String?,
-    onChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val trimmed = draft.name.trim()
-    val tooLong = trimmed.length > AdvancedMacroLibraryViewModel.MAX_NAME_LENGTH
-    val valid = trimmed.isNotEmpty() && !tooLong
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (draft.duplicateId == null) R.string.advanced_library_create_title else R.string.advanced_library_duplicate_title)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()).imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = draft.name,
-                    onValueChange = onChange,
-                    label = { Text(stringResource(R.string.advanced_library_name)) },
-                    enabled = !busy,
-                    singleLine = true,
-                    isError = tooLong,
-                    supportingText = {
-                        if (tooLong) Text(stringResource(R.string.advanced_library_name_limit, AdvancedMacroLibraryViewModel.MAX_NAME_LENGTH))
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (valid && !busy) onSubmit() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                status?.let { Text(it) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onSubmit, enabled = valid && !busy) {
-                Text(stringResource(if (draft.duplicateId == null) R.string.advanced_library_create else R.string.advanced_library_duplicate))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.advanced_library_cancel)) }
         },
     )
 }

@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.scenarios.list.model
 
 import androidx.annotation.IntRange
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroSummary
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -105,7 +106,12 @@ data class ScenarioListUiState(
             val smartVisible: Boolean,
             val dumbVisible: Boolean,
             val changeOrderChecked: Boolean,
+            val advancedVisible: Boolean = true,
+            val advancedAvailable: Boolean = false,
         ): Item()
+
+        /** UUID-backed macros keep their ownership separate from the legacy database scenarios. */
+        data class Advanced(val macro: AdvancedMacroSummary, val expanded: Boolean = false) : Item()
 
         sealed class ScenarioItem(val displayName: String): Item() {
 

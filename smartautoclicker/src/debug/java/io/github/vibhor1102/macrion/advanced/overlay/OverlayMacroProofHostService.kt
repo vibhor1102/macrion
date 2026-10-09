@@ -626,6 +626,14 @@ internal class OverlayMacroProofHostService : Service() {
             override suspend fun start() {
                 capabilities.initialize()
                 check(runAllowed()) { "The macro run stopped during preparation." }
+                try {
+                    withContext(Dispatchers.IO) { session.store.recordStart(document.id, System.currentTimeMillis()) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    event("Unable to save usage statistics: ${failure.message}")
+                }
+                check(runAllowed()) { "The macro run stopped during preparation." }
                 controller.runAuthored(document.draft.source, document.screenProofWorkerMetadataJson())
             }
             override fun stop() = controller.stop()

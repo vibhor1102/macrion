@@ -10,21 +10,40 @@ import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccess
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal data class ScreenProofReservationState(val reserved: Boolean = false, val macroId: String? = null) {
+    fun canDeleteMacro(id: String): Boolean = !reserved || (macroId != null && macroId != id)
+}
 
 /** A diagnostic capture owner must not share the recorder or gesture stream with a loaded scenario. */
 internal object ScreenProofReservation {
     private var owner: Any? = null
+    private val mutableState = MutableStateFlow(ScreenProofReservationState())
+    val state = mutableState.asStateFlow()
 
     @Synchronized
-    fun tryAcquire(candidate: Any): Boolean {
+    fun tryAcquire(candidate: Any, macroId: String? = null): Boolean {
         if (owner != null) return false
         owner = candidate
+        mutableState.value = ScreenProofReservationState(reserved = true, macroId = macroId)
         return true
     }
 
     @Synchronized
     fun release(candidate: Any) {
-        if (owner === candidate) owner = null
+        if (owner === candidate) {
+            owner = null
+            mutableState.value = ScreenProofReservationState()
+        }
+    }
+
+    /** A pending load owns the same files as a loaded macro. Keep deletion atomic with acquisition. */
+    @Synchronized
+    fun <T> withMacroDeletionAllowed(id: String, operation: () -> T): T {
+        check(mutableState.value.canDeleteMacro(id)) { "Close the loaded overlay before deleting this macro." }
+        return operation()
     }
 
     @Synchronized

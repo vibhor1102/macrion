@@ -10,17 +10,31 @@ package io.github.vibhor1102.macrion.core.settings.domain.model
 
 /** The values used by the scenario lists to apply the shared sort preference. */
 data class ScenarioSortItem(
-    val id: Long,
+    val id: Long?,
     val name: String,
     val lastStartTimestamp: Long,
     val startCount: Long,
-)
+    val uuid: String? = null,
+) {
+    /** Advanced macros keep their native UUID instead of receiving a synthetic database id. */
+    constructor(
+        uuid: String,
+        name: String,
+        lastStartTimestamp: Long,
+        startCount: Long,
+    ) : this(null, name, lastStartTimestamp, startCount, uuid)
+
+    init {
+        require((id == null) != (uuid == null)) { "A sort item must have one native identity" }
+    }
+}
 
 /**
  * Sorts any scenario-list representation using the same rules as the home screen.
  *
- * Ties are resolved by case-insensitive name and then database id so that a list does not
- * jump around when two scenarios have the same primary sort value.
+ * Ties are resolved by case-insensitive name and then native identity so that a list does not
+ * jump around when two scenarios have the same primary sort value. Database ids retain their
+ * numeric order; Advanced UUIDs use lexical order. Numeric identities precede UUIDs on a tie.
  */
 fun <T> Iterable<T>.sortedByScenarioSortSettings(
     settings: ScenarioSortSettings,
@@ -44,5 +58,14 @@ fun <T> Iterable<T>.sortedByScenarioSortSettings(
 
     orderedPrimaryComparison
         .takeIf { it != 0 }
-        ?: compareValuesBy(leftItem, rightItem, { it.name.lowercase() }, { it.id })
+        ?: compareValues(leftItem.name.lowercase(), rightItem.name.lowercase())
+            .takeIf { it != 0 }
+        ?: compareNativeIdentities(leftItem, rightItem)
+}
+
+private fun compareNativeIdentities(left: ScenarioSortItem, right: ScenarioSortItem): Int = when {
+    left.id != null && right.id != null -> left.id.compareTo(right.id)
+    left.uuid != null && right.uuid != null -> left.uuid.compareTo(right.uuid)
+    left.id != null -> -1
+    else -> 1
 }

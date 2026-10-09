@@ -11,6 +11,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
+import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroSummary
@@ -18,13 +19,15 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 
-internal data class AdvancedMacroNameDraft(val duplicateId: String?, val name: String)
-internal data class AdvancedMacroDeleteDraft(val id: String, val name: String)
+data class AdvancedMacroNameDraft(val duplicateId: String?, val name: String)
+data class AdvancedMacroDeleteDraft(val id: String, val name: String)
 
 /** Alpha catalog; all persistent ownership and portable-package checks remain in the store. */
-internal class AdvancedMacroLibraryViewModel(
+class AdvancedMacroLibraryViewModel(
     application: Application,
     private val savedState: SavedStateHandle,
 ) : AndroidViewModel(application) {
@@ -64,6 +67,9 @@ internal class AdvancedMacroLibraryViewModel(
             status = text(R.string.advanced_library_creation_interrupted)
         }
         refresh()
+        viewModelScope.launch {
+            store.catalogChanges.drop(1).collect { refresh() }
+        }
     }
 
     fun refresh() {
@@ -90,6 +96,13 @@ internal class AdvancedMacroLibraryViewModel(
         nameDraft = AdvancedMacroNameDraft(null, name)
         error = null
         status = null
+    }
+
+    /** The common creation sheet has already collected and confirmed this name. */
+    fun createNamed(name: String) {
+        if (busy) return
+        showCreate(name)
+        submitName()
     }
 
     fun showDuplicate(macro: AdvancedMacroSummary) {
@@ -163,7 +176,9 @@ internal class AdvancedMacroLibraryViewModel(
                 savedState.remove<String>(DELETE_NAME)
                 deleteDraft = null
             }) {
-            store.delete(current.id)
+            // The ownership check and disk deletion share the reservation lock. A new launcher
+            // cannot reserve this macro between the UI check and deleting its live input values.
+            ScreenProofReservation.withMacroDeletionAllowed(current.id) { store.delete(current.id) }
             null
         }
     }

@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.scenarios.list
 
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,11 +29,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -43,12 +46,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
+import io.github.vibhor1102.macrion.advanced.library.AdvancedMacroLibraryViewModel
+import io.github.vibhor1102.macrion.advanced.library.AdvancedMacroLibraryDialogs
+import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroSummary
 import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
@@ -100,6 +111,7 @@ class ScenarioListHost(
     private val conditionsMigrationViewModel: ConditionsMigrationViewModel,
     private val permissionsController: PermissionsController,
     private val onLaunchScenario: (ScenarioListUiState.Item.ScenarioItem) -> Unit,
+    private val advancedLibraryViewModel: AdvancedMacroLibraryViewModel? = null,
     private val onDialogDismissed: () -> Unit = {},
 ) {
 
@@ -110,8 +122,17 @@ class ScenarioListHost(
     private var uiState by mutableStateOf<ScenarioListUiState?>(null)
     private var searchQuery by mutableStateOf("")
     private var activeDialog by mutableStateOf<ActiveScenarioDialog?>(null)
+    private var advancedLaunchError by mutableStateOf(false)
 
-    fun hasActiveDialog(): Boolean = activeDialog != null
+    private val importAdvancedPackage = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        advancedLibraryViewModel?.import(it)
+    }
+    private val exportAdvancedPackage = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
+        advancedLibraryViewModel?.export(it)
+    }
+
+    fun hasActiveDialog(): Boolean = activeDialog != null || advancedLibraryViewModel?.nameDraft != null ||
+        advancedLibraryViewModel?.deleteDraft != null
 
     fun isShowingBackgroundLaunchHelp(): Boolean = activeDialog == ActiveScenarioDialog.BackgroundLaunchHelp
 
@@ -135,7 +156,11 @@ class ScenarioListHost(
     @Composable
     fun Content() {
         MacrionTheme {
-            val advancedAlphaAvailable = AdvancedAlphaNavigation.isAvailable(activity)
+            val advancedAlphaAvailable = advancedLibraryViewModel != null
+            val reservation by ScreenProofReservation.state.collectAsStateWithLifecycle()
+            LaunchedEffect(advancedLibraryViewModel?.launchEditorId) {
+                advancedLibraryViewModel?.consumeEditorLaunch()?.let(::openAdvancedMacro)
+            }
             ComposeScenarioList(
                 uiState = uiState,
                         searchQuery = searchQuery,
@@ -167,8 +192,14 @@ class ScenarioListHost(
                         onSortTypeClicked = scenarioListViewModel::updateSortType,
                         onSmartChipClicked = scenarioListViewModel::updateSmartVisible,
                         onDumbChipClicked = scenarioListViewModel::updateDumbVisible,
+                        onAdvancedChipClicked = scenarioListViewModel::updateAdvancedVisible,
                         onSortOrderClicked = scenarioListViewModel::updateSortOrder,
-                        onOpenAdvancedLibrary = if (advancedAlphaAvailable) ::openAdvancedLibrary else null,
+                        onLaunchAdvanced = { openAdvancedMacro(it.macro.id) },
+                        onExpandAdvanced = scenarioListViewModel::expandCollapseItem,
+                        onCopyAdvanced = { advancedLibraryViewModel?.showDuplicate(it.macro) },
+                        onDeleteAdvanced = { advancedLibraryViewModel?.showDelete(it.macro) },
+                        onExportAdvanced = { chooseAdvancedExport(it.macro) },
+                        statusContent = { AdvancedLibraryStatusContent() },
                     )
 
                     when (val currentDialog = activeDialog) {
@@ -177,6 +208,7 @@ class ScenarioListHost(
                                 viewModel = scenarioCreationViewModel,
                                 onDismiss = ::dismissActiveDialog,
                                 onCreateAdvanced = if (advancedAlphaAvailable) ::createAdvancedMacro else null,
+                                advancedBusy = advancedLibraryViewModel?.busy == true,
                             )
                         }
                         is ActiveScenarioDialog.Copy -> {
@@ -283,6 +315,9 @@ class ScenarioListHost(
                         null -> Unit
                     }
 
+                    advancedLibraryViewModel?.let { library ->
+                        AdvancedMacroLibraryDialogs(library, reservation::canDeleteMacro)
+                    }
                     PermissionsHost(permissionsController = permissionsController)
         }
     }
@@ -290,6 +325,8 @@ class ScenarioListHost(
     fun start() {
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                scenarioListViewModel.refreshAdvancedCatalog()
+                advancedLibraryViewModel?.refresh()
                 launch { scenarioListViewModel.uiState.collect(::updateUiState) }
                 launch { scenarioListViewModel.needsConditionMigration.collect(::onConditionMigrationRequired) }
             }
@@ -309,7 +346,8 @@ class ScenarioListHost(
                 dumbScenariosToBackup = scenarioListViewModel.getDumbScenariosSelectedForBackup(),
             )
         }
-        else if (scenarioListViewModel.getScenarioValidForBackupCount() == 0) showBackupDialog(isImport = true)
+        else if (scenarioListViewModel.getScenarioValidForBackupCount() == 0 && advancedLibraryViewModel == null)
+            showBackupDialog(isImport = true)
         else showImportExportDialog()
     }
 
@@ -349,12 +387,56 @@ class ScenarioListHost(
         activeDialog = ActiveScenarioDialog.Create
     }
 
-    private fun openAdvancedLibrary() {
-        AdvancedAlphaNavigation.open(activity)
+    private fun openAdvancedMacro(id: String) {
+        advancedLaunchError = !AdvancedAlphaNavigation.openMacro(activity, id)
     }
 
     private fun createAdvancedMacro(name: String) {
-        AdvancedAlphaNavigation.open(activity, name)
+        advancedLibraryViewModel?.createNamed(name)
+    }
+
+    private fun chooseAdvancedImport() {
+        val library = advancedLibraryViewModel ?: return
+        if (!library.prepareImport()) return
+        dismissActiveDialog()
+        try { importAdvancedPackage.launch(arrayOf("application/zip", "application/octet-stream")) }
+        catch (failure: Exception) { library.pickerFailed(failure) }
+    }
+
+    private fun chooseAdvancedExport(macro: AdvancedMacroSummary) {
+        val library = advancedLibraryViewModel ?: return
+        if (!library.prepareExport(macro.id)) return
+        val name = macro.name.take(80).replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .trim().ifEmpty { "advanced-macro" }
+        try { exportAdvancedPackage.launch("$name.macrion.zip") }
+        catch (failure: Exception) { library.pickerFailed(failure) }
+    }
+
+    @Composable
+    private fun AdvancedLibraryStatusContent() {
+        val catalogError by scenarioListViewModel.advancedCatalogError.collectAsStateWithLifecycle()
+        val library = advancedLibraryViewModel
+        val error = library?.error ?: catalogError
+        if (library?.busy != true && error == null && library?.status == null && !advancedLaunchError) return
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (library?.working == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (library?.pickingFile == true) {
+                Text(stringResource(R.string.advanced_library_picker_pending))
+                TextButton(onClick = library::cancelPicker) { Text(stringResource(R.string.advanced_library_cancel_transfer)) }
+            }
+            library?.status?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            if (advancedLaunchError) Text(stringResource(R.string.library_advanced_load_failed),
+                color = MaterialTheme.colorScheme.error)
+            error?.let { message ->
+                Text(message, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                TextButton(onClick = {
+                    library?.refresh()
+                    scenarioListViewModel.refreshAdvancedCatalog()
+                }, enabled = library?.busy != true) { Text(stringResource(R.string.advanced_library_retry)) }
+            }
+        }
     }
 
     /**
@@ -382,11 +464,23 @@ class ScenarioListHost(
             Text(stringResource(R.string.message_backup), textAlign = TextAlign.Center)
             OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
                 Icon(painterResource(R.drawable.ic_backup_load), contentDescription = null)
-                Text(stringResource(R.string.button_import), modifier = Modifier.padding(start = 8.dp))
+                Text(stringResource(if (advancedLibraryViewModel == null) R.string.button_import else R.string.library_import_legacy),
+                    modifier = Modifier.padding(start = 8.dp))
             }
-            OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onExport,
+                enabled = scenarioListViewModel.getScenarioValidForBackupCount() > 0,
+                modifier = Modifier.fillMaxWidth()) {
                 Icon(painterResource(R.drawable.ic_menu_save), contentDescription = null)
-                Text(stringResource(R.string.button_export), modifier = Modifier.padding(start = 8.dp))
+                Text(stringResource(if (advancedLibraryViewModel == null) R.string.button_export else R.string.library_export_legacy),
+                    modifier = Modifier.padding(start = 8.dp))
+            }
+            if (advancedLibraryViewModel != null) OutlinedButton(
+                onClick = ::chooseAdvancedImport,
+                enabled = !advancedLibraryViewModel.busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(painterResource(R.drawable.ic_backup_load), contentDescription = null)
+                Text(stringResource(R.string.library_import_advanced), modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

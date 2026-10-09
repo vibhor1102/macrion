@@ -42,7 +42,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.github.vibhor1102.macrion.R
-import io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity
+import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
 import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorEntry
@@ -61,7 +61,7 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
     private val owner = Any()
     private val idleState = MutableStateFlow(OverlayMacroProofState())
     private val store by lazy { AdvancedMacroStore(File(filesDir, "advanced-macros-alpha")) }
-    private val macroId get() = intent.getStringExtra(ScreenProofActivity.EXTRA_MACRO_ID).orEmpty()
+    private val macroId get() = intent.getStringExtra(AdvancedAlphaNavigation.EXTRA_MACRO_ID).orEmpty()
     private val authoring get() = intent.getBooleanExtra(AdvancedMacroEditorEntry.EXTRA_AUTHORING, false)
     private var host by mutableStateOf<OverlayMacroProofHostService?>(null)
     private var document by mutableStateOf<AdvancedMacroDocument?>(null)
@@ -181,7 +181,7 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
             message = getString(R.string.screen_proof_preconditions)
             return
         }
-        if (!ScreenProofReservation.tryAcquire(owner)) {
+        if (!ScreenProofReservation.tryAcquire(owner, macroId)) {
             message = getString(R.string.screen_proof_reserved)
             return
         }

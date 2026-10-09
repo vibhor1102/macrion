@@ -159,7 +159,13 @@ sealed interface AdvancedSettingValue {
     data class TextValue(val value: String) : AdvancedSettingValue
 }
 
-data class AdvancedMacroSummary(val id: String, val name: String, val revision: Long)
+data class AdvancedMacroSummary(
+    val id: String,
+    val name: String,
+    val revision: Long,
+    val lastStartTimestamp: Long = 0,
+    val startCount: Long = 0,
+)
 
 /** Detached loaded content; changing its byte arrays or collections cannot modify stored content. */
 data class AdvancedMacroDocument(

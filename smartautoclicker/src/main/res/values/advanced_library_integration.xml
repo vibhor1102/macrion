@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_library_filter">Advanced</string>
+    <string name="advanced_library_expand_named">Show details for %1$s</string>
+    <string name="advanced_library_collapse_named">Hide details for %1$s</string>
+    <string name="advanced_library_copy_named">Copy %1$s</string>
+    <string name="advanced_library_export_named">Export %1$s</string>
+    <string name="advanced_library_delete_named">Delete %1$s</string>
+    <string name="advanced_library_usage_runs">Runs: %1$d</string>
+    <string name="advanced_library_usage_last_run">Last run: %1$s</string>
+    <string name="advanced_library_sort_reverse">Reverse sort order</string>
+    <string name="library_import_legacy">Import Smart / Simple</string>
+    <string name="library_export_legacy">Export Smart / Simple</string>
+    <string name="library_import_advanced">Import Advanced</string>
+    <string name="library_advanced_load_failed">Unable to open the Advanced overlay.</string>
+</resources>

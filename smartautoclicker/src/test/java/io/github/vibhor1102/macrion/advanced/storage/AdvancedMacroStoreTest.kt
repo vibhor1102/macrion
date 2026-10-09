@@ -9,6 +9,8 @@ import androidx.core.util.AtomicFile
 import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import java.io.File
 import java.io.IOException
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -713,6 +715,75 @@ class AdvancedMacroStoreTest {
         assertEquals("keep", contents.readText())
         assertEquals(listOf(AdvancedMacroSummary(retained.id, "Battle", 1)), store.list())
         assertEquals("old program", store.load(retained.id).draft.source)
+    }
+
+    @Test
+    fun `catalog notifications cover committed mutations across instances of one canonical root`() {
+        val other = AdvancedMacroStore(File(root, "."))
+        val unrelated = AdvancedMacroStore(temporaryFolder.newFolder("unrelated"))
+        val initial = store.catalogChanges.value
+        val created = store.create(draft())
+        assertEquals(initial + 1, other.catalogChanges.value)
+        assertEquals(0L, unrelated.catalogChanges.value)
+
+        other.load(created.id)
+        other.snapshot(created.id)
+        other.updateChosenValues(created.id, mapOf("enabled" to bool(false)))
+        assertEquals(initial + 1, store.catalogChanges.value)
+        other.save(created.id, created.draft.copy(name = "Renamed"), 1)
+        assertEquals(initial + 2, store.catalogChanges.value)
+        assertThrows(AdvancedMacroRevisionConflictException::class.java) {
+            store.save(created.id, created.draft, 1)
+        }
+        assertEquals(initial + 2, other.catalogChanges.value)
+
+        other.recordStart(created.id, 123)
+        assertEquals(initial + 3, store.catalogChanges.value)
+        val copy = other.duplicate(created.id, "Copy")
+        assertEquals(initial + 4, store.catalogChanges.value)
+        val packageBytes = ByteArrayOutputStream().also { store.exportPackage(created.id, it) }.toByteArray()
+        other.importPackage(ByteArrayInputStream(packageBytes))
+        assertEquals(initial + 5, store.catalogChanges.value)
+        other.delete(copy.id)
+        assertEquals(initial + 6, store.catalogChanges.value)
+    }
+
+    @Test
+    fun `usage persists separately from authored revisions while copies and imports start unused`() {
+        val created = store.create(draft(), mapOf("enabled" to bool(false)))
+        assertEquals(AdvancedMacroSummary(created.id, "Battle", 1), store.list().single())
+        assertFalse(File(root, "${created.id}/usage.json").exists())
+        store.recordStart(created.id, 10)
+        AdvancedMacroStore(root).recordStart(created.id, 20)
+        val renamed = store.save(created.id, created.draft.copy(name = "Renamed"), 1)
+        assertEquals(2L, renamed.revision)
+        assertEquals(AdvancedMacroSummary(created.id, "Renamed", 2, 20, 2), AdvancedMacroStore(root).list().single())
+        assertEquals(created.draft.source, renamed.draft.source)
+        assertEquals(created.chosenValues, renamed.chosenValues)
+
+        val copy = store.duplicate(created.id, "Copy")
+        val bytes = ByteArrayOutputStream().also { store.exportPackage(created.id, it) }.toByteArray()
+        val imported = store.importPackage(ByteArrayInputStream(bytes))
+        val summaries = store.list().associateBy { it.id }
+        assertEquals(AdvancedMacroSummary(copy.id, "Copy", 1), summaries[copy.id])
+        assertEquals(AdvancedMacroSummary(imported.id, "Renamed", 1), summaries[imported.id])
+        assertEquals(created.chosenValues, imported.chosenValues)
+        assertEquals(AdvancedMacroSummary(created.id, "Renamed", 2, 20, 2), summaries[created.id])
+    }
+
+    @Test
+    fun `unfinished usage writes recover and rejected starts do not change the catalog`() {
+        val created = store.create(draft())
+        store.recordStart(created.id, 50)
+        val atomicUsage = AtomicFile(File(root, "${created.id}/usage.json"))
+        atomicUsage.startWrite().use { it.write("unfinished".toByteArray()) }
+        assertEquals(AdvancedMacroSummary(created.id, "Battle", 1, 50, 1), store.list().single())
+        val generation = store.catalogChanges.value
+        for ((id, timestamp) in listOf(created.id to -1L, "00000000-0000-0000-0000-000000000000" to 60L)) {
+            assertThrows(AdvancedMacroStorageException::class.java) { store.recordStart(id, timestamp) }
+        }
+        assertEquals(generation, store.catalogChanges.value)
+        assertEquals(AdvancedMacroSummary(created.id, "Battle", 1, 50, 1), store.list().single())
     }
 
     private fun draft(

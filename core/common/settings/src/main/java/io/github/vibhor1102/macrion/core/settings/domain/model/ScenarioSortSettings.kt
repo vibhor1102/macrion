@@ -21,4 +21,5 @@ data class ScenarioSortSettings(
     val inverted: Boolean,
     val showSmartScenario: Boolean,
     val showDumbScenario: Boolean,
+    val showAdvancedScenario: Boolean = true,
 )

@@ -17,6 +17,8 @@
 package io.github.vibhor1102.macrion.scenarios.list
 
 import android.content.Context
+import io.github.vibhor1102.macrion.advanced.library.AdvancedMacroCatalogRepository
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroSummary
 import io.github.vibhor1102.macrion.core.base.ScenarioStats
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -46,6 +49,7 @@ class FilteredScenarioListUseCaseTest {
 
     private val dumbScenariosFlow = MutableStateFlow<List<DumbScenario>>(emptyList())
     private val smartScenariosFlow = MutableStateFlow<List<Scenario>>(emptyList())
+    private val advancedMacrosFlow = MutableStateFlow<List<AdvancedMacroSummary>>(emptyList())
     private val sortSettingsFlow = MutableStateFlow(DEFAULT_SORT_SETTINGS)
     private val filterUiEnabledFlow = MutableStateFlow(false)
     private val searchQueryFlow = MutableStateFlow<String?>(null)
@@ -54,6 +58,7 @@ class FilteredScenarioListUseCaseTest {
     private val mockDumbRepository: IDumbRepository = mockk()
     private val mockSmartRepository: IRepository = mockk()
     private val mockSettingsRepository: SettingsRepository = mockk()
+    private val mockAdvancedCatalog: AdvancedMacroCatalogRepository = mockk()
 
     private lateinit var useCase: FilteredScenarioListUseCase
 
@@ -63,11 +68,14 @@ class FilteredScenarioListUseCaseTest {
         every { mockSmartRepository.scenarios } returns smartScenariosFlow
         every { mockSettingsRepository.scenarioSortSettings } returns sortSettingsFlow
         every { mockSettingsRepository.isFilterScenarioUiEnabledFlow } returns filterUiEnabledFlow
+        every { mockAdvancedCatalog.catalog } returns advancedMacrosFlow
+        every { mockAdvancedCatalog.enabled } returns true
         useCase = FilteredScenarioListUseCase(
             context = mockContext,
             dumbRepository = mockDumbRepository,
             settingsRepository = mockSettingsRepository,
             smartRepository = mockSmartRepository,
+            advancedCatalog = mockAdvancedCatalog,
         )
     }
 
@@ -361,6 +369,72 @@ class FilteredScenarioListUseCaseTest {
     // endregion
 
     // region helpers
+
+    @Test
+    fun `Advanced macros join legacy peers and search uses their saved names`() = runTest {
+        dumbScenariosFlow.value = listOf(dumbScenario(1, "Alpha legacy"))
+        advancedMacrosFlow.value = listOf(advancedMacro("Alpha Advanced"), advancedMacro("Other", 2))
+        val normal = useCase(searchQueryFlow).first()
+        assertEquals(3, normal.size)
+        assertEquals(2, normal.filterIsInstance<ScenarioListUiState.Item.Advanced>().size)
+
+        searchQueryFlow.value = "ALPHA"
+        sortSettingsFlow.value = DEFAULT_SORT_SETTINGS.copy(showAdvancedScenario = false, showDumbScenario = false)
+        val search = useCase(searchQueryFlow).first()
+        assertEquals(listOf("Alpha legacy", "Alpha Advanced"), libraryNames(search))
+    }
+
+    @Test
+    fun `Advanced visibility filters independently and sort controls report availability`() = runTest {
+        filterUiEnabledFlow.value = true
+        dumbScenariosFlow.value = listOf(dumbScenario(1, "Legacy"))
+        advancedMacrosFlow.value = listOf(advancedMacro("Advanced"))
+        sortSettingsFlow.value = DEFAULT_SORT_SETTINGS.copy(showAdvancedScenario = false)
+        val result = useCase(searchQueryFlow).first()
+        assertEquals(listOf("Legacy"), libraryNames(result))
+        val controls = result.filterIsInstance<ScenarioListUiState.Item.SortItem>().single()
+        assertFalse(controls.advancedVisible)
+        assertTrue(controls.advancedAvailable)
+
+        every { mockAdvancedCatalog.enabled } returns false
+        assertFalse(useCase(searchQueryFlow).first().filterIsInstance<ScenarioListUiState.Item.SortItem>()
+            .single().advancedAvailable)
+    }
+
+    @Test
+    fun `mixed recent and most used sorting uses persisted Advanced usage`() = runTest {
+        filterUiEnabledFlow.value = true
+        dumbScenariosFlow.value = listOf(dumbScenario(1, "Legacy", lastStart = 30, startCount = 2))
+        advancedMacrosFlow.value = listOf(advancedMacro("Advanced").copy(lastStartTimestamp = 20, startCount = 4))
+        sortSettingsFlow.value = DEFAULT_SORT_SETTINGS.copy(type = ScenarioSortType.RECENT)
+        assertEquals(listOf("Legacy", "Advanced"), libraryNames(useCase(searchQueryFlow).first()))
+        sortSettingsFlow.value = DEFAULT_SORT_SETTINGS.copy(type = ScenarioSortType.MOST_USED)
+        assertEquals(listOf("Advanced", "Legacy"), libraryNames(useCase(searchQueryFlow).first()))
+    }
+
+    @Test
+    fun `mixed tied names preserve native identities without database ID collisions`() = runTest {
+        filterUiEnabledFlow.value = true
+        smartScenariosFlow.value = listOf(smartScenario(1, "Same"))
+        advancedMacrosFlow.value = listOf(advancedMacro("Same", 2), advancedMacro("Same", 1))
+        val result = useCase(searchQueryFlow).first()
+        assertEquals(1L, scenarioItems(result).single().scenario.let { (it as Scenario).id.databaseId })
+        assertEquals(listOf(advancedMacro("Same", 1).id, advancedMacro("Same", 2).id),
+            result.filterIsInstance<ScenarioListUiState.Item.Advanced>().map { it.macro.id })
+        assertTrue(result[1] is ScenarioListUiState.Item.ScenarioItem)
+    }
+
+    private fun libraryNames(items: List<ScenarioListUiState.Item>): List<String> = items.mapNotNull {
+        when (it) {
+            is ScenarioListUiState.Item.Advanced -> it.macro.name
+            is ScenarioListUiState.Item.ScenarioItem -> it.displayName
+            is ScenarioListUiState.Item.SortItem -> null
+        }
+    }
+
+    private fun advancedMacro(name: String, index: Int = 1) = AdvancedMacroSummary(
+        id = "00000000-0000-0000-0000-${index.toString().padStart(12, '0')}", name = name, revision = 1,
+    )
 
     private fun scenarioItems(items: List<ScenarioListUiState.Item>): List<ScenarioListUiState.Item.ScenarioItem> =
         items.filterIsInstance<ScenarioListUiState.Item.ScenarioItem>()

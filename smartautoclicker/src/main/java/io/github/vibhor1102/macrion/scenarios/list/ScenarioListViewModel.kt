@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.scenarios.list
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.vibhor1102.macrion.advanced.library.AdvancedMacroCatalogRepository
 
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioBackupSelection
@@ -58,6 +59,7 @@ class ScenarioListViewModel @Inject constructor(
     private val bitmapRepository: BitmapRepository,
     private val smartRepository: IRepository,
     private val dumbRepository: IDumbRepository,
+    private val advancedCatalog: AdvancedMacroCatalogRepository,
 ) : ViewModel() {
 
     /** Current state type of the ui. */
@@ -92,6 +94,10 @@ class ScenarioListViewModel @Inject constructor(
 
     val needsConditionMigration: Flow<Boolean> =
         smartRepository.legacyConditionsCount.map { it != 0 }
+
+    val advancedCatalogError = advancedCatalog.error
+
+    fun refreshAdvancedCatalog() = advancedCatalog.refresh()
 
     /**
      * Change the ui state type.
@@ -129,6 +135,10 @@ class ScenarioListViewModel @Inject constructor(
         settingsRepository.setScenarioSortShowSmart(show)
     }
 
+    fun updateAdvancedVisible(show: Boolean) {
+        settingsRepository.setScenarioSortShowAdvanced(show)
+    }
+
     fun getScenarioValidForBackupCount(): Int =
         uiState.value?.listContent?.fold(initial = 0) { acc, item ->
             if (item is ScenarioListUiState.Item.ScenarioItem.Valid) acc + 1
@@ -161,6 +171,14 @@ class ScenarioListViewModel @Inject constructor(
     }
 
     fun expandCollapseItem(item: ScenarioListUiState.Item) {
+        if (item is ScenarioListUiState.Item.Advanced) {
+            expandedItems.update { selection ->
+                val selected = selection.advancedSelection.toMutableSet()
+                if (!selected.add(item.macro.id)) selected.remove(item.macro.id)
+                selection.copy(advancedSelection = selected)
+            }
+            return
+        }
         if (item !is ScenarioListUiState.Item.ScenarioItem.Valid) return
 
         expandedItems.value = expandedItems.value.let { oldSelection ->
@@ -248,6 +266,8 @@ class ScenarioListViewModel @Inject constructor(
                 item.copy(expanded = expanded.dumbSelection.contains(item.getScenarioId()))
             is ScenarioListUiState.Item.ScenarioItem.Valid.Smart ->
                 item.copy(expanded = expanded.smartSelection.contains(item.getScenarioId()))
+            is ScenarioListUiState.Item.Advanced ->
+                item.copy(expanded = expanded.advancedSelection.contains(item.macro.id))
             else -> item
         }
     }
@@ -263,4 +283,5 @@ class ScenarioListViewModel @Inject constructor(
 data class ScenarioExpandedSelection(
     val dumbSelection: Set<Long> = mutableSetOf(),
     val smartSelection: Set<Long> = mutableSetOf(),
+    val advancedSelection: Set<String> = emptySet(),
 )

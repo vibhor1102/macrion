@@ -53,6 +53,7 @@ fun ScenarioCreationSheet(
     viewModel: ScenarioCreationViewModel,
     onDismiss: () -> Unit,
     onCreateAdvanced: ((String) -> Unit)? = null,
+    advancedBusy: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -68,7 +69,7 @@ fun ScenarioCreationSheet(
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         MacrionDialogSurface {
-            ScenarioCreationContent(viewModel, ::dismiss, onCreateAdvanced)
+            ScenarioCreationContent(viewModel, ::dismiss, onCreateAdvanced, advancedBusy)
         }
     }
 }
@@ -78,6 +79,7 @@ private fun ScenarioCreationContent(
     viewModel: ScenarioCreationViewModel,
     onDismiss: () -> Unit,
     onCreateAdvanced: ((String) -> Unit)?,
+    advancedBusy: Boolean,
 ) {
     val name by viewModel.name.collectAsStateWithLifecycle("")
     val nameError by viewModel.nameError.collectAsStateWithLifecycle(false)
@@ -93,11 +95,11 @@ private fun ScenarioCreationContent(
 
     Column(Modifier.fillMaxWidth()) {
         ScenarioCreationTopBar(
-            saveEnabled = creationState == CreationState.CONFIGURING && (!useAdvanced || advancedNameValid),
+            saveEnabled = creationState == CreationState.CONFIGURING && (!useAdvanced || (advancedNameValid && !advancedBusy)),
             onDismiss = onDismiss,
             onSave = {
                 if (useAdvanced) {
-                    if (advancedNameValid && creationState == CreationState.CONFIGURING) {
+                    if (advancedNameValid && !advancedBusy && creationState == CreationState.CONFIGURING) {
                         val requestedName = name.trim()
                         onDismiss()
                         onCreateAdvanced?.invoke(requestedName)
@@ -155,7 +157,7 @@ private fun ScenarioCreationContent(
                         Spacer(Modifier.height(12.dp))
                         ScenarioTypeCard(
                             titleRes = R.string.alpha_navigation_advanced_title,
-                            iconRes = UiR.drawable.ic_folder,
+                            iconRes = R.drawable.ic_advanced_code,
                             descriptionText = R.string.alpha_navigation_advanced_description,
                             selected = useAdvanced,
                             showWarning = false,

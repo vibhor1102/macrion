@@ -11,6 +11,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.FORMAT_VERSION
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat.MANIFEST_FILE
@@ -38,7 +41,11 @@ class AdvancedMacroStore internal constructor(
 ) {
     constructor(rootDirectory: File) : this(rootDirectory, {})
 
-    private val lock = locks.computeIfAbsent(rootDirectory.canonicalPath) { Any() }
+    private val sharedState = states.computeIfAbsent(rootDirectory.canonicalPath) { CatalogState() }
+    private val lock = sharedState.lock
+
+    /** Successful catalog mutations are visible across store instances in the host process. */
+    val catalogChanges: StateFlow<Long> = sharedState.changes.asStateFlow()
 
     fun create(
         draft: AdvancedMacroDraft,
@@ -61,7 +68,7 @@ class AdvancedMacroStore internal constructor(
         try {
             writeAtomic(File(directory, VALUES_FILE), encodeValues(ownedValues).toString())
             publish(directory, id, 1, ownedDraft)
-            return readDocument(id)
+            return readDocument(id).also { catalogChanged() }
         } catch (failure: Exception) {
             directory.deleteRecursively()
             throw failure
@@ -81,7 +88,7 @@ class AdvancedMacroStore internal constructor(
         }
         check(currentRevision < Long.MAX_VALUE) { "The macro revision limit was reached" }
         publish(directory, id, currentRevision + 1, ownedDraft)
-        readDocument(id)
+        readDocument(id).also { catalogChanged() }
     }
 
     /**
@@ -142,6 +149,7 @@ class AdvancedMacroStore internal constructor(
         // Failed cleanup must not expose a half-deleted macro or report deletion as unsuccessful.
         // Hidden remnants have no catalog identity and cannot be loaded by a macro ID.
         removed.deleteRecursively()
+        catalogChanged()
         Unit
     }
 
@@ -168,9 +176,43 @@ class AdvancedMacroStore internal constructor(
             .map { directory ->
                 val revision = readRevision(directory)
                 val manifest = readManifest(directory, directory.name, revision)
-                AdvancedMacroSummary(directory.name, manifest.getString("name"), revision)
+                val usage = readUsage(directory)
+                AdvancedMacroSummary(directory.name, manifest.getString("name"), revision,
+                    usage.lastStartTimestamp, usage.startCount)
             }
             .sortedBy { it.name.lowercase() }
+    }
+
+    /** Usage belongs to this local catalog entry, not to the authored revision or shared package. */
+    fun recordStart(id: String, timestampMs: Long) = operation {
+        require(timestampMs >= 0) { "Invalid macro start time" }
+        val directory = macroDirectory(id)
+        readRevision(directory) // Never create usage for a missing or unpublished macro.
+        val previous = readUsage(directory)
+        val count = if (previous.startCount == Long.MAX_VALUE) Long.MAX_VALUE else previous.startCount + 1
+        writeAtomic(File(directory, USAGE_FILE), JSONObject()
+            .put("formatVersion", FORMAT_VERSION)
+            .put("lastStartTimestamp", timestampMs)
+            .put("startCount", count)
+            .toString())
+        catalogChanged()
+    }
+
+    private fun readUsage(directory: File): Usage {
+        val file = File(directory, USAGE_FILE)
+        if (!file.exists() && !File(directory, "$USAGE_FILE.bak").exists()) return Usage(0, 0)
+        val json = readAtomic(file)
+        require(json.getInt("formatVersion") == FORMAT_VERSION) { "Unsupported macro usage format" }
+        fun nonnegativeLong(key: String): Long {
+            val raw = json.get(key)
+            require(raw is Int || raw is Long) { "Invalid macro usage value: $key" }
+            return (raw as Number).toLong().also { require(it >= 0) { "Invalid macro usage value: $key" } }
+        }
+        return Usage(nonnegativeLong("lastStartTimestamp"), nonnegativeLong("startCount"))
+    }
+
+    private fun catalogChanged() {
+        sharedState.changes.value += 1
     }
 
     private fun readDocument(id: String): AdvancedMacroDocument {
@@ -346,7 +388,15 @@ class AdvancedMacroStore internal constructor(
     companion object {
         private const val POINTER_FILE = "current.json"
         private const val VALUES_FILE = "values.json"
+        private const val USAGE_FILE = "usage.json"
         private val ID_PATTERN = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
-        private val locks = ConcurrentHashMap<String, Any>()
+        private val states = ConcurrentHashMap<String, CatalogState>()
+    }
+
+    private data class Usage(val lastStartTimestamp: Long, val startCount: Long)
+
+    private class CatalogState {
+        val lock = Any()
+        val changes = MutableStateFlow(0L)
     }
 }

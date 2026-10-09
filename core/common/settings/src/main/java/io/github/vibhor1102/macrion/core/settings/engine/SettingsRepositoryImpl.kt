@@ -264,4 +264,8 @@ internal class SettingsRepositoryImpl @Inject constructor(
     override fun setScenarioSortShowSmart(show: Boolean) {
         coroutineScope.launch { scenarioSortSettingsDatasource.setShowSmart(show) }
     }
+
+    override fun setScenarioSortShowAdvanced(show: Boolean) {
+        coroutineScope.launch { scenarioSortSettingsDatasource.setShowAdvanced(show) }
+    }
 }

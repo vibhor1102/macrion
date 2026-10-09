@@ -10,13 +10,33 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import io.github.vibhor1102.macrion.BuildConfig
+import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorEntry
 
 /** Connects normal app navigation to the local-only Advanced alpha destination. */
 object AdvancedAlphaNavigation {
     const val EXTRA_CREATE_NAME = "advanced.alpha.createName"
+    const val EXTRA_MACRO_ID = "advanced.saved.macro.id"
     const val MAX_NAME_LENGTH = 60
 
     fun isAvailable(context: Context): Boolean = libraryIntent(context) != null
+
+    /** UUIDs stay in the Advanced store and never pass through the legacy database-ID launch. */
+    fun openMacro(context: Context, macroId: String): Boolean {
+        if (!isAvailable(context) || !MACRO_ID.matches(macroId)) return false
+        val intent = Intent().setComponent(ComponentName(context.packageName, OVERLAY_ACTIVITY))
+            .putExtra(EXTRA_MACRO_ID, macroId)
+            .putExtra(AdvancedMacroEditorEntry.EXTRA_AUTHORING, true)
+        if (intent.resolveActivity(context.packageManager) == null) return false
+        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
 
     /** A supplied name asks the library to create an independent Advanced macro. */
     fun open(context: Context, createName: String? = null): Boolean {
@@ -46,3 +66,6 @@ object AdvancedAlphaNavigation {
 
 private const val LIBRARY_ACTIVITY =
     "io.github.vibhor1102.macrion.advanced.library.AdvancedMacroLibraryActivity"
+private const val OVERLAY_ACTIVITY =
+    "io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity"
+private val MACRO_ID = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")

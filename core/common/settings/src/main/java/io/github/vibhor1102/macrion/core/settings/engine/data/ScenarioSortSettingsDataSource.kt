@@ -42,17 +42,28 @@ internal class ScenarioSortSettingsDataSource @Inject constructor(
     @Dispatcher(HiltCoroutineDispatchers.IO) ioDispatcher: CoroutineDispatcher,
 ) {
 
-    private companion object {
-        const val PREFERENCES_FILE_NAME = "scenario_sort"
+    internal companion object {
+        private const val PREFERENCES_FILE_NAME = "scenario_sort"
 
-        val KEY_SORT_TYPE: Preferences.Key<String> =
+        private val KEY_SORT_TYPE: Preferences.Key<String> =
             stringPreferencesKey("sortType")
-        val KEY_SORT_INVERTED: Preferences.Key<Boolean> =
+        private val KEY_SORT_INVERTED: Preferences.Key<Boolean> =
             booleanPreferencesKey("sortOrderInverted")
-        val KEY_FILTER_SHOW_SMART: Preferences.Key<Boolean> =
+        private val KEY_FILTER_SHOW_SMART: Preferences.Key<Boolean> =
             booleanPreferencesKey("filterShowSmart")
-        val KEY_FILTER_SHOW_DUMB: Preferences.Key<Boolean> =
+        private val KEY_FILTER_SHOW_DUMB: Preferences.Key<Boolean> =
             booleanPreferencesKey("filterShowDumb")
+        private val KEY_FILTER_SHOW_ADVANCED: Preferences.Key<Boolean> =
+            booleanPreferencesKey("filterShowAdvanced")
+
+        fun readSortConfig(preferences: Preferences): ScenarioSortSettings =
+            ScenarioSortSettings(
+                type = preferences.getEnum<ScenarioSortType>(KEY_SORT_TYPE) ?: ScenarioSortType.NAME,
+                inverted = preferences[KEY_SORT_INVERTED] ?: false,
+                showSmartScenario = preferences[KEY_FILTER_SHOW_SMART] ?: true,
+                showDumbScenario = preferences[KEY_FILTER_SHOW_DUMB] ?: true,
+                showAdvancedScenario = preferences[KEY_FILTER_SHOW_ADVANCED] ?: true,
+            )
     }
 
     private val dataStore: PreferencesDataStore =
@@ -64,14 +75,7 @@ internal class ScenarioSortSettingsDataSource @Inject constructor(
         )
 
     fun getSortConfig(): Flow<ScenarioSortSettings> =
-        dataStore.data.map { preferences ->
-            ScenarioSortSettings(
-                type = preferences.getEnum<ScenarioSortType>(KEY_SORT_TYPE) ?: ScenarioSortType.NAME,
-                inverted = preferences[KEY_SORT_INVERTED] ?: false,
-                showSmartScenario = preferences[KEY_FILTER_SHOW_SMART] ?: true,
-                showDumbScenario = preferences[KEY_FILTER_SHOW_DUMB] ?: true,
-            )
-        }
+        dataStore.data.map(::readSortConfig)
 
     suspend fun setSortType(type: ScenarioSortType) =
         dataStore.edit { preferences ->
@@ -91,5 +95,10 @@ internal class ScenarioSortSettingsDataSource @Inject constructor(
     suspend fun setShowSmart(show: Boolean) =
         dataStore.edit { preferences ->
             preferences[KEY_FILTER_SHOW_SMART] = show
+        }
+
+    suspend fun setShowAdvanced(show: Boolean) =
+        dataStore.edit { preferences ->
+            preferences[KEY_FILTER_SHOW_ADVANCED] = show
         }
 }

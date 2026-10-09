@@ -1,14 +1,16 @@
 /* Copyright (C) 2025 Kevin Buzeau; Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.scenarios.list.adapter
 
-import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -23,16 +25,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 
 /** Compose-native scenario sort and filter controls. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ScenarioSortControls(
     state: ScenarioListUiState.Item.SortItem,
@@ -40,12 +43,12 @@ internal fun ScenarioSortControls(
     onSmartChipClicked: (Boolean) -> Unit,
     onDumbChipClicked: (Boolean) -> Unit,
     onSortOrderClicked: (Boolean) -> Unit,
+    onAdvancedChipClicked: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val ordering: @Composable (Modifier) -> Unit = { orderingModifier ->
         Box(orderingModifier, contentAlignment = Alignment.Center) {
-            SingleChoiceSegmentedButtonRow {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf(
                     Triple(R.drawable.ic_sort_name, R.string.item_scenario_filter_by_name, ScenarioSortType.NAME),
                     Triple(R.drawable.ic_sort_recent, R.string.item_scenario_filter_by_recent, ScenarioSortType.RECENT),
@@ -57,9 +60,9 @@ internal fun ScenarioSortControls(
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = 3),
                         icon = {},
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Icon(painterResource(icon), null, Modifier.size(18.dp))
-                            Text(stringResource(label), Modifier.padding(start = 8.dp), maxLines = 1)
+                            Text(stringResource(label), Modifier.padding(start = 8.dp).weight(1f), maxLines = 2, textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -67,7 +70,11 @@ internal fun ScenarioSortControls(
         }
     }
     val filters: @Composable (Modifier) -> Unit = { filterModifier ->
-        Row(filterModifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            filterModifier,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             FilterChip(
                 selected = state.smartVisible,
                 onClick = { onSmartChipClicked(!state.smartVisible) },
@@ -80,6 +87,20 @@ internal fun ScenarioSortControls(
                 label = { Text(stringResource(R.string.item_title_dumb_scenario)) },
                 leadingIcon = { Icon(painterResource(if (state.dumbVisible) R.drawable.ic_confirm else R.drawable.ic_dumb), null, Modifier.size(18.dp)) },
             )
+            if (state.advancedAvailable) {
+                FilterChip(
+                    selected = state.advancedVisible,
+                    onClick = { onAdvancedChipClicked(!state.advancedVisible) },
+                    label = { Text(stringResource(R.string.advanced_library_filter)) },
+                    leadingIcon = {
+                        Icon(
+                            painterResource(if (state.advancedVisible) R.drawable.ic_confirm else R.drawable.ic_advanced_code),
+                            null,
+                            Modifier.size(18.dp),
+                        )
+                    },
+                )
+            }
             OutlinedIconToggleButton(
                 checked = state.changeOrderChecked,
                 onCheckedChange = onSortOrderClicked,
@@ -93,21 +114,17 @@ internal fun ScenarioSortControls(
             ) {
                 Icon(
                     painterResource(R.drawable.ic_sort_order),
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.advanced_library_sort_reverse),
                     tint = if (state.changeOrderChecked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
     }
-    if (landscape) {
-        Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ordering(Modifier.weight(1f).padding(end = 8.dp))
-            filters(Modifier)
-        }
-    } else {
-        Column(modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            ordering(Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-            filters(Modifier.padding(top = 8.dp))
-        }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ordering(Modifier.widthIn(max = 600.dp).fillMaxWidth())
+        filters(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(top = 8.dp))
     }
 }

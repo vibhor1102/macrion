@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.scenarios.list
 
 import android.content.Context
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.library.AdvancedMacroCatalogRepository
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
@@ -44,18 +45,21 @@ class FilteredScenarioListUseCase @Inject constructor(
     dumbRepository: IDumbRepository,
     private val settingsRepository: SettingsRepository,
     private val smartRepository: IRepository,
+    private val advancedCatalog: AdvancedMacroCatalogRepository,
 ) {
 
-    /** Dumb & Smart scenario together. */
-    private val allScenarios: Flow<List<ScenarioListUiState.Item.ScenarioItem>> =
-        combine(dumbRepository.dumbScenarios, smartRepository.scenarios) { dumbList, smartList ->
-            mutableListOf<ScenarioListUiState.Item.ScenarioItem>().apply {
+    /** The three execution models share their library presentation, not their saved identities. */
+    private val allScenarios: Flow<List<ScenarioListUiState.Item>> =
+        combine(dumbRepository.dumbScenarios, smartRepository.scenarios, advancedCatalog.catalog) {
+                dumbList, smartList, advancedList ->
+            mutableListOf<ScenarioListUiState.Item>().apply {
                 addAll(dumbList.map { it.toItem(context) })
                 addAll(smartList.map { it.toItem() })
+                addAll(advancedList.map { ScenarioListUiState.Item.Advanced(it) })
             }
         }
 
-    /** Flow upon the list of Dumb & Smart scenarios, filtered with the search query and ordered with the sort config */
+    /** Shared search and sort preserve each mode's own catalog identity and usage statistics. */
     operator fun invoke(searchQuery: Flow<String?>): Flow<List<ScenarioListUiState.Item>> =
         combine(
             allScenarios,
@@ -71,6 +75,8 @@ class FilteredScenarioListUseCase @Inject constructor(
                         smartVisible = sortConfig.showSmartScenario,
                         dumbVisible = sortConfig.showDumbScenario,
                         changeOrderChecked = sortConfig.inverted,
+                        advancedVisible = sortConfig.showAdvancedScenario,
+                        advancedAvailable = advancedCatalog.enabled,
                     )
 
                     buildList {
@@ -127,12 +133,18 @@ class FilteredScenarioListUseCase @Inject constructor(
         )
 }
 
-private fun List<ScenarioListUiState.Item.ScenarioItem>.filterByName(
+private fun List<ScenarioListUiState.Item>.filterByName(
     filter: String
-): List<ScenarioListUiState.Item.ScenarioItem> =
+): List<ScenarioListUiState.Item> =
     mapNotNull { scenario ->
-        if (scenario.displayName.contains(filter, true)) scenario else null
+        if (scenario.libraryName().contains(filter, true)) scenario else null
     }
+
+private fun ScenarioListUiState.Item.libraryName(): String = when (this) {
+    is ScenarioListUiState.Item.Advanced -> macro.name
+    is ScenarioListUiState.Item.ScenarioItem -> displayName
+    is ScenarioListUiState.Item.SortItem -> error("Sort controls have no macro name")
+}
 
 private fun Repeatable.getRepeatDisplayText(context: Context): String =
     if (isRepeatInfinite) context.getString(R.string.item_desc_dumb_scenario_repeat_infinite)
@@ -149,25 +161,39 @@ private fun DumbScenario.getMaxDurationDisplayText(context: Context): String =
         formatDuration(maxDurationMin.minutes.inWholeMilliseconds),
     )
 
-private fun Collection<ScenarioListUiState.Item.ScenarioItem>.sortAndFilter(
+private fun Collection<ScenarioListUiState.Item>.sortAndFilter(
     sortConfig: ScenarioSortSettings,
-): Collection<ScenarioListUiState.Item.ScenarioItem> {
+): Collection<ScenarioListUiState.Item> {
 
     val filteredList = filter { item ->
-        (sortConfig.showSmartScenario && item.scenario is Scenario) ||
-                (sortConfig.showDumbScenario && item.scenario is DumbScenario)
+        when (item) {
+            is ScenarioListUiState.Item.Advanced -> sortConfig.showAdvancedScenario
+            is ScenarioListUiState.Item.ScenarioItem ->
+                (sortConfig.showSmartScenario && item.scenario is Scenario) ||
+                    (sortConfig.showDumbScenario && item.scenario is DumbScenario)
+            is ScenarioListUiState.Item.SortItem -> false
+        }
     }
 
     return filteredList.sortedByScenarioSortSettings(sortConfig) { scenario ->
-        ScenarioSortItem(
-            id = when (val sourceScenario = scenario.scenario) {
-                is Scenario -> sourceScenario.id.databaseId
-                is DumbScenario -> sourceScenario.id.databaseId
-                else -> error("Unsupported scenario type: ${sourceScenario::class}")
-            },
-            name = scenario.displayName,
-            lastStartTimestamp = scenario.lastStartTimestamp,
-            startCount = scenario.startCount,
-        )
+        when (scenario) {
+            is ScenarioListUiState.Item.Advanced -> ScenarioSortItem(
+                uuid = scenario.macro.id,
+                name = scenario.macro.name,
+                lastStartTimestamp = scenario.macro.lastStartTimestamp,
+                startCount = scenario.macro.startCount,
+            )
+            is ScenarioListUiState.Item.ScenarioItem -> ScenarioSortItem(
+                id = when (val sourceScenario = scenario.scenario) {
+                    is Scenario -> sourceScenario.id.databaseId
+                    is DumbScenario -> sourceScenario.id.databaseId
+                    else -> error("Unsupported scenario type: ${sourceScenario::class}")
+                },
+                name = scenario.displayName,
+                lastStartTimestamp = scenario.lastStartTimestamp,
+                startCount = scenario.startCount,
+            )
+            is ScenarioListUiState.Item.SortItem -> error("Sort controls cannot be sorted as macros")
+        }
     }
 }

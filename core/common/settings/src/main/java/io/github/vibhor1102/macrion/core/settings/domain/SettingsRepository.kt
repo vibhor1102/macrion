@@ -88,4 +88,5 @@ interface SettingsRepository {
     fun setScenarioSortOrder(invertSortOrder: Boolean)
     fun setScenarioSortShowDumb(show: Boolean)
     fun setScenarioSortShowSmart(show: Boolean)
+    fun setScenarioSortShowAdvanced(show: Boolean)
 }

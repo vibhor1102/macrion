@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,10 +51,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario as DumbScenarioModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
@@ -130,6 +137,90 @@ private fun ValidScenarioCard(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) { details() }
+            }
+        }
+    }
+}
+
+/** Advanced UUIDs stay separate from legacy database IDs and legacy export selection. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AdvancedMacroListItem(
+    item: ScenarioListUiState.Item.Advanced,
+    onLaunch: (ScenarioListUiState.Item.Advanced) -> Unit,
+    onExpand: (ScenarioListUiState.Item.Advanced) -> Unit,
+    onCopy: (ScenarioListUiState.Item.Advanced) -> Unit,
+    onDelete: (ScenarioListUiState.Item.Advanced) -> Unit,
+    onExport: (ScenarioListUiState.Item.Advanced) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val macro = item.macro
+    val loadLabel = stringResource(R.string.advanced_library_load_named, macro.name)
+    val runsLabel = stringResource(R.string.advanced_library_usage_runs, macro.startCount)
+    val lastRun = context.getTimeSinceString(macro.lastStartTimestamp)
+    val lastRunLabel = stringResource(R.string.advanced_library_usage_last_run, lastRun)
+    ScenarioCard(
+        onClick = { onLaunch(item) },
+        modifier = modifier.semantics { onClick(label = loadLabel, action = null) },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    painterResource(R.drawable.ic_advanced_code),
+                    stringResource(R.string.advanced_library_macro_kind),
+                    Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                ScenarioTitle(macro.name, Modifier.weight(1f))
+                VerticalDivider(Modifier.height(32.dp).padding(start = 16.dp, end = 8.dp))
+                IconButton(onClick = { onExpand(item) }) {
+                    Icon(
+                        painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
+                        stringResource(
+                            if (item.expanded) R.string.advanced_library_collapse_named else R.string.advanced_library_expand_named,
+                            macro.name,
+                        ),
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = item.expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Stat(
+                            R.drawable.ic_most_used,
+                            macro.startCount.toString(),
+                            Modifier.clearAndSetSemantics { contentDescription = runsLabel },
+                        )
+                        Stat(
+                            R.drawable.ic_sort_recent,
+                            lastRun,
+                            Modifier.clearAndSetSemantics { contentDescription = lastRunLabel },
+                        )
+                    }
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilledTonalIconButton(onClick = { onCopy(item) }) {
+                            Icon(painterResource(R.drawable.ic_copy), stringResource(R.string.advanced_library_copy_named, macro.name))
+                        }
+                        FilledTonalIconButton(onClick = { onExport(item) }) {
+                            Icon(painterResource(UiR.drawable.ic_save_filled), stringResource(R.string.advanced_library_export_named, macro.name))
+                        }
+                        FilledTonalIconButton(onClick = { onDelete(item) }) {
+                            Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.advanced_library_delete_named, macro.name))
+                        }
+                    }
+                }
             }
         }
     }
