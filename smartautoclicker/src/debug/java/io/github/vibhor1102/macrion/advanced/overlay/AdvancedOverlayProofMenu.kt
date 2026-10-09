@@ -37,6 +37,7 @@ internal class AdvancedOverlayProofMenu(
     private val onDisposed: () -> Unit = {},
     private val onCaptureTarget: () -> Unit = {},
     private val onCaptureColor: () -> Unit = {},
+    private val onEditMacro: () -> Unit = {},
 ) : OverlayMenu(theme = UiR.style.AppTheme) {
 
     private val runButtonId = View.generateViewId()
@@ -44,6 +45,7 @@ internal class AdvancedOverlayProofMenu(
     private val captureButtonId = View.generateViewId()
     private val colorCaptureButtonId = View.generateViewId()
     private val feedbackButtonId = View.generateViewId()
+    private val editorButtonId = View.generateViewId()
     private val closeButtonId = View.generateViewId()
     private lateinit var menuView: ViewGroup
     private var stopKeyHandled = false
@@ -90,6 +92,7 @@ internal class AdvancedOverlayProofMenu(
                 OverlayMenuButton(settingsButtonId, UiR.drawable.ic_settings_filled, R.string.overlay_macro_proof_settings),
                 OverlayMenuButton(captureButtonId, UiR.drawable.ic_capture, R.string.advanced_capture_proof_title),
                 OverlayMenuButton(colorCaptureButtonId, UiR.drawable.ic_color_condition, R.string.advanced_color_capture_proof_title),
+                OverlayMenuButton(editorButtonId, UiR.drawable.ic_edit, R.string.advanced_overlay_editor_open),
                 OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_read, R.string.overlay_macro_proof_feedback),
                 OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
                 OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
@@ -124,9 +127,10 @@ internal class AdvancedOverlayProofMenu(
             runButton,
             current.isLoaded && (current.canPlay || current.isRunning),
         )
-        setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded && !current.imageCaptureBusy)
+        setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded && !current.imageCaptureBusy && !current.editorOpen)
         setMenuItemViewEnabled(menuView.findOverlayView(captureButtonId), current.canCaptureTarget)
         setMenuItemViewEnabled(menuView.findOverlayView(colorCaptureButtonId), current.canCaptureTarget)
+        setMenuItemViewEnabled(menuView.findOverlayView(editorButtonId), current.canEditMacro)
         setMenuItemViewEnabled(menuView.findOverlayView(feedbackButtonId), canShowFeedback(current))
         setMenuItemViewEnabled(
             menuView.findOverlayView(closeButtonId),
@@ -140,7 +144,7 @@ internal class AdvancedOverlayProofMenu(
             runButtonId -> if (current.isLoaded) {
                 if (current.isRunning) onStopRun() else if (current.canPlay) onPlay()
             }
-            settingsButtonId -> if (current.isLoaded && !current.imageCaptureBusy) {
+            settingsButtonId -> if (current.isLoaded && !current.imageCaptureBusy && !current.editorOpen) {
                 overlayManager.navigateTo(
                     context,
                     AdvancedOverlayProofSettingsDialog(state, onSettingsUpdated, onStopRun),
@@ -148,6 +152,7 @@ internal class AdvancedOverlayProofMenu(
             }
             captureButtonId -> if (current.canCaptureTarget) onCaptureTarget()
             colorCaptureButtonId -> if (current.canCaptureTarget) onCaptureColor()
+            editorButtonId -> if (current.canEditMacro) onEditMacro()
             feedbackButtonId -> if (canShowFeedback(current)) {
                 overlayManager.navigateTo(
                     context,
@@ -161,7 +166,7 @@ internal class AdvancedOverlayProofMenu(
     // Failed cleanup retains ownership and its toolbar in CLOSING. Keep the explanation and
     // the dialog's Close retry reachable until the session has actually been released.
     private fun canShowFeedback(current: OverlayMacroProofState): Boolean =
-        !current.imageCaptureBusy &&
+        !current.imageCaptureBusy && !current.editorOpen &&
             (current.isLoaded || current.phase == OverlayMacroProofPhase.CLOSING)
 
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean {

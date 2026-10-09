@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_overlay_editor_title">Edit Advanced macro</string>
+    <string name="advanced_overlay_editor_open">Edit macro</string>
+    <string name="advanced_overlay_editor_done">Done</string>
+    <string name="advanced_overlay_editor_targets_settings">Targets &amp; settings</string>
+    <string name="advanced_overlay_editor_next_play">Saved logic and target edits apply on the next Play.</string>
+    <string name="advanced_overlay_editor_capture_notice">Edit existing targets here. Use the overlay capture controls to add images or colors.</string>
+    <string name="advanced_overlay_editor_discard_title">Discard unsaved draft?</string>
+    <string name="advanced_overlay_editor_discard_message">Your unsaved Python changes will be discarded. Saved targets and setting declarations remain saved.</string>
+    <string name="advanced_overlay_editor_discard">Discard and close</string>
+    <string name="advanced_overlay_editor_keep_editing">Keep editing</string>
+    <string name="advanced_overlay_editor_reload_title">Reload saved macro?</string>
+    <string name="advanced_overlay_editor_reload_message">Discard this unsaved draft and reload the latest saved revision.</string>
+    <string name="advanced_overlay_editor_reload">Reload saved revision</string>
+</resources>

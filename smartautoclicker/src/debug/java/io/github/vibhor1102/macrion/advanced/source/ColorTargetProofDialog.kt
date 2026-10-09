@@ -4,10 +4,7 @@ package io.github.vibhor1102.macrion.advanced.source
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -51,11 +48,11 @@ internal fun ColorTargetProofDialog(
             area = AdvancedScreenRect(bounds[0]!!, bounds[1]!!, bounds[2]!!, bounds[3]!!))
             .takeIf { runCatching { validateAdvancedColorTarget(it) }.isSuccess }
     } else null
-    AlertDialog(
+    ProofEditorDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(stringResource(R.string.color_saved_proof_edit)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.color_saved_proof_identity, target.id, target.frameWidth, target.frameHeight))
                 ColorTargetField(name, { name = it }, R.string.color_saved_proof_name, !busy,
                     isError = name.isBlank() || name.trim().length > 160)

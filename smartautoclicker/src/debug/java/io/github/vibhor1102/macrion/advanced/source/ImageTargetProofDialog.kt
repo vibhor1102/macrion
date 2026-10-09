@@ -5,10 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -53,11 +50,11 @@ internal fun ImageTargetProofDialog(
     var localError by rememberSaveable(target.id) { mutableStateOf<String?>(null) }
     val invalidBoundsMessage = stringResource(R.string.image_target_geometry_proof_invalid_integer)
     val invalidGeometryMessage = stringResource(R.string.image_target_geometry_proof_invalid_geometry)
-    AlertDialog(
+    ProofEditorDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(stringResource(R.string.saved_macro_proof_edit_target)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.saved_macro_proof_target_id, target.id))
                 OutlinedTextField(
                     value = name, onValueChange = { name = it },

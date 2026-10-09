@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -52,13 +50,13 @@ internal fun SettingDeclarationProofDialog(
         mutableStateOf(declaration?.defaultValue?.let(::advancedSettingInputText) ?: "false")
     }
     val type = AdvancedSettingType.valueOf(typeName)
-    AlertDialog(
+    ProofEditorDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(stringResource(if (declaration == null)
             R.string.saved_macro_proof_add_setting else R.string.saved_macro_proof_edit_setting)) },
         text = {
             Column(
-                Modifier.verticalScroll(rememberScrollState()),
+                Modifier,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(stringResource(R.string.saved_macro_proof_declaration_save_notice))

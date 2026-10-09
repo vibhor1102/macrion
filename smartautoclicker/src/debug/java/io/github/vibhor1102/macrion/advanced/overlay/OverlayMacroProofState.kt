@@ -21,6 +21,7 @@ internal data class OverlayMacroProofState(
     val colorTargetNames: Map<String, String> = emptyMap(),
     val textTargetNames: Map<String, String> = emptyMap(),
     val imageCaptureBusy: Boolean = false,
+    val editorOpen: Boolean = false,
     val events: List<String> = emptyList(),
     val generalOverlay: Boolean = false,
     val targetVisible: Boolean = true,
@@ -28,6 +29,7 @@ internal data class OverlayMacroProofState(
 ) {
     val isLoaded: Boolean get() = phase == OverlayMacroProofPhase.LOADED
     val isRunning: Boolean get() = run.isActive
-    val canPlay: Boolean get() = isLoaded && !isRunning && !settingsSaving && !imageCaptureBusy && targetVisible && targetAreaValid
+    val canPlay: Boolean get() = isLoaded && !isRunning && !settingsSaving && !imageCaptureBusy && !editorOpen && targetVisible && targetAreaValid
     val canCaptureTarget: Boolean get() = canPlay
+    val canEditMacro: Boolean get() = isLoaded && !isRunning && !settingsSaving && !imageCaptureBusy && !editorOpen
 }

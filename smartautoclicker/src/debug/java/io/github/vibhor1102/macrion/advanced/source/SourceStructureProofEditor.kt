@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -51,21 +48,25 @@ internal fun SourceStructureProofEditor(
     var expression by remember { mutableStateOf<ExpressionSelection?>(null) }
     val analysis = state.analysis
     val canChange = canEdit && state.canEditStructure
+    val showingInlineForm = LocalProofEditorInlineDialogs.current &&
+        (insertion != null || deletion != null || expression != null)
 
-    if (analysis?.valid != true) {
-        Text(stringResource(R.string.source_editor_proof_invalid))
-    } else {
-        SourceStatements(
-            statements = analysis.statements,
-            canEdit = canChange,
-            onEdit = onEditLiteral,
-            parentBlock = analysis.rootBlock,
-            onInsert = { block, beforeId ->
-                insertion = InsertSelection(analysis.revision, block, beforeId)
-            },
-            onDelete = { statement -> deletion = DeleteSelection(analysis.revision, statement) },
-            onEditExpression = { field -> expression = ExpressionSelection(analysis.revision, field) },
-        )
+    if (!showingInlineForm) {
+        if (analysis?.valid != true) {
+            Text(stringResource(R.string.source_editor_proof_invalid))
+        } else {
+            SourceStatements(
+                statements = analysis.statements,
+                canEdit = canChange,
+                onEdit = onEditLiteral,
+                parentBlock = analysis.rootBlock,
+                onInsert = { block, beforeId ->
+                    insertion = InsertSelection(analysis.revision, block, beforeId)
+                },
+                onDelete = { statement -> deletion = DeleteSelection(analysis.revision, statement) },
+                onEditExpression = { field -> expression = ExpressionSelection(analysis.revision, field) },
+            )
+        }
     }
 
     expression?.let { selection ->
@@ -105,7 +106,7 @@ internal fun SourceStructureProofEditor(
     }
     deletion?.let { selection ->
         val canApply = canChange && analysis?.revision == selection.revision
-        AlertDialog(
+        ProofEditorDialog(
             onDismissRequest = { deletion = null },
             title = { Text(stringResource(R.string.source_structure_proof_delete_title)) },
             text = {
@@ -158,11 +159,11 @@ private fun ExpressionDialog(
 ) {
     var draft by remember { mutableStateOf(selection.field.value.toProofDraft()) }
     val value = draft.toValue()
-    AlertDialog(
+    ProofEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.control_flow_authoring_proof_edit_expression)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(selection.field.sourceText, style = MaterialTheme.typography.bodySmall)
                 ProofValueEditor(draft, { draft = it }, imageTargets, colorTargets, textTargets, settings)
                 if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
@@ -360,12 +361,12 @@ private fun InsertDialog(
             ?.let { PythonSourceTemplate.TapObservedResult(it, tapDuration) }
     }
 
-    AlertDialog(
+    ProofEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.source_structure_proof_insert_title)) },
         text = {
             Column(
-                Modifier.verticalScroll(rememberScrollState()),
+                Modifier,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(stringResource(R.string.source_structure_proof_destination, selection.block.label))

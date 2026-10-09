@@ -23,6 +23,8 @@ import io.github.vibhor1102.macrion.advanced.proof.ScreenProofCapabilities
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.proof.prepareScreenProofOcrModels
 import io.github.vibhor1102.macrion.advanced.proof.screenProofWorkerMetadataJson
+import io.github.vibhor1102.macrion.advanced.source.AdvancedOverlayEditorSession
+import io.github.vibhor1102.macrion.advanced.source.PythonSourceAnalyzer
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
@@ -181,6 +183,7 @@ internal class OverlayMacroProofHostService : Service() {
             run = PythonWorkerProofState(),
             settingsSaving = false, settingsError = null,
             imageCaptureBusy = false,
+            editorOpen = false,
             generalOverlay = generalOverlay,
             targetVisible = session.targetVisible.get(),
             targetAreaValid = true,
@@ -239,6 +242,7 @@ internal class OverlayMacroProofHostService : Service() {
                     onSettingsUpdated = ::updateChosenValues,
                     onCaptureTarget = ::captureImageTarget,
                     onCaptureColor = ::captureColorTarget,
+                    onEditMacro = ::editMacro,
                     onClose = ::close,
                     onAttached = { attached ->
                         if (!attached && active === session && !session.closing) {
@@ -276,6 +280,60 @@ internal class OverlayMacroProofHostService : Service() {
         active?.takeIf { !it.closing }?.coordinator?.stop()
     }
 
+    /** Editing owns a stopped session turn; capture stays loaded for the next saved Play. */
+    @MainThread
+    fun editMacro() {
+        val session = active?.takeIf { !it.closing } ?: return
+        if (!state.value.canEditMacro || session.editor != null) return
+        // Exclude Play/capture before loading the document or queuing the overlay window.
+        mutableState.value = mutableState.value.copy(editorOpen = true)
+        try {
+            val editor = AdvancedOverlayEditorSession(
+                session.store, session.macroId, PythonSourceAnalyzer(applicationContext), scope,
+                onSaved = { document ->
+                    if (active === session && !session.closing) {
+                        session.lastDocument = document
+                        updateDocument(document)
+                        event("Saved authored revision ${document.revision}; the next Play uses it.")
+                    }
+                },
+            )
+            session.editor = editor
+            overlays.navigateTo(checkNotNull(session.overlayContext), AdvancedOverlayEditorDialog(
+                editor, onRequestDismiss = { returnFromEditor(session, editor) },
+            ), hideCurrent = true)
+            event("Macro editor opened over the underlying app; Play waits until it returns.")
+        } catch (error: Exception) {
+            finish(session, "Unable to open the macro editor: ${error.message}")
+        }
+    }
+
+    private fun returnFromEditor(session: LoadedSession, editor: AdvancedOverlayEditorSession) {
+        if (active !== session || session.closing || session.editor !== editor || session.editorReturn != null) return
+        session.editorReturn = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                editor.stopAndDrain()
+                if (active !== session || session.closing || session.editor !== editor) return@launch
+                // The callback runs after the editor window is destroyed, so the next Play
+                // cannot accidentally observe its opaque form instead of the underlying app.
+                overlays.navigateUpToRoot(checkNotNull(session.overlayContext)) {
+                    if (active === session && !session.closing && session.editor === editor) {
+                        session.editor = null
+                        session.editorReturn = null
+                        mutableState.value = mutableState.value.copy(editorOpen = false)
+                        event("Editor closed; capture remains loaded and Play uses the latest saved revision.")
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                session.editorReturn = null
+                finish(session, "Unable to return from the macro editor: ${error.message}")
+            }
+        }
+        session.editorReturn?.start()
+    }
+
     @MainThread
     fun setTargetVisible(visible: Boolean) {
         if (active?.generalOverlay == true) return
@@ -305,7 +363,7 @@ internal class OverlayMacroProofHostService : Service() {
     @MainThread
     fun updateChosenValues(values: Map<String, AdvancedSettingValue>) {
         val session = active?.takeIf { !it.closing } ?: return
-        if (!state.value.isLoaded || state.value.settingsSaving || state.value.imageCaptureBusy || values.isEmpty() ||
+        if (!state.value.isLoaded || state.value.settingsSaving || state.value.imageCaptureBusy || state.value.editorOpen || values.isEmpty() ||
             session.coordinator.state.value.worker.status == PythonWorkerProofStatus.STARTING) return
         val detached = values.toMap()
         val declarations = state.value.settings.toList()
@@ -611,6 +669,8 @@ internal class OverlayMacroProofHostService : Service() {
                     // A committed user save belongs to this loaded session. Blocking disk I/O
                     // cannot be abandoned by cancelling its coroutine during Close.
                     session.settingsUpdate?.join()
+                    session.editorReturn?.join()
+                    session.editor?.stopAndDrain()
                     session.capture?.let { capture ->
                         capture.cancelled = true
                         capture.request?.cancelAndJoin()
@@ -640,6 +700,7 @@ internal class OverlayMacroProofHostService : Service() {
                             run = session.coordinator.state.value.worker,
                             settingsSaving = false,
                             imageCaptureBusy = false,
+                            editorOpen = false,
                             generalOverlay = false,
                         )
                         event("Worker, capture and overlay released; another scenario can load.")
@@ -720,6 +781,8 @@ internal class OverlayMacroProofHostService : Service() {
         var accessibilityObservation: Job? = null
         var cleanup: Job? = null
         var settingsUpdate: Job? = null
+        var editor: AdvancedOverlayEditorSession? = null
+        var editorReturn: Job? = null
         var capture: ScreenTargetCapture? = null
         var closing = false
         var error: String? = null

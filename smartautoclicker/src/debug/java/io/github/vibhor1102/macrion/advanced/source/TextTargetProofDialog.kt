@@ -6,10 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,11 +66,11 @@ internal fun TextTargetProofDialog(
             .takeIf { runCatching { validateAdvancedTextTarget(it) }.isSuccess }
     } else null
 
-    AlertDialog(
+    ProofEditorDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(stringResource(if (target == null) R.string.text_saved_proof_add else R.string.text_saved_proof_edit)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.text_saved_proof_identity, target?.id ?: id.trim(), dimensions.x, dimensions.y))
                 if (target == null) {
                     TextTargetField(id, { id = it }, R.string.text_saved_proof_key, !busy,
@@ -93,12 +90,20 @@ internal fun TextTargetProofDialog(
                     OutlinedButton(onClick = { alphabetMenu = true }, enabled = !busy) {
                         Text(stringResource(R.string.text_saved_proof_alphabet, alphabetName))
                     }
-                    DropdownMenu(expanded = alphabetMenu && !busy, onDismissRequest = { alphabetMenu = false }) {
-                        OCRAlphabet.entries.forEach { alphabet ->
-                            DropdownMenuItem(text = { Text(alphabet.name) }, onClick = {
-                                alphabetName = alphabet.name
-                                alphabetMenu = false
-                            })
+                    if (LocalProofEditorInlineDialogs.current) {
+                        if (alphabetMenu && !busy) OCRAlphabet.entries.forEach { alphabet ->
+                            TextButton(onClick = { alphabetName = alphabet.name; alphabetMenu = false }) {
+                                Text(alphabet.name)
+                            }
+                        }
+                    } else {
+                        DropdownMenu(expanded = alphabetMenu && !busy, onDismissRequest = { alphabetMenu = false }) {
+                            OCRAlphabet.entries.forEach { alphabet ->
+                                DropdownMenuItem(text = { Text(alphabet.name) }, onClick = {
+                                    alphabetName = alphabet.name
+                                    alphabetMenu = false
+                                })
+                            }
                         }
                     }
                 }
