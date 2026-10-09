@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_overlay_launcher_preparing">Preparing overlay…</string>
+    <string name="advanced_overlay_launcher_return">Return to app</string>
+    <string name="advanced_overlay_launcher_stale_session">This overlay session has ended.</string>
+</resources>

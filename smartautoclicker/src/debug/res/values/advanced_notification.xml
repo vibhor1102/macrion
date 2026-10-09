@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_notification_channel">Advanced macros</string>
+    <string name="advanced_notification_unnamed">Advanced macro</string>
+    <string name="advanced_notification_loading">Loading overlay…</string>
+    <string name="advanced_notification_loaded">Overlay loaded</string>
+    <string name="advanced_notification_running">Running</string>
+    <string name="advanced_notification_stopping">Stopping…</string>
+    <string name="advanced_notification_closing">Closing overlay…</string>
+    <string name="advanced_notification_play">Play</string>
+    <string name="advanced_notification_stop">Stop run</string>
+    <string name="advanced_notification_close">Close overlay</string>
+</resources>

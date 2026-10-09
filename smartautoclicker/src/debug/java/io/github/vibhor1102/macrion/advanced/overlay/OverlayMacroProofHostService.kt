@@ -1,8 +1,6 @@
 /* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.advanced.overlay
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
@@ -13,9 +11,11 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.MainThread
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationAction
+import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationController
+import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationIntents
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofController
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofState
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
@@ -60,11 +60,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.io.ByteArrayOutputStream
+import java.util.UUID
 import javax.inject.Inject
 
 /** Internal alpha: capture/overlay stay loaded while every Play owns a fresh, disposable worker. */
 @AndroidEntryPoint
-internal class OverlayMacroProofHostService : Service() {
+internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncherHost {
     @Inject lateinit var recorder: DisplayRecorder
     @Inject lateinit var actions: AndroidActionExecutor
     @Inject lateinit var displayConfig: DisplayConfigManager
@@ -77,10 +78,11 @@ internal class OverlayMacroProofHostService : Service() {
         Thread(runnable, "Macrion-overlay-proof").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val mutableState = MutableStateFlow(OverlayMacroProofState())
-    val state: StateFlow<OverlayMacroProofState> = mutableState.asStateFlow()
+    override val state: StateFlow<OverlayMacroProofState> = mutableState.asStateFlow()
     private val localBinder = LocalBinder()
     private var active: LoadedSession? = null
     private var destroyed = false
+    private val notifications by lazy { AdvancedMacroNotificationController(this) }
 
     inner class LocalBinder : Binder() {
         val service: OverlayMacroProofHostService get() = this@OverlayMacroProofHostService
@@ -92,7 +94,14 @@ internal class OverlayMacroProofHostService : Service() {
     override fun onUnbind(intent: Intent?): Boolean = super.onUnbind(intent)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (active == null) stopSelf(startId)
+        val session = active
+        if (session == null) stopSelf(startId)
+        else when (AdvancedMacroNotificationIntents.readAuthorizedAction(intent, state.value, session.token)) {
+            AdvancedMacroNotificationAction.PLAY -> play()
+            AdvancedMacroNotificationAction.STOP_RUN -> stopRun()
+            AdvancedMacroNotificationAction.CLOSE_OVERLAY -> close()
+            null -> Unit
+        }
         return START_NOT_STICKY
     }
 
@@ -114,7 +123,7 @@ internal class OverlayMacroProofHostService : Service() {
 
     /** An Advanced alpha macro is owned by the service and can follow the user into another app. */
     @MainThread
-    fun loadGeneral(
+    override fun loadGeneral(
         resultCode: Int,
         data: Intent,
         displaySize: Point,
@@ -137,17 +146,17 @@ internal class OverlayMacroProofHostService : Service() {
         macroId: String,
         store: AdvancedMacroStore,
         generalOverlay: Boolean,
-    ) {
-        if (destroyed || active != null) return
+    ): Boolean {
+        if (destroyed || active != null) return false
         if (!ScreenProofReservation.isOwnedBy(reservationOwner)) {
             reportLoadFailure("The display was not reserved; load the macro again.")
-            return
+            return false
         }
         val unavailable = ScreenProofReservation.unavailableReason(this, ignoreReservation = true)
         if (unavailable != null) {
             ScreenProofReservation.release(reservationOwner)
             reportLoadFailure(unavailable)
-            return
+            return false
         }
 
         val session: LoadedSession
@@ -173,13 +182,15 @@ internal class OverlayMacroProofHostService : Service() {
         } catch (error: Exception) {
             ScreenProofReservation.release(reservationOwner)
             reportLoadFailure("Unable to prepare the loaded macro: ${error.message}")
-            return
+            return false
         }
         active = session
         session.targetVisible.set(generalOverlay || mutableState.value.targetVisible)
         mutableState.value = mutableState.value.copy(
             phase = OverlayMacroProofPhase.LOADING,
             macroId = macroId,
+            sessionToken = session.token,
+            macroName = "",
             run = PythonWorkerProofState(),
             settingsSaving = false, settingsError = null,
             imageCaptureBusy = false,
@@ -192,13 +203,20 @@ internal class OverlayMacroProofHostService : Service() {
 
         try {
             ContextCompat.startForegroundService(this, Intent(this, OverlayMacroProofHostService::class.java))
-            startForegroundMediaProjectionServiceCompat(NOTIFICATION_ID, createNotification())
+            startForegroundMediaProjectionServiceCompat(
+                AdvancedMacroNotificationController.NOTIFICATION_ID, notifications.create(state.value, session.token),
+            )
+            session.notificationObservation = scope.launch {
+                state.collect { current ->
+                    if (active === session) notifications.update(current, session.token)
+                }
+            }
             displayConfig.startMonitoring(this)
             displayConfig.addOrientationListener(session.orientationListener)
             check(displayConfig.displayConfig.sizePx == session.dimensions) { "Display geometry changed before capture started." }
         } catch (error: Exception) {
             finish(session, "Unable to load capture: ${error.message}")
-            return
+            return true
         }
 
         session.observation = scope.launch(start = CoroutineStart.LAZY) {
@@ -245,16 +263,17 @@ internal class OverlayMacroProofHostService : Service() {
                     onEditMacro = ::editMacro,
                     onClose = ::close,
                     onAttached = { attached ->
-                        if (!attached && active === session && !session.closing) {
-                            finish(session, "The live overlay window could not attach.")
+                        if (active === session && !session.closing) {
+                            if (attached) {
+                                mutableState.value = mutableState.value.copy(phase = OverlayMacroProofPhase.LOADED)
+                                event("Capture and overlay are loaded. Play uses the latest saved revision.")
+                            } else finish(session, "The live overlay window could not attach.")
                         }
                     },
                     onDisposed = {
                         if (active === session && !session.closing) finish(session, "The live overlay was closed.")
                     },
                 ))
-                mutableState.value = mutableState.value.copy(phase = OverlayMacroProofPhase.LOADED)
-                event("Capture and overlay are loaded. Play uses the latest saved revision.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -264,6 +283,7 @@ internal class OverlayMacroProofHostService : Service() {
         session.observation?.start()
         session.accessibilityObservation?.start()
         if (session.allowed.get()) session.preparation?.start()
+        return true
     }
 
     @MainThread
@@ -588,7 +608,7 @@ internal class OverlayMacroProofHostService : Service() {
     }
 
     @MainThread
-    fun close() {
+    override fun close() {
         Log.d(TAG, "Close requested: phase=${state.value.phase}, run=${state.value.run.status}")
         active?.let { session ->
             if (!session.closing) finish(session, null)
@@ -706,7 +726,9 @@ internal class OverlayMacroProofHostService : Service() {
                     displayConfig.stopMonitoring()
                     session.ready?.recycle()
                     session.done?.recycle()
+                    session.notificationObservation?.cancelAndJoin()
                     stopForeground(STOP_FOREGROUND_REMOVE)
+                    notifications.destroy()
                     ScreenProofReservation.release(session.owner)
                     if (active === session) {
                         active = null
@@ -717,6 +739,7 @@ internal class OverlayMacroProofHostService : Service() {
                             imageCaptureBusy = false,
                             editorOpen = false,
                             generalOverlay = false,
+                            sessionToken = null,
                         )
                         event("Worker, capture and overlay released; another scenario can load.")
                     }
@@ -744,24 +767,14 @@ internal class OverlayMacroProofHostService : Service() {
 
     private fun reportLoadFailure(message: String) {
         mutableState.value = mutableState.value.copy(
-            phase = OverlayMacroProofPhase.ERROR, generalOverlay = false, events = listOf(message),
+            phase = OverlayMacroProofPhase.ERROR, generalOverlay = false, sessionToken = null,
+            events = listOf(message),
         )
     }
 
     private fun event(message: String) {
         Log.d(TAG, message)
         mutableState.value = mutableState.value.copy(events = (mutableState.value.events + message).takeLast(MAX_EVENTS))
-    }
-
-    private fun createNotification(): android.app.Notification {
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Advanced alpha overlay", NotificationManager.IMPORTANCE_LOW),
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Macrion Advanced alpha overlay")
-            .setContentText("Capture is loaded. Use the live overlay to Play, Stop or Close.")
-            .setOngoing(true).setOnlyAlertOnce(true).build()
     }
 
     override fun onDestroy() {
@@ -784,6 +797,7 @@ internal class OverlayMacroProofHostService : Service() {
         val store: AdvancedMacroStore,
         val generalOverlay: Boolean,
     ) {
+        val token: String = UUID.randomUUID().toString()
         val allowed = AtomicBoolean(true)
         val targetVisible = AtomicBoolean(true)
         var ready: Bitmap? = null
@@ -794,6 +808,7 @@ internal class OverlayMacroProofHostService : Service() {
         var preparation: Job? = null
         var observation: Job? = null
         var accessibilityObservation: Job? = null
+        var notificationObservation: Job? = null
         var cleanup: Job? = null
         var settingsUpdate: Job? = null
         var editor: AdvancedMacroEditorSession? = null
@@ -816,8 +831,6 @@ internal class OverlayMacroProofHostService : Service() {
 
     private companion object {
         const val TAG = "AdvancedOverlayProof"
-        const val CHANNEL_ID = "advanced_overlay_proof"
-        const val NOTIFICATION_ID = 2
         const val CAPTURE_START_TIMEOUT_MS = 2_000L
         const val CAPTURE_REDRAW_DELAY_MS = 250L
         const val MAX_CAPTURE_IMAGE_PIXELS = 4_000_000L

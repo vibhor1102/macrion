@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,8 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,57 +41,34 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import dagger.hilt.android.AndroidEntryPoint
 import io.github.vibhor1102.macrion.R
-import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
-import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
-import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorEntry
-import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
-import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
+import io.github.vibhor1102.macrion.core.common.permissions.ui.PermissionsHost
+import io.github.vibhor1102.macrion.core.common.quality.ui.AccessibilityTroubleshootingDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
-import java.io.File
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Alpha launcher only: a loaded session belongs to the service after permission is transferred. */
+@AndroidEntryPoint
 class GeneralMacroOverlayActivity : ComponentActivity() {
-    private val owner = Any()
-    private val idleState = MutableStateFlow(OverlayMacroProofState())
-    private val store by lazy { AdvancedMacroStore(File(filesDir, "advanced-macros-alpha")) }
-    private val macroId get() = intent.getStringExtra(AdvancedAlphaNavigation.EXTRA_MACRO_ID).orEmpty()
-    private val authoring get() = intent.getBooleanExtra(AdvancedMacroEditorEntry.EXTRA_AUTHORING, false)
-    private var host by mutableStateOf<OverlayMacroProofHostService?>(null)
-    private var document by mutableStateOf<AdvancedMacroDocument?>(null)
-    private var loading by mutableStateOf(true)
-    private var permissionPending by mutableStateOf(false)
-    private var message by mutableStateOf<String?>(null)
+    private val viewModel: AdvancedOverlayLauncherViewModel by viewModels()
+    private val connectionOwner = Any()
     private var bound = false
-    private var transferred = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            host = (binder as? OverlayMacroProofHostService.LocalBinder)?.service
+            (binder as? OverlayMacroProofHostService.LocalBinder)?.service?.let {
+                viewModel.attachHost(connectionOwner, it, capturedDisplaySize())
+            }
         }
-        override fun onServiceDisconnected(name: ComponentName?) { host = null }
+        override fun onServiceDisconnected(name: ComponentName?) { viewModel.detachHost(connectionOwner) }
     }
 
     private val projectionRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        permissionPending = false
-        val service = host
-        val data = result.data
-        if (result.resultCode != RESULT_OK || data == null) {
-            ScreenProofReservation.release(owner)
-            message = getString(R.string.screen_proof_permission_denied)
-        } else if (service == null || !ScreenProofReservation.isOwnedBy(owner)) {
-            ScreenProofReservation.release(owner)
-            message = getString(R.string.screen_proof_reserved)
-        } else {
-            transferred = true
-            service.loadGeneral(result.resultCode, data, capturedDisplaySize(), owner, macroId, store)
-        }
+        viewModel.projectionResult(result.resultCode, result.data, capturedDisplaySize())
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -100,18 +77,21 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         bound = bindService(Intent(this, OverlayMacroProofHostService::class.java), connection, Context.BIND_AUTO_CREATE)
         lifecycleScope.launch {
-            try {
-                require(macroId.isNotEmpty()) { "Open the alpha overlay from a saved macro." }
-                document = withContext(Dispatchers.IO) { store.snapshot(macroId) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                message = "Unable to load this macro: ${error.message}"
-            } finally { loading = false }
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.loadState.collect { state ->
+                    if (state.stage == AdvancedOverlayLoadStage.READY_FOR_PROJECTION) requestCapture()
+                }
+            }
         }
         setContent {
-            val state by (host?.state ?: idleState).collectAsStateWithLifecycle()
-            val ownsSession = state.macroId == macroId && state.generalOverlay
+            val state by viewModel.hostState.collectAsStateWithLifecycle()
+            val loadState by viewModel.loadState.collectAsStateWithLifecycle()
+            val ownsSession = viewModel.ownsSession(state)
+            val authoring = viewModel.authoring
+            LaunchedEffect(state.phase, state.sessionToken, loadState.stage, ownsSession) {
+                if (viewModel.returnAfterLoad && ownsSession && state.isLoaded &&
+                    loadState.stage == AdvancedOverlayLoadStage.LOADED) finishLoaded()
+            }
             MacrionTheme {
                 Scaffold(topBar = {
                     TopAppBar(title = { Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_title
@@ -124,20 +104,23 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
                     LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         item {
-                            Text(document?.draft?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                            Text(viewModel.document?.draft?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
                             Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_notice
                                 else R.string.general_overlay_proof_notice))
                             if (authoring) Text(stringResource(state.launcherStatus()))
                             else Text(stringResource(R.string.overlay_macro_proof_phase, state.phase.name, state.run.status.name))
-                            if (loading) Text(stringResource(R.string.saved_macro_proof_loading))
-                            message?.let { Text(it) }
+                            if (viewModel.loading) Text(stringResource(R.string.saved_macro_proof_loading))
+                            viewModel.message?.let { Text(it) }
+                            loadState.failure?.messageResource()?.let { Text(stringResource(it)) }
+                            if (viewModel.notificationEntry && viewModel.hostConnected && !ownsSession)
+                                Text(stringResource(R.string.advanced_overlay_launcher_stale_session))
                             if (state.isLoaded && !ownsSession) Text(stringResource(R.string.overlay_macro_proof_other_macro))
                         }
                         item {
-                            Button(onClick = ::requestCapture, modifier = Modifier.fillMaxWidth(),
-                                enabled = !loading && !permissionPending && document != null && host != null &&
-                                    (state.phase == OverlayMacroProofPhase.EMPTY || state.phase == OverlayMacroProofPhase.ERROR)) {
-                                Text(stringResource(if (permissionPending) R.string.screen_proof_permission else R.string.overlay_macro_proof_load))
+                            if (!viewModel.notificationEntry) Button(onClick = viewModel::beginLoad,
+                                modifier = Modifier.fillMaxWidth(), enabled = viewModel.canLoad(state)) {
+                                Text(stringResource(if (loadState.isBusy) R.string.advanced_overlay_launcher_preparing
+                                    else R.string.overlay_macro_proof_load))
                             }
                             if (!authoring) {
                                 OutlinedButton(onClick = {
@@ -159,7 +142,11 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
                                     Text(stringResource(R.string.text_screen_playground_open))
                                 }
                             }
-                            if (ownsSession) TextButton(onClick = { host?.close() }) {
+                            if (ownsSession && state.isLoaded) Button(onClick = ::finishLoaded,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.advanced_overlay_launcher_return))
+                            }
+                            if (ownsSession) TextButton(onClick = viewModel::closeSession) {
                                 Text(stringResource(R.string.overlay_macro_proof_close))
                             }
                         }
@@ -171,33 +158,29 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
                         }
                     }
                 }
+                PermissionsHost(viewModel.permissions)
+                if (viewModel.showTroubleshooting) AccessibilityTroubleshootingDialog(viewModel::dismissTroubleshooting)
             }
         }
     }
 
     private fun requestCapture() {
-        if (loading || permissionPending || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        if (!ScreenProofReservation.canStart(this)) {
-            message = getString(R.string.screen_proof_preconditions)
-            return
-        }
-        if (!ScreenProofReservation.tryAcquire(owner, macroId)) {
-            message = getString(R.string.screen_proof_reserved)
-            return
-        }
-        transferred = false
-        message = null
-        permissionPending = true
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            !viewModel.reserveProjection(capturedDisplaySize())) return
         try {
             val manager = getSystemService(MediaProjectionManager::class.java)
             projectionRequest.launch(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
                 manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
             else manager.createScreenCaptureIntent())
         } catch (error: Exception) {
-            permissionPending = false
-            ScreenProofReservation.release(owner)
-            message = getString(R.string.screen_proof_unavailable, error.message.orEmpty())
+            viewModel.projectionUnavailable(error)
         }
+    }
+
+    private fun finishLoaded() {
+        if (isFinishing) return
+        setResult(RESULT_OK)
+        finish()
     }
 
     @Suppress("DEPRECATION")
@@ -206,10 +189,17 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
     } else Point().also { windowManager.defaultDisplay.getRealSize(it) }
 
     override fun onDestroy() {
-        if (!transferred) ScreenProofReservation.release(owner)
+        viewModel.detachHost(connectionOwner)
         if (bound) unbindService(connection)
         super.onDestroy()
     }
+}
+
+private fun AdvancedOverlayLoadFailure.messageResource(): Int? = when (this) {
+    AdvancedOverlayLoadFailure.PROJECTION_DENIED -> R.string.screen_proof_permission_denied
+    AdvancedOverlayLoadFailure.RESERVED, AdvancedOverlayLoadFailure.OWNERSHIP_LOST,
+    AdvancedOverlayLoadFailure.HOST_REJECTED -> R.string.screen_proof_reserved
+    AdvancedOverlayLoadFailure.PREPARATION_FAILED, AdvancedOverlayLoadFailure.LOAD_FAILED -> null
 }
 
 private fun OverlayMacroProofState.launcherStatus(): Int = when (phase) {

@@ -12,6 +12,7 @@ internal data class OverlayMacroProofState(
     val run: PythonWorkerProofState = PythonWorkerProofState(),
     val macroName: String = "",
     val macroId: String? = null,
+    val sessionToken: String? = null,
     val revision: Long? = null,
     val settings: List<AdvancedSettingDeclaration> = emptyList(),
     val chosenValues: Map<String, AdvancedSettingValue> = emptyMap(),

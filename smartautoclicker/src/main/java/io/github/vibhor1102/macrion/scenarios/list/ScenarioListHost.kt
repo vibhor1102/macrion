@@ -124,6 +124,10 @@ class ScenarioListHost(
     private var activeDialog by mutableStateOf<ActiveScenarioDialog?>(null)
     private var advancedLaunchError by mutableStateOf(false)
 
+    private val loadAdvancedMacro = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == android.app.Activity.RESULT_OK) activity.finish()
+    }
+
     private val importAdvancedPackage = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
         advancedLibraryViewModel?.import(it)
     }
@@ -388,7 +392,15 @@ class ScenarioListHost(
     }
 
     private fun openAdvancedMacro(id: String) {
-        advancedLaunchError = !AdvancedAlphaNavigation.openMacro(activity, id)
+        val intent = AdvancedAlphaNavigation.macroIntent(activity, id, returnAfterLoad = true)
+        advancedLaunchError = if (intent == null) true else try {
+            loadAdvancedMacro.launch(intent)
+            false
+        } catch (_: android.content.ActivityNotFoundException) {
+            true
+        } catch (_: SecurityException) {
+            true
+        }
     }
 
     private fun createAdvancedMacro(name: String) {
