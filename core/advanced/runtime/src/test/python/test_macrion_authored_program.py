@@ -85,6 +85,10 @@ METHOD_CALLS_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/method-calls.py"
 ).read_text(encoding="utf-8")
+CONDITION_HELPERS_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/condition-helpers.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -125,6 +129,146 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_condition_helpers_composes_fresh_screen_recovery_progress_and_owned_cancellation(self):
+        output = Output()
+        events = []
+        results = []
+        failures = []
+        runtimes = []
+        children = []
+        captures = []
+        phase = "ready"
+        ready_checks = 0
+        frame = 0
+        ready_specs = {
+            "image": {"kind": "image", "target": "ready"},
+            "red": {"kind": "color", "target": "red"},
+            "start": {"kind": "text", "target": "start"},
+            "finish": {"kind": "text", "target": "finish"},
+        }
+        done_specs = {
+            "image": {"kind": "image", "target": "done"},
+            "green": {"kind": "color", "target": "green"},
+            "finish": {"kind": "text", "target": "finish"},
+            "start": {"kind": "text", "target": "start"},
+        }
+
+        class ObservedRuntime(macrion_authored_program.Runtime):
+            def __init__(self, on_event=None):
+                def observe(event):
+                    events.append(event)
+                    if on_event is not None:
+                        on_event(event)
+                super().__init__(on_event=observe)
+                runtimes.append(self)
+
+            def parallel(self, name, function, /, *args, **kwargs):
+                handle = super().parallel(name, function, *args, **kwargs)
+                children.append(handle)
+                return handle
+
+        def observed(x, **metrics):
+            return {"x": x, "y": 67, "frameWidth": 100, "frameHeight": 200,
+                    "capture": frame, **metrics}
+
+        def reply(operation, payload):
+            nonlocal phase, ready_checks, frame
+            if operation == "detect_screen":
+                frame += 1
+                self.assertEqual({"checks": ready_specs if phase == "ready" else done_specs}, payload)
+                if phase == "ready":
+                    ready_checks += 1
+                    self.assertLessEqual(ready_checks, 3, "Ready is searched once, then freshly admitted twice")
+                    matches = {
+                        "image": observed(12, threshold=5),
+                        "red": observed(20, threshold=5),
+                        "start": observed((32, 42, 61)[ready_checks - 1], minSimilarity=90, similarity=99),
+                        "finish": None,
+                    }
+                else:
+                    matches = {
+                        "image": observed(70, threshold=5),
+                        "green": observed(20, threshold=5),
+                        "finish": observed(80, minSimilarity=90, similarity=99),
+                        "start": None,
+                    }
+                captures.append((frame, matches))
+                return {"matches": matches}
+            self.assertEqual("tap", operation, "All screen leaves should use their shared observation")
+            self.assertEqual("ready", phase)
+            self.assertEqual(3, ready_checks)
+            self.assertEqual({"x": 61.0, "y": 67.0}, payload,
+                             "Recovery must tap its fresh OCR entry result rather than the earlier Ready position")
+            phase = "done"
+            return {"completed": True}
+
+        bridge = Bridge(reply)
+        snapshot = {
+            "id": "condition-helpers-proof", "revision": 1, "name": "Condition helpers proof",
+            "targets": ["ready", "done", "red", "green", "start", "finish"], "settings": {},
+        }
+
+        def execute():
+            try:
+                results.append(run_source(CONDITION_HELPERS_SOURCE, json.dumps(snapshot), output, bridge))
+            except BaseException as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=execute, daemon=True)
+        with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+            thread.start()
+            try:
+                thread.join(3)
+                self.assertFalse(thread.is_alive(), f"The condition helpers proof did not finish: {output.errors}")
+            finally:
+                if thread.is_alive() and runtimes:
+                    runtimes[0].stop_macro()
+                thread.join(1)
+                if runtimes:
+                    for handle in runtimes[0]._routines + children:
+                        handle.thread.join(1)
+                        self.assertFalse(handle.thread.is_alive(), f"The test must drain {handle.name}")
+
+        self.assertFalse(thread.is_alive(), "The test must drain every managed peer after failure too")
+        self.assertEqual([], failures)
+        self.assertEqual([], output.errors)
+        self.assertEqual("stopped", results[0]["status"])
+        self.assertEqual({"Independent watcher": "stopped", "Battle": "completed", "Recovery": "stopped"},
+                         {item["name"]: item["status"] for item in results[0]["routines"]})
+        self.assertEqual("done", phase)
+        self.assertEqual(["detect_screen"] * 3 + ["tap", "detect_screen"],
+                         [operation for operation, _ in bridge.requests])
+        self.assertEqual(4, len(captures))
+        for captured_frame, matches in captures:
+            self.assertEqual({captured_frame}, {match["capture"] for match in matches.values() if match is not None})
+        self.assertCountEqual([
+            "Completed rounds: 1; waiting for Ready",
+            "Cancellation handled; completed rounds retained: 1",
+            "Owned attack loop drained before recovery",
+            "Completed rounds: 2; recovered Ready -> Done",
+            "Condition helpers proof passed: progress 1 -> 2; owned child drained; image + color + text; fresh recovery tap; stopping watcher",
+        ], output.messages)
+        self.assertEqual("Completed rounds: 1; waiting for Ready", output.messages[0])
+        self.assertTrue(output.messages[-1].startswith("Condition helpers proof passed:"))
+        child = next(event for event in events if event["type"] == "child_finished")
+        self.assertEqual("Owned attack loop", child["name"])
+        self.assertEqual("cancelled", child["status"])
+        cancelled = next(event for event in events if event["type"] == "group_cancelled")
+        self.assertEqual("Interrupted round", cancelled["group"])
+        recovery = next(event for event in events if event["type"] == "group_started"
+                        and event["group"] == "Screen recovery")
+        battle = next(event for event in events if event["type"] == "routine_finished"
+                      and event["name"] == "Battle")
+        stopped = next(event for event in events if event["type"] == "macro_stopped")
+        watcher = next(event for event in events if event["type"] == "routine_finished"
+                       and event["name"] == "Independent watcher")
+        self.assertLess(child["seq"], cancelled["seq"])
+        self.assertLess(cancelled["seq"], recovery["seq"])
+        self.assertLess(battle["seq"], stopped["seq"])
+        self.assertEqual("stopped", watcher["status"])
+        analysis = json.loads(analyze_source(CONDITION_HELPERS_SOURCE))
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+
     def test_prepared_method_calls_mutates_shared_list_and_chains_native_methods_with_chosen_settings(self):
         for chosen, expected_total in ((3, 9), (5, 13)):
             with self.subTest(reward_points=chosen):

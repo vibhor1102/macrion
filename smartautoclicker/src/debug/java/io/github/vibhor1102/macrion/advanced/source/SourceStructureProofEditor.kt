@@ -67,7 +67,9 @@ internal fun SourceStructureProofEditor(
                     insertion = InsertSelection(analysis.revision, block, beforeId)
                 },
                 onDelete = { statement -> deletion = DeleteSelection(analysis.revision, statement) },
-                onEditExpression = { field -> expression = ExpressionSelection(analysis.revision, field) },
+                onEditExpression = { statement, field ->
+                    expression = ExpressionSelection(analysis.revision, statement.kind, field)
+                },
                 onEditParameters = { field -> parameters = ParameterSelection(analysis.revision, field) },
             )
         }
@@ -164,7 +166,7 @@ private data class InsertSelection(
 
 private data class DeleteSelection(val revision: String, val statement: PythonSourceStatement)
 
-private data class ExpressionSelection(val revision: String, val field: PythonSourceExpression)
+private data class ExpressionSelection(val revision: String, val statementKind: String, val field: PythonSourceExpression)
 
 private data class ParameterSelection(val revision: String, val field: PythonSourceFunctionParameters)
 
@@ -197,7 +199,18 @@ private fun ExpressionDialog(
     onApply: (PythonSourceValue) -> Unit,
 ) {
     var draft by remember { mutableStateOf(selection.field.value.toProofDraft()) }
-    val value = draft.toValue(selection.field.entryResults)
+    val fieldPath = selection.field.id.substringAfter("/expression/", "")
+    val capturedCallback = fieldPath == "callback" ||
+        (selection.statementKind == "With" && fieldPath == "keyword/entry_check")
+    val allowedKinds = when (fieldPath) {
+        "keyword/entry_check", "callback" -> if (capturedCallback) setOf(ProofValueKind.REFERENCE) else null
+        "entry_predicate", "predicate" -> setOf(ProofValueKind.IMAGE_CHECK, ProofValueKind.COLOR_CHECK,
+            ProofValueKind.TEXT_CHECK, ProofValueKind.IMAGES_CHECK, ProofValueKind.FUNCTION_CALL)
+        "wait" -> setOf(ProofValueKind.IMAGE_WAIT, ProofValueKind.COLOR_WAIT, ProofValueKind.TEXT_WAIT,
+            ProofValueKind.IMAGES_WAIT, ProofValueKind.HELPER_WAIT, ProofValueKind.HELPER_CALL_WAIT)
+        else -> null
+    }
+    val value = draft.toValue(selection.field.entryResults)?.takeIf { allowedKinds == null || draft.kind in allowedKinds }
     ProofScopedValueDialog(
         entryResults = selection.field.entryResults,
         onDismissRequest = onDismiss,
@@ -215,7 +228,10 @@ private fun ExpressionDialog(
                     if (targetPart == "collection") R.string.mutable_state_authoring_proof_collection
                     else R.string.mutable_state_authoring_proof_key), style = MaterialTheme.typography.titleSmall)
                 Text(selection.field.sourceText, style = MaterialTheme.typography.bodySmall)
-                ProofValueEditor(draft, { draft = it }, imageTargets, colorTargets, textTargets, settings)
+                if (capturedCallback) {
+                    Text(stringResource(R.string.condition_helper_authoring_callback_notice), style = MaterialTheme.typography.bodySmall)
+                }
+                ProofValueEditor(draft, { draft = it }, imageTargets, colorTargets, textTargets, settings, allowedKinds = allowedKinds)
                 if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
             }
         },
@@ -283,6 +299,8 @@ private enum class ProofTemplate(val label: Int) {
     IMAGES_IF(R.string.combined_condition_proof_if),
     IMAGES_GROUP(R.string.combined_condition_proof_group),
     GROUP(R.string.source_structure_proof_group),
+    HELPER_GROUP(R.string.condition_helper_authoring_group),
+    HELPER_WAIT(R.string.condition_helper_authoring_wait),
     CANCELLATION_HANDLER(R.string.source_structure_proof_cancellation_handler),
     TAP_RESULT(R.string.source_structure_proof_tap_result),
     REPEAT(R.string.source_structure_proof_repeat),
@@ -343,6 +361,7 @@ private fun InsertDialog(
     var label by remember { mutableStateOf("Parallel routine") }
     var groupLabel by remember { mutableStateOf("Screen actions") }
     var policy by remember { mutableStateOf(ProofExecutionPolicy.WAIT) }
+    var helperName by remember { mutableStateOf("ready_condition") }
     var resultBinding by remember { mutableStateOf(selection.block.imageResults.firstOrNull()?.binding) }
     var resultAlias by remember { mutableStateOf(selection.block.imageResults.firstOrNull()?.alias) }
     var imagesCondition by remember { mutableStateOf(defaultImagesCondition(imageTargets, colorTargets, textTargets)) }
@@ -449,6 +468,12 @@ private fun InsertDialog(
             ?.let { PythonSourceTemplate.ImagesExecutionGroup(groupLabel, policy.value, it) } else null
         ProofTemplate.GROUP -> groupLabel.takeIf(String::isNotBlank)
             ?.let { PythonSourceTemplate.ExecutionGroup(it, policy.value) }
+        ProofTemplate.HELPER_GROUP -> if (groupLabel.isNotBlank() && helperName.isPythonProofIdentifier()) {
+            PythonSourceTemplate.HelperExecutionGroup(groupLabel, policy.value, helperName)
+        } else null
+        ProofTemplate.HELPER_WAIT -> if (helperName.isPythonProofIdentifier()) timeoutValue?.takeIf {
+            timeout.nodeCount + 1 <= 64 && timeout.depth + 1 <= 8
+        }?.let { PythonSourceTemplate.HelperWait(helperName, it) } else null
         ProofTemplate.CANCELLATION_HANDLER -> PythonSourceTemplate.CancellationHandler
         ProofTemplate.TAP_RESULT -> selection.block.imageResults.firstOrNull {
             it.binding == resultBinding && it.alias == resultAlias
@@ -638,9 +663,20 @@ private fun InsertDialog(
                             Text(stringResource(policy.label), style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    ProofTemplate.GROUP -> {
+                    ProofTemplate.HELPER_WAIT -> {
+                        ProofField(helperName, { helperName = it }, R.string.condition_helper_authoring_name,
+                            !helperName.isPythonProofIdentifier())
+                        ProofWaitTimeoutEditor(timeout, { timeout = it }, imageTargets, colorTargets, textTargets, settings,
+                            canReplace = { it.nodeCount + 1 <= 64 && it.depth + 1 <= 8 })
+                        Text(stringResource(R.string.condition_helper_authoring_wait_notice), style = MaterialTheme.typography.bodySmall)
+                    }
+                    ProofTemplate.GROUP, ProofTemplate.HELPER_GROUP -> {
                         ProofField(groupLabel, { groupLabel = it }, R.string.source_structure_proof_group_label, groupLabel.isBlank())
-                        Text(stringResource(R.string.source_structure_proof_plain_group_notice), style = MaterialTheme.typography.bodySmall)
+                        if (chosen == ProofTemplate.HELPER_GROUP) {
+                            ProofField(helperName, { helperName = it }, R.string.condition_helper_authoring_name,
+                                !helperName.isPythonProofIdentifier())
+                            Text(stringResource(R.string.condition_helper_authoring_group_notice), style = MaterialTheme.typography.bodySmall)
+                        } else Text(stringResource(R.string.source_structure_proof_plain_group_notice), style = MaterialTheme.typography.bodySmall)
                         Text(stringResource(R.string.source_structure_proof_nested_group_notice), style = MaterialTheme.typography.bodySmall)
                         ProofExecutionPolicy.entries.forEach { option ->
                             TextButton(enabled = policy != option, onClick = { policy = option }) {
@@ -805,6 +841,8 @@ private enum class ProofValueKind(val label: Int) {
     TEXT_WAIT(R.string.text_authoring_proof_wait),
     IMAGES_CHECK(R.string.combined_condition_proof_check),
     IMAGES_WAIT(R.string.combined_condition_proof_wait),
+    HELPER_WAIT(R.string.condition_helper_authoring_wait),
+    HELPER_CALL_WAIT(R.string.condition_helper_authoring_inline_wait),
     FUNCTION_CALL(R.string.function_authoring_proof_call_value),
     METHOD_CALL(R.string.method_call_authoring_proof_value),
     ARITHMETIC(R.string.control_flow_authoring_proof_arithmetic),
@@ -852,6 +890,9 @@ private data class ProofValueDraft(
     private val children: List<ProofValueDraft> get() = when (kind) {
         ProofValueKind.FUNCTION_CALL -> arguments.map { it.value }
         ProofValueKind.METHOD_CALL -> listOfNotNull(receiver) + arguments.map { it.value }
+        ProofValueKind.HELPER_WAIT -> listOf(timeoutDraft)
+        ProofValueKind.HELPER_CALL_WAIT -> listOf(ProofValueDraft(kind = ProofValueKind.FUNCTION_CALL,
+            functionName = functionName, arguments = arguments), timeoutDraft)
         ProofValueKind.ARITHMETIC, ProofValueKind.COMPARISON, ProofValueKind.LOGIC -> listOfNotNull(left, right)
         ProofValueKind.UNARY -> listOfNotNull(operand)
         ProofValueKind.LIST, ProofValueKind.TUPLE -> items
@@ -865,7 +906,7 @@ private data class ProofValueDraft(
     val depth: Int get() = 1 + maxOf(children.maxOfOrNull { it.depth } ?: 0, if (hasNestedWaitTimeout) 1 else 0)
 
     fun withinBounds(): Boolean = nodeCount <= 64 && depth <= 8 &&
-        (kind !in setOf(ProofValueKind.FUNCTION_CALL, ProofValueKind.METHOD_CALL) || arguments.size <= 64)
+        (kind !in setOf(ProofValueKind.FUNCTION_CALL, ProofValueKind.METHOD_CALL, ProofValueKind.HELPER_CALL_WAIT) || arguments.size <= 64)
 
     fun changeKind(next: ProofValueKind): ProofValueDraft {
         val options = proofOperators(next)
@@ -881,7 +922,7 @@ private data class ProofValueDraft(
                 ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "items") else null,
             itemKey = itemKey ?: if (next == ProofValueKind.ITEM_ACCESS)
                 ProofValueDraft(kind = ProofValueKind.INTEGER, integer = "0") else null,
-            timeout = timeout ?: if (next.isWaitingKind())
+            timeout = timeout ?: if (next.isWaitingKind() || next in setOf(ProofValueKind.HELPER_WAIT, ProofValueKind.HELPER_CALL_WAIT))
                 ProofValueDraft(kind = ProofValueKind.DECIMAL, decimal = "5.0") else null,
         )
     }
@@ -932,6 +973,14 @@ private data class ProofValueDraft(
             ProofValueKind.IMAGES_WAIT -> imagesCondition.toCondition()?.let {
                 timeoutDraft.toWaitValue(PythonSourceValue.ImagesCheck(it), entryResults)
             }
+            ProofValueKind.HELPER_WAIT -> if (functionName.isPythonProofIdentifier()) timeoutDraft.toDurationValue(entryResults)
+                ?.let { PythonSourceValue.HelperWait(functionName, it) } else null
+            ProofValueKind.HELPER_CALL_WAIT -> if (functionName.isPythonProofIdentifier()) {
+                val duration = timeoutDraft.toDurationValue(entryResults) ?: return null
+                arguments.toArguments(entryResults)?.let {
+                    PythonSourceValue.WaitValue(PythonSourceValue.FunctionCall(functionName, it), duration)
+                }
+            } else null
             ProofValueKind.FUNCTION_CALL -> functionName.takeIf { it.isPythonProofIdentifier() }?.let { name ->
                 arguments.toArguments(entryResults)?.let { PythonSourceValue.FunctionCall(name, it) }
             }
@@ -1089,10 +1138,13 @@ private fun PythonSourceValue.toProofDraft(): ProofValueDraft = when (this) {
             is PythonSourceValue.ColorCheck -> ProofValueKind.COLOR_WAIT
             is PythonSourceValue.TextCheck -> ProofValueKind.TEXT_WAIT
             is PythonSourceValue.ImagesCheck -> ProofValueKind.IMAGES_WAIT
+            is PythonSourceValue.FunctionCall -> ProofValueKind.HELPER_CALL_WAIT
             else -> ProofValueKind.IMAGE_WAIT
         },
         timeout = timeout.toProofDraft(),
     )
+    is PythonSourceValue.HelperWait -> ProofValueDraft(kind = ProofValueKind.HELPER_WAIT, functionName = name,
+        timeout = timeout.toProofDraft())
     is PythonSourceValue.FunctionCall -> ProofValueDraft(kind = ProofValueKind.FUNCTION_CALL, functionName = name,
         arguments = arguments.map { ProofArgumentDraft(value = it.value.toProofDraft(), named = it.name != null,
             name = it.name.orEmpty()) })
@@ -1131,6 +1183,7 @@ private fun ProofValueDraft.collectionSummary(): String {
         ProofValueKind.ENTRY_RESULT -> LocalProofEntryResults.current.firstOrNull { it.binding == entryBinding }?.label ?: entryBinding
         ProofValueKind.SETTING -> settingKey
         ProofValueKind.FUNCTION_CALL -> functionName
+        ProofValueKind.HELPER_WAIT, ProofValueKind.HELPER_CALL_WAIT -> functionName
         ProofValueKind.METHOD_CALL -> methodName
         else -> stringResource(kind.label)
     }.replace('\n', ' ').replace('\r', ' ').ifBlank { stringResource(kind.label) }
@@ -1188,8 +1241,8 @@ private fun ProofWaitTimeoutEditor(
         Text(stringResource(R.string.source_structure_proof_timeout), style = MaterialTheme.typography.titleSmall)
         Text(stringResource(R.string.operation_value_authoring_proof_timeout_notice), style = MaterialTheme.typography.bodySmall)
         ProofValueEditor(draft, onChange, imageTargets, colorTargets, textTargets, settings,
-            canReplace = { it.withinWaitBounds() && canReplace(it) })
-        if (!draft.withinWaitBounds() || draft.toDurationValue(entryResults) == null) {
+            canReplace = canReplace)
+        if (!canReplace(draft) || draft.toDurationValue(entryResults) == null) {
             Text(stringResource(R.string.operation_value_authoring_proof_duration_invalid), style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -1416,6 +1469,20 @@ private fun ProofValueEditor(
                 else if (draft.imagesCondition.hasColors) R.string.color_authoring_proof_mixed_value_notice
                 else R.string.combined_condition_proof_value_notice),
                 style = MaterialTheme.typography.bodySmall)
+        }
+        ProofValueKind.HELPER_WAIT, ProofValueKind.HELPER_CALL_WAIT -> {
+            ProofField(draft.functionName, { onChange(draft.copy(functionName = it)) },
+                R.string.condition_helper_authoring_name, !draft.functionName.isPythonProofIdentifier())
+            if (draft.kind == ProofValueKind.HELPER_CALL_WAIT) {
+                ProofArgumentsEditor(draft.arguments, { onChange(draft.copy(arguments = it)) },
+                    imageTargets, colorTargets, textTargets, settings,
+                    canReplace = { canReplace(draft.copy(arguments = it)) })
+            }
+            ProofWaitTimeoutEditor(draft.timeoutDraft, { onChange(draft.copy(timeout = it)) },
+                imageTargets, colorTargets, textTargets, settings,
+                canReplace = { canReplace(draft.copy(timeout = it)) })
+            Text(stringResource(if (draft.kind == ProofValueKind.HELPER_WAIT) R.string.condition_helper_authoring_wait_notice
+                else R.string.condition_helper_authoring_inline_notice), style = MaterialTheme.typography.bodySmall)
         }
         ProofValueKind.FUNCTION_CALL -> {
             ProofField(draft.functionName, { onChange(draft.copy(functionName = it)) },

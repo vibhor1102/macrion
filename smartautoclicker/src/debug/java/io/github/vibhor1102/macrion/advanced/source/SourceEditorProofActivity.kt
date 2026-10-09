@@ -193,7 +193,7 @@ internal fun SourceStatements(
     parentBlock: PythonSourceBlock? = null,
     onInsert: ((PythonSourceBlock, String?) -> Unit)? = null,
     onDelete: ((PythonSourceStatement) -> Unit)? = null,
-    onEditExpression: ((PythonSourceExpression) -> Unit)? = null,
+    onEditExpression: ((PythonSourceStatement, PythonSourceExpression) -> Unit)? = null,
     onEditParameters: ((PythonSourceFunctionParameters) -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -243,11 +243,20 @@ internal fun SourceStatements(
                             }
                         }
                         if (onEditExpression != null) statement.expressions.forEach { field ->
-                            TextButton(enabled = canEdit, onClick = { onEditExpression(field) }) {
+                            TextButton(enabled = canEdit, onClick = { onEditExpression(statement, field) }) {
                                 val argumentIndex = field.id.substringAfterLast("/argument/", "").toIntOrNull()
                                 val keyword = field.id.substringAfterLast("/keyword/", "").takeIf(String::isNotEmpty)
                                 val targetPart = field.id.substringAfterLast("/expression/target/", "")
                                 Text(when {
+                                    field.id.endsWith("/expression/callback") ||
+                                        (statement.kind == "With" && field.id.endsWith("/expression/keyword/entry_check")) ->
+                                        stringResource(R.string.condition_helper_authoring_edit_callback, field.sourceText)
+                                    field.id.endsWith("/expression/predicate") || field.id.endsWith("/expression/entry_predicate") ->
+                                        stringResource(R.string.condition_helper_authoring_edit_predicate, field.sourceText)
+                                    field.id.endsWith("/expression/wait") -> stringResource(R.string.condition_helper_authoring_edit_wait,
+                                        field.sourceText)
+                                    field.id.endsWith("/expression/timeout") -> stringResource(R.string.condition_helper_authoring_edit_timeout,
+                                        field.sourceText)
                                     field.id.endsWith("/expression/call") -> stringResource(R.string.method_call_authoring_proof_edit_call,
                                         field.sourceText)
                                     field.id.endsWith("/expression/receiver") -> stringResource(R.string.method_call_authoring_proof_edit_receiver,

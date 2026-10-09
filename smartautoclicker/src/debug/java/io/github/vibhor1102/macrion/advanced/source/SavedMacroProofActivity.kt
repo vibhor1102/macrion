@@ -276,6 +276,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.text_saved_proof_create)) }
                                 Text(stringResource(R.string.text_saved_proof_create_notice))
+                                OutlinedButton(
+                                    onClick = { selected = null; viewModel.createConditionHelpersProof(capturedDisplaySize()) },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.condition_helpers_saved_proof_create)) }
+                                Text(stringResource(R.string.condition_helpers_saved_proof_create_notice))
                             }
                             item {
                                 Text(stringResource(R.string.saved_macro_proof_revision, viewModel.document?.revision ?: 0L))
@@ -1036,6 +1042,11 @@ internal class SavedMacroProofViewModel(
 
     fun createTextConditionProof(dimensions: Point) = createPreparedProof(
         "Mixed image, color and text proof", "mixed-text.py", settings = emptyList(),
+        textDimensions = Point(dimensions),
+    )
+
+    fun createConditionHelpersProof(dimensions: Point) = createPreparedProof(
+        "Condition helpers proof", "condition-helpers.py", settings = emptyList(),
         textDimensions = Point(dimensions),
     )
 

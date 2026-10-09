@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal architecture proof controls, not approved production UI. -->
+    <string name="condition_helpers_saved_proof_create" translatable="false">Create condition helpers proof</string>
+    <string name="condition_helpers_saved_proof_create_notice" translatable="false">Creates a composed gameplay macro with the existing text playground targets. Reset the text playground, keep the overlay clear of its three targets and press Play. Named image, color and text conditions drive bounded waits and fresh group admission; recovery cancels an owned attack child, taps START ROUND, retains progress from 1 to 2 and stops the independent watcher. Optionally edit the battle Ready wait timeout from 5 to 8 in Structure, save, reset and replay.</string>
+</resources>

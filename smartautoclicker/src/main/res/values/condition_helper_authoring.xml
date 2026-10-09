@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal foundation controls, not approved production UI. -->
+    <string name="condition_helper_authoring_name" translatable="false">Condition function name</string>
+    <string name="condition_helper_authoring_wait" translatable="false">Wait using a function</string>
+    <string name="condition_helper_authoring_inline_wait" translatable="false">Wait using a function call</string>
+    <string name="condition_helper_authoring_group" translatable="false">Group checked by a function</string>
+    <string name="condition_helper_authoring_wait_notice" translatable="false">Capture this function when the wait begins and call it without arguments until it returns a fulfilled result or the timeout expires. Evaluate the timeout once. Use a helper with no required arguments.</string>
+    <string name="condition_helper_authoring_inline_notice" translatable="false">Look up and call this function again on each check, evaluating its arguments each time. Evaluate the timeout once. The function’s return value determines whether the condition is fulfilled.</string>
+    <string name="condition_helper_authoring_group_notice" translatable="false">Capture this condition function when the group is created. Check it after obtaining the execution turn and enter the allowed branch only if it is fulfilled. The fresh value is available there; its type and any matches depend on the helper.</string>
+    <string name="condition_helper_authoring_callback_notice" translatable="false">This is a captured function reference. Enter its name without calling it; the runtime calls it when checking the condition.</string>
+    <string name="condition_helper_authoring_edit_callback" translatable="false">Edit condition function: %1$s</string>
+    <string name="condition_helper_authoring_edit_predicate" translatable="false">Edit checked condition: %1$s</string>
+    <string name="condition_helper_authoring_edit_wait" translatable="false">Edit bounded wait: %1$s</string>
+    <string name="condition_helper_authoring_edit_timeout" translatable="false">Edit wait timeout: %1$s</string>
+</resources>

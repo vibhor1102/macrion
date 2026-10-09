@@ -2794,6 +2794,287 @@ class SourceAnalysisTests(unittest.TestCase):
             with self.subTest(value=typed):
                 self.assert_rejected("", self.insert("", template={"kind": "assign", "name": "observed", "value": typed}))
 
+    def test_named_helper_waits_round_trip_bounded_conditions_and_standalone_steps(self):
+        timeout = {"kind": "binary", "operator": "+", "left": {"kind": "setting", "key": "seconds"},
+                   "right": {"kind": "int", "value": 1}}
+        wait = {"kind": "helper_wait", "name": "ready", "timeout": timeout}
+        for template in ({"kind": "assign", "name": "observed", "value": wait},
+                         {"kind": "value_if", "value": wait, "include_else": True}, wait):
+            with self.subTest(template=template["kind"]):
+                result = self.insert("# 🙂 keep\r\n", template=template)
+                self.assert_structure_applied("# 🙂 keep\r\n", result)
+                expected = "macro.wait_for(ready, timeout=((macro.setting('seconds')) + (1)))"
+                field = self.expression(result["analysis"], expected)
+                self.assertEqual(wait, field["value"])
+                same = self.replace_expression(result["analysis"]["source"], field, field["value"])
+                self.assert_structure_applied(result["analysis"]["source"], same)
+                self.assertEqual(result["analysis"]["source"], same["analysis"]["source"])
+
+    def test_helper_wait_and_inline_helper_call_preserve_callable_capture_and_per_poll_inputs(self):
+        # Trusted semantic probes of emitted syntax: direct callbacks are looked
+        # up before timeout evaluation; lambda helper calls resolve on each poll.
+        for inline in (False, True):
+            with self.subTest(inline=inline):
+                calls = []
+                polls = [0]
+                inputs = [0]
+                namespace = {}
+                def old(*args):
+                    calls.append(("old", args))
+                    polls[0] += 1
+                    return {"x": 4, "y": 7} if polls[0] == 3 else None
+                def new(*args):
+                    calls.append(("new", args))
+                    polls[0] += 1
+                    return {"x": 8, "y": 9} if polls[0] == 3 else None
+                def seconds():
+                    calls.append("timeout")
+                    namespace["ready"] = new
+                    return 3
+                def next_input():
+                    inputs[0] += 1
+                    calls.append(("input", inputs[0]))
+                    return inputs[0]
+                class MacroProbe:
+                    def wait_for(self, predicate, timeout):
+                        self.timeout = timeout
+                        return next(found for _ in range(3) if (found := predicate()))
+                macro = MacroProbe()
+                namespace.update(macro=macro, ready=old, seconds=seconds, next_input=next_input)
+                timeout = {"kind": "function_call", "name": "seconds"}
+                value = {"kind": "wait_value", "detection": {"kind": "function_call", "name": "ready",
+                         "arguments": [{"value": {"kind": "function_call", "name": "next_input"}}]},
+                         "timeout": timeout} if inline else {"kind": "helper_wait", "name": "ready", "timeout": timeout}
+                found = eval(analyzer._value_source(value), namespace)
+                self.assertEqual(3, macro.timeout)
+                self.assertEqual({"x": 8, "y": 9} if inline else {"x": 4, "y": 7}, found)
+                self.assertEqual(["timeout", ("input", 1), ("new", (1,)), ("input", 2), ("new", (2,)),
+                                  ("input", 3), ("new", (3,))] if inline else
+                                 ["timeout", ("old", ()), ("old", ()), ("old", ())], calls)
+
+    def test_helper_wait_noop_and_partial_edits_retain_utf16_crlf_and_other_arguments(self):
+        source = "# 😀 keep\r\nmacro.wait_for( ready, timeout = 2e0 )  # retained\r\n"
+        analysis = self.analyze(source)
+        fields = analysis["statements"][0]["expressions"]
+        self.assertEqual(["wait", "timeout", "callback"], [field["id"].split("/expression/")[1] for field in fields])
+        whole = self.expression(analysis, "macro.wait_for( ready, timeout = 2e0 )")
+        self.assertEqual({"kind": "helper_wait", "name": "ready", "timeout": {"kind": "decimal", "value": 2.0}}, whole["value"])
+        same = self.replace_expression(source, whole, whole["value"])
+        self.assert_structure_applied(source, same)
+        self.assertEqual(source, same["analysis"]["source"])
+        callback = self.expression(analysis, "ready")
+        self.assertEqual("ready", source_at(source, callback["span"]))
+        changed = self.replace_expression(source, callback, {"kind": "reference", "name": "popup"})
+        self.assert_structure_applied(source, changed)
+        self.assertEqual(source.replace(" ready,", " popup,"), changed["analysis"]["source"])
+        timeout = self.expression(analysis, "2e0")
+        changed = self.replace_expression(source, timeout, {"kind": "setting", "key": "seconds"})
+        self.assert_structure_applied(source, changed)
+        self.assertEqual(source.replace("2e0", "macro.setting('seconds')"), changed["analysis"]["source"])
+        self.assert_rejected(source, self.replace_expression(source, callback, {"kind": "reference", "name": "popup"}, revision="stale"))
+        self.assert_rejected(source, self.replace_expression(source, callback, {"kind": "reference", "name": "popup"}, field_id="forged/callback"))
+
+    def test_inline_helper_wait_exposes_predicate_and_timeout_without_changing_lambda_semantics(self):
+        text = "macro.wait_for(lambda: ready(macro.setting('points'), limit=2), timeout = 5)"
+        source = "# 😀 keep\r\n" + text + "  # retained\r\n"
+        analysis = self.analyze(source)
+        fields = analysis["statements"][0]["expressions"]
+        self.assertEqual(["wait", "timeout", "predicate"], [field["id"].split("/expression/")[1] for field in fields])
+        whole = self.expression(analysis, text)
+        predicate = self.expression(analysis, "ready(macro.setting('points'), limit=2)")
+        self.assertEqual("wait_value", whole["value"]["kind"])
+        self.assertEqual({"kind": "function_call", "name": "ready", "arguments": [
+            {"value": {"kind": "setting", "key": "points"}}, {"name": "limit", "value": {"kind": "int", "value": 2}}]}, predicate["value"])
+        same = self.replace_expression(source, whole, whole["value"])
+        self.assert_structure_applied(source, same)
+        self.assertEqual(source, same["analysis"]["source"])
+        changed_value = copy.deepcopy(predicate["value"])
+        changed_value["arguments"][1]["value"]["value"] = 4
+        changed = self.replace_expression(source, predicate, changed_value)
+        self.assert_structure_applied(source, changed)
+        self.assertEqual(source.replace("limit=2", "limit=4"), changed["analysis"]["source"])
+
+    def test_helper_execution_groups_use_raw_fresh_results_only_and_exact_callback_fields(self):
+        for policy in ("wait", "cancel", "concurrent"):
+            with self.subTest(policy=policy):
+                inserted = self.insert("# 😀 keep\r\n", template={"kind": "helper_execution_group", "label": "Ready",
+                    "policy": policy, "name": "ready"})
+                self.assert_structure_applied("# 😀 keep\r\n", inserted)
+                source = inserted["analysis"]["source"]
+                self.assertIn("entry_check=ready", source)
+                group = inserted["analysis"]["statements"][0]
+                callback = self.expression(inserted["analysis"], "ready")
+                self.assertTrue(callback["id"].endswith("/expression/keyword/entry_check"))
+                self.assertEqual({"kind": "reference", "name": "ready"}, callback["value"])
+                body = group["blocks"][0]
+                allowed, denied = body["statements"][0]["blocks"]
+                self.assertEqual([], body["entry_results"])
+                self.assertEqual([{"binding": "_macrion_group_1", "label": "Ready"}], allowed["entry_results"])
+                self.assertEqual([], allowed["image_results"])
+                self.assertEqual([], denied["entry_results"])
+                self.assert_rejected(source, self.insert(source, allowed["id"], {"kind": "tap_group_result", "binding": "_macrion_group_1"}))
+                changed = self.replace_expression(source, callback, {"kind": "reference", "name": "popup"})
+                self.assert_structure_applied(source, changed)
+                self.assertEqual(source.replace("entry_check=ready", "entry_check=popup"), changed["analysis"]["source"])
+
+    def test_inline_helper_group_predicate_edits_keep_body_and_never_infer_image_matches(self):
+        source = ("# 😀 keep\r\nwith macro.execution_group( 'Ready', policy='wait', "
+                  "entry_check=lambda: ready(macro.setting('points'), limit=2) ) as group:\r\n"
+                  "\tif group.allowed:\r\n\t\tmacro.report(group.entry_result)  # body\r\n"
+                  "\telse:\r\n\t\tpass\r\n")
+        analysis = self.analyze(source)
+        field = self.expression(analysis, "ready(macro.setting('points'), limit=2)")
+        self.assertTrue(field["id"].endswith("/expression/entry_predicate"))
+        body = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual([{"binding": "group", "label": "Ready"}], body["entry_results"])
+        self.assertEqual([], body["image_results"])
+        value = copy.deepcopy(field["value"])
+        value["name"] = "popup"
+        changed = self.replace_expression(source, field, value)
+        self.assert_structure_applied(source, changed)
+        self.assertEqual(source.replace("ready(macro.setting('points'), limit=2)", "popup(macro.setting('points'), limit=2)"),
+                         changed["analysis"]["source"])
+        self.assert_rejected(source, self.replace_expression(source, field, {"kind": "reference", "name": "ready"}))
+
+    def test_helper_callback_fields_reject_eager_calls_noncallables_and_statement_injection(self):
+        for source, text in (("macro.wait_for(ready, timeout=2)\n", "ready"),
+                             ("with macro.execution_group('Ready', entry_check=ready) as group:\n    pass\n", "ready")):
+            field = self.expression(self.analyze(source), text)
+            for value in ({"kind": "function_call", "name": "ready"}, {"kind": "none"}, {"kind": "int", "value": 3},
+                          {"kind": "reference", "name": "ready\nraise RuntimeError('bad')"},
+                          {"kind": "reference", "name": "ready", "source": "evil()"}):
+                with self.subTest(source=source, value=value):
+                    self.assert_rejected(source, self.replace_expression(source, field, value))
+        source = "macro.wait_for(lambda: ready(), timeout=2)\n"
+        field = self.expression(self.analyze(source), "macro.wait_for(lambda: ready(), timeout=2)")
+        self.assert_rejected(source, self.replace_expression(source, field, {"kind": "function_call", "name": "ready"}))
+
+    def test_unsupported_helper_wait_and_group_callbacks_keep_source_fallback(self):
+        waits = ("macro.wait_for(ready, timeout=2, extra=1)", "macro.wait_for(*callbacks, timeout=2)",
+                 "macro.wait_for(ready, **options)", "macro.wait_for(lambda value: ready(value), timeout=2)",
+                 "macro.wait_for(lambda: ready(*items), timeout=2)", "macro.wait_for(lambda: ready(**options), timeout=2)",
+                 "macro.wait_for(holder.ready, timeout=2)")
+        for wait in waits:
+            source = "observed = " + wait + "\n"
+            analysis = self.analyze(source)
+            self.assertTrue(analysis["valid"])
+            self.assertEqual([], analysis["statements"][0]["expressions"])
+            self.assertEqual(source, analysis["source"])
+        checks = ("ready", "lambda: ready(*items)", "lambda value: ready(value)")
+        for check in checks:
+            # A context containing ** options is deliberately not a known owner.
+            source = ("with macro.execution_group('Ready', entry_check=" + check + ", **options) as group:\n"
+                      "    if group.allowed:\n        value = 1\n")
+            analysis = self.analyze(source)
+            self.assertTrue(analysis["valid"])
+            self.assertEqual([], analysis["statements"][0]["expressions"])
+            allowed = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"][0]
+            self.assertEqual([], allowed["entry_results"])
+
+    def test_helper_group_raw_results_obey_allowed_nested_definition_and_shadowing_scopes(self):
+        source = ("with macro.execution_group('Outer', entry_check=ready) as outer:\n"
+                  "    if outer.allowed:\n"
+                  "        def helper():\n            value = outer.entry_result\n"
+                  "        with macro.execution_group('Inner', entry_check=popup) as inner:\n"
+                  "            if inner.allowed:\n                value = [outer.entry_result, inner.entry_result]\n"
+                  "            else:\n                value = outer.entry_result\n"
+                  "    else:\n        denied = outer.entry_result\n")
+        analysis = self.analyze(source)
+        allowed, denied = analysis["statements"][0]["blocks"][0]["statements"][0]["blocks"]
+        helper = allowed["statements"][0]["blocks"][0]
+        self.assertEqual([], helper["entry_results"])
+        self.assertEqual([], helper["statements"][0]["expressions"])
+        self.assertEqual([], denied["entry_results"])
+        self.assertEqual([], denied["statements"][0]["expressions"])
+        inner_allowed, inner_denied = allowed["statements"][1]["blocks"][0]["statements"][0]["blocks"]
+        self.assertEqual([{"binding": "outer", "label": "Outer"}, {"binding": "inner", "label": "Inner"}],
+                         inner_allowed["entry_results"])
+        self.assertEqual([{"binding": "outer", "label": "Outer"}], inner_denied["entry_results"])
+        selected = self.expression(analysis, "[outer.entry_result, inner.entry_result]")
+        self.assert_structure_applied(source, self.replace_expression(source, selected, selected["value"]))
+        self.assert_rejected(source, self.insert(source, inner_allowed["id"], {"kind": "assign", "name": "outer",
+            "value": {"kind": "entry_result", "binding": "outer"}}))
+        shadowed = source.replace("value = [outer.entry_result, inner.entry_result]", "outer = other\n                value = 1")
+        shadowed_analysis = self.analyze(shadowed)
+        one = self.expression(shadowed_analysis, "1")
+        self.assert_rejected(shadowed, self.replace_expression(shadowed, one, {"kind": "entry_result", "binding": "outer"}))
+
+    def test_helper_wait_and_inline_predicates_share_value_node_and_depth_bounds(self):
+        leaf = {"kind": "none"}
+        timeout = {"kind": "function_call", "name": "seconds", "arguments": [{"value": leaf}] * 62}
+        direct = {"kind": "helper_wait", "name": "ready", "timeout": timeout}
+        inline = {"kind": "wait_value", "detection": {"kind": "function_call", "name": "ready",
+                  "arguments": [{"value": leaf}] * 61}, "timeout": {"kind": "int", "value": 2}}
+        deepest = {"kind": "reference", "name": "seconds"}
+        for _ in range(6):
+            deepest = {"kind": "unary", "operator": "+", "operand": deepest}
+        for value in (direct, inline, {"kind": "helper_wait", "name": "ready", "timeout": deepest}):
+            result = self.insert("", template={"kind": "assign", "name": "observed", "value": value})
+            self.assert_structure_applied("", result)
+            self.assertEqual(value, next(expressions_in(result["analysis"]))["value"])
+        invalid = [dict(direct, timeout=dict(timeout, arguments=timeout["arguments"] + [{"value": leaf}])),
+                   dict(inline, detection=dict(inline["detection"], arguments=inline["detection"]["arguments"] + [{"value": leaf}])),
+                   {"kind": "helper_wait", "name": "ready", "timeout": {"kind": "unary", "operator": "+", "operand": deepest}},
+                   dict(direct, name="ready()"), dict(direct, source="evil()")]
+        for value in invalid:
+            with self.subTest(value=value):
+                self.assert_rejected("", self.insert("", template={"kind": "assign", "name": "observed", "value": value}))
+
+    def test_helper_analysis_and_source_edits_never_resolve_or_execute_predicates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "must-not-exist"
+            source = ("def ready():\n    open(" + repr(str(marker)) + ", 'w').write('bad')\n    return True\n"
+                      "observed = macro.wait_for(ready, timeout=2)\n"
+                      "with macro.execution_group('Ready', entry_check=ready) as group:\n    if group.allowed:\n        pass\n")
+            analysis = self.analyze(source)
+            wait = self.expression(analysis, "macro.wait_for(ready, timeout=2)")
+            same = self.replace_expression(source, wait, wait["value"])
+            self.assert_structure_applied(source, same)
+            self.assertEqual(source, same["analysis"]["source"])
+            inserted = self.insert(source, template={"kind": "helper_execution_group", "label": "Next", "policy": "wait", "name": "ready"})
+            self.assert_structure_applied(source, inserted)
+            self.assertFalse(marker.exists())
+
+    def test_exact_wait_timeout_edits_keep_the_complete_wait_within_its_shared_budget(self):
+        source = "macro.wait_for(lambda: ready(" + ", ".join("None" for _ in range(61)) + "), timeout=2)\n"
+        field = self.expression(self.analyze(source), "2")
+        self.assertTrue(field["id"].endswith("/expression/timeout"))
+        self.assert_rejected(source, self.replace_expression(source, field, {"kind": "list", "items": [{"kind": "none"}]}))
+        source = "macro.wait_for(ready, timeout=seconds(" + ", ".join("None" for _ in range(62)) + "))\n"
+        field = next(field for field in self.analyze(source)["statements"][0]["expressions"]
+                     if field["id"].endswith("/expression/timeout"))
+        value = copy.deepcopy(field["value"])
+        value["arguments"].append({"value": {"kind": "none"}})
+        self.assert_rejected(source, self.replace_expression(source, field, value))
+
+    def test_prepared_condition_helpers_reopen_screen_conditions_and_raw_fresh_tap_inputs(self):
+        proof = Path(__file__).resolve().parents[6] / "smartautoclicker/src/debug/assets/advanced-proofs/condition-helpers.py"
+        source = proof.read_text(encoding="utf-8")
+        analysis = self.analyze(source)
+        self.assertTrue(analysis["valid"], analysis["diagnostics"])
+        definitions = [statement for statement in analysis["statements"] if statement["kind"] == "FunctionDef"]
+        for name in ("ready_condition", "done_condition"):
+            definition = next(statement for statement in definitions if statement["title"] == "def " + name + "():")
+            returned = definition["blocks"][0]["statements"][0]
+            field = returned["expressions"][0]
+            self.assertEqual("images_check", field["value"]["kind"])
+            same = self.replace_expression(source, field, field["value"])
+            self.assert_structure_applied(source, same)
+            self.assertEqual(source, same["analysis"]["source"])
+        recovery = next(statement for statement in definitions if statement["title"] == "def recovery():")
+        group = next(statement for statement in recovery["blocks"][0]["statements"] if statement["kind"] == "With")
+        self.assertEqual({"kind": "reference", "name": "ready_condition"}, group["expressions"][0]["value"])
+        allowed = group["blocks"][0]["statements"][0]["blocks"][0]
+        self.assertEqual([{"binding": "group", "label": "Screen recovery"}], allowed["entry_results"])
+        self.assertEqual([], allowed["image_results"])
+        tap = next(statement for statement in allowed["statements"] if statement["title"].startswith("macro.tap("))
+        self.assertEqual(["argument/0", "argument/1"], [field["id"].split("/expression/")[1] for field in tap["expressions"]])
+        for field in tap["expressions"]:
+            self.assertEqual({"kind": "entry_result", "binding": "group"}, field["value"]["collection"]["collection"])
+            same = self.replace_expression(source, field, field["value"])
+            self.assert_structure_applied(source, same)
+            self.assertEqual(source, same["analysis"]["source"])
+
     def test_invalid_or_nonliteral_replacement_leaves_the_original_program_intact(self):
         source = "delay = 3\n"
         analysis = self.analyze(source)

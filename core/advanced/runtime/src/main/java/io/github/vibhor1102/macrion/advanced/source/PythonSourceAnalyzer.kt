@@ -190,6 +190,7 @@ sealed interface PythonSourceValue {
     data class ItemAccess(val collection: PythonSourceValue, val key: PythonSourceValue) : PythonSourceValue
     data class EntryResult(val binding: String) : PythonSourceValue
     data class WaitValue(val detection: PythonSourceValue, val timeout: PythonSourceValue) : PythonSourceValue
+    data class HelperWait(val name: String, val timeout: PythonSourceValue) : PythonSourceValue
 }
 
 /** Ordered dictionary entries preserve ordinary Python key/value evaluation and duplicate keys. */
@@ -231,6 +232,7 @@ sealed interface PythonSourceTemplate {
     data class TapObservedResult(val name: String, val duration: PythonSourceValue? = null) : PythonSourceTemplate
     data class Delay(val seconds: Double) : PythonSourceTemplate
     data class DelayValue(val value: PythonSourceValue) : PythonSourceTemplate
+    data class HelperWait(val name: String, val timeout: PythonSourceValue) : PythonSourceTemplate
     data class If(val condition: Boolean, val includeElse: Boolean = true) : PythonSourceTemplate
     data class ImageIf(
         val targetId: String,
@@ -285,6 +287,7 @@ sealed interface PythonSourceTemplate {
         val condition: PythonSourceImageCondition,
     ) : PythonSourceTemplate
     data class ExecutionGroup(val label: String, val policy: String) : PythonSourceTemplate
+    data class HelperExecutionGroup(val label: String, val policy: String, val name: String) : PythonSourceTemplate
     data object CancellationHandler : PythonSourceTemplate
     data class Parallel(val name: String, val label: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceTemplate
     data object StopMacro : PythonSourceTemplate
@@ -594,6 +597,10 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .apply { template.duration?.let { put("duration", it.toJson()) } }
         is PythonSourceTemplate.Delay -> put("kind", "delay").put("seconds", template.seconds)
         is PythonSourceTemplate.DelayValue -> put("kind", "delay_value").put("value", template.value.toJson())
+        is PythonSourceTemplate.HelperWait -> {
+            val serialized = PythonSourceValue.HelperWait(template.name, template.timeout).toJson()
+            serialized.keys().forEach { key -> put(key, serialized.get(key)) }
+        }
         is PythonSourceTemplate.If -> put("kind", "if")
             .put("condition", JSONObject().put("kind", "boolean").put("value", template.condition))
             .put("include_else", template.includeElse)
@@ -631,6 +638,8 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .put("label", template.label).put("policy", template.policy).put("condition", template.condition.toJson())
         is PythonSourceTemplate.ExecutionGroup -> put("kind", "execution_group")
             .put("label", template.label).put("policy", template.policy)
+        is PythonSourceTemplate.HelperExecutionGroup -> put("kind", "helper_execution_group")
+            .put("label", template.label).put("policy", template.policy).put("name", template.name)
         PythonSourceTemplate.CancellationHandler -> put("kind", "cancellation_handler")
         is PythonSourceTemplate.Parallel -> put("kind", "parallel")
             .put("name", template.name).put("label", template.label)
@@ -737,8 +746,9 @@ private class PythonSourceValueParser(private var remainingNodes: Int = 64) {
                 parse(value.getJSONObject("key"), depth + 1))
             "entry_result" -> PythonSourceValue.EntryResult(value.getString("binding"))
             "wait_value" -> PythonSourceValue.WaitValue(parse(value.getJSONObject("detection"), depth + 1).also {
-                require(it.isDetectionCheck()) { "A wait needs a supported detection check." }
+                require(it.isWaitPredicate()) { "A wait needs a supported detection check or helper call." }
             }, parse(value.getJSONObject("timeout"), depth + 1))
+            "helper_wait" -> PythonSourceValue.HelperWait(value.getString("name"), parse(value.getJSONObject("timeout"), depth + 1))
             else -> throw IllegalArgumentException("Unsupported projected visual value.")
         }
     }
@@ -840,16 +850,19 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 .put("collection", serialize(value.collection, depth + 1)).put("key", serialize(value.key, depth + 1))
             is PythonSourceValue.EntryResult -> put("kind", "entry_result").put("binding", value.binding)
             is PythonSourceValue.WaitValue -> {
-                require(value.detection.isDetectionCheck()) { "A wait needs a supported detection check." }
+                require(value.detection.isWaitPredicate()) { "A wait needs a supported detection check or helper call." }
                 put("kind", "wait_value").put("detection", serialize(value.detection, depth + 1))
                     .put("timeout", serialize(value.timeout, depth + 1))
             }
+            is PythonSourceValue.HelperWait -> put("kind", "helper_wait").put("name", value.name)
+                .put("timeout", serialize(value.timeout, depth + 1))
         }
     }
 }
 
-private fun PythonSourceValue.isDetectionCheck(): Boolean = this is PythonSourceValue.ImageCheck ||
-    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck || this is PythonSourceValue.ImagesCheck
+private fun PythonSourceValue.isWaitPredicate(): Boolean = this is PythonSourceValue.ImageCheck ||
+    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck || this is PythonSourceValue.ImagesCheck ||
+    this is PythonSourceValue.FunctionCall
 
 private fun PythonSourceImageCondition.toJson(): JSONObject {
     var remainingNodes = 64

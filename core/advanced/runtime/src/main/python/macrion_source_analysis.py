@@ -428,7 +428,12 @@ def _execution_group_entry(node):
     if policy is not None and (not isinstance(policy, ast.Constant) or policy.value not in ("wait", "cancel", "concurrent")):
         return None
     check = keywords.get("entry_check")
-    if not isinstance(check, ast.Lambda) or check.args.posonlyargs or check.args.args or check.args.defaults or \
+    if isinstance(check, ast.Name):
+        try:
+            _identifier(check.id)
+        except ValueError:
+            return None
+    elif not isinstance(check, ast.Lambda) or check.args.posonlyargs or check.args.args or check.args.defaults or \
             check.args.kwonlyargs or check.args.vararg or check.args.kwarg:
         return None
     binding = item.optional_vars.id
@@ -628,6 +633,11 @@ def _project_value(node, budget=None, depth=1):
         return {"kind": "images_check", "condition": _project_screen_condition(node)}
     if _macro_call(node, "wait_for") and len(node.args) == 1 and set(keywords) == {"timeout"}:
         predicate = node.args[0]
+        if isinstance(predicate, ast.Name):
+            # Passing the name captures this callable before Python evaluates
+            # the timeout. It must not become a lambda that resolves it per poll.
+            return {"kind": "helper_wait", "name": _identifier(predicate.id),
+                    "timeout": _project_value(keywords["timeout"], budget, depth + 1)}
         if not isinstance(predicate, ast.Lambda):
             raise ValueError("A supported detection wait needs a lambda")
         args = predicate.args
@@ -637,9 +647,9 @@ def _project_value(node, budget=None, depth=1):
         # details must not consume the surrounding expression's value-node budget.
         detection = _project_value(predicate.body, depth=1)
         timeout = _project_value(keywords["timeout"], depth=1)
-        if detection["kind"] not in ("image_check", "color_check", "text_check", "images_check"):
+        if detection["kind"] not in _WAIT_PREDICATE_KINDS:
             raise ValueError("This detection wait needs the Python editor")
-        if timeout["kind"] in ("int", "decimal") and timeout["value"] >= 0:
+        if detection["kind"] != "function_call" and timeout["kind"] in ("int", "decimal") and timeout["value"] >= 0:
             return {**detection, "kind": detection["kind"].replace("_check", "_wait"),
                     "timeout_seconds": timeout["value"]}
         return {"kind": "wait_value", "detection": _project_value(predicate.body, budget, depth + 1),
@@ -702,6 +712,45 @@ def _action_arguments(call, entry_results):
         [("keyword/" + option.arg, option.value) for option in call.keywords]
 
 
+_WAIT_PREDICATE_KINDS = ("image_check", "color_check", "text_check", "images_check", "function_call")
+_WAIT_VALUE_KINDS = ("helper_wait", "wait_value", "image_wait", "color_wait", "text_wait", "images_wait")
+
+
+def _wait_fields(call, entry_results):
+    if not _macro_call(call, "wait_for"):
+        return None
+    try:
+        value = _project_value(call)
+        if value["kind"] not in _WAIT_VALUE_KINDS:
+            return []
+        _value_source(value)
+        _validate_entry_results(value, entry_results)
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return []
+    predicate = call.args[0]
+    timeout = next(option.value for option in call.keywords if option.arg == "timeout")
+    return [("wait", call), ("timeout", timeout)] + (
+        [("callback", predicate)] if isinstance(predicate, ast.Name) else [("predicate", predicate.body)])
+
+
+def _entry_check_field(node):
+    """Own only an admitted group's callback or its supported lambda body."""
+    if _execution_group_entry(node) is None:
+        return []
+    call = node.items[0].context_expr
+    check = next(option.value for option in call.keywords if option.arg == "entry_check")
+    if isinstance(check, ast.Name):
+        return [("keyword/entry_check", check)]
+    try:
+        value = _project_value(check.body)
+        _value_source(value)
+        if value["kind"] in _WAIT_PREDICATE_KINDS:
+            return [("entry_predicate", check.body)]
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        pass
+    return []
+
+
 def _mutation_target_fields(target, item_inputs=False):
     """Recognize one bounded target, exposing only its Load-context item inputs."""
     if not isinstance(target, (ast.Name, ast.Subscript)):
@@ -751,7 +800,10 @@ def _expression_fields(statement, statement_id, positions, tokens, entry_results
         else:
             candidates.append(("iterable", statement.iter))
     elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
-        candidates.extend(_action_arguments(statement.value, entry_results))
+        wait_fields = _wait_fields(statement.value, entry_results)
+        candidates.extend(_action_arguments(statement.value, entry_results) if wait_fields is None else wait_fields)
+    elif isinstance(statement, ast.With):
+        candidates.extend(_entry_check_field(statement))
     fields = []
     for path, node in candidates:
         span = positions.span(node)
@@ -1354,6 +1406,7 @@ def _value_source(value, budget=None, depth=1):
         "list": {"items"}, "tuple": {"items"}, "dictionary": {"entries"},
         "item_access": {"collection", "key"},
         "entry_result": {"binding"}, "wait_value": {"detection", "timeout"},
+        "helper_wait": {"name", "timeout"},
     }.get(kind)
     optional = {"threshold", "region"} if kind in ("image_check", "image_wait", "color_check", "color_wait") else \
         {"min_similarity", "region"} if kind in ("text_check", "text_wait") else \
@@ -1366,12 +1419,16 @@ def _value_source(value, budget=None, depth=1):
         return _identifier(value["binding"]) + ".entry_result"
     if kind == "wait_value":
         detection = value["detection"]
-        if not isinstance(detection, dict) or detection.get("kind") not in ("image_check", "color_check", "text_check", "images_check"):
-            raise ValueError("A wait needs a supported detection check.")
+        if not isinstance(detection, dict) or detection.get("kind") not in _WAIT_PREDICATE_KINDS:
+            raise ValueError("A wait needs a supported detection check or helper call.")
         rendered = _value_source(detection, budget, depth + 1)
         timeout = _value_source(value["timeout"], budget, depth + 1)
         # The timeout is an argument, evaluated once by Python before polling.
         return "macro.wait_for(lambda: " + rendered + ", timeout=" + timeout + ")"
+    if kind == "helper_wait":
+        name = _identifier(value["name"])
+        timeout = _value_source(value["timeout"], budget, depth + 1)
+        return "macro.wait_for(" + name + ", timeout=" + timeout + ")"
     if kind in ("list", "tuple"):
         items = value["items"]
         if not isinstance(items, list):
@@ -1548,6 +1605,18 @@ def _template_source(template, tree, block):
     if kind == "delay_value":
         require_keys({"value"})
         return "macro.sleep(" + _value_source(template["value"]) + ")"
+    if kind == "helper_wait":
+        require_keys({"name", "timeout"})
+        return _value_source(template)
+    if kind == "helper_execution_group":
+        require_keys({"label", "policy", "name"})
+        policy = text("policy")
+        if policy not in ("wait", "cancel", "concurrent"):
+            raise ValueError("Choose Wait, Cancel, or Concurrent execution.")
+        binding = _unique_name("_macrion_group_", tree)
+        return ("with macro.execution_group(" + repr(text("label", nonempty=True)) + ", policy=" + repr(policy) +
+                ", entry_check=" + identifier() + ") as " + binding + ":\n    if " + binding +
+                ".allowed:\n        pass\n    else:\n        pass")
     if kind in ("execution_group", "image_execution_group", "color_execution_group", "text_execution_group", "images_execution_group"):
         single = kind in ("image_execution_group", "color_execution_group", "text_execution_group")
         is_text = kind == "text_execution_group"
@@ -1682,6 +1751,8 @@ def apply_structure(source, request_json):
         expected_structure = _structure(expected, positions)
         operation = request.get("operation")
         method_expression_owner = None
+        wait_expression_owner = None
+        entry_expression_owner = None
         if operation == "insert":
             block_id = request.get("block_id")
             if not isinstance(block_id, str) or block_id not in structure:
@@ -1728,6 +1799,26 @@ def apply_structure(source, request_json):
             _validate_entry_results(request.get("value"), structure[owner]["entry_results"])
             scope_owner = owner
             scope_value = request.get("value")
+            statement_identity, field_path = field["id"].split("/expression/", 1)
+            statement_block, statement_index = statement_identity.rsplit("/", 1)
+            statement_index = int(statement_index)
+            statement = structure[statement_block]["nodes"][statement_index]
+            if isinstance(statement, ast.With) and field_path in ("keyword/entry_check", "entry_predicate"):
+                if field_path == "keyword/entry_check" and (
+                        not isinstance(scope_value, dict) or scope_value.get("kind") != "reference"):
+                    return reject("Choose a named condition helper for this captured group callback.")
+                if field_path == "entry_predicate" and (
+                        not isinstance(scope_value, dict) or scope_value.get("kind") not in _WAIT_PREDICATE_KINDS):
+                    return reject("Choose a supported detection or condition helper call.")
+                entry_expression_owner = (statement_block, statement_index, _execution_group_entry(statement))
+            if isinstance(statement, ast.Expr) and _macro_call(statement.value, "wait_for"):
+                if field_path == "callback" and (
+                        not isinstance(scope_value, dict) or scope_value.get("kind") != "reference"):
+                    return reject("Choose a named condition helper for this captured wait callback.")
+                if field_path == "predicate" and (
+                        not isinstance(scope_value, dict) or scope_value.get("kind") not in _WAIT_PREDICATE_KINDS):
+                    return reject("Choose a supported detection or condition helper call.")
+                wait_expression_owner = (statement_block, statement_index)
             replacement = _value_source(request.get("value"))
             replacement_node = ast.parse(replacement, filename=_FILENAME, mode="eval").body
             start = positions.python_index(field["span"]["start"])
@@ -1819,6 +1910,25 @@ def apply_structure(source, request_json):
                 method_value = _project_value(method_statement.value)
                 _value_source(method_value)
                 _validate_entry_results(method_value, candidate_structure[method_block]["entry_results"])
+            if wait_expression_owner is not None:
+                wait_block, wait_index = wait_expression_owner
+                wait_statement = candidate_structure[wait_block]["nodes"][wait_index]
+                wait_value = _project_value(wait_statement.value)
+                if wait_value["kind"] not in _WAIT_VALUE_KINDS:
+                    return reject("The edited operation must remain a supported bounded wait.")
+                _value_source(wait_value)
+                _validate_entry_results(wait_value, candidate_structure[wait_block]["entry_results"])
+            if entry_expression_owner is not None:
+                entry_block, entry_index, entry_owner = entry_expression_owner
+                entry_statement = candidate_structure[entry_block]["nodes"][entry_index]
+                if _execution_group_entry(entry_statement) != entry_owner:
+                    return reject("The edit would change this group's fresh-result ownership.")
+                fields = _entry_check_field(entry_statement)
+                if not fields:
+                    return reject("The entry check must remain a supported condition callback.")
+                entry_value = _project_value(fields[0][1])
+                _value_source(entry_value)
+                _validate_entry_results(entry_value, candidate_structure[entry_block]["entry_results"])
         patch = {"span": {"start": positions.utf16[start], "end": positions.utf16[end]},
                  "expected_text": source[start:end], "replacement_text": replacement}
         return _json({"applied": True, "analysis": candidate, "rejection": None, "source_patch": patch})

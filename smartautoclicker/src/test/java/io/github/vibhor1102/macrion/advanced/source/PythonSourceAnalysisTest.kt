@@ -55,7 +55,7 @@ class PythonSourceAnalysisTest {
             assertEquals("CPython source-analysis tests failed:\n$output", 0, process.exitValue())
             assertTrue("Tests must use the shipped Python 3.14 grammar:\n$output", output.contains("CPython 3.14"))
             val testCount = Regex("Ran (\\d+) tests?").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 172)
+            assertTrue("Expected the full source-analysis risk suite, found $testCount tests:\n$output", testCount >= 185)
             assertTrue("CPython test suite did not report success:\n$output", Regex("(?m)^OK$").containsMatchIn(output))
         } finally {
             outputFile.delete()
@@ -1799,6 +1799,154 @@ class PythonSourceAnalysisTest {
         try {
             projectionAnalyzer.analyze("")
             throw AssertionError("Expected projected method to count its root receiver and arguments")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `helper waits and execution groups transport captured callbacks and inline predicates as distinct data`() = runTest {
+        val source = "# Never execute source in transport\nraise RuntimeError('untrusted')\n"
+        val timeout = PythonSourceValue.Binary(PythonSourceValue.Setting("seconds"), "+", PythonSourceValue.IntegerLiteral(1))
+        val templates = listOf(
+            PythonSourceTemplate.HelperWait("ready", timeout),
+            PythonSourceTemplate.HelperExecutionGroup("Ready ' 🙂\ncheck", "cancel", "ready"),
+            PythonSourceTemplate.Assign("observed", PythonSourceValue.HelperWait("ready", timeout)),
+            PythonSourceTemplate.ValueIf(PythonSourceValue.WaitValue(PythonSourceValue.FunctionCall("ready", listOf(
+                PythonSourceArgument(PythonSourceValue.Setting("points")),
+                PythonSourceArgument(PythonSourceValue.IntegerLiteral(2), "limit"),
+            )), timeout)),
+        )
+        val requests = mutableListOf<JSONObject>()
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, args ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, args.first())
+            val request = JSONObject(args.last())
+            assertEquals("exact-revision", request.getString("revision"))
+            assertEquals("statement/0/body", request.getString("block_id"))
+            requests.add(request.getJSONObject("template"))
+            JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        templates.forEach { analyzer.applyStructure(source,
+            PythonSourceStructureRequest.Insert("exact-revision", "statement/0/body", null, it)) }
+        assertEquals(listOf("helper_wait", "helper_execution_group", "assign", "value_if"), requests.map { it.getString("kind") })
+        assertEquals("ready", requests[0].getString("name"))
+        assertEquals("binary", requests[0].getJSONObject("timeout").getString("kind"))
+        assertEquals("Ready ' 🙂\ncheck", requests[1].getString("label"))
+        assertEquals("cancel", requests[1].getString("policy"))
+        assertEquals("ready", requests[1].getString("name"))
+        assertEquals("helper_wait", requests[2].getJSONObject("value").getString("kind"))
+        val inline = requests[3].getJSONObject("value")
+        assertEquals("wait_value", inline.getString("kind"))
+        val predicate = inline.getJSONObject("detection")
+        assertEquals("function_call", predicate.getString("kind"))
+        assertEquals("ready", predicate.getString("name"))
+        assertEquals("points", predicate.getJSONArray("arguments").getJSONObject(0).getJSONObject("value").getString("key"))
+        assertFalse(predicate.getJSONArray("arguments").getJSONObject(0).has("name"))
+        assertEquals("limit", predicate.getJSONArray("arguments").getJSONObject(1).getString("name"))
+        assertTrue(requests.all { !it.has("source") && !it.has("entry_results") })
+    }
+
+    @Test
+    fun `helper source projection retains exact callback inputs and raw allowed scope without image inference`() = runTest {
+        val waitText = "macro.wait_for(ready, timeout=seconds)"
+        val source = "# 😀\r\n$waitText\r\nwith macro.execution_group('Ready', entry_check=ready) as group:\r\n" +
+            "    if group.allowed:\r\n        value = group.entry_result\r\n"
+        val entries = JSONArray().put(JSONObject().put("binding", "group").put("label", "Ready"))
+        fun expression(id: String, text: String, value: JSONObject, start: Int = source.indexOf(text), scope: JSONArray = JSONArray()) =
+            JSONObject().put("id", id).put("source_text", text).put("value", value)
+                .put("span", JSONObject().put("start", start).put("end", start + text.length)).put("entry_results", scope)
+        val wait = JSONObject().put("kind", "helper_wait").put("name", "ready")
+            .put("timeout", JSONObject().put("kind", "reference").put("name", "seconds"))
+        val waitExpressions = JSONArray()
+            .put(expression("statement/0/expression/wait", waitText, wait))
+            .put(expression("statement/0/expression/timeout", "seconds", JSONObject().put("kind", "reference").put("name", "seconds")))
+            .put(expression("statement/0/expression/callback", "ready", JSONObject().put("kind", "reference").put("name", "ready")))
+        val callbackOffset = source.indexOf("ready", source.indexOf("entry_check="))
+        val callback = expression("statement/1/expression/keyword/entry_check", "ready",
+            JSONObject().put("kind", "reference").put("name", "ready"), callbackOffset)
+        val raw = expression("statement/1/body/0/body/0/expression/value", "group.entry_result",
+            JSONObject().put("kind", "entry_result").put("binding", "group"), scope = entries)
+        val allowed = JSONObject().put("id", "statement/1/body/0/body").put("label", "Body").put("entry_results", entries)
+            .put("statements", JSONArray().put(statementJson("statement/1/body/0/body/0", "Assign", "value", source.length)
+                .put("expressions", JSONArray().put(raw))))
+        val guard = statementJson("statement/1/body/0", "If", "if group.allowed", source.length)
+            .put("blocks", JSONArray().put(allowed))
+        val body = JSONObject().put("id", "statement/1/body").put("label", "Body")
+            .put("statements", JSONArray().put(guard))
+        val group = statementJson("statement/1", "With", "Ready", source.length)
+            .put("expressions", JSONArray().put(callback)).put("blocks", JSONArray().put(body))
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, _ ->
+            assertEquals("analyze_source", function)
+            analysisJson(source).put("statements", JSONArray()
+                .put(statementJson("statement/0", "Expr", "Wait", source.length).put("expressions", waitExpressions))
+                .put(group)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val analysis = analyzer.analyze(source)
+        val waitFields = analysis.statements[0].expressions
+        assertEquals(PythonSourceValue.HelperWait("ready", PythonSourceValue.Reference("seconds")), waitFields[0].value)
+        assertEquals(PythonSourceValue.Reference("ready"), waitFields[2].value)
+        assertEquals(waitText, waitFields[0].sourceText)
+        assertEquals(PythonSourceSpan(source.indexOf(waitText), source.indexOf(waitText) + waitText.length), waitFields[0].span)
+        val projectedGroup = analysis.statements[1]
+        assertEquals(PythonSourceSpan(callbackOffset, callbackOffset + "ready".length), projectedGroup.expressions.single().span)
+        assertTrue(projectedGroup.blocks.single().entryResults.isEmpty())
+        val projectedAllowed = projectedGroup.blocks.single().statements.single().blocks.single()
+        assertEquals(listOf(PythonSourceEntryResult("group", "Ready")), projectedAllowed.entryResults)
+        assertTrue(projectedAllowed.imageResults.isEmpty())
+        assertEquals(PythonSourceValue.EntryResult("group"), projectedAllowed.statements.single().expressions.single().value)
+    }
+
+    @Test
+    fun `helper waits count captured timeout and inline inputs in one bounded tree during transport and projection`() = runTest {
+        val leaf = PythonSourceValue.NoneLiteral
+        val timeout = PythonSourceValue.FunctionCall("seconds", List(62) { PythonSourceArgument(leaf) })
+        val direct = PythonSourceValue.HelperWait("ready", timeout)
+        val inline = PythonSourceValue.WaitValue(PythonSourceValue.FunctionCall("ready", List(61) { PythonSourceArgument(leaf) }),
+            PythonSourceValue.IntegerLiteral(2))
+        var deepest: PythonSourceValue = PythonSourceValue.Reference("seconds")
+        repeat(6) { deepest = PythonSourceValue.Unary("+", deepest) }
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val valid = listOf(direct, inline, PythonSourceValue.HelperWait("ready", deepest))
+        valid.forEach { analyzer.applyStructure("", PythonSourceStructureRequest.ReplaceExpression("revision", "field", it)) }
+        analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null,
+            PythonSourceTemplate.HelperWait("ready", timeout)))
+        val recursiveItems = mutableListOf<PythonSourceValue>()
+        val cyclic = PythonSourceValue.ListLiteral(recursiveItems).also { recursiveItems.add(it) }
+        val inlinePredicate = inline.detection as PythonSourceValue.FunctionCall
+        val invalid = listOf(
+            direct.copy(timeout = timeout.copy(arguments = timeout.arguments + PythonSourceArgument(leaf))),
+            inline.copy(detection = inlinePredicate.copy(arguments = inlinePredicate.arguments + PythonSourceArgument(leaf))),
+            PythonSourceValue.HelperWait("ready", PythonSourceValue.Unary("+", deepest)),
+            PythonSourceValue.HelperWait("ready", cyclic),
+        )
+        invalid.forEach { value ->
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.ReplaceExpression("revision", "field", value))
+                throw AssertionError("Expected helper wait budget rejection")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        assertEquals("Oversized helper trees must not reach the backend", 4, calls)
+        val wideTimeout = JSONObject().put("kind", "function_call").put("name", "seconds")
+            .put("arguments", JSONArray(List(63) { JSONObject().put("value", JSONObject().put("kind", "none")) }))
+        val value = JSONObject().put("kind", "helper_wait").put("name", "ready").put("timeout", wideTimeout)
+        val expression = JSONObject().put("id", "statement/0/expression/wait").put("source_text", "")
+            .put("span", JSONObject().put("start", 0).put("end", 0)).put("value", value)
+        val projectionAnalyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            analysisJson("").put("statements", JSONArray().put(statementJson("statement/0", "Expr", "Wait", 0)
+                .put("expressions", JSONArray().put(expression)))).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        try {
+            projectionAnalyzer.analyze("")
+            throw AssertionError("Expected projected helper waits to share the timeout budget")
         } catch (expected: IllegalArgumentException) {
             assertTrue(expected.message.orEmpty().isNotEmpty())
         }
