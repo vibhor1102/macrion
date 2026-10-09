@@ -171,6 +171,7 @@ internal fun AdvancedStepEditorScreen(
     @Composable
     fun PythonDiscardConfirmation() {
         if (pythonConfirmation) AlertDialog(
+            properties = advancedEditorDialogProperties(),
             onDismissRequest = { pythonConfirmation = false },
             title = { Text(stringResource(R.string.advanced_step_discard_title)) },
             text = { Text(stringResource(R.string.advanced_step_discard_python)) },
@@ -497,6 +498,7 @@ internal fun AdvancedStepEditorScreen(
     }
 
     if (deleting) AlertDialog(
+        properties = advancedEditorDialogProperties(),
         onDismissRequest = { if (!busy) deleting = false },
         title = { Text(stringResource(R.string.advanced_step_delete)) },
         text = { Text(stringResource(R.string.advanced_step_delete_confirm)) },

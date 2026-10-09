@@ -402,6 +402,7 @@ internal fun AdvancedMacroEditorScreen(
     }
     if (ui.unitPicker) EditorUnitPicker(ui, onDismiss = { ui.unitPicker = false })
     if (ui.closeConfirmation) AlertDialog(
+        properties = advancedEditorDialogProperties(),
         onDismissRequest = { ui.closeConfirmation = false },
         title = { Text(stringResource(R.string.advanced_native_save_changes)) },
         confirmButton = { TextButton(enabled = !busy, onClick = {
@@ -419,6 +420,7 @@ internal fun AdvancedMacroEditorScreen(
         },
     )
     if (ui.captureConfirmation) AlertDialog(
+        properties = advancedEditorDialogProperties(),
         onDismissRequest = { ui.captureConfirmation = false },
         title = { Text(stringResource(R.string.advanced_native_capture_title)) },
         text = { Text(stringResource(R.string.advanced_native_capture_save)) },
@@ -500,7 +502,8 @@ private fun EditorNavigation(ui: AdvancedMacroEditorUiState, rail: Boolean, enab
 @Composable
 private fun EditorUnitPicker(ui: AdvancedMacroEditorUiState, onDismiss: () -> Unit) {
     BackHandler(onBack = onDismiss)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.advanced_native_select_unit)) },
+    AlertDialog(properties = advancedEditorDialogProperties(), onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.advanced_native_select_unit)) },
         text = {
             LazyColumn {
                 items(ui.outline.units, key = { it.key }) { unit ->

@@ -50,6 +50,7 @@ internal fun ProofEditorDialog(
 ) {
     if (!LocalProofEditorInlineDialogs.current) {
         AlertDialog(
+            properties = advancedEditorDialogProperties(),
             onDismissRequest = onDismissRequest,
             title = title,
             text = text?.let { content ->

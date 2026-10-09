@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -20,8 +21,10 @@ import io.github.vibhor1102.macrion.advanced.source.AdvancedEditorPresentation
 import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorSession
 import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorScreen
 import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorUiState
+import io.github.vibhor1102.macrion.advanced.source.LocalAdvancedEditorDialogWindowType
 import io.github.vibhor1102.macrion.advanced.source.PythonSourceAnalyzer
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
+import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.core.ui.R as UiR
@@ -40,22 +43,26 @@ internal class AdvancedOverlayEditorDialog(
     override fun onCreateView(): ViewGroup = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
-            MacrionTheme {
-                val childOpen = uiState.child != null
-                val maximumHeight = LocalConfiguration.current.screenHeightDp.dp
-                LaunchedEffect(childOpen) { updateWindowSize(childOpen) }
-                Surface(shape = OverlayDialogShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                    // Root navigation gets the available window, as Smart's NavBarDialog does.
-                    // Focused children size to their contents and keep the underlying app visible.
-                    Box(if (childOpen) Modifier.fillMaxWidth().heightIn(max = maximumHeight)
-                        else Modifier.fillMaxSize()) {
-                        AdvancedMacroEditorScreen(session, analysisService,
-                            onClose = onRequestDismiss,
-                            onRun = { onRun() },
-                            onCapture = { onCapture() },
-                            registerBackHandler = { requestBack = it }, uiState = uiState,
-                            presentation = AdvancedEditorPresentation.OVERLAY)
+            CompositionLocalProvider(
+                LocalAdvancedEditorDialogWindowType provides OverlayManager.OVERLAY_WINDOW_TYPE,
+            ) {
+                MacrionTheme {
+                    val childOpen = uiState.child != null
+                    val maximumHeight = LocalConfiguration.current.screenHeightDp.dp
+                    LaunchedEffect(childOpen) { updateWindowSize(childOpen) }
+                    Surface(shape = OverlayDialogShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                        // Root navigation gets the available window, as Smart's NavBarDialog does.
+                        // Focused children size to their contents and keep the underlying app visible.
+                        Box(if (childOpen) Modifier.fillMaxWidth().heightIn(max = maximumHeight)
+                            else Modifier.fillMaxSize()) {
+                            AdvancedMacroEditorScreen(session, analysisService,
+                                onClose = onRequestDismiss,
+                                onRun = { onRun() },
+                                onCapture = { onCapture() },
+                                registerBackHandler = { requestBack = it }, uiState = uiState,
+                                presentation = AdvancedEditorPresentation.OVERLAY)
+                        }
                     }
                 }
             }
