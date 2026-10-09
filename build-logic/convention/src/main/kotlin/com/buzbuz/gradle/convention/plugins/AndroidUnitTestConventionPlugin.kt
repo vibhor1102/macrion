@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2026 Kevin Buzeau
+ * Copyright (C) 2026 Vibhor Goel
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,6 +17,7 @@
  */
 package com.buzbuz.gradle.convention.plugins
 
+import com.buzbuz.gradle.convention.extensions.androidApp
 import com.buzbuz.gradle.convention.extensions.androidLib
 import com.buzbuz.gradle.convention.extensions.getLibs
 import com.buzbuz.gradle.convention.extensions.testImplementation
@@ -30,6 +32,11 @@ class AndroidUnitTestConventionPlugin : Plugin<Project> {
 
     override fun apply(target: Project): Unit = with(target) {
         val libs = getLibs()
+
+        androidApp {
+            defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+            testOptions.unitTests.isIncludeAndroidResources = true
+        }
 
         androidLib {
             defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

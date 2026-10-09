@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2025 Kevin Buzeau
+ * Copyright (C) 2026 Vibhor Goel
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -159,6 +160,12 @@ class ObfuscationPlugin : Plugin<Project> {
                     if (configPluginExtension.randomize) component.manifestPlaceholderValue
                     else component.originalComponentName,
                 )
+            }
+
+            // Resource-aware host tests merge the app manifest independently. Reuse the
+            // variant's resolved mapping so randomized names remain identical to the app.
+            variant.hostTests.values.forEach { hostTest ->
+                hostTest.manifestPlaceholders.putAll(variant.manifestPlaceholders)
             }
         }
     }
