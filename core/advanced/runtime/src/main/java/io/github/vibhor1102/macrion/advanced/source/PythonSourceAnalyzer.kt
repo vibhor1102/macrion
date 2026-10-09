@@ -328,6 +328,17 @@ sealed interface PythonSourceStructureRequest {
         val statementId: String,
     ) : PythonSourceStructureRequest
 
+    /** Move one complete statement past its immediately adjacent sibling in the same body. */
+    data class Move(
+        override val revision: String,
+        val statementId: String,
+        val direction: Int,
+    ) : PythonSourceStructureRequest {
+        init {
+            require(direction == -1 || direction == 1) { "Choose the previous or next sibling." }
+        }
+    }
+
     data class ReplaceExpression(
         override val revision: String,
         val fieldId: String,
@@ -431,6 +442,11 @@ class PythonSourceAnalyzer(
                 is PythonSourceStructureRequest.Delete -> {
                     put("operation", "delete")
                     put("statement_id", request.statementId)
+                }
+                is PythonSourceStructureRequest.Move -> {
+                    put("operation", "move")
+                    put("statement_id", request.statementId)
+                    put("direction", request.direction)
                 }
                 is PythonSourceStructureRequest.ReplaceExpression -> {
                     put("operation", "replace_expression")

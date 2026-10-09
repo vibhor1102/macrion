@@ -20,6 +20,9 @@ internal data class SourceEditorProofState(
     val isAnalyzing: Boolean = false,
     val isApplying: Boolean = false,
     val message: String? = null,
+    /** Receipt for restoring native outline identity after a validated edit. */
+    val lastSourcePatch: PythonSourceTextPatch? = null,
+    val lastStructureRequest: PythonSourceStructureRequest? = null,
 ) {
     val canEditStructure: Boolean
         get() = !isAnalyzing && !isApplying && analysis?.valid == true && analysis.source == source
@@ -48,10 +51,21 @@ internal class SourceEditorProofController(
     }
 
     /** Preserve even incomplete or invalid typing exactly and immediately drop old structural authority. */
-    fun setSource(source: String) {
+    fun setSource(
+        source: String,
+        sourcePatch: PythonSourceTextPatch? = null,
+        structureRequest: PythonSourceStructureRequest? = null,
+    ) {
         if (closed || source == mutableState.value.source) return
+        val original = mutableState.value.source
+        val receipt = sourcePatch?.takeIf { patch ->
+            patch.span.start >= 0 && patch.span.end >= patch.span.start && patch.span.end <= original.length &&
+                original.substring(patch.span.start, patch.span.end) == patch.expectedText &&
+                original.replaceRange(patch.span.start, patch.span.end, patch.replacementText) == source
+        }
         val operation = ++generation
-        mutableState.value = SourceEditorProofState(source, isAnalyzing = true)
+        mutableState.value = SourceEditorProofState(source, isAnalyzing = true,
+            lastSourcePatch = receipt, lastStructureRequest = structureRequest.takeIf { receipt != null })
         persist(source, operation)
         analyze(source, operation)
     }
@@ -95,6 +109,7 @@ internal class SourceEditorProofController(
                     source = result.analysis.source,
                     analysis = result.analysis,
                     message = "Updated the selected literal in the Python source.",
+                    lastSourcePatch = PythonSourceTextPatch(field.span, field.sourceText, replacementText),
                 )
                 persist(result.analysis.source, operation)
             } catch (error: CancellationException) {
@@ -207,6 +222,20 @@ internal class SourceEditorProofController(
         )
     }
 
+    fun moveStatement(statement: PythonSourceStatement, direction: Int) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        if (!current.canEditStructure || analysis == null || direction !in listOf(-1, 1) ||
+            !analysis.statements.containsStatement(statement)
+        ) {
+            mutableState.value = current.copy(message = "This step is no longer available for movement.")
+            return
+        }
+        applyStructure(current, PythonSourceStructureRequest.Move(analysis.revision, statement.id, direction),
+            "Moved the selected step in the Python source.")
+    }
+
     private fun applyStructure(
         current: SourceEditorProofState,
         request: PythonSourceStructureRequest,
@@ -235,6 +264,8 @@ internal class SourceEditorProofController(
                     source = result.analysis.source,
                     analysis = result.analysis,
                     message = successMessage,
+                    lastSourcePatch = result.sourcePatch,
+                    lastStructureRequest = request,
                 )
                 persist(result.analysis.source, operation)
             } catch (error: CancellationException) {

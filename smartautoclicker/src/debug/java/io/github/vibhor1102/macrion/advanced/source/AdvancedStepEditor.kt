@@ -1,0 +1,889 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.vibhor1102.macrion.advanced.source
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/** An immutable editing snapshot. The caller also guards publishing against its current draft. */
+internal sealed interface AdvancedStepRequest {
+    val revision: String
+
+    data class Edit(
+        override val revision: String,
+        val statement: PythonSourceStatement,
+        val parentBlock: PythonSourceBlock,
+    ) : AdvancedStepRequest
+
+    data class Insert(
+        override val revision: String,
+        val block: PythonSourceBlock,
+        val beforeId: String? = null,
+    ) : AdvancedStepRequest
+}
+
+/** Retained by the parent screen's ViewModel/overlay state, rather than this composition. */
+internal class AdvancedStepEditorUiState {
+    var originalSource: String? = null
+    var source: String? = null
+    var sourcePatch: PythonSourceTextPatch? = null
+    var structureRequest: PythonSourceStructureRequest? = null
+    val fields = AdvancedFormDraftState()
+}
+
+/**
+ * One focused step transaction. Child menus edit an isolated source controller; only the final
+ * Apply publishes to the macro draft. Dismissal cancels the controller and drops all local edits.
+ */
+@Composable
+internal fun AdvancedStepEditorScreen(
+    request: AdvancedStepRequest,
+    source: String,
+    analysisService: PythonSourceAnalysisService,
+    imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
+    textTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    onApplySource: (String, PythonSourceTextPatch?, PythonSourceStructureRequest?) -> Boolean,
+    onDismiss: () -> Unit,
+    onOpenPython: (PythonSourceSpan) -> Unit,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    uiState: AdvancedStepEditorUiState? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val retained = uiState ?: remember(request) { AdvancedStepEditorUiState() }
+    val fields = retained.fields
+    // An external parent revision must not reset an open child draft. Publication below lets the
+    // parent reject stale work while the child keeps every local change for recovery.
+    val initialSource = retained.originalSource ?: source.also { retained.originalSource = it }
+    val controller = remember(retained, request, analysisService) {
+        lateinit var local: SourceEditorProofController
+        local = SourceEditorProofController(analysisService, scope, retained.source ?: initialSource,
+            onSourceSaved = { updated ->
+                retained.source = updated
+                retained.sourcePatch = local.state.value.lastSourcePatch
+                retained.structureRequest = local.state.value.lastStructureRequest
+                if (request is AdvancedStepRequest.Insert)
+                    fields.state("insertionPrepared") { false }.value = true
+                if (retained.structureRequest is PythonSourceStructureRequest.Delete)
+                    fields.state("deletionPrepared") { false }.value = true
+            })
+        local
+    }
+    DisposableEffect(controller) { onDispose { controller.close() } }
+    val state by controller.state.collectAsState()
+    var category by fields.state<StepCategory?>("category") { null }
+    var draft by fields.state<NewStepDraft?>("draft") { null }
+    var selectedValue by fields.state<StepValueSelection?>("selectedValue") { null }
+    var selectedArgument by fields.state<Int?>("selectedArgument") { null }
+    var editingParameters by fields.state("editingParameters") { false }
+    var deleting by fields.state("deleting") { false }
+    var insertionPrepared by fields.state("insertionPrepared") { false }
+    var deletionPrepared by fields.state("deletionPrepared") { false }
+    var pythonConfirmation by fields.state("pythonConfirmation") { false }
+    var busy by remember(request) { mutableStateOf(false) }
+    var error by fields.state<String?>("error") { null }
+    val conflictMessage = stringResource(R.string.advanced_step_conflict)
+    val failedMessage = stringResource(R.string.advanced_step_failed)
+    val staleMessage = stringResource(R.string.advanced_step_stale)
+    val editRequest = request as? AdvancedStepRequest.Edit
+    val statement = if (deletionPrepared) null
+        else editRequest?.let { state.analysis?.statements?.findStep(it.statement.id) }
+    val initialRevisionMatches = state.source != initialSource || state.analysis?.revision == request.revision
+    val ready = state.canEditStructure && initialRevisionMatches && !busy
+    val editable = ready && !insertionPrepared && !deletionPrepared
+    val registerChildBack: ((() -> Unit)?) -> Unit = { action ->
+        registerBackHandler(action?.let { back -> {
+            if (pythonConfirmation) pythonConfirmation = false else back()
+        } })
+    }
+
+    fun navigateToPython() {
+        // The parent has not received this transaction's source. Use its original span, dropping
+        // local edits on leaving, rather than sending offsets from an unpublished revision.
+        val span = editRequest?.statement?.span ?: (request as? AdvancedStepRequest.Insert)?.let {
+            it.beforeId?.let { id -> it.block.statements.firstOrNull { step -> step.id == id }?.span }
+                ?: PythonSourceSpan(initialSource.length, initialSource.length)
+        } ?: PythonSourceSpan(0, 0)
+        onOpenPython(span)
+    }
+
+    fun openPython() {
+        if (controller.state.value.source != initialSource || draft != null ||
+            fields.hasChildEdits("value") || fields.hasChildEdits("argument") ||
+            fields.hasChildEdits("parameters")
+        ) pythonConfirmation = true else navigateToPython()
+    }
+
+    @Composable
+    fun PythonDiscardConfirmation() {
+        if (pythonConfirmation) AlertDialog(
+            onDismissRequest = { pythonConfirmation = false },
+            title = { Text(stringResource(R.string.advanced_step_discard_title)) },
+            text = { Text(stringResource(R.string.advanced_step_discard_python)) },
+            confirmButton = { TextButton(onClick = ::navigateToPython) {
+                Text(stringResource(R.string.advanced_step_discard))
+            } },
+            dismissButton = { TextButton(onClick = { pythonConfirmation = false }) {
+                Text(stringResource(R.string.advanced_step_keep_editing))
+            } },
+        )
+    }
+
+    fun publishCurrent() {
+        val current = controller.state.value
+        val patch = (current.lastSourcePatch ?: retained.sourcePatch)?.takeIf { receipt ->
+            receipt.span.start >= 0 && receipt.span.end >= receipt.span.start &&
+                receipt.span.end <= initialSource.length &&
+                initialSource.substring(receipt.span.start, receipt.span.end) == receipt.expectedText &&
+                initialSource.replaceRange(receipt.span.start, receipt.span.end, receipt.replacementText) == current.source
+        }
+        val operation = current.lastStructureRequest ?: retained.structureRequest
+        if (onApplySource(current.source, patch, operation.takeIf { patch != null })) onDismiss()
+        else error = conflictMessage
+    }
+
+    fun publish() {
+        if (ready) publishCurrent()
+    }
+
+    fun mutate(successPrefix: String, operation: () -> Unit, onSuccess: () -> Unit) {
+        if (!ready) return
+        busy = true
+        error = null
+        scope.launch {
+            val previous = controller.state.value.source
+            operation()
+            val result = controller.state.first { !it.isApplying && !it.isAnalyzing }
+            // No-op replacements are successful too. Controller acknowledgement distinguishes
+            // them from rejection while it retains the unchanged exact source.
+            val applied = result.canEditStructure &&
+                (result.source != previous || result.message?.startsWith(successPrefix) == true)
+            busy = false
+            if (applied) {
+                retained.structureRequest = result.lastStructureRequest
+                retained.sourcePatch = result.lastSourcePatch
+                onSuccess()
+            } else error = result.message ?: failedMessage
+        }
+    }
+
+    val valueSelection = selectedValue
+    if (valueSelection != null) {
+        val expression = if (valueSelection is StepValueSelection.Expression) {
+            statement?.expressions?.firstOrNull { it.id == valueSelection.id }
+                ?: editRequest?.statement?.expressions?.firstOrNull { it.id == valueSelection.id }
+        } else null
+        val selected = when (valueSelection) {
+            is StepValueSelection.Expression -> expression?.value
+            is StepValueSelection.Draft -> draft?.values?.get(valueSelection.key)
+        }
+        if (selected != null) key(valueSelection) {
+            AdvancedValueEditorScreen(
+                title = stringResource(valueSelection.label),
+                initialValue = selected,
+                imageTargets = imageTargets,
+                colorTargets = colorTargets,
+                textTargets = textTargets,
+                settings = settings,
+                busy = busy || state.isApplying || state.isAnalyzing,
+                error = error ?: state.message?.takeIf { !state.canEditStructure && !state.isAnalyzing },
+                onDismiss = { if (!busy) { selectedValue = null; error = null } },
+                onOpenPython = ::openPython,
+                registerBackHandler = registerChildBack,
+                uiState = fields.child("value"),
+                onApply = { value ->
+                    when (valueSelection) {
+                        is StepValueSelection.Draft -> {
+                            draft = draft?.let { it.copy(values = it.values + (valueSelection.key to value)) }
+                            selectedValue = null
+                            true
+                        }
+                        is StepValueSelection.Expression -> {
+                            val currentField = controller.state.value.analysis?.statements
+                                ?.findStep(editRequest?.statement?.id.orEmpty())?.expressions
+                                ?.firstOrNull { it.id == valueSelection.id }
+                            if (currentField == null) error = staleMessage
+                            else if (value == currentField.value) {
+                                selectedValue = null
+                                error = null
+                            } else mutate("Updated the selected expression", {
+                                controller.replaceExpression(currentField, value)
+                            }) { selectedValue = null }
+                            false
+                        }
+                    }
+                },
+            )
+        }
+        PythonDiscardConfirmation()
+        return
+    }
+
+    selectedArgument?.let { index ->
+        val current = draft ?: return
+        key(index) {
+            AdvancedArgumentEditorScreen(
+                title = stringResource(R.string.advanced_step_argument, index + 1),
+                initial = current.arguments.getOrNull(index)
+                    ?: PythonSourceArgument(PythonSourceValue.NoneLiteral),
+                imageTargets = imageTargets,
+                colorTargets = colorTargets,
+                textTargets = textTargets,
+                settings = settings,
+                onApply = { argument ->
+                    draft = current.copy(arguments = current.arguments.toMutableList().apply {
+                        if (index < size) set(index, argument) else add(argument)
+                    })
+                    selectedArgument = null
+                },
+                onDelete = if (index < current.arguments.size) ({
+                    draft = current.copy(arguments = current.arguments.filterIndexed { position, _ -> position != index })
+                    selectedArgument = null
+                }) else null,
+                onDismiss = { selectedArgument = null },
+                onOpenPython = ::openPython,
+                registerBackHandler = registerChildBack,
+                uiState = fields.child("argument"),
+            )
+        }
+        PythonDiscardConfirmation()
+        return
+    }
+
+    if (editingParameters) {
+        val parameters = if (editRequest != null) statement?.functionParameters?.parameters
+            ?: editRequest.statement.functionParameters?.parameters else draft?.parameters
+        if (parameters != null) {
+            AdvancedParametersScreen(
+                initialParameters = parameters,
+                imageTargets = imageTargets,
+                colorTargets = colorTargets,
+                textTargets = textTargets,
+                settings = settings,
+                busy = busy || state.isApplying || state.isAnalyzing,
+                error = error ?: state.message?.takeIf { !state.canEditStructure && !state.isAnalyzing },
+                onDismiss = { if (!busy) { editingParameters = false; error = null } },
+                onOpenPython = ::openPython,
+                registerBackHandler = registerChildBack,
+                uiState = fields.child("parameters"),
+                onApply = { values ->
+                    if (editRequest == null) {
+                        draft = draft?.copy(parameters = values)
+                        editingParameters = false
+                        true
+                    } else {
+                        val field = controller.state.value.analysis?.statements
+                            ?.findStep(editRequest.statement.id)?.functionParameters
+                        if (field == null) error = staleMessage
+                        else if (values == field.parameters) {
+                            editingParameters = false
+                            error = null
+                        } else mutate("Updated the function parameters", {
+                            controller.replaceParameters(field, values)
+                        }) { editingParameters = false }
+                        false
+                    }
+                },
+            )
+        }
+        PythonDiscardConfirmation()
+        return
+    }
+
+    val isPicker = request is AdvancedStepRequest.Insert && draft == null
+    val title = when {
+        isPicker -> stringResource(category?.title ?: R.string.advanced_step_add)
+        draft != null -> stringResource(draft!!.kind.title)
+        else -> stringResource(statement?.stepTitleResource() ?: R.string.advanced_step_edit)
+    }
+    fun goBack() {
+        if (busy) return
+        error = null
+        when {
+            pythonConfirmation -> pythonConfirmation = false
+            deleting -> deleting = false
+            insertionPrepared || deletionPrepared -> onDismiss()
+            draft != null && request is AdvancedStepRequest.Insert -> draft = null
+            category != null -> category = null
+            else -> onDismiss()
+        }
+    }
+    AdvancedStepScaffold(
+        title = title,
+        busy = busy || state.isAnalyzing || state.isApplying,
+        error = error ?: if (state.analysis != null && !initialRevisionMatches) staleMessage else null,
+        onBack = ::goBack,
+        registerBackHandler = registerBackHandler,
+        applyEnabled = ready && !isPicker && (draft == null || draft?.toTemplate() != null),
+        onApply = if (request is AdvancedStepRequest.Edit) ::publish else {
+            {
+                if (insertionPrepared) publishCurrent()
+                else {
+                    val template = draft?.toTemplate()
+                    val block = state.analysis?.findStepBlock((request as AdvancedStepRequest.Insert).block.id)
+                    if (template == null || block == null) error = failedMessage
+                    else mutate("Inserted a step", {
+                        controller.insertStatement(block, template, request.beforeId)
+                    }) {
+                        insertionPrepared = true
+                        publishCurrent()
+                    }
+                }
+            }
+        },
+        showApply = !isPicker,
+        onDelete = if (editRequest != null && statement?.canDelete == true) ({ deleting = true }) else null,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            if (isPicker) {
+                val chosenCategory = category
+                if (chosenCategory == null) {
+                    items(StepCategory.entries) { choice ->
+                        AdvancedStepMenuRow(stringResource(choice.title), choice.icon, enabled = ready) {
+                            category = choice
+                        }
+                    }
+                } else {
+                    val block = (request as AdvancedStepRequest.Insert).block
+                    items(NewStepKind.entries.filter { it.category == chosenCategory && it.allowedIn(block) }) { kind ->
+                        AdvancedStepMenuRow(stringResource(kind.title), kind.icon, enabled = ready) {
+                            draft = NewStepDraft.create(kind)
+                        }
+                    }
+                }
+            } else if (draft != null) {
+                val current = draft!!
+                if (current.kind.needsName) item {
+                    OutlinedTextField(
+                        value = current.name,
+                        onValueChange = { draft = current.copy(name = it); error = null },
+                        label = { Text(stringResource(R.string.advanced_step_name)) },
+                        singleLine = true,
+                        enabled = editable,
+                        isError = current.name.isNotEmpty() && !current.name.isAdvancedIdentifier(),
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    )
+                }
+                if (current.kind == NewStepKind.StartRoutine) item {
+                    OutlinedTextField(
+                        value = current.label,
+                        onValueChange = { draft = current.copy(label = it) },
+                        label = { Text(stringResource(R.string.advanced_step_routine_name)) },
+                        singleLine = true,
+                        enabled = editable,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                items(current.kind.fields, key = { it.key }) { field ->
+                    val value = current.values.getValue(field.key)
+                    AdvancedStepValueRow(
+                        label = stringResource(field.label),
+                        summary = advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings),
+                        enabled = editable,
+                    ) { fields.resetChild("value"); selectedValue = StepValueSelection.Draft(field.key, field.label) }
+                }
+                if (current.kind == NewStepKind.Function) item {
+                    AdvancedStepValueRow(
+                        label = stringResource(R.string.advanced_step_parameters),
+                        summary = current.parameters.joinToString { it.name }.ifEmpty {
+                            stringResource(R.string.advanced_step_no_parameters)
+                        },
+                        enabled = editable,
+                    ) { fields.resetChild("parameters"); editingParameters = true }
+                }
+                if (current.kind == NewStepKind.Call || current.kind == NewStepKind.StartRoutine) {
+                    items(current.arguments.indices.toList()) { index ->
+                        AdvancedStepValueRow(
+                            label = stringResource(R.string.advanced_step_argument, index + 1),
+                            summary = advancedValueSummary(current.arguments[index].value,
+                                imageTargets, colorTargets, textTargets, settings),
+                            enabled = editable,
+                        ) { fields.resetChild("argument"); selectedArgument = index }
+                    }
+                    item {
+                        AdvancedStepMenuRow(stringResource(R.string.advanced_step_add_argument), UiR.drawable.ic_add, editable) {
+                            fields.resetChild("argument"); selectedArgument = current.arguments.size
+                        }
+                    }
+                }
+            } else if (statement != null) {
+                items(statement.expressions, key = { it.id }) { field ->
+                    AdvancedStepValueRow(
+                        label = field.stepFieldLabel(statement),
+                        summary = advancedValueSummary(field.value, imageTargets, colorTargets, textTargets, settings),
+                        enabled = ready,
+                    ) { fields.resetChild("value"); selectedValue = StepValueSelection.Expression(field.id, field.stepFieldLabelResource(statement)) }
+                }
+                statement.functionParameters?.let { parameters -> item {
+                    AdvancedStepValueRow(
+                        stringResource(R.string.advanced_step_parameters),
+                        parameters.parameters.joinToString { it.name }.ifEmpty {
+                            stringResource(R.string.advanced_step_no_parameters)
+                        },
+                        ready,
+                    ) { fields.resetChild("parameters"); editingParameters = true }
+                } }
+                // Unrecognized inputs retain their exact source. Python is also available for
+                // changing a callee/name or adding an input not yet represented by the adapter.
+                item {
+                    AdvancedStepMenuRow(stringResource(R.string.advanced_step_python), UiR.drawable.ic_edit, !busy) {
+                        openPython()
+                    }
+                }
+            } else if (!state.isAnalyzing) item {
+                Text(stringResource(if (deletionPrepared) R.string.advanced_step_deleted_pending
+                    else R.string.advanced_step_stale), Modifier.padding(16.dp))
+            }
+        }
+    }
+
+    if (deleting) AlertDialog(
+        onDismissRequest = { if (!busy) deleting = false },
+        title = { Text(stringResource(R.string.advanced_step_delete)) },
+        text = { Text(stringResource(R.string.advanced_step_delete_confirm)) },
+        confirmButton = { TextButton(enabled = ready, onClick = {
+            val current = controller.state.value.analysis?.statements?.findStep(editRequest?.statement?.id.orEmpty())
+            if (current == null) error = staleMessage
+            else mutate("Deleted the selected step", { controller.deleteStatement(current) }) {
+                deleting = false
+                deletionPrepared = true
+                publishCurrent()
+            }
+        }) { Text(stringResource(R.string.advanced_step_delete)) } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { deleting = false }) {
+            Text(stringResource(R.string.advanced_step_cancel))
+        } },
+    )
+    PythonDiscardConfirmation()
+}
+
+private sealed interface StepValueSelection {
+    val label: Int
+    data class Expression(val id: String, override val label: Int) : StepValueSelection
+    data class Draft(val key: String, override val label: Int) : StepValueSelection
+}
+
+private enum class StepCategory(@StringRes val title: Int, @DrawableRes val icon: Int) {
+    Actions(R.string.advanced_step_actions, UiR.drawable.ic_click),
+    Flow(R.string.advanced_step_flow, UiR.drawable.ic_condition),
+    Functions(R.string.advanced_step_functions, UiR.drawable.ic_folder),
+    Values(R.string.advanced_step_values, UiR.drawable.ic_change_counter),
+}
+
+private data class NewStepField(val key: String, @StringRes val label: Int, val initial: PythonSourceValue)
+
+private enum class NewStepKind(
+    val category: StepCategory,
+    @StringRes val title: Int,
+    @DrawableRes val icon: Int,
+    val fields: List<NewStepField> = emptyList(),
+    val needsName: Boolean = false,
+) {
+    Tap(StepCategory.Actions, R.string.advanced_step_tap, UiR.drawable.ic_click, listOf(
+        NewStepField("x", R.string.advanced_step_x, PythonSourceValue.IntegerLiteral(100)),
+        NewStepField("y", R.string.advanced_step_y, PythonSourceValue.IntegerLiteral(100)),
+    )),
+    Sleep(StepCategory.Actions, R.string.advanced_step_sleep, UiR.drawable.ic_wait, listOf(
+        NewStepField("seconds", R.string.advanced_step_seconds, PythonSourceValue.DecimalLiteral(1.0)),
+    )),
+    Report(StepCategory.Actions, R.string.advanced_step_report, UiR.drawable.ic_action_notification, listOf(
+        NewStepField("value", R.string.advanced_step_message, PythonSourceValue.TextLiteral("")),
+    )),
+    Stop(StepCategory.Actions, R.string.advanced_step_stop, UiR.drawable.ic_stop),
+    If(StepCategory.Flow, R.string.advanced_step_if, UiR.drawable.ic_condition, listOf(
+        NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.BooleanLiteral(true)),
+    )),
+    Repeat(StepCategory.Flow, R.string.advanced_step_repeat, R.drawable.ic_advanced_repeat, listOf(
+        NewStepField("count", R.string.advanced_step_count, PythonSourceValue.IntegerLiteral(2)),
+    )),
+    While(StepCategory.Flow, R.string.advanced_step_while, UiR.drawable.ic_condition, listOf(
+        NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.BooleanLiteral(true)),
+    )),
+    Break(StepCategory.Flow, R.string.advanced_step_break, UiR.drawable.ic_stop),
+    Continue(StepCategory.Flow, R.string.advanced_step_continue, UiR.drawable.ic_play_arrow),
+    Function(StepCategory.Functions, R.string.advanced_step_function, R.drawable.ic_advanced_function, needsName = true),
+    Call(StepCategory.Functions, R.string.advanced_step_call, UiR.drawable.ic_external_action, needsName = true),
+    StartRoutine(StepCategory.Functions, R.string.advanced_step_start, UiR.drawable.ic_play_arrow, needsName = true),
+    Return(StepCategory.Functions, R.string.advanced_step_return, UiR.drawable.ic_back, listOf(
+        NewStepField("value", R.string.advanced_step_value, PythonSourceValue.NoneLiteral),
+    )),
+    Assign(StepCategory.Values, R.string.advanced_step_assign, UiR.drawable.ic_change_counter, listOf(
+        NewStepField("value", R.string.advanced_step_value, PythonSourceValue.IntegerLiteral(0)),
+    ), needsName = true);
+
+    fun allowedIn(block: PythonSourceBlock): Boolean = when (this) {
+        Break -> block.canBreak
+        Continue -> block.canContinue
+        Return -> block.canReturn
+        else -> true
+    }
+}
+
+private data class NewStepDraft(
+    val kind: NewStepKind,
+    val name: String,
+    val label: String = "",
+    val values: Map<String, PythonSourceValue>,
+    val arguments: List<PythonSourceArgument> = emptyList(),
+    val parameters: List<PythonSourceParameter> = emptyList(),
+) {
+    fun toTemplate(): PythonSourceTemplate? {
+        if (kind.needsName && !name.isAdvancedIdentifier()) return null
+        if (parameters.any { !it.name.isAdvancedIdentifier() } ||
+            parameters.map { it.name }.distinct().size != parameters.size ||
+            parameters.dropWhile { it.defaultValue == null }.any { it.defaultValue == null }
+        ) return null
+        if (arguments.any { argument -> argument.name?.let { !it.isAdvancedIdentifier() } == true } ||
+            arguments.mapNotNull { it.name }.distinct().size != arguments.count { it.name != null } ||
+            arguments.dropWhile { it.name == null }.any { it.name == null }
+        ) return null
+        return when (kind) {
+            NewStepKind.Tap -> PythonSourceTemplate.Tap(values.getValue("x"), values.getValue("y"))
+            NewStepKind.Sleep -> PythonSourceTemplate.DelayValue(values.getValue("seconds"))
+            NewStepKind.Report -> PythonSourceTemplate.ReportValue(values.getValue("value"))
+            NewStepKind.Stop -> PythonSourceTemplate.StopMacro
+            NewStepKind.If -> PythonSourceTemplate.ValueIf(values.getValue("condition"), includeElse = true)
+            NewStepKind.Repeat -> PythonSourceTemplate.RepeatValue(values.getValue("count"))
+            NewStepKind.While -> PythonSourceTemplate.While(values.getValue("condition"))
+            NewStepKind.Break -> PythonSourceTemplate.Break
+            NewStepKind.Continue -> PythonSourceTemplate.Continue
+            NewStepKind.Function -> PythonSourceTemplate.Function(name, parameters)
+            NewStepKind.Call -> PythonSourceTemplate.Call(name, arguments)
+            NewStepKind.StartRoutine -> PythonSourceTemplate.StartRoutine(name, label.ifBlank { name }, arguments)
+            NewStepKind.Return -> PythonSourceTemplate.Return(values.getValue("value"))
+            NewStepKind.Assign -> PythonSourceTemplate.Assign(name, values.getValue("value"))
+        }
+    }
+
+    companion object {
+        fun create(kind: NewStepKind) = NewStepDraft(
+            kind = kind,
+            name = "",
+            values = kind.fields.associate { it.key to it.initial },
+        )
+    }
+}
+
+@Composable
+internal fun AdvancedStepValueRow(label: String, summary: String, enabled: Boolean, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        supportingContent = { Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingContent = { Icon(painterResource(UiR.drawable.ic_chevron_right), null) },
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
+    )
+}
+
+@Composable
+private fun AdvancedStepMenuRow(label: String, @DrawableRes icon: Int, enabled: Boolean, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        leadingContent = { Icon(painterResource(icon), null) },
+        trailingContent = { Icon(painterResource(UiR.drawable.ic_chevron_right), null) },
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdvancedStepScaffold(
+    title: String,
+    busy: Boolean,
+    error: String?,
+    onBack: () -> Unit,
+    applyEnabled: Boolean,
+    onApply: () -> Unit,
+    showApply: Boolean = true,
+    onDelete: (() -> Unit)? = null,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    BackHandler { if (!busy) onBack() }
+    val currentBack by rememberUpdatedState(onBack)
+    val currentBusy by rememberUpdatedState(busy)
+    val currentRegister by rememberUpdatedState(registerBackHandler)
+    DisposableEffect(Unit) {
+        currentRegister { if (!currentBusy) currentBack() }
+        onDispose { currentRegister(null) }
+    }
+    Scaffold(
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = { IconButton(onClick = onBack, enabled = !busy) {
+                        Icon(painterResource(UiR.drawable.ic_back), stringResource(R.string.advanced_step_back))
+                    } },
+                    actions = {
+                        onDelete?.let { delete -> IconButton(onClick = delete, enabled = !busy) {
+                            Icon(painterResource(UiR.drawable.ic_delete), stringResource(R.string.advanced_step_delete))
+                        } }
+                        if (showApply) TextButton(onClick = onApply, enabled = applyEnabled && !busy) {
+                            Text(stringResource(R.string.advanced_step_apply))
+                        }
+                    },
+                )
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
+            }
+        },
+        content = content,
+    )
+}
+
+private fun List<PythonSourceStatement>.findStep(id: String): PythonSourceStatement? {
+    for (statement in this) {
+        if (statement.id == id) return statement
+        for (block in statement.blocks) block.statements.findStep(id)?.let { return it }
+    }
+    return null
+}
+
+private fun PythonSourceAnalysis.findStepBlock(id: String): PythonSourceBlock? {
+    if (rootBlock?.id == id) return rootBlock
+    fun visit(statements: List<PythonSourceStatement>): PythonSourceBlock? {
+        for (statement in statements) for (block in statement.blocks) {
+            if (block.id == id) return block
+            visit(block.statements)?.let { return it }
+        }
+        return null
+    }
+    return visit(statements)
+}
+
+@StringRes
+private fun PythonSourceStatement.stepTitleResource(): Int = when (kind) {
+    "If" -> R.string.advanced_step_if
+    "For" -> R.string.advanced_step_repeat
+    "While" -> R.string.advanced_step_while
+    "FunctionDef" -> R.string.advanced_step_function
+    "Return" -> R.string.advanced_step_return
+    "Assign", "AnnAssign", "AugAssign" -> R.string.advanced_step_assign
+    "Break" -> R.string.advanced_step_break
+    "Continue" -> R.string.advanced_step_continue
+    else -> when {
+        title.startsWith("macro.tap(") -> R.string.advanced_step_tap
+        title.startsWith("macro.sleep(") -> R.string.advanced_step_sleep
+        title.startsWith("macro.report(") -> R.string.advanced_step_report
+        title.startsWith("macro.stop(") -> R.string.advanced_step_stop
+        title.startsWith("macro.start_routine(") -> R.string.advanced_step_start
+        else -> R.string.advanced_step_edit
+    }
+}
+
+@StringRes
+private fun PythonSourceExpression.stepFieldLabelResource(statement: PythonSourceStatement): Int {
+    val path = id.substringAfter("/expression/")
+    return when (path) {
+        "test", "predicate", "callback", "entry_predicate", "keyword/entry_check", "wait" -> R.string.advanced_step_condition
+        "count" -> R.string.advanced_step_count
+        "timeout", "keyword/timeout" -> R.string.advanced_step_timeout
+        "value" -> R.string.advanced_step_value
+        "keyword/duration" -> R.string.advanced_step_duration
+        "keyword/name" -> R.string.advanced_step_name
+        else -> when {
+            statement.title.startsWith("macro.tap(") && path == "argument/0" -> R.string.advanced_step_x
+            statement.title.startsWith("macro.tap(") && path == "argument/1" -> R.string.advanced_step_y
+            statement.title.startsWith("macro.tap(") && path == "argument/2" -> R.string.advanced_step_duration
+            statement.title.startsWith("macro.sleep(") -> R.string.advanced_step_seconds
+            statement.title.startsWith("macro.report(") -> R.string.advanced_step_message
+            else -> R.string.advanced_step_value
+        }
+    }
+}
+
+@Composable
+private fun PythonSourceExpression.stepFieldLabel(statement: PythonSourceStatement): String {
+    val path = id.substringAfter("/expression/")
+    val resource = stepFieldLabelResource(statement)
+    return if (resource == R.string.advanced_step_value && path.startsWith("argument/")) {
+        stringResource(R.string.advanced_step_argument, (path.substringAfterLast('/').toIntOrNull() ?: 0) + 1)
+    } else if (resource == R.string.advanced_step_value && path.startsWith("keyword/")) {
+        path.substringAfter("keyword/")
+    } else stringResource(resource)
+}
+
+internal fun String.isAdvancedIdentifier(): Boolean = validValueIdentifier()
+
+/** Parameter edits are one local transaction, including recursively edited default values. */
+@Composable
+private fun AdvancedParametersScreen(
+    initialParameters: List<PythonSourceParameter>,
+    imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
+    textTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    busy: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onOpenPython: () -> Unit,
+    onApply: (List<PythonSourceParameter>) -> Boolean,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    uiState: AdvancedFormDraftState? = null,
+) {
+    val retained = uiState ?: remember { AdvancedFormDraftState() }
+    var parameters by retained.state("parameters") { initialParameters }
+    var selected by retained.state<Int?>("selected") { null }
+    var parameterDraft by retained.state<PythonSourceParameter?>("parameterDraft") { null }
+    var editingDefault by retained.state("editingDefault") { false }
+    val current = parameterDraft
+    if (editingDefault && current != null) {
+        AdvancedValueEditorScreen(
+            title = stringResource(R.string.advanced_step_default),
+            initialValue = current.defaultValue ?: PythonSourceValue.NoneLiteral,
+            imageTargets = imageTargets,
+            colorTargets = colorTargets,
+            textTargets = textTargets,
+            settings = settings,
+            onDismiss = { editingDefault = false },
+            onOpenPython = onOpenPython,
+            registerBackHandler = registerBackHandler,
+            uiState = retained.child("default"),
+            onApply = { parameterDraft = current.copy(defaultValue = it); editingDefault = false; true },
+        )
+        return
+    }
+    val namesValid = parameters.all { it.name.isAdvancedIdentifier() }
+    val unique = parameters.map { it.name }.distinct().size == parameters.size
+    val defaultsOrdered = parameters.dropWhile { it.defaultValue == null }.all { it.defaultValue != null }
+    val localError = when {
+        !namesValid -> stringResource(R.string.advanced_step_identifier_error)
+        !unique -> stringResource(R.string.advanced_step_duplicate_parameter)
+        !defaultsOrdered -> stringResource(R.string.advanced_step_parameter_order_error)
+        else -> null
+    }
+    AdvancedStepScaffold(
+        title = stringResource(if (current == null) R.string.advanced_step_parameters else R.string.advanced_step_parameter),
+        busy = busy,
+        error = error ?: if (current == null) localError else null,
+        onBack = { if (current != null) { parameterDraft = null; selected = null } else onDismiss() },
+        registerBackHandler = registerBackHandler,
+        applyEnabled = if (current != null) current.name.isAdvancedIdentifier() else namesValid && unique && defaultsOrdered,
+        onApply = {
+            if (current != null) {
+                val index = selected
+                parameters = if (index == null) parameters + current
+                else parameters.mapIndexed { position, item -> if (position == index) current else item }
+                selected = null
+                parameterDraft = null
+            } else onApply(parameters)
+        },
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            if (current == null) {
+                items(parameters.indices.toList()) { index ->
+                    val parameter = parameters[index]
+                    AdvancedStepValueRow(
+                        label = parameter.name,
+                        summary = parameter.defaultValue?.let {
+                            advancedValueSummary(it, imageTargets, colorTargets, textTargets, settings)
+                        }.orEmpty(),
+                        enabled = !busy,
+                    ) { selected = index; parameterDraft = parameter }
+                }
+                item { AdvancedStepMenuRow(stringResource(R.string.advanced_step_add_parameter), UiR.drawable.ic_add, !busy) {
+                    selected = null
+                    parameterDraft = PythonSourceParameter("")
+                } }
+            } else {
+                item { OutlinedTextField(
+                    value = current.name,
+                    onValueChange = { parameterDraft = current.copy(name = it) },
+                    label = { Text(stringResource(R.string.advanced_step_name)) },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                ) }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                            value = current.defaultValue != null,
+                            enabled = !busy,
+                            role = Role.Checkbox,
+                            onValueChange = { checked -> parameterDraft = current.copy(defaultValue =
+                                if (checked) PythonSourceValue.NoneLiteral else null) },
+                        ).padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = current.defaultValue != null, onCheckedChange = null, enabled = !busy)
+                        Text(stringResource(R.string.advanced_step_default_enabled))
+                    }
+                }
+                current.defaultValue?.let { value -> item {
+                    AdvancedStepValueRow(stringResource(R.string.advanced_step_default),
+                        advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings), !busy) {
+                        retained.resetChild("default"); editingDefault = true
+                    }
+                } }
+                if (selected != null) item {
+                    TextButton(onClick = {
+                        parameters = parameters.filterIndexed { index, _ -> index != selected }
+                        selected = null
+                        parameterDraft = null
+                    }, enabled = !busy, modifier = Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.advanced_step_remove_parameter), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -23,6 +23,42 @@ import org.junit.Test
 class SourceEditorProofControllerTest {
 
     @Test
+    fun `child edit receipt survives parsing but unrelated typing drops it`() = runTest {
+        val source = "attempts = 5\n"
+        withEditor(source) { proof ->
+            runCurrent()
+            proof.service.analyses.single().result.complete(analysis(source))
+            runCurrent()
+            val field = literal(source, "5")
+            val receipt = PythonSourceTextPatch(field.span, "5", "7")
+            val updated = "attempts = 7\n"
+            proof.controller.setSource(updated, receipt)
+            assertEquals(receipt, proof.state.lastSourcePatch)
+            runCurrent()
+            proof.service.analyses.last().result.complete(analysis(updated))
+            runCurrent()
+            assertEquals(receipt, proof.state.lastSourcePatch)
+
+            proof.controller.setSource("attempts = 8\n")
+            assertNull(proof.state.lastSourcePatch)
+            assertNull(proof.state.lastStructureRequest)
+        }
+    }
+
+    @Test
+    fun `receipt which does not describe the exact child source is discarded`() = runTest {
+        val source = "attempts = 5\n"
+        withEditor(source) { proof ->
+            val receipt = PythonSourceTextPatch(literal(source, "5").span, "5", "7")
+            proof.controller.setSource("attempts = 9\n", receipt,
+                PythonSourceStructureRequest.Delete("stale", "statement/0"))
+            assertNull(proof.state.lastSourcePatch)
+            assertNull(proof.state.lastStructureRequest)
+            assertEquals("attempts = 9\n", proof.state.source)
+        }
+    }
+
+    @Test
     fun `older parsing cannot replace the source or projection from newer typing`() = runTest {
         withEditor("attempts = 5\n") { proof ->
             runCurrent()

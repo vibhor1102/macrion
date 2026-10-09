@@ -104,6 +104,12 @@ class SourceAnalysisTests(unittest.TestCase):
         request.update(overrides)
         return json.loads(analyzer.apply_structure(source, json.dumps(request)))
 
+    def move(self, source, statement_id, direction, **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "move",
+                   "statement_id": statement_id, "direction": direction}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
     def assert_structure_applied(self, source, result):
         self.assertTrue(result["applied"], result["rejection"])
         self.assertTrue(result["analysis"]["valid"], result["analysis"]["diagnostics"])
@@ -3742,6 +3748,118 @@ class SourceAnalysisTests(unittest.TestCase):
             changed = self.replace_expression(source, field, value)
             self.assert_structure_applied(source, changed)
             self.assertFalse(marker.exists())
+
+    def test_sibling_move_preserves_exact_source_and_is_one_atomic_receipt(self):
+        first = "macro.report('First')  # stays with First"
+        second = "macro.sleep(2)  # stays with sleep"
+        prefix, suffix = "before = 1\n", "\nafter = 2\n"
+        source = prefix + first + "\n\n" + second + suffix
+        moved = self.move(source, "statement/1", 1)
+        self.assert_structure_applied(source, moved)
+        self.assertEqual(prefix + second + "\n\n" + first + suffix, moved["analysis"]["source"])
+        self.assertEqual(first + "\n\n" + second, moved["source_patch"]["expected_text"])
+        restored = self.move(moved["analysis"]["source"], "statement/2", -1)
+        self.assert_structure_applied(moved["analysis"]["source"], restored)
+        self.assertEqual(source, restored["analysis"]["source"])
+
+    def test_sibling_move_keeps_if_else_as_one_complete_step(self):
+        condition = "if ready:\n    macro.tap(1, 2)\nelse:\n    macro.report('Missing')"
+        source = condition + "\nmacro.sleep(1)\n"
+        moved = self.move(source, "statement/0", 1)
+        self.assert_structure_applied(source, moved)
+        self.assertEqual("macro.sleep(1)\n" + condition + "\n", moved["analysis"]["source"])
+        actual = ast.parse(moved["analysis"]["source"])
+        self.assertIsInstance(actual.body[1], ast.If)
+        self.assertEqual(1, len(actual.body[1].orelse))
+
+    def test_sibling_move_preserves_crlf_tabs_unicode_internal_comments_and_final_newline(self):
+        prefix = "# 😀 outside receipt\r\ndef battle():\r\n"
+        first = "\tif ready:\r\n\t\t# retained inside the group\r\n\t\tmacro.report('🍃')"
+        second = "\tmacro.sleep(1)"
+        for ending in ("", "\r\n"):
+            with self.subTest(ending=ending):
+                source = prefix + first + "\r\n" + second + ending
+                moved = self.move(source, "statement/0/body/0", 1)
+                self.assert_structure_applied(source, moved)
+                self.assertEqual(prefix + second + "\r\n" + first + ending, moved["analysis"]["source"])
+                self.assertEqual(utf16_length(prefix), moved["source_patch"]["span"]["start"])
+
+    def test_sibling_move_preserves_unknown_python_and_does_not_execute_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "not-created"
+            first = "open(" + repr(str(marker)) + ", 'w').write('bad')"
+            second = "mystery().complex_call(*dynamic, **options)"
+            source = first + "\n" + second + "\n"
+            moved = self.move(source, "statement/0", 1)
+            self.assert_structure_applied(source, moved)
+            self.assertEqual(second + "\n" + first + "\n", moved["analysis"]["source"])
+            self.assertFalse(marker.exists())
+
+    def test_sibling_move_has_a_receipt_even_when_identical_source_does_not_change(self):
+        source = "if ready:\n    pass\nif ready:\n    pass\n"
+        moved = self.move(source, "statement/0", 1)
+        self.assert_structure_applied(source, moved)
+        self.assertEqual(source, moved["analysis"]["source"])
+        self.assertIsNotNone(moved["source_patch"])
+
+    def test_sibling_move_can_operate_inside_else_and_cancellation_handler(self):
+        fixtures = (
+            ("if ready:\n    pass\nelse:\n    macro.report('First')\n    macro.sleep(1)\n", "statement/0/orelse/0"),
+            ("try:\n    pass\nexcept RuntimeError:\n    macro.report('First')\n    macro.sleep(1)\n", "statement/0/handler/0/0"),
+        )
+        for source, identity in fixtures:
+            with self.subTest(identity=identity):
+                moved = self.move(source, identity, 1)
+                self.assert_structure_applied(source, moved)
+                self.assertEqual(source.replace("    macro.report('First')\n    macro.sleep(1)",
+                                                "    macro.sleep(1)\n    macro.report('First')"),
+                                 moved["analysis"]["source"])
+
+    def test_sibling_move_rejects_ambiguous_standalone_comments_without_changing_source(self):
+        fixtures = (
+            "# belongs to First\nmacro.report('First')\nmacro.sleep(1)\n",
+            "macro.report('First')\n# belongs to sleep\nmacro.sleep(1)\n",
+            "macro.report('First')\nmacro.sleep(1)\n\n# possible trailing note\n",
+        )
+        for source in fixtures:
+            with self.subTest(source=source):
+                rejected = self.move(source, "statement/0", 1)
+                self.assert_rejected(source, rejected)
+                self.assertIsNone(rejected["source_patch"])
+                self.assertIn("comment", rejected["rejection"].lower())
+
+    def test_sibling_move_rejects_shared_lines_inline_suites_decorators_and_elif_ownership(self):
+        fixtures = (
+            ("macro.report('First'); macro.sleep(1)\n", "statement/0"),
+            ("if ready: macro.report('First'); macro.sleep(1)\n", "statement/0/body/0"),
+            ("@decorate\ndef helper():\n    pass\nmacro.sleep(1)\n", "statement/0"),
+            ("macro.sleep(1)\n@decorate\ndef helper():\n    pass\n", "statement/0"),
+            ("if ready:\n    pass\nelif later:\n    pass\n", "statement/0/orelse/0"),
+        )
+        for source, identity in fixtures:
+            with self.subTest(source=source):
+                self.assert_rejected(source, self.move(source, identity, 1))
+
+    def test_sibling_move_rejects_stale_wrong_scope_boundaries_and_noninteger_direction(self):
+        source = "if ready:\n    macro.report('First')\nmacro.sleep(1)\n"
+        fixtures = (
+            self.move(source, "statement/0", 1, revision="stale"),
+            self.move(source, "statement/0/body/0", 1),
+            self.move(source, "statement/0", -1),
+            self.move(source, "statement/99", 1),
+            self.move(source, "statement/0", 0),
+            self.move(source, "statement/0", True),
+            self.move(source, "statement/0", "1"),
+        )
+        for rejected in fixtures:
+            self.assert_rejected(source, rejected)
+            self.assertIsNone(rejected["source_patch"])
+
+    def test_sibling_move_rejects_invalid_python_and_compile_scope_changes(self):
+        invalid = "if unfinished(\n"
+        self.assert_rejected(invalid, self.move(invalid, "statement/0", 1))
+        source = "from __future__ import annotations\nmacro.sleep(1)\n"
+        self.assert_rejected(source, self.move(source, "statement/0", 1))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_resource_image">Image target</string>
+    <string name="advanced_resource_color">Color target</string>
+    <string name="advanced_resource_text">Text target</string>
+    <string name="advanced_resource_setting">Setting</string>
+    <string name="advanced_resource_macro_name">Macro name</string>
+    <string name="advanced_resource_capture">Capture target</string>
+    <string name="advanced_resource_add_text">Add text target</string>
+    <string name="advanced_resource_add_setting">Add setting</string>
+    <string name="advanced_resource_name">Name</string>
+    <string name="advanced_resource_key">Key</string>
+    <string name="advanced_resource_expected_text">Text to find</string>
+    <string name="advanced_resource_rgb">Color (RGB hex)</string>
+    <string name="advanced_resource_default">Default value</string>
+    <string name="advanced_resource_type">Value type</string>
+    <string name="advanced_resource_boolean">Toggle</string>
+    <string name="advanced_resource_integer">Whole number</string>
+    <string name="advanced_resource_decimal">Decimal number</string>
+    <string name="advanced_resource_text_type">Text</string>
+    <string name="advanced_resource_matching">Matching</string>
+    <string name="advanced_resource_threshold">Tolerance (1–20)</string>
+    <string name="advanced_resource_similarity" formatted="false">Text similarity (80–95%)</string>
+    <string name="advanced_resource_alphabet">Alphabet</string>
+    <string name="advanced_resource_area">Search area</string>
+    <string name="advanced_resource_whole_screen">Whole screen</string>
+    <string name="advanced_resource_custom_area">Custom area</string>
+    <string name="advanced_resource_left">Left</string>
+    <string name="advanced_resource_top">Top</string>
+    <string name="advanced_resource_right">Right</string>
+    <string name="advanced_resource_bottom">Bottom</string>
+    <string name="advanced_resource_apply">Apply</string>
+    <string name="advanced_resource_back">Back</string>
+    <string name="advanced_resource_invalid">Check the values and try again.</string>
+    <string name="advanced_resource_invalid_name">Enter a name of up to 160 characters.</string>
+    <string name="advanced_resource_invalid_key">Use 1–64 letters, numbers, underscores or hyphens.</string>
+    <string name="advanced_resource_duplicate_key">That key is already used.</string>
+    <string name="advanced_resource_invalid_rgb">Enter six hexadecimal digits, for example FF8800.</string>
+    <string name="advanced_resource_invalid_text">Enter text of up to 512 characters.</string>
+    <string name="advanced_resource_invalid_threshold">Enter a whole number in the shown range.</string>
+    <string name="advanced_resource_invalid_area">Enter a nonempty rectangle inside the screen.</string>
+    <string name="advanced_resource_invalid_default">Enter a valid default for this value type.</string>
+    <string name="advanced_resource_changed">The macro changed. Close this editor and try again.</string>
+    <string name="advanced_resource_empty_targets">No targets yet</string>
+    <string name="advanced_resource_alphabet_arabic">Arabic</string>
+    <string name="advanced_resource_alphabet_chinese_simplified">Simplified Chinese</string>
+    <string name="advanced_resource_alphabet_chinese_traditional">Traditional Chinese</string>
+    <string name="advanced_resource_alphabet_cyrillic">Cyrillic</string>
+    <string name="advanced_resource_alphabet_devanagari">Devanagari</string>
+    <string name="advanced_resource_alphabet_japanese">Japanese</string>
+    <string name="advanced_resource_alphabet_kannada">Kannada</string>
+    <string name="advanced_resource_alphabet_korean">Korean</string>
+    <string name="advanced_resource_alphabet_latin">Latin</string>
+    <string name="advanced_resource_alphabet_tamil">Tamil</string>
+    <string name="advanced_resource_alphabet_telugu">Telugu</string>
+</resources>

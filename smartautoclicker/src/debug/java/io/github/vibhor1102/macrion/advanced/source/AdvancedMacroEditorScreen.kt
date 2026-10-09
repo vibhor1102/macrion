@@ -1,0 +1,605 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.source
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
+import io.github.vibhor1102.macrion.core.ui.R as UiR
+import kotlinx.coroutines.launch
+
+/** Owned by the Activity ViewModel or overlay controller, independently of screen recreation. */
+internal class AdvancedMacroEditorUiState {
+    val outlineController = AdvancedEditorOutlineController()
+    var outline by mutableStateOf(AdvancedEditorOutlineState())
+    var outlineAnalysis by mutableStateOf<PythonSourceAnalysis?>(null, referentialEqualityPolicy())
+    var destination by mutableStateOf(AdvancedNativeDestination.EDITOR)
+    var pythonValue by mutableStateOf(TextFieldValue())
+    val pythonScroll = ScrollState(0)
+    var pythonJumpOffset by mutableStateOf<Int?>(null)
+    val listStates = mutableMapOf<String, LazyListState>()
+    var child by mutableStateOf<AdvancedNativeChild?>(null)
+    var unitPicker by mutableStateOf(false)
+    var closeConfirmation by mutableStateOf(false)
+    var captureConfirmation by mutableStateOf(false)
+    var contextKey by mutableStateOf<String?>(null)
+}
+
+internal enum class AdvancedNativeDestination(@StringRes val label: Int, @DrawableRes val symbol: Int) {
+    EDITOR(R.string.advanced_native_editor, UiR.drawable.ic_edit),
+    PYTHON(R.string.advanced_native_python, R.drawable.ic_advanced_code),
+    RESOURCES(R.string.advanced_native_resources, UiR.drawable.ic_image_condition),
+    SETTINGS(R.string.advanced_native_settings, UiR.drawable.ic_settings),
+}
+
+internal sealed interface AdvancedNativeChild {
+    val draft: AdvancedMacroDraft
+    val generation: Long
+    data class Step(val request: AdvancedStepRequest, override val draft: AdvancedMacroDraft,
+        override val generation: Long, val uiState: AdvancedStepEditorUiState = AdvancedStepEditorUiState()) : AdvancedNativeChild
+    data class Resource(val request: AdvancedResourceRequest, override val draft: AdvancedMacroDraft,
+        override val generation: Long, val uiState: AdvancedResourceEditorUiState = AdvancedResourceEditorUiState()) : AdvancedNativeChild
+}
+
+/** Sparse outline and focused child menus share one exact-source working draft. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+internal fun AdvancedMacroEditorScreen(
+    session: AdvancedMacroEditorSession,
+    analysisService: PythonSourceAnalysisService,
+    onClose: () -> Unit,
+    onRun: (String) -> Unit,
+    onCapture: (String) -> Unit,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    uiState: AdvancedMacroEditorUiState? = null,
+) {
+    val ui = uiState ?: remember(session) { AdvancedMacroEditorUiState() }
+    val current by session.state.collectAsStateWithLifecycle()
+    val sourceState = current.sourceState
+    val draft = current.draft
+    val analysis = sourceState?.analysis?.takeIf { it.source == sourceState.source }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val busy = current.busy || sourceState?.isApplying == true
+    val canEdit = !busy && sourceState?.canEditStructure == true
+    val unsavedMessage = stringResource(R.string.advanced_native_save_changed)
+    val invalidMessage = stringResource(R.string.advanced_native_fix_python)
+    val feedbackError = current.error
+    val feedbackMessage = current.message
+
+    LaunchedEffect(AnalysisIdentity(analysis)) {
+        if (analysis != null) {
+            val move = sourceState?.lastStructureRequest as? PythonSourceStructureRequest.Move
+            ui.outline = ui.outlineController.update(analysis, sourceState?.lastSourcePatch,
+                move?.statementId, move?.direction ?: 0)
+            ui.outlineAnalysis = analysis
+        }
+    }
+    LaunchedEffect(sourceState?.source) {
+        sourceState?.source?.let { source ->
+            if (ui.pythonValue.text != source) ui.pythonValue = TextFieldValue(source,
+                TextRange(ui.pythonValue.selection.start.coerceIn(0, source.length),
+                    ui.pythonValue.selection.end.coerceIn(0, source.length)))
+        }
+    }
+    LaunchedEffect(feedbackError, feedbackMessage) {
+        val message = feedbackError ?: feedbackMessage ?: return@LaunchedEffect
+        snackbar.showSnackbar(message)
+        if (session.state.value.error == feedbackError && session.state.value.message == feedbackMessage)
+            session.clearMessage()
+    }
+    LaunchedEffect(sourceState?.message) {
+        val message = sourceState?.message ?: return@LaunchedEffect
+        if (!message.startsWith("Updated ") && !message.startsWith("Inserted ") &&
+            !message.startsWith("Moved ") && !message.startsWith("Deleted ")) snackbar.showSnackbar(message)
+    }
+
+    fun openPython(span: PythonSourceSpan? = null) {
+        ui.child = null
+        ui.unitPicker = false
+        ui.destination = AdvancedNativeDestination.PYTHON
+        val source = session.state.value.sourceState?.source.orEmpty()
+        ui.pythonValue = TextFieldValue(source, TextRange(span?.start?.coerceIn(0, source.length) ?: 0))
+        ui.pythonJumpOffset = span?.start?.coerceIn(0, source.length)
+    }
+    fun requestClose() {
+        if (busy) return
+        if (session.dirty) ui.closeConfirmation = true else onClose()
+    }
+    fun saveThen(action: (String) -> Unit, requireValid: Boolean) {
+        session.save {
+            val saved = session.state.value
+            if (saved.dirty) {
+                scope.launch { snackbar.showSnackbar(unsavedMessage) }
+                return@save
+            }
+            if (requireValid && saved.sourceState?.canEditStructure != true) {
+                scope.launch { snackbar.showSnackbar(invalidMessage) }
+                return@save
+            }
+            saved.document?.id?.let(action)
+        }
+    }
+    fun editStep(statement: PythonSourceStatement, block: PythonSourceBlock) {
+        val snapshot = session.state.value
+        val liveAnalysis = snapshot.sourceState?.analysis ?: return
+        if (snapshot.sourceState?.canEditStructure != true || snapshot.busy) return
+        if (!liveAnalysis.statements.hasIdentity(statement) || !liveAnalysis.hasBlockIdentity(block)) return
+        ui.child = AdvancedNativeChild.Step(AdvancedStepRequest.Edit(liveAnalysis.revision, statement, block),
+            snapshot.draft ?: return, snapshot.generation)
+    }
+    fun insertStep(block: PythonSourceBlock, before: String? = null) {
+        val snapshot = session.state.value
+        val liveAnalysis = snapshot.sourceState?.analysis ?: return
+        if (snapshot.sourceState?.canEditStructure != true || snapshot.busy) return
+        if (!liveAnalysis.hasBlockIdentity(block)) return
+        ui.child = AdvancedNativeChild.Step(AdvancedStepRequest.Insert(liveAnalysis.revision, block, before),
+            snapshot.draft ?: return, snapshot.generation)
+    }
+    val rootBack: () -> Unit = {
+        when {
+            busy -> Unit
+            ui.closeConfirmation -> ui.closeConfirmation = false
+            ui.captureConfirmation -> ui.captureConfirmation = false
+            ui.unitPicker -> ui.unitPicker = false
+            ui.child != null -> ui.child = null
+            ui.outline.focusPath.isNotEmpty() -> ui.outline = ui.outlineController.clearFocus()
+            else -> requestClose()
+        }
+    }
+    val child = ui.child
+    if (child == null) {
+        BackHandler(onBack = rootBack)
+        DisposableEffect(rootBack) {
+            registerBackHandler(rootBack)
+            onDispose { registerBackHandler(null) }
+        }
+    }
+
+    if (child is AdvancedNativeChild.Step) {
+        key(child) {
+            AdvancedStepEditorScreen(child.request, child.draft.source, analysisService,
+                child.draft.imageTargets.map { it.id to it.name }, child.draft.colorTargets.map { it.id to it.name },
+                child.draft.textTargets.map { it.id to it.name }, child.draft.settings.map { it.key to it.name },
+                onApplySource = { updated, patch, request ->
+                    val live = session.state.value
+                    if (live.generation != child.generation || live.draft?.source != child.draft.source || live.busy)
+                        false
+                    else {
+                        live.editor?.setSource(updated, patch, request)
+                        session.state.value.draft?.source == updated
+                    }
+                }, onDismiss = { ui.child = null }, onOpenPython = ::openPython,
+                registerBackHandler = registerBackHandler, uiState = child.uiState)
+        }
+        return
+    }
+    if (child is AdvancedNativeChild.Resource) {
+        key(child) {
+            AdvancedResourceEditorScreen(child.request, child.draft, child.generation,
+                onApply = { expected, transform ->
+                    val live = session.state.value
+                    live.generation == child.generation && expected == child.generation &&
+                        live.draft?.source == child.draft.source && session.updateDraft(expected, transform)
+                }, onDismiss = { ui.child = null }, registerBackHandler = registerBackHandler,
+                uiState = child.uiState)
+        }
+        return
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val rail = maxWidth >= 600.dp
+        Scaffold(
+            topBar = {
+                TopAppBar(title = { Text(draft?.name ?: stringResource(R.string.advanced_native_macro),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = {
+                        IconButton(onClick = ::requestClose, enabled = !busy) {
+                            Icon(painterResource(UiR.drawable.ic_back), stringResource(R.string.advanced_native_back))
+                        }
+                    }, actions = {
+                        IconButton(onClick = { session.save() }, enabled = draft != null && !busy) {
+                            Icon(painterResource(UiR.drawable.ic_menu_save), stringResource(R.string.advanced_native_save))
+                        }
+                        IconButton(onClick = { saveThen(onRun, true) }, enabled = draft != null && canEdit) {
+                            Icon(painterResource(UiR.drawable.ic_play_arrow), stringResource(R.string.advanced_native_play))
+                        }
+                    })
+            },
+            bottomBar = { if (!rail) EditorNavigation(ui, false, !busy) },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                if (rail) EditorNavigation(ui, true, !busy)
+                Column(Modifier.weight(1f).fillMaxSize()) {
+                    if (current.loading || current.saving || sourceState?.isAnalyzing == true || sourceState?.isApplying == true)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    when {
+                        draft == null -> {
+                            if (!current.loading) TextButton(onClick = session::reloadDiscardingDraft) {
+                                Text(stringResource(R.string.advanced_native_retry))
+                            }
+                        }
+                        ui.destination == AdvancedNativeDestination.EDITOR -> {
+                            if (analysis?.valid == true && sourceState?.canEditStructure == true && ui.outlineAnalysis === analysis) {
+                                ListItem(
+                                    headlineContent = { Text(ui.outline.selectedUnit?.title.orEmpty(), maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis) },
+                                    leadingContent = { Icon(painterResource(if (ui.outline.selectedUnit?.functionName == null)
+                                        R.drawable.ic_advanced_code else R.drawable.ic_advanced_function), null) },
+                                    trailingContent = { Icon(painterResource(UiR.drawable.ic_chevron_down), null) },
+                                    modifier = Modifier.combinedClickable(enabled = !busy, onClick = { ui.unitPicker = true })
+                                        .heightIn(min = 56.dp),
+                                )
+                                if (ui.outline.focusPath.isNotEmpty()) {
+                                    TextButton(onClick = { ui.outline = ui.outlineController.clearFocus() }) {
+                                        Icon(painterResource(UiR.drawable.ic_back), null, Modifier.size(20.dp))
+                                        Text(ui.outline.focusPath.last().title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                }
+                                val listKey = ui.outline.selectedUnit?.key.orEmpty() + "/" +
+                                    ui.outline.focusPath.lastOrNull()?.blockKey.orEmpty()
+                                val listState = ui.listStates.getOrPut(listKey) { LazyListState() }
+                                LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                                    items(ui.outline.rows, key = { it.key }) { row ->
+                                        OutlineRow(row, displaySummary(row, draft), canEdit, ui.contextKey == row.key,
+                                            onEdit = { when (row) {
+                                                is AdvancedEditorOutlineRow.Step -> editStep(row.statement, row.parentBlock)
+                                                is AdvancedEditorOutlineRow.Branch -> {
+                                                    val parent = analysis.statements.parentOf(row.owner.id, analysis.rootBlock)
+                                                    if (parent != null) editStep(row.owner, parent)
+                                                }
+                                                is AdvancedEditorOutlineRow.Add -> insertStep(row.block)
+                                            } },
+                                            onToggle = { ui.outline = ui.outlineController.toggleCollapsed(row.key) },
+                                            onMenu = { ui.contextKey = row.key },
+                                            onDismissMenu = { ui.contextKey = null },
+                                            onInsert = { before ->
+                                                if (row is AdvancedEditorOutlineRow.Step) insertStep(row.parentBlock, before)
+                                                ui.contextKey = null
+                                            },
+                                            onMove = { direction ->
+                                                if (row is AdvancedEditorOutlineRow.Step) current.editor?.moveStatement(row.statement, direction)
+                                                ui.contextKey = null
+                                            },
+                                            onFocus = {
+                                                if (row is AdvancedEditorOutlineRow.Step) {
+                                                    if (!row.expanded) ui.outline = ui.outlineController.toggleCollapsed(row.key)
+                                                    val body = row.statement.blocks.firstOrNull()
+                                                    val blockKey = ui.outline.rows.firstNotNullOfOrNull { nested -> when (nested) {
+                                                        is AdvancedEditorOutlineRow.Add -> nested.blockKey.takeIf { nested.block.id == body?.id }
+                                                        is AdvancedEditorOutlineRow.Branch -> nested.blockKey.takeIf { nested.block.id == body?.id }
+                                                        is AdvancedEditorOutlineRow.Step -> nested.blockKey.takeIf { nested.parentBlock.id == body?.id }
+                                                    } }
+                                                    if (blockKey != null) ui.outline = ui.outlineController.focusBlock(blockKey)
+                                                }
+                                                ui.contextKey = null
+                                            },
+                                            onPython = { if (row is AdvancedEditorOutlineRow.Step) openPython(row.statement.span) })
+                                    }
+                                }
+                            } else if (analysis?.valid != true && sourceState?.isAnalyzing != true && sourceState?.isApplying != true) {
+                                ListItem(headlineContent = { Text(invalidMessage) },
+                                    supportingContent = analysis?.diagnostics?.firstOrNull()?.let { diagnostic ->
+                                        { Text(diagnostic.message, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                    }, leadingContent = { Icon(painterResource(UiR.drawable.ic_warning), null) },
+                                    modifier = Modifier.combinedClickable(onClick = { openPython(analysis?.diagnostics?.firstOrNull()?.span) }))
+                            }
+                        }
+                        ui.destination == AdvancedNativeDestination.PYTHON -> {
+                            BasicTextField(value = ui.pythonValue, onValueChange = { value ->
+                                ui.pythonValue = value
+                                if (value.text != sourceState?.source) current.editor?.setSource(value.text)
+                            }, enabled = !busy,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                onTextLayout = { layout ->
+                                    ui.pythonJumpOffset?.let { offset ->
+                                        ui.pythonJumpOffset = null
+                                        val line = layout.getLineForOffset(offset.coerceIn(0, layout.layoutInput.text.length))
+                                        scope.launch { ui.pythonScroll.scrollTo(layout.getLineTop(line).toInt()) }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize().verticalScroll(ui.pythonScroll).padding(16.dp))
+                        }
+                        ui.destination == AdvancedNativeDestination.RESOURCES -> AdvancedResourcesList(draft,
+                            onEdit = { request -> if (!busy) ui.child = AdvancedNativeChild.Resource(request, draft, current.generation) },
+                            onCapture = {
+                                if (!busy) {
+                                    if (current.dirty) ui.captureConfirmation = true else saveThen(onCapture, false)
+                                }
+                            }, listState = ui.listStates.getOrPut("resources") { LazyListState() })
+                        else -> AdvancedSettingsList(draft,
+                            onEdit = { request -> if (!busy) ui.child = AdvancedNativeChild.Resource(request, draft, current.generation) },
+                            listState = ui.listStates.getOrPut("settings") { LazyListState() })
+                    }
+                }
+            }
+        }
+    }
+    if (ui.unitPicker) EditorUnitPicker(ui, onDismiss = { ui.unitPicker = false })
+    if (ui.closeConfirmation) AlertDialog(
+        onDismissRequest = { ui.closeConfirmation = false },
+        title = { Text(stringResource(R.string.advanced_native_save_changes)) },
+        confirmButton = { TextButton(enabled = !busy, onClick = {
+            session.save { if (!session.dirty) { ui.closeConfirmation = false; onClose() } }
+        }) { Text(stringResource(R.string.advanced_native_save)) } },
+        dismissButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(enabled = !busy, onClick = { ui.closeConfirmation = false; onClose() }) {
+                    Text(stringResource(R.string.advanced_native_discard))
+                }
+                TextButton(onClick = { ui.closeConfirmation = false }) {
+                    Text(stringResource(R.string.advanced_native_keep_editing))
+                }
+            }
+        },
+    )
+    if (ui.captureConfirmation) AlertDialog(
+        onDismissRequest = { ui.captureConfirmation = false },
+        title = { Text(stringResource(R.string.advanced_native_capture_title)) },
+        text = { Text(stringResource(R.string.advanced_native_capture_save)) },
+        confirmButton = { TextButton(enabled = !busy, onClick = {
+            session.save {
+                if (!session.dirty) {
+                    ui.captureConfirmation = false
+                    session.state.value.document?.id?.let(onCapture)
+                }
+            }
+        }) { Text(stringResource(R.string.advanced_native_save)) } },
+        dismissButton = { TextButton(onClick = { ui.captureConfirmation = false }) {
+            Text(stringResource(R.string.advanced_native_cancel))
+        } },
+    )
+}
+
+@Composable
+private fun EditorNavigation(ui: AdvancedMacroEditorUiState, rail: Boolean, enabled: Boolean) {
+    if (rail) NavigationRail {
+        AdvancedNativeDestination.entries.forEach { destination ->
+            NavigationRailItem(selected = ui.destination == destination, enabled = enabled,
+                onClick = { ui.destination = destination },
+                icon = { Icon(painterResource(destination.symbol), null) },
+                label = { Text(stringResource(destination.label)) })
+        }
+    } else NavigationBar {
+        AdvancedNativeDestination.entries.forEach { destination ->
+            NavigationBarItem(selected = ui.destination == destination, enabled = enabled,
+                onClick = { ui.destination = destination },
+                icon = { Icon(painterResource(destination.symbol), null) },
+                label = { Text(stringResource(destination.label), maxLines = 1) })
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+private fun EditorUnitPicker(ui: AdvancedMacroEditorUiState, onDismiss: () -> Unit) {
+    BackHandler(onBack = onDismiss)
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.advanced_native_select_unit)) },
+        text = {
+            LazyColumn {
+                items(ui.outline.units, key = { it.key }) { unit ->
+                    ListItem(headlineContent = { Text(unit.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingContent = { Icon(painterResource(if (unit.functionName == null)
+                            R.drawable.ic_advanced_code else R.drawable.ic_advanced_function), null) },
+                        trailingContent = { if (unit.key == ui.outline.selectedUnit?.key)
+                            Icon(painterResource(UiR.drawable.ic_check), stringResource(R.string.advanced_native_selected)) },
+                        modifier = Modifier.combinedClickable(onClick = {
+                            ui.outline = ui.outlineController.selectUnit(unit.key)
+                            onDismiss()
+                        }).heightIn(min = 48.dp))
+                }
+            }
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.advanced_native_cancel)) } })
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OutlineRow(
+    row: AdvancedEditorOutlineRow,
+    displaySummary: String?,
+    enabled: Boolean,
+    menuOpen: Boolean,
+    onEdit: () -> Unit,
+    onToggle: () -> Unit,
+    onMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onInsert: (String?) -> Unit,
+    onMove: (Int) -> Unit,
+    onFocus: () -> Unit,
+    onPython: () -> Unit,
+) {
+    val guides = MaterialTheme.colorScheme.outlineVariant
+    val indent = 14.dp
+    val collapsed = stringResource(R.string.advanced_native_collapsed)
+    val expanded = stringResource(R.string.advanced_native_expanded)
+    val summary = when (row) {
+        is AdvancedEditorOutlineRow.Step -> displaySummary ?: row.summary
+        is AdvancedEditorOutlineRow.Branch -> row.label
+        is AdvancedEditorOutlineRow.Add -> stringResource(R.string.advanced_native_add)
+    }
+    Box(Modifier.fillMaxWidth().drawBehind {
+        repeat(row.depth) { level ->
+            val x = 16.dp.toPx() + (level + .5f) * indent.toPx()
+            val position = if (layoutDirection == LayoutDirection.Ltr) x else size.width - x
+            drawLine(guides, Offset(position, 0f), Offset(position, size.height), 1.dp.toPx())
+        }
+    }) {
+        Row(Modifier.fillMaxWidth().padding(start = indent * row.depth)
+            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).combinedClickable(enabled = enabled, role = Role.Button,
+                onClick = onEdit, onLongClick = if (row is AdvancedEditorOutlineRow.Step) onMenu else null)
+                .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (row !is AdvancedEditorOutlineRow.Branch) Icon(
+                    painterResource(if (row is AdvancedEditorOutlineRow.Step) row.symbol.drawable() else UiR.drawable.ic_add),
+                    null, Modifier.size(24.dp), tint = if (row is AdvancedEditorOutlineRow.Add)
+                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(summary, modifier = Modifier.padding(start = if (row is AdvancedEditorOutlineRow.Branch) 0.dp else 12.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (row is AdvancedEditorOutlineRow.Add) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (row is AdvancedEditorOutlineRow.Step && row.statement.blocks.isNotEmpty()) {
+                IconButton(enabled = enabled, onClick = onToggle,
+                    modifier = Modifier.semantics { stateDescription = if (row.expanded) expanded else collapsed }) {
+                    Icon(painterResource(if (row.expanded) UiR.drawable.ic_chevron_down else UiR.drawable.ic_chevron_right),
+                        stringResource(if (row.expanded) R.string.advanced_native_collapse else R.string.advanced_native_expand, summary))
+                }
+            }
+        }
+        if (row is AdvancedEditorOutlineRow.Step) DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
+            val index = row.parentBlock.statements.indexOfFirst { it.id == row.statement.id }
+            MenuAction(R.string.advanced_native_edit, UiR.drawable.ic_edit, onEdit = { onDismissMenu(); onEdit() })
+            if (row.statement.canInsertBefore) MenuAction(R.string.advanced_native_insert_before, UiR.drawable.ic_add) { onInsert(row.statement.id) }
+            if (row.parentBlock.canInsert) MenuAction(R.string.advanced_native_insert_after, UiR.drawable.ic_add) {
+                onInsert(row.parentBlock.statements.getOrNull(index + 1)?.id)
+            }
+            if (index > 0) MenuAction(R.string.advanced_native_move_up, UiR.drawable.ic_move_up) { onMove(-1) }
+            if (index >= 0 && index < row.parentBlock.statements.lastIndex)
+                MenuAction(R.string.advanced_native_move_down, UiR.drawable.ic_move_down) { onMove(1) }
+            if (row.statement.blocks.isNotEmpty()) MenuAction(R.string.advanced_native_focus, UiR.drawable.ic_folder, onEdit = onFocus)
+            MenuAction(R.string.advanced_native_python, R.drawable.ic_advanced_code, onEdit = { onDismissMenu(); onPython() })
+        }
+    }
+}
+
+@Composable
+private fun MenuAction(@StringRes label: Int, @DrawableRes symbol: Int, onEdit: () -> Unit) {
+    DropdownMenuItem(text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(painterResource(symbol), null) }, onClick = onEdit)
+}
+
+private fun List<PythonSourceStatement>.parentOf(id: String, root: PythonSourceBlock?): PythonSourceBlock? {
+    if (root?.statements?.any { it.id == id } == true) return root
+    forEach { statement -> statement.blocks.forEach { block ->
+        if (block.statements.any { it.id == id }) return block
+        block.statements.parentOf(id, null)?.let { return it }
+    } }
+    return null
+}
+
+private class AnalysisIdentity(private val analysis: PythonSourceAnalysis?) {
+    override fun equals(other: Any?): Boolean = other is AnalysisIdentity && other.analysis === analysis
+    override fun hashCode(): Int = System.identityHashCode(analysis)
+}
+
+private fun List<PythonSourceStatement>.hasIdentity(selected: PythonSourceStatement): Boolean =
+    any { it === selected || it.blocks.any { block -> block.statements.hasIdentity(selected) } }
+
+private fun PythonSourceAnalysis.hasBlockIdentity(selected: PythonSourceBlock): Boolean {
+    fun List<PythonSourceStatement>.visit(): Boolean = any { statement ->
+        statement.blocks.any { it === selected || it.statements.visit() }
+    }
+    return rootBlock === selected || statements.visit()
+}
+
+/** Resolve only known resource values; ordinary variable/function names keep their identity. */
+private fun displaySummary(row: AdvancedEditorOutlineRow, draft: AdvancedMacroDraft): String? {
+    if (row !is AdvancedEditorOutlineRow.Step) return null
+    val names = row.statement.expressions.mapNotNull { expression ->
+        val value = expression.value
+        when (value) {
+            is PythonSourceValue.ImageCheck -> draft.imageTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.ImageWait -> draft.imageTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.ColorCheck -> draft.colorTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.ColorWait -> draft.colorTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.TextCheck -> draft.textTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.TextWait -> draft.textTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.Setting -> draft.settings.find { it.key == value.key }?.let { value.key to it.name }
+            else -> null
+        }
+    }.toMap()
+    val separator = row.summary.indexOf(' ')
+    if (separator < 0) return row.summary
+    val detail = row.summary.substring(separator + 1)
+    return names[detail]?.let { row.summary.substring(0, separator + 1) + it } ?: row.summary
+}
+
+@DrawableRes
+private fun AdvancedEditorSymbol.drawable(): Int = when (this) {
+    AdvancedEditorSymbol.IF -> R.drawable.ic_advanced_call_split
+    AdvancedEditorSymbol.REPEAT, AdvancedEditorSymbol.WHILE, AdvancedEditorSymbol.FOR_EACH -> R.drawable.ic_advanced_repeat
+    AdvancedEditorSymbol.FUNCTION, AdvancedEditorSymbol.CALL -> R.drawable.ic_advanced_function
+    AdvancedEditorSymbol.GROUP -> UiR.drawable.ic_folder
+    AdvancedEditorSymbol.TAP -> UiR.drawable.ic_click
+    AdvancedEditorSymbol.SWIPE -> UiR.drawable.ic_swipe
+    AdvancedEditorSymbol.WAIT -> UiR.drawable.ic_wait
+    AdvancedEditorSymbol.REPORT -> UiR.drawable.ic_action_notification
+    AdvancedEditorSymbol.START_ROUTINE -> UiR.drawable.ic_play_arrow
+    AdvancedEditorSymbol.PARALLEL -> UiR.drawable.ic_simultaneous_touch
+    AdvancedEditorSymbol.STOP -> UiR.drawable.ic_stop
+    AdvancedEditorSymbol.ASSIGN -> UiR.drawable.ic_change_counter
+    AdvancedEditorSymbol.RETURN -> UiR.drawable.ic_back
+    AdvancedEditorSymbol.BREAK -> UiR.drawable.ic_cancel
+    AdvancedEditorSymbol.CONTINUE -> UiR.drawable.ic_chevron_right
+    AdvancedEditorSymbol.IMPORT -> UiR.drawable.ic_download
+    AdvancedEditorSymbol.CODE -> R.drawable.ic_advanced_code
+}

@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity
+            android:name="io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorActivity"
+            android:exported="false" />
+        <activity
             android:name="io.github.vibhor1102.macrion.advanced.library.AdvancedMacroLibraryActivity"
             android:exported="false" />
         <activity

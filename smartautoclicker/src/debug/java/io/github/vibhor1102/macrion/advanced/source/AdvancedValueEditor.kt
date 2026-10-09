@@ -1,0 +1,570 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.vibhor1102.macrion.advanced.source
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.R
+import java.text.Normalizer
+
+/** Small retained form tree. It stores no parser authority and survives screen recreation only. */
+internal class AdvancedFormDraftState {
+    private data class Field(val initial: Any?, val value: MutableState<Any?>, val tracksEdits: Boolean)
+    private val values = mutableMapOf<String, Field>()
+    private val children = mutableMapOf<String, AdvancedFormDraftState>()
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T> state(name: String, tracksEdits: Boolean = true, initial: () -> T): MutableState<T> =
+        values.getOrPut(name) {
+            val value = initial()
+            Field(value, mutableStateOf<Any?>(value), tracksEdits)
+        }.value as MutableState<T>
+
+    fun child(name: String): AdvancedFormDraftState = children.getOrPut(name) { AdvancedFormDraftState() }
+    fun resetChild(name: String) { children.remove(name) }
+    fun hasChildEdits(name: String): Boolean = children[name]?.hasEdits() == true
+    private fun hasEdits(): Boolean = values.values.any { it.tracksEdits && it.value.value != it.initial } ||
+        children.values.any { it.hasEdits() }
+}
+
+/** A transactional value form. Child pages edit only this form's working value. */
+@Composable
+internal fun AdvancedValueEditorScreen(
+    title: String,
+    initialValue: PythonSourceValue,
+    imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
+    textTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    onApply: (PythonSourceValue) -> Boolean,
+    onDismiss: () -> Unit,
+    onOpenPython: () -> Unit,
+    busy: Boolean = false,
+    error: String? = null,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    uiState: AdvancedFormDraftState? = null,
+) {
+    val retained = uiState ?: remember(initialValue) { AdvancedFormDraftState() }
+    var draft by retained.state("draft") { initialValue.toAdvancedValueDraft() }
+    var page by retained.state<ValuePage?>("page", tracksEdits = false) { null }
+    var argumentIndex by retained.state<Int?>("argumentIndex", tracksEdits = false) { null }
+    var editTimeout by retained.state("editTimeout", tracksEdits = false) { false }
+    val resources = when (draft.kind) {
+        ValueKind.IMAGE -> imageTargets
+        ValueKind.COLOR -> colorTargets
+        ValueKind.OCR -> textTargets
+        else -> settings
+    }
+
+    if (editTimeout) {
+        AdvancedValueEditorScreen(
+            title = stringResource(R.string.advanced_value_timeout),
+            initialValue = draft.timeout, imageTargets, colorTargets, textTargets, settings,
+            onApply = { draft = draft.copy(timeout = it); true },
+            onDismiss = { editTimeout = false }, onOpenPython = onOpenPython,
+            registerBackHandler = registerBackHandler,
+            uiState = retained.child("timeout"),
+        )
+        return
+    }
+    argumentIndex?.let { index ->
+        key(index) {
+            AdvancedArgumentEditorScreen(
+                title = stringResource(R.string.advanced_value_argument, index + 1),
+                initial = draft.arguments.getOrNull(index) ?: PythonSourceArgument(PythonSourceValue.IntegerLiteral(0)),
+                imageTargets, colorTargets, textTargets, settings,
+                onApply = { argument ->
+                    draft = draft.copy(arguments = draft.arguments.toMutableList().apply {
+                        if (index < size) set(index, argument) else add(argument)
+                    })
+                    argumentIndex = null
+                },
+                onDelete = if (index < draft.arguments.size) ({
+                    draft = draft.copy(arguments = draft.arguments.filterIndexed { i, _ -> i != index })
+                    argumentIndex = null
+                }) else null,
+                onDismiss = { argumentIndex = null }, onOpenPython,
+                registerBackHandler = registerBackHandler,
+                uiState = retained.child("argument"),
+            )
+        }
+        return
+    }
+    when (page) {
+        ValuePage.SOURCE -> {
+            ValuePageScaffold(stringResource(R.string.advanced_value_source), { page = null },
+                registerBackHandler = registerBackHandler) {
+                ValueKind.entries.filter { it != ValueKind.PRESERVED }.forEach { kind ->
+                    ValueRow(stringResource(kind.label), icon = kind.icon) {
+                        if (kind != draft.kind) draft = kind.defaultDraft()
+                        page = null
+                    }
+                }
+            }
+            return
+        }
+        ValuePage.RESOURCE -> {
+            ValuePageScaffold(stringResource(if (draft.kind == ValueKind.SETTING)
+                R.string.advanced_value_setting else R.string.advanced_value_target), { page = null },
+                registerBackHandler = registerBackHandler) {
+                if (resources.isEmpty()) Text(stringResource(R.string.advanced_value_empty_resources), Modifier.padding(16.dp))
+                resources.forEach { (id, label) ->
+                    ValueRow(label, icon = draft.kind.icon) { draft = draft.copy(text = id); page = null }
+                }
+            }
+            return
+        }
+        ValuePage.OPTIONS -> {
+            DetectionOptionsPage(draft.threshold, draft.region, draft.kind == ValueKind.OCR,
+                onApply = { threshold, region -> draft = draft.copy(threshold = threshold, region = region); page = null },
+                onDismiss = { page = null }, registerBackHandler = registerBackHandler,
+                uiState = retained.child("options"))
+            return
+        }
+        null -> Unit
+    }
+
+    val value = draft.toValue()
+    ValuePageScaffold(title, onDismiss, busy, value != null, onApply = {
+        value?.let { if (onApply(it)) onDismiss() }
+    }, error = error, registerBackHandler = registerBackHandler) {
+        ValueRow(stringResource(R.string.advanced_value_source), stringResource(draft.kind.label), draft.kind.icon,
+            enabled = !busy) { page = ValuePage.SOURCE }
+        HorizontalDivider()
+        when (draft.kind) {
+            ValueKind.NUMBER, ValueKind.TEXT, ValueKind.VARIABLE, ValueKind.FUNCTION -> {
+                val label = when (draft.kind) {
+                    ValueKind.NUMBER -> R.string.advanced_value_number
+                    ValueKind.TEXT -> R.string.advanced_value_text
+                    else -> R.string.advanced_value_name
+                }
+                val validation = when {
+                    draft.kind == ValueKind.NUMBER && value == null -> R.string.advanced_value_invalid_number
+                    draft.kind in setOf(ValueKind.VARIABLE, ValueKind.FUNCTION) && value == null -> R.string.advanced_value_invalid_name
+                    else -> null
+                }
+                OutlinedTextField(
+                    value = draft.text, onValueChange = { draft = draft.copy(text = it) },
+                    label = { Text(stringResource(label)) }, enabled = !busy,
+                    singleLine = draft.kind != ValueKind.TEXT, isError = validation != null,
+                    supportingText = validation?.let { { Text(stringResource(it)) } },
+                    keyboardOptions = KeyboardOptions(keyboardType = if (draft.kind == ValueKind.NUMBER)
+                        KeyboardType.Decimal else KeyboardType.Text),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                )
+                if (draft.kind == ValueKind.FUNCTION) {
+                    draft.arguments.forEachIndexed { index, argument ->
+                        ValueRow(argument.name ?: stringResource(R.string.advanced_value_argument, index + 1),
+                            advancedValueSummary(argument.value, imageTargets, colorTargets, textTargets, settings),
+                            R.drawable.ic_write, enabled = !busy) {
+                            retained.resetChild("argument"); argumentIndex = index
+                        }
+                    }
+                    ValueRow(stringResource(R.string.advanced_value_add_argument), icon = R.drawable.ic_add,
+                        enabled = !busy) { retained.resetChild("argument"); argumentIndex = draft.arguments.size }
+                }
+            }
+            ValueKind.BOOLEAN -> Column(Modifier.selectableGroup()) { listOf(true, false).forEach { option ->
+                val label = stringResource(if (option) R.string.advanced_value_true else R.string.advanced_value_false)
+                ListItem(headlineContent = { Text(label) }, leadingContent = {
+                    RadioButton(draft.boolean == option, null, enabled = !busy)
+                }, modifier = Modifier.selectable(selected = draft.boolean == option, enabled = !busy,
+                    role = Role.RadioButton, onClick = { draft = draft.copy(boolean = option) }))
+            } }
+            ValueKind.SETTING -> ValueRow(stringResource(R.string.advanced_value_setting),
+                resources.firstOrNull { it.first == draft.text }?.second ?: draft.text.ifBlank {
+                    stringResource(R.string.advanced_value_choose)
+                }, R.drawable.ic_settings, enabled = !busy) { page = ValuePage.RESOURCE }
+            ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR -> {
+                ValueRow(stringResource(R.string.advanced_value_target),
+                    resources.firstOrNull { it.first == draft.text }?.second ?: draft.text.ifBlank {
+                        stringResource(R.string.advanced_value_choose)
+                    }, draft.kind.icon, enabled = !busy) { page = ValuePage.RESOURCE }
+                Column(Modifier.selectableGroup()) { listOf(false, true).forEach { wait ->
+                    ListItem(headlineContent = { Text(stringResource(if (wait) R.string.advanced_value_wait
+                        else R.string.advanced_value_check_now)) }, leadingContent = {
+                        RadioButton(draft.wait == wait, null, enabled = !busy)
+                    }, modifier = Modifier.selectable(selected = draft.wait == wait, enabled = !busy,
+                        role = Role.RadioButton, onClick = { draft = draft.copy(wait = wait) }))
+                } }
+                if (draft.wait) ValueRow(stringResource(R.string.advanced_value_timeout),
+                    advancedValueSummary(draft.timeout, imageTargets, colorTargets, textTargets, settings),
+                    R.drawable.ic_duration, enabled = !busy) { retained.resetChild("timeout"); editTimeout = true }
+                ValueRow(stringResource(R.string.advanced_value_options), stringResource(
+                    if (draft.threshold == null && draft.region == null) R.string.advanced_value_defaults
+                    else R.string.advanced_value_overrides), R.drawable.ic_settings, enabled = !busy) {
+                    retained.resetChild("options"); page = ValuePage.OPTIONS
+                }
+                if (draft.wait && !draft.timeout.validLiteralTimeout()) Text(
+                    stringResource(R.string.advanced_value_invalid_timeout),
+                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+            ValueKind.PRESERVED -> {
+                Text(stringResource(R.string.advanced_value_preserved), Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = onOpenPython, enabled = !busy, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.advanced_value_open_python))
+                }
+            }
+            ValueKind.NONE -> Unit
+        }
+    }
+}
+
+/** Summaries deliberately omit per-use details, which belong to the focused editor. */
+@Composable
+internal fun advancedValueSummary(
+    value: PythonSourceValue,
+    imageTargets: List<Pair<String, String>> = emptyList(),
+    colorTargets: List<Pair<String, String>> = emptyList(),
+    textTargets: List<Pair<String, String>> = emptyList(),
+    settings: List<Pair<String, String>> = emptyList(),
+): String = when (value) {
+    PythonSourceValue.NoneLiteral -> stringResource(R.string.advanced_value_none)
+    is PythonSourceValue.BooleanLiteral -> stringResource(if (value.value) R.string.advanced_value_true else R.string.advanced_value_false)
+    is PythonSourceValue.IntegerLiteral -> value.value.toString()
+    is PythonSourceValue.DecimalLiteral -> value.value.toString()
+    is PythonSourceValue.TextLiteral -> "\"${value.value.replace('\n', ' ').take(48)}\""
+    is PythonSourceValue.Reference -> value.name
+    is PythonSourceValue.Setting -> settings.firstOrNull { it.first == value.key }?.second ?: value.key
+    is PythonSourceValue.FunctionCall -> "${value.name}()"
+    is PythonSourceValue.ImageCheck -> stringResource(R.string.advanced_value_detect_summary, imageTargets.targetLabel(value.targetId))
+    is PythonSourceValue.ImageWait -> stringResource(R.string.advanced_value_wait_summary, imageTargets.targetLabel(value.targetId))
+    is PythonSourceValue.ColorCheck -> stringResource(R.string.advanced_value_detect_summary, colorTargets.targetLabel(value.targetId))
+    is PythonSourceValue.ColorWait -> stringResource(R.string.advanced_value_wait_summary, colorTargets.targetLabel(value.targetId))
+    is PythonSourceValue.TextCheck -> stringResource(R.string.advanced_value_detect_summary, textTargets.targetLabel(value.targetId))
+    is PythonSourceValue.TextWait -> stringResource(R.string.advanced_value_wait_summary, textTargets.targetLabel(value.targetId))
+    is PythonSourceValue.EntryResult -> value.binding
+    is PythonSourceValue.WaitValue -> advancedValueSummary(value.detection, imageTargets, colorTargets, textTargets, settings)
+    else -> stringResource(R.string.advanced_value_expression)
+}
+
+private fun List<Pair<String, String>>.targetLabel(id: String) = firstOrNull { it.first == id }?.second ?: id
+
+private enum class ValuePage { SOURCE, RESOURCE, OPTIONS }
+
+private enum class ValueKind(@StringRes val label: Int, @DrawableRes val icon: Int) {
+    NUMBER(R.string.advanced_value_number, R.drawable.ic_numbers),
+    TEXT(R.string.advanced_value_text, R.drawable.ic_write),
+    BOOLEAN(R.string.advanced_value_boolean, R.drawable.ic_check),
+    VARIABLE(R.string.advanced_value_variable, R.drawable.ic_change_counter),
+    SETTING(R.string.advanced_value_setting, R.drawable.ic_settings),
+    FUNCTION(R.string.advanced_value_function, R.drawable.ic_external_action),
+    IMAGE(R.string.advanced_value_image, R.drawable.ic_image_condition),
+    COLOR(R.string.advanced_value_color, R.drawable.ic_color_condition),
+    OCR(R.string.advanced_value_ocr, R.drawable.ic_text_condition),
+    NONE(R.string.advanced_value_none, R.drawable.ic_cancel),
+    PRESERVED(R.string.advanced_value_expression, R.drawable.ic_write),
+}
+
+private data class ValueDraft(
+    val kind: ValueKind,
+    val text: String = "",
+    val boolean: Boolean = false,
+    val wait: Boolean = false,
+    val timeout: PythonSourceValue = PythonSourceValue.IntegerLiteral(5),
+    val threshold: Int? = null,
+    val region: PythonSourceRegion? = null,
+    val arguments: List<PythonSourceArgument> = emptyList(),
+    val original: PythonSourceValue = PythonSourceValue.NoneLiteral,
+) {
+    fun toValue(): PythonSourceValue? {
+        val detection = when (kind) {
+            ValueKind.IMAGE -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, threshold, region) }
+            ValueKind.COLOR -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.ColorCheck(it, threshold, region) }
+            ValueKind.OCR -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.TextCheck(it, threshold, region) }
+            else -> null
+        }
+        if (kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR)) {
+            if (detection == null || (wait && !timeout.validLiteralTimeout())) return null
+            if (!wait) return detection
+            // A literal wait keeps its familiar shorthand. Variable-valued timeouts remain ordinary wait_for.
+            val seconds = when (timeout) {
+                is PythonSourceValue.IntegerLiteral -> timeout.value.toDouble()
+                is PythonSourceValue.DecimalLiteral -> timeout.value
+                else -> null
+            }
+            return if (seconds == null) PythonSourceValue.WaitValue(detection, timeout) else when (detection) {
+                is PythonSourceValue.ImageCheck -> PythonSourceValue.ImageWait(text, seconds, threshold, region)
+                is PythonSourceValue.ColorCheck -> PythonSourceValue.ColorWait(text, seconds, threshold, region)
+                is PythonSourceValue.TextCheck -> PythonSourceValue.TextWait(text, seconds, threshold, region)
+                else -> null
+            }
+        }
+        return when (kind) {
+            ValueKind.NUMBER -> if (integerInput.matches(text.trim())) {
+                // Python integers are arbitrary precision; this adapter currently carries Long.
+                // Never silently change an oversized integer into an inexact floating value.
+                text.trim().toLongOrNull()?.let(PythonSourceValue::IntegerLiteral)
+            } else text.toDoubleOrNull()?.takeIf(Double::isFinite)?.let(PythonSourceValue::DecimalLiteral)
+            ValueKind.TEXT -> PythonSourceValue.TextLiteral(text)
+            ValueKind.BOOLEAN -> PythonSourceValue.BooleanLiteral(boolean)
+            ValueKind.VARIABLE -> text.takeIf { it.validValueIdentifier() }?.let(PythonSourceValue::Reference)
+            ValueKind.SETTING -> text.takeIf(String::isNotBlank)?.let(PythonSourceValue::Setting)
+            ValueKind.FUNCTION -> text.takeIf { it.validValueIdentifier() }?.let { PythonSourceValue.FunctionCall(it, arguments) }
+            ValueKind.NONE -> PythonSourceValue.NoneLiteral
+            ValueKind.PRESERVED -> original
+            else -> null
+        }
+    }
+}
+
+private val integerInput = Regex("[+-]?[0-9]+")
+
+private fun ValueKind.defaultDraft() = ValueDraft(this, text = if (this == ValueKind.NUMBER) "0" else "")
+
+private fun PythonSourceValue.toAdvancedValueDraft(): ValueDraft = when (this) {
+    PythonSourceValue.NoneLiteral -> ValueDraft(ValueKind.NONE)
+    is PythonSourceValue.IntegerLiteral -> ValueDraft(ValueKind.NUMBER, text = value.toString())
+    is PythonSourceValue.DecimalLiteral -> ValueDraft(ValueKind.NUMBER, text = value.toString())
+    is PythonSourceValue.TextLiteral -> ValueDraft(ValueKind.TEXT, text = value)
+    is PythonSourceValue.BooleanLiteral -> ValueDraft(ValueKind.BOOLEAN, boolean = value)
+    is PythonSourceValue.Reference -> ValueDraft(ValueKind.VARIABLE, text = name)
+    is PythonSourceValue.Setting -> ValueDraft(ValueKind.SETTING, text = key)
+    is PythonSourceValue.FunctionCall -> ValueDraft(ValueKind.FUNCTION, text = name, arguments = arguments)
+    is PythonSourceValue.ImageCheck -> ValueDraft(ValueKind.IMAGE, text = targetId, threshold = threshold, region = region)
+    is PythonSourceValue.ImageWait -> ValueDraft(ValueKind.IMAGE, text = targetId, wait = true,
+        timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds), threshold = threshold, region = region)
+    is PythonSourceValue.ColorCheck -> ValueDraft(ValueKind.COLOR, text = targetId, threshold = threshold, region = region)
+    is PythonSourceValue.ColorWait -> ValueDraft(ValueKind.COLOR, text = targetId, wait = true,
+        timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds), threshold = threshold, region = region)
+    is PythonSourceValue.TextCheck -> ValueDraft(ValueKind.OCR, text = targetId, threshold = minSimilarity, region = region)
+    is PythonSourceValue.TextWait -> ValueDraft(ValueKind.OCR, text = targetId, wait = true,
+        timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds), threshold = minSimilarity, region = region)
+    is PythonSourceValue.WaitValue -> if (detection is PythonSourceValue.ImageCheck || detection is PythonSourceValue.ColorCheck ||
+        detection is PythonSourceValue.TextCheck) detection.toAdvancedValueDraft().copy(wait = true, timeout = timeout)
+        else ValueDraft(ValueKind.PRESERVED, original = this)
+    else -> ValueDraft(ValueKind.PRESERVED, original = this)
+}
+
+/** Dynamic timeouts are validated by the Python source/runtime contract, rather than guessed here. */
+private fun PythonSourceValue.validLiteralTimeout() = when (this) {
+    is PythonSourceValue.IntegerLiteral -> value >= 0
+    is PythonSourceValue.DecimalLiteral -> value.isFinite() && value >= 0
+    else -> true
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ValuePageScaffold(
+    title: String,
+    onDismiss: () -> Unit,
+    busy: Boolean = false,
+    canApply: Boolean = false,
+    onApply: (() -> Unit)? = null,
+    error: String? = null,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    BackHandler { if (!busy) onDismiss() }
+    val currentDismiss by rememberUpdatedState(onDismiss)
+    val currentBusy by rememberUpdatedState(busy)
+    val currentRegister by rememberUpdatedState(registerBackHandler)
+    DisposableEffect(Unit) {
+        currentRegister { if (!currentBusy) currentDismiss() }
+        onDispose { currentRegister(null) }
+    }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = {
+            IconButton(onClick = onDismiss, enabled = !busy) {
+                Icon(painterResource(R.drawable.ic_back), stringResource(R.string.content_desc_back))
+            }
+        }, actions = {
+            onApply?.let { apply -> TextButton(onClick = apply, enabled = !busy && canApply) {
+                Text(stringResource(R.string.advanced_value_apply))
+            } }
+        })
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())) {
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ValueRow(
+    title: String,
+    summary: String? = null,
+    @DrawableRes icon: Int,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    ListItem(headlineContent = { Text(title) }, supportingContent = summary?.let { {
+        Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    } }, leadingContent = { Icon(painterResource(icon), null) }, trailingContent = {
+        Icon(painterResource(R.drawable.ic_chevron_right), null)
+    }, modifier = Modifier.clickable(enabled = enabled, onClick = onClick))
+}
+
+@Composable
+internal fun AdvancedArgumentEditorScreen(
+    title: String,
+    initial: PythonSourceArgument,
+    imageTargets: List<Pair<String, String>>,
+    colorTargets: List<Pair<String, String>>,
+    textTargets: List<Pair<String, String>>,
+    settings: List<Pair<String, String>>,
+    onApply: (PythonSourceArgument) -> Unit,
+    onDelete: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    onOpenPython: () -> Unit,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    uiState: AdvancedFormDraftState? = null,
+) {
+    val retained = uiState ?: remember { AdvancedFormDraftState() }
+    var name by retained.state("name") { initial.name.orEmpty() }
+    var value by retained.state("value") { initial.value }
+    var editingValue by retained.state("editingValue", tracksEdits = false) { false }
+    if (editingValue) {
+        AdvancedValueEditorScreen(stringResource(R.string.advanced_value_argument_value), value,
+            imageTargets, colorTargets, textTargets, settings,
+            onApply = { value = it; true }, onDismiss = { editingValue = false }, onOpenPython,
+            registerBackHandler = registerBackHandler, uiState = retained.child("value"))
+        return
+    }
+    val valid = name.isBlank() || name.validValueIdentifier()
+    ValuePageScaffold(title, onDismiss, canApply = valid, onApply = {
+        onApply(PythonSourceArgument(value, name.takeIf(String::isNotBlank)))
+    }, registerBackHandler = registerBackHandler) {
+        OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.advanced_value_argument_name)) },
+            singleLine = true, isError = !valid, modifier = Modifier.fillMaxWidth().padding(16.dp))
+        ValueRow(stringResource(R.string.advanced_value_argument_value),
+            advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings), R.drawable.ic_write) {
+            retained.resetChild("value"); editingValue = true
+        }
+        onDelete?.let { delete -> TextButton(onClick = delete, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(stringResource(R.string.advanced_value_delete_argument), color = MaterialTheme.colorScheme.error)
+        } }
+    }
+}
+
+@Composable
+private fun DetectionOptionsPage(
+    initialThreshold: Int?,
+    initialRegion: PythonSourceRegion?,
+    textDetection: Boolean,
+    onApply: (Int?, PythonSourceRegion?) -> Unit,
+    onDismiss: () -> Unit,
+    registerBackHandler: ((() -> Unit)?) -> Unit = {},
+    uiState: AdvancedFormDraftState? = null,
+) {
+    val retained = uiState ?: remember { AdvancedFormDraftState() }
+    var threshold by retained.state("threshold") { initialThreshold?.toString().orEmpty() }
+    var useRegion by retained.state("useRegion") { initialRegion != null }
+    var left by retained.state("left") { initialRegion?.left?.toString().orEmpty() }
+    var top by retained.state("top") { initialRegion?.top?.toString().orEmpty() }
+    var right by retained.state("right") { initialRegion?.right?.toString().orEmpty() }
+    var bottom by retained.state("bottom") { initialRegion?.bottom?.toString().orEmpty() }
+    val allowedThresholds = if (textDetection) 80..95 else 1..20
+    val thresholdValue = threshold.toIntOrNull()?.takeIf { it in allowedThresholds }
+    val region = if (useRegion) {
+        val bounds = listOf(left, top, right, bottom).map(String::toIntOrNull)
+        if (bounds.all { it != null }) runCatching {
+            PythonSourceRegion(bounds[0]!!, bounds[1]!!, bounds[2]!!, bounds[3]!!)
+        }.getOrNull() else null
+    } else null
+    val valid = (threshold.isBlank() || thresholdValue != null) && (!useRegion || region != null)
+    ValuePageScaffold(stringResource(R.string.advanced_value_options), onDismiss, canApply = valid,
+        onApply = { onApply(thresholdValue, region) }, registerBackHandler = registerBackHandler) {
+        OutlinedTextField(threshold, { threshold = it }, label = { Text(stringResource(
+            if (textDetection) R.string.advanced_value_similarity else R.string.advanced_value_threshold)) },
+            supportingText = { Text(stringResource(R.string.advanced_value_target_default_hint)) },
+            singleLine = true, isError = threshold.isNotBlank() && thresholdValue == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth().padding(16.dp))
+        Column(Modifier.selectableGroup()) { listOf(false, true).forEach { regionSelected ->
+            ListItem(headlineContent = { Text(stringResource(if (regionSelected) R.string.advanced_value_region
+                else R.string.advanced_value_use_target_region)) }, leadingContent = {
+                RadioButton(useRegion == regionSelected, null)
+            }, modifier = Modifier.selectable(selected = useRegion == regionSelected, role = Role.RadioButton,
+                onClick = { useRegion = regionSelected }))
+        } }
+        if (useRegion) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RegionField(left, { left = it }, R.string.advanced_value_left, Modifier.weight(1f))
+                RegionField(top, { top = it }, R.string.advanced_value_top, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RegionField(right, { right = it }, R.string.advanced_value_right, Modifier.weight(1f))
+                RegionField(bottom, { bottom = it }, R.string.advanced_value_bottom, Modifier.weight(1f))
+            }
+        }
+        if (!valid) Text(stringResource(if (textDetection) R.string.advanced_value_invalid_text_options
+            else R.string.advanced_value_invalid_options), color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp))
+    }
+}
+
+@Composable
+private fun RegionField(value: String, onChange: (String) -> Unit, @StringRes label: Int, modifier: Modifier) {
+    OutlinedTextField(value, onChange, label = { Text(stringResource(label)) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier)
+}
+
+/** A convenience check only. Source validation remains authoritative for identifiers and keywords. */
+internal fun String.validValueIdentifier(): Boolean {
+    val normalized = Normalizer.normalize(this, Normalizer.Form.NFKC)
+    if (normalized.isEmpty() || normalized == "macro" || normalized in valuePythonKeywords) return false
+    val points = normalized.codePoints().toArray()
+    fun starts(point: Int) = point == '_'.code || Character.isUnicodeIdentifierStart(point) ||
+        point in setOf(0x2118, 0x212E, 0x309B, 0x309C)
+    fun continues(point: Int) = starts(point) ||
+        (Character.isUnicodeIdentifierPart(point) && !Character.isIdentifierIgnorable(point)) ||
+        point == 0x00B7 || point == 0x0387 || point in 0x1369..0x1371 || point == 0x19DA
+    return starts(points.first()) && points.drop(1).all(::continues)
+}
+
+private val valuePythonKeywords = setOf("False", "None", "True", "and", "as", "assert", "async", "await", "break",
+    "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield")

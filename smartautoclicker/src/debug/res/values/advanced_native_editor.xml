@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_native_editor">Editor</string>
+    <string name="advanced_native_python">Python</string>
+    <string name="advanced_native_resources">Resources</string>
+    <string name="advanced_native_settings">Settings</string>
+    <string name="advanced_native_macro">Macro</string>
+    <string name="advanced_native_back">Back</string>
+    <string name="advanced_native_save">Save</string>
+    <string name="advanced_native_play">Play</string>
+    <string name="advanced_native_retry">Retry</string>
+    <string name="advanced_native_edit">Edit</string>
+    <string name="advanced_native_add">Add</string>
+    <string name="advanced_native_cancel">Cancel</string>
+    <string name="advanced_native_discard">Discard</string>
+    <string name="advanced_native_keep_editing">Keep editing</string>
+    <string name="advanced_native_save_changes">Save changes?</string>
+    <string name="advanced_native_capture_title">Open capture controls?</string>
+    <string name="advanced_native_capture_save">Save and open capture controls.</string>
+    <string name="advanced_native_save_changed">The draft changed while saving. Save again before continuing.</string>
+    <string name="advanced_native_fix_python">Edit Python</string>
+    <string name="advanced_native_select_unit">Routine or function</string>
+    <string name="advanced_native_selected">Selected</string>
+    <string name="advanced_native_collapsed">Collapsed</string>
+    <string name="advanced_native_expanded">Expanded</string>
+    <string name="advanced_native_expand">Expand %1$s</string>
+    <string name="advanced_native_collapse">Collapse %1$s</string>
+    <string name="advanced_native_insert_before">Insert before</string>
+    <string name="advanced_native_insert_after">Insert after</string>
+    <string name="advanced_native_move_up">Move up</string>
+    <string name="advanced_native_move_down">Move down</string>
+    <string name="advanced_native_focus">Focus branch</string>
+</resources>

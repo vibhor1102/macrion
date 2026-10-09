@@ -23,7 +23,7 @@ import io.github.vibhor1102.macrion.advanced.proof.ScreenProofCapabilities
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.proof.prepareScreenProofOcrModels
 import io.github.vibhor1102.macrion.advanced.proof.screenProofWorkerMetadataJson
-import io.github.vibhor1102.macrion.advanced.source.AdvancedOverlayEditorSession
+import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorSession
 import io.github.vibhor1102.macrion.advanced.source.PythonSourceAnalyzer
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
@@ -288,7 +288,7 @@ internal class OverlayMacroProofHostService : Service() {
         // Exclude Play/capture before loading the document or queuing the overlay window.
         mutableState.value = mutableState.value.copy(editorOpen = true)
         try {
-            val editor = AdvancedOverlayEditorSession(
+            val editor = AdvancedMacroEditorSession(
                 session.store, session.macroId, PythonSourceAnalyzer(applicationContext), scope,
                 onSaved = { document ->
                     if (active === session && !session.closing) {
@@ -301,6 +301,8 @@ internal class OverlayMacroProofHostService : Service() {
             session.editor = editor
             overlays.navigateTo(checkNotNull(session.overlayContext), AdvancedOverlayEditorDialog(
                 editor, onRequestDismiss = { returnFromEditor(session, editor) },
+                onRun = { returnFromEditor(session, editor) { play() } },
+                onCapture = { returnFromEditor(session, editor) { captureImageTarget() } },
             ), hideCurrent = true)
             event("Macro editor opened over the underlying app; Play waits until it returns.")
         } catch (error: Exception) {
@@ -308,11 +310,15 @@ internal class OverlayMacroProofHostService : Service() {
         }
     }
 
-    private fun returnFromEditor(session: LoadedSession, editor: AdvancedOverlayEditorSession) {
+    private fun returnFromEditor(
+        session: LoadedSession,
+        editor: AdvancedMacroEditorSession,
+        afterClose: () -> Unit = {},
+    ) {
         if (active !== session || session.closing || session.editor !== editor || session.editorReturn != null) return
         session.editorReturn = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                editor.stopAndDrain()
+                editor.closeAndDrain()
                 if (active !== session || session.closing || session.editor !== editor) return@launch
                 // The callback runs after the editor window is destroyed, so the next Play
                 // cannot accidentally observe its opaque form instead of the underlying app.
@@ -322,6 +328,7 @@ internal class OverlayMacroProofHostService : Service() {
                         session.editorReturn = null
                         mutableState.value = mutableState.value.copy(editorOpen = false)
                         event("Editor closed; capture remains loaded and Play uses the latest saved revision.")
+                        afterClose()
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -670,7 +677,7 @@ internal class OverlayMacroProofHostService : Service() {
                     // cannot be abandoned by cancelling its coroutine during Close.
                     session.settingsUpdate?.join()
                     session.editorReturn?.join()
-                    session.editor?.stopAndDrain()
+                    session.editor?.closeAndDrain()
                     session.capture?.let { capture ->
                         capture.cancelled = true
                         capture.request?.cancelAndJoin()
@@ -781,7 +788,7 @@ internal class OverlayMacroProofHostService : Service() {
         var accessibilityObservation: Job? = null
         var cleanup: Job? = null
         var settingsUpdate: Job? = null
-        var editor: AdvancedOverlayEditorSession? = null
+        var editor: AdvancedMacroEditorSession? = null
         var editorReturn: Job? = null
         var capture: ScreenTargetCapture? = null
         var closing = false

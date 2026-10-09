@@ -1724,8 +1724,21 @@ def _indent_unit(structure):
     return "\t" if any("\t" in block["indent"] for block in structure.values()) else "    "
 
 
+def _adjacent_standalone_comment(positions, tokens, line, direction):
+    """Nearby comment-only lines cannot safely acquire a different step owner."""
+    while 1 <= line <= len(positions.line_starts):
+        start, content_end, _ = _line_parts(positions, line)
+        if not positions.source[start:content_end].strip(" \t\f"):
+            line += direction
+            continue
+        return any(kind == tokenize.COMMENT and positions.utf16[start] <= token_start < positions.utf16[content_end]
+                   and not positions.source[start:positions.python_index(token_start)].strip(" \t\f")
+                   for kind, token_start, _ in tokens)
+    return False
+
+
 def apply_structure(source, request_json):
-    """Apply one parser-owned insert, delete or expression edit without executing code."""
+    """Apply one parser-owned structural edit without executing authored code."""
     original = _analyze(source)
 
     def reject(message):
@@ -1868,6 +1881,48 @@ def apply_structure(source, request_json):
                 replacement = source[start:end]
                 replacement_node.args = copy.deepcopy(structure[owner]["nodes"][int(index)].args)
             expected_structure[owner]["nodes"][int(index)].args = replacement_node.args
+        elif operation == "move":
+            identity = request.get("statement_id")
+            direction = request.get("direction")
+            if not isinstance(identity, str):
+                return reject("The selected step no longer exists.")
+            if type(direction) is not int or direction not in (-1, 1):
+                return reject("Choose the previous or next sibling.")
+            matches = [(block_id, block, index) for block_id, block in structure.items()
+                       for index in range(len(block["nodes"])) if identity == block_id + "/" + str(index)]
+            if len(matches) != 1:
+                return reject("The selected step no longer exists.")
+            block_id, block, index = matches[0]
+            if block["insert_rejection"]:
+                return reject(block["insert_rejection"])
+            neighbor = index + direction
+            if not 0 <= neighbor < len(block["nodes"]):
+                return reject("There is no sibling in that direction.")
+            left_index, right_index = sorted((index, neighbor))
+            left, right = block["nodes"][left_index], block["nodes"][right_index]
+            for node in (left, right):
+                if getattr(node, "decorator_list", ()):
+                    return reject("Moving a decorated definition needs the Python editor.")
+            start, reason = _before_location(left, positions)
+            if reason:
+                return reject(reason)
+            right_start, reason = _before_location(right, positions)
+            if reason:
+                return reject(reason)
+            _, left_end, _ = _line_parts(positions, left.end_lineno)
+            _, end, _ = _line_parts(positions, right.end_lineno)
+            separator = source[left_end:right_start]
+            if start >= right_start or left_end > right_start or not separator or separator.strip(" \t\f\r\n"):
+                return reject("Comments between steps need the Python editor when moving them.")
+            if _adjacent_standalone_comment(positions, tokens, left.lineno - 1, -1) or \
+                    _adjacent_standalone_comment(positions, tokens, right.end_lineno + 1, 1):
+                return reject("Nearby standalone comments need the Python editor when moving these steps.")
+            # Own both complete physical statements, including inline/internal
+            # comments. Leave the final newline outside this one atomic patch.
+            replacement = source[right_start:end] + separator + source[start:left_end]
+            expected_nodes = expected_structure[block_id]["nodes"]
+            expected_nodes[left_index], expected_nodes[right_index] = \
+                expected_nodes[right_index], expected_nodes[left_index]
         elif operation == "delete":
             identity = request.get("statement_id")
             if not isinstance(identity, str):
@@ -1890,7 +1945,7 @@ def apply_structure(source, request_json):
             else:
                 del expected_nodes[index]
         else:
-            return reject("Choose an insert, delete, supported expression, or function parameter edit.")
+            return reject("Choose an insert, move, delete, supported expression, or function parameter edit.")
 
         changed = source[:start] + replacement + source[end:]
         candidate = _analyze(changed)
@@ -1899,7 +1954,7 @@ def apply_structure(source, request_json):
         actual = ast.parse(changed, filename=_FILENAME, mode="exec")
         if ast.dump(expected, include_attributes=False) != ast.dump(actual, include_attributes=False):
             return reject("The edit would also change surrounding Python code; use the Python editor for this layout.")
-        if operation != "delete":
+        if operation not in ("delete", "move"):
             # A new assignment/function/loop binding may shadow its group's name.
             # The requested fresh references must remain authorized after the edit.
             candidate_structure = _structure(actual, _Positions(changed))

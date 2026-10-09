@@ -100,6 +100,46 @@ class PythonSourceAnalysisTest {
     }
 
     @Test
+    fun `sibling move transport sends exact revision direction and atomic receipt`() = runTest {
+        val source = "# 😀 outside\r\nmacro.report('First')\r\nmacro.sleep(1)\r\n"
+        val first = "macro.report('First')"
+        val second = "macro.sleep(1)"
+        val expected = "$first\r\n$second"
+        val replacement = "$second\r\n$first"
+        val offset = source.indexOf(first)
+        val changed = source.replaceRange(offset, offset + expected.length, replacement)
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            calls++
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            val request = JSONObject(arguments.last())
+            assertEquals(setOf("revision", "operation", "statement_id", "direction"), request.keys().asSequence().toSet())
+            assertEquals("captured-revision", request.getString("revision"))
+            assertEquals("move", request.getString("operation"))
+            assertEquals("statement/0", request.getString("statement_id"))
+            assertEquals(1, request.getInt("direction"))
+            JSONObject().put("applied", true).put("analysis", analysisJson(changed))
+                .put("rejection", JSONObject.NULL).put("source_patch", JSONObject()
+                    .put("span", JSONObject().put("start", offset).put("end", offset + expected.length))
+                    .put("expected_text", expected).put("replacement_text", replacement)).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val result = analyzer.applyStructure(source, PythonSourceStructureRequest.Move("captured-revision", "statement/0", 1))
+        assertTrue(result.applied)
+        assertEquals(changed, result.analysis.source)
+        assertEquals(PythonSourceTextPatch(PythonSourceSpan(offset, offset + expected.length), expected, replacement), result.sourcePatch)
+        assertEquals(1, calls)
+        for (direction in listOf(-2, 0, 2)) {
+            try {
+                PythonSourceStructureRequest.Move("captured-revision", "statement/0", direction)
+                throw AssertionError("A move must address only its immediately adjacent sibling")
+            } catch (expectedFailure: IllegalArgumentException) {
+                assertTrue(expectedFailure.message.orEmpty().isNotBlank())
+            }
+        }
+    }
+
+    @Test
     fun `structural transport sends typed templates as data with exact revision and insertion anchor`() = runTest {
         val source = "# Source is data, even when it contains code\nraise RuntimeError('never execute')\n"
         val templates = listOf(
