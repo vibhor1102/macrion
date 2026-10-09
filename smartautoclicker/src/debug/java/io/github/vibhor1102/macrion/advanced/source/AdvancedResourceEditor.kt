@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,17 +24,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -49,9 +43,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -221,7 +212,6 @@ internal fun AdvancedSettingsList(
 }
 
 /** Child edits stay local until Apply, which only stages a transform in the root working draft. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdvancedResourceEditorScreen(
     request: AdvancedResourceRequest,
@@ -367,24 +357,14 @@ internal fun AdvancedResourceEditorScreen(
                 error = failure.message ?: invalidMessage
             }
         }
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(stringResource(currentPage.title(request)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = {
-                        IconButton(onClick = back) {
-                            Icon(painterResource(UiR.drawable.ic_back), stringResource(R.string.advanced_resource_back))
-                        }
-                    },
-                    actions = {
-                        if (currentPage != ResourcePage.TYPE && currentPage != ResourcePage.ALPHABET) {
-                            TextButton(onClick = apply) { Text(stringResource(R.string.advanced_resource_apply)) }
-                        }
-                    },
-                )
-            },
-        ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(currentScroll),
+        AdvancedEditorChildPanel(
+            title = stringResource(currentPage.title(request)),
+            onBack = back,
+            error = error,
+            onApply = apply.takeUnless { currentPage == ResourcePage.TYPE || currentPage == ResourcePage.ALPHABET },
+            backIcon = if (currentPage == ResourcePage.MAIN) UiR.drawable.ic_cancel else UiR.drawable.ic_back,
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(currentScroll).padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (currentPage) {
                     ResourcePage.MAIN -> {
@@ -476,9 +456,6 @@ internal fun AdvancedResourceEditorScreen(
                         }
                     }
                 }
-                error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error) }
             }
         }
     }

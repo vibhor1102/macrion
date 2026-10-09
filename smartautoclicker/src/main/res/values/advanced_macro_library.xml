@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="advanced_library_title">Advanced macros</string>
-    <string name="advanced_library_alpha_notice">Internal alpha · create a macro, edit its steps or Python, then load its overlay.</string>
+    <string name="advanced_library_alpha_notice">Internal alpha · load a macro, then use the floating gear to edit it.</string>
     <string name="advanced_library_macro_kind">Advanced macro</string>
     <string name="advanced_library_loaded">Overlay loaded · close it before deleting</string>
     <string name="advanced_library_empty">No Advanced macros yet</string>

@@ -68,7 +68,6 @@ import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofHostServic
 import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofState
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
-import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorActivity
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroSummary
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -241,8 +240,8 @@ class AdvancedMacroLibraryActivity : ComponentActivity() {
     }
 
     private fun openEditor(id: String) {
-        startActivity(Intent(this, AdvancedMacroEditorActivity::class.java)
-            .putExtra(EXTRA_AUTHORING, true).putExtra(EXTRA_MACRO_ID, id))
+        // Macro editing belongs to the loaded overlay, matching Smart's floating gear.
+        openOverlay(id)
     }
 
     private fun openOverlay(id: String) {

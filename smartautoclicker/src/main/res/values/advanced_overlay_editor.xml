@@ -2,6 +2,7 @@
 <resources>
     <string name="advanced_overlay_editor_title">Edit Advanced macro</string>
     <string name="advanced_overlay_editor_open">Edit macro</string>
+    <string name="advanced_overlay_inputs">Macro inputs</string>
     <string name="advanced_overlay_editor_done">Done</string>
     <string name="advanced_overlay_editor_targets_settings">Targets &amp; settings</string>
     <string name="advanced_overlay_editor_next_play">Saved logic and target edits apply on the next Play.</string>

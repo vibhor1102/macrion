@@ -41,7 +41,7 @@ internal class AdvancedOverlayProofMenu(
 ) : OverlayMenu(theme = UiR.style.AppTheme) {
 
     private val runButtonId = View.generateViewId()
-    private val settingsButtonId = View.generateViewId()
+    private val inputsButtonId = View.generateViewId()
     private val captureButtonId = View.generateViewId()
     private val colorCaptureButtonId = View.generateViewId()
     private val feedbackButtonId = View.generateViewId()
@@ -89,10 +89,10 @@ internal class AdvancedOverlayProofMenu(
             context = context,
             buttons = listOf(
                 OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow, R.string.overlay_macro_proof_play),
-                OverlayMenuButton(settingsButtonId, UiR.drawable.ic_settings_filled, R.string.overlay_macro_proof_settings),
+                OverlayMenuButton(editorButtonId, UiR.drawable.ic_settings_filled, R.string.advanced_overlay_editor_open),
+                OverlayMenuButton(inputsButtonId, R.drawable.ic_advanced_inputs, R.string.advanced_overlay_inputs),
                 OverlayMenuButton(captureButtonId, UiR.drawable.ic_capture, R.string.advanced_capture_proof_title),
                 OverlayMenuButton(colorCaptureButtonId, UiR.drawable.ic_color_condition, R.string.advanced_color_capture_proof_title),
-                OverlayMenuButton(editorButtonId, UiR.drawable.ic_edit, R.string.advanced_overlay_editor_open),
                 OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_read, R.string.overlay_macro_proof_feedback),
                 OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
                 OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
@@ -127,7 +127,7 @@ internal class AdvancedOverlayProofMenu(
             runButton,
             current.isLoaded && (current.canPlay || current.isRunning),
         )
-        setMenuItemViewEnabled(menuView.findOverlayView(settingsButtonId), current.isLoaded && !current.imageCaptureBusy && !current.editorOpen)
+        setMenuItemViewEnabled(menuView.findOverlayView(inputsButtonId), current.isLoaded && !current.imageCaptureBusy && !current.editorOpen)
         setMenuItemViewEnabled(menuView.findOverlayView(captureButtonId), current.canCaptureTarget)
         setMenuItemViewEnabled(menuView.findOverlayView(colorCaptureButtonId), current.canCaptureTarget)
         setMenuItemViewEnabled(menuView.findOverlayView(editorButtonId), current.canEditMacro)
@@ -144,7 +144,7 @@ internal class AdvancedOverlayProofMenu(
             runButtonId -> if (current.isLoaded) {
                 if (current.isRunning) onStopRun() else if (current.canPlay) onPlay()
             }
-            settingsButtonId -> if (current.isLoaded && !current.imageCaptureBusy && !current.editorOpen) {
+            inputsButtonId -> if (current.isLoaded && !current.imageCaptureBusy && !current.editorOpen) {
                 overlayManager.navigateTo(
                     context,
                     AdvancedOverlayProofSettingsDialog(state, onSettingsUpdated, onStopRun),

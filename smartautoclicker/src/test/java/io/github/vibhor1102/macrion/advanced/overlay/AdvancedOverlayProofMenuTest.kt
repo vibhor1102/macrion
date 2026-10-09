@@ -42,6 +42,7 @@ class AdvancedOverlayProofMenuTest {
     private var closeCalls = 0
     private var captureCalls = 0
     private var colorCaptureCalls = 0
+    private var editorCalls = 0
     private val menu = AdvancedOverlayProofMenu(
         state = state,
         onPlay = {
@@ -53,6 +54,7 @@ class AdvancedOverlayProofMenuTest {
         onClose = { closeCalls++ },
         onCaptureTarget = { captureCalls++ },
         onCaptureColor = { colorCaptureCalls++ },
+        onEditMacro = { editorCalls++ },
     )
 
     @Test
@@ -62,8 +64,9 @@ class AdvancedOverlayProofMenuTest {
     }
 
     @Test
-    fun `Settings Capture Feedback and Move keep normal shared debounce`() {
-        assertTrue(shouldDebounce(settingsButtonId()))
+    fun `Editor Inputs Capture Feedback and Move keep normal shared debounce`() {
+        assertTrue(shouldDebounce(editorButtonId()))
+        assertTrue(shouldDebounce(inputsButtonId()))
         assertTrue(shouldDebounce(captureButtonId()))
         assertTrue(shouldDebounce(colorCaptureButtonId()))
         assertTrue(shouldDebounce(feedbackButtonId()))
@@ -79,6 +82,82 @@ class AdvancedOverlayProofMenuTest {
         click(runButtonId())
         assertEquals(1, stopCalls)
         assertEquals(1, playCalls)
+    }
+
+    @Test
+    fun `editor gear opens the stopped macro without starting or stopping a run`() {
+        for (status in listOf(
+            PythonWorkerProofStatus.IDLE,
+            PythonWorkerProofStatus.COMPLETED,
+            PythonWorkerProofStatus.STOPPED,
+            PythonWorkerProofStatus.ERROR,
+        )) {
+            state.value = state.value.copy(run = PythonWorkerProofState(status = status))
+            click(editorButtonId())
+        }
+        assertEquals(4, editorCalls)
+        assertEquals(0, playCalls)
+        assertEquals(0, stopCalls)
+    }
+
+    @Test
+    fun `editor gear rejects stale clicks during active busy or unloaded states`() {
+        val ready = state.value
+        val blockedStates = listOf(
+            ready.copy(settingsSaving = true),
+            ready.copy(imageCaptureBusy = true),
+            ready.copy(editorOpen = true),
+        ) + listOf(
+            PythonWorkerProofStatus.STARTING,
+            PythonWorkerProofStatus.RUNNING,
+            PythonWorkerProofStatus.STOPPING,
+        ).map { ready.copy(run = PythonWorkerProofState(status = it)) } +
+            OverlayMacroProofPhase.entries.filter { it != OverlayMacroProofPhase.LOADED }
+                .map { ready.copy(phase = it) }
+        for (blocked in blockedStates) {
+            state.value = blocked
+            click(editorButtonId())
+        }
+        assertEquals(0, editorCalls)
+        assertEquals(0, playCalls)
+        assertEquals(0, stopCalls)
+    }
+
+    @Test
+    fun `Inputs stays available during a run without opening the macro editor`() {
+        val app = RuntimeEnvironment.getApplication()
+        val overlays = mockk<OverlayManager>(relaxed = true)
+        val entryPoint = mockk<OverlaysEntryPoint>()
+        every { entryPoint.overlayManager() } returns overlays
+        mockkStatic(EntryPoints::class)
+        try {
+            every { EntryPoints.get(app, OverlaysEntryPoint::class.java) } returns entryPoint
+            menu.context = app
+            state.value = state.value.copy(run = PythonWorkerProofState(status = PythonWorkerProofStatus.RUNNING))
+            click(inputsButtonId())
+            verify(exactly = 1) {
+                overlays.navigateTo(app, ofType<AdvancedOverlayProofSettingsDialog>(), false)
+            }
+            assertEquals(0, editorCalls)
+            assertEquals(0, playCalls)
+            assertEquals(0, stopCalls)
+
+            val running = state.value
+            val blockedStates = listOf(
+                running.copy(imageCaptureBusy = true),
+                running.copy(editorOpen = true),
+            ) + OverlayMacroProofPhase.entries.filter { it != OverlayMacroProofPhase.LOADED }
+                .map { running.copy(phase = it) }
+            for (blocked in blockedStates) {
+                state.value = blocked
+                click(inputsButtonId())
+            }
+            verify(exactly = 1) {
+                overlays.navigateTo(app, ofType<AdvancedOverlayProofSettingsDialog>(), false)
+            }
+        } finally {
+            unmockkStatic(EntryPoints::class)
+        }
     }
 
     @Test
@@ -309,7 +388,8 @@ class AdvancedOverlayProofMenuTest {
     }
 
     private fun runButtonId(): Int = field("runButtonId")
-    private fun settingsButtonId(): Int = field("settingsButtonId")
+    private fun inputsButtonId(): Int = field("inputsButtonId")
+    private fun editorButtonId(): Int = field("editorButtonId")
     private fun captureButtonId(): Int = field("captureButtonId")
     private fun colorCaptureButtonId(): Int = field("colorCaptureButtonId")
     private fun feedbackButtonId(): Int = field("feedbackButtonId")

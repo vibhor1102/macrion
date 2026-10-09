@@ -9,12 +9,11 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,17 +21,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -54,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -387,9 +387,11 @@ internal fun AdvancedStepEditorScreen(
         },
         showApply = !isPicker,
         onDelete = if (editRequest != null && statement?.canDelete == true) ({ deleting = true }) else null,
-    ) { padding ->
+        backIcon = if (request is AdvancedStepRequest.Edit || category == null && draft == null)
+            UiR.drawable.ic_cancel else UiR.drawable.ic_back,
+    ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
+            modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             if (isPicker) {
@@ -641,7 +643,6 @@ private fun AdvancedStepMenuRow(label: String, @DrawableRes icon: Int, enabled: 
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AdvancedStepScaffold(
     title: String,
@@ -653,7 +654,8 @@ private fun AdvancedStepScaffold(
     showApply: Boolean = true,
     onDelete: (() -> Unit)? = null,
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
-    content: @Composable (PaddingValues) -> Unit,
+    @DrawableRes backIcon: Int = UiR.drawable.ic_back,
+    content: @Composable () -> Unit,
 ) {
     BackHandler { if (!busy) onBack() }
     val currentBack by rememberUpdatedState(onBack)
@@ -663,30 +665,79 @@ private fun AdvancedStepScaffold(
         currentRegister { if (!currentBusy) currentBack() }
         onDispose { currentRegister(null) }
     }
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = { IconButton(onClick = onBack, enabled = !busy) {
-                        Icon(painterResource(UiR.drawable.ic_back), stringResource(R.string.advanced_step_back))
-                    } },
-                    actions = {
-                        onDelete?.let { delete -> IconButton(onClick = delete, enabled = !busy) {
-                            Icon(painterResource(UiR.drawable.ic_delete), stringResource(R.string.advanced_step_delete))
-                        } }
-                        if (showApply) TextButton(onClick = onApply, enabled = applyEnabled && !busy) {
-                            Text(stringResource(R.string.advanced_step_apply))
-                        }
-                    },
-                )
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
-            }
-        },
+    AdvancedEditorChildPanel(
+        title = title,
+        onBack = onBack,
+        busy = busy,
+        error = error,
+        applyEnabled = applyEnabled,
+        onApply = onApply.takeIf { showApply },
+        onDelete = onDelete,
+        backIcon = backIcon,
         content = content,
     )
+}
+
+/**
+ * The same focused, content-sized form surface used by Smart action editors. The host provides a
+ * bounded window; only the body scrolls when it outgrows that window or the keyboard reduces it.
+ * No child reserves the whole display merely because the root workspace did.
+ */
+@Composable
+internal fun AdvancedEditorChildPanel(
+    title: String,
+    onBack: () -> Unit,
+    busy: Boolean = false,
+    error: String? = null,
+    applyEnabled: Boolean = true,
+    onApply: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+    @DrawableRes backIcon: Int = UiR.drawable.ic_back,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = OverlayDialogShape,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconButton(onClick = onBack, enabled = !busy) {
+                    Icon(painterResource(backIcon), stringResource(if (backIcon == UiR.drawable.ic_cancel)
+                        R.string.advanced_step_cancel else R.string.advanced_step_back))
+                }
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                onDelete?.let { delete ->
+                    FilledTonalIconButton(onClick = delete, enabled = !busy) {
+                        Icon(painterResource(UiR.drawable.ic_delete), stringResource(R.string.advanced_step_delete))
+                    }
+                }
+                onApply?.let { apply ->
+                    FilledIconButton(onClick = apply, enabled = applyEnabled && !busy) {
+                        Icon(painterResource(UiR.drawable.ic_save_filled), stringResource(R.string.advanced_step_apply))
+                    }
+                }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            Box(Modifier.fillMaxWidth().weight(1f, fill = false)) { content() }
+        }
+    }
 }
 
 private fun List<PythonSourceStatement>.findStep(id: String): PythonSourceStatement? {
@@ -826,8 +877,8 @@ private fun AdvancedParametersScreen(
                 parameterDraft = null
             } else onApply(parameters)
         },
-    ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding()) {
+    ) {
+        LazyColumn(Modifier.fillMaxWidth()) {
             if (current == null) {
                 items(parameters.indices.toList()) { index ->
                     val parameter = parameters[index]

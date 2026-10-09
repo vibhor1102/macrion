@@ -11,28 +11,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
@@ -45,10 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -392,7 +382,6 @@ private fun PythonSourceValue.validLiteralTimeout() = when (this) {
     else -> true
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ValuePageScaffold(
     title: String,
@@ -412,21 +401,15 @@ private fun ValuePageScaffold(
         currentRegister { if (!currentBusy) currentDismiss() }
         onDispose { currentRegister(null) }
     }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = {
-            IconButton(onClick = onDismiss, enabled = !busy) {
-                Icon(painterResource(R.drawable.ic_back), stringResource(R.string.content_desc_back))
-            }
-        }, actions = {
-            onApply?.let { apply -> TextButton(onClick = apply, enabled = !busy && canApply) {
-                Text(stringResource(R.string.advanced_value_apply))
-            } }
-        })
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
+    AdvancedEditorChildPanel(
+        title = title,
+        onBack = onDismiss,
+        busy = busy,
+        error = error,
+        applyEnabled = canApply,
+        onApply = onApply,
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             content()
         }
     }

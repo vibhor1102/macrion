@@ -6,6 +6,7 @@
     <string name="advanced_native_settings">Settings</string>
     <string name="advanced_native_macro">Macro</string>
     <string name="advanced_native_back">Back</string>
+    <string name="advanced_native_close">Close</string>
     <string name="advanced_native_save">Save</string>
     <string name="advanced_native_play">Play</string>
     <string name="advanced_native_retry">Retry</string>

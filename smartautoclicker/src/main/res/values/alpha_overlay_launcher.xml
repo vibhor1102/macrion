@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="alpha_overlay_launcher_title" translatable="false">Run Advanced macro</string>
-    <string name="alpha_overlay_launcher_notice" translatable="false">Load the overlay, then open the app to automate and press Play. Stop ends the run; Close releases the overlay.</string>
+    <string name="alpha_overlay_launcher_notice" translatable="false">Load the overlay. Use the gear to edit, then open the app to automate and press Play. Stop ends the run; Close releases the overlay.</string>
     <string name="alpha_overlay_launcher_messages" translatable="false">Run messages</string>
     <string name="alpha_overlay_launcher_empty" translatable="false">Overlay not loaded</string>
     <string name="alpha_overlay_launcher_loading" translatable="false">Loading overlay…</string>

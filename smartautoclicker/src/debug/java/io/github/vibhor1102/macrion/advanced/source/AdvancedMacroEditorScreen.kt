@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.advanced.source
 
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -11,11 +12,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -25,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -35,14 +42,15 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +63,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
@@ -69,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
+import io.github.vibhor1102.macrion.core.ui.bindings.dialogs.DialogNavigationButton
+import io.github.vibhor1102.macrion.core.ui.bindings.dialogs.TopBarNavigationView
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 import kotlinx.coroutines.launch
 
@@ -88,6 +100,8 @@ internal class AdvancedMacroEditorUiState {
     var captureConfirmation by mutableStateOf(false)
     var contextKey by mutableStateOf<String?>(null)
 }
+
+internal enum class AdvancedEditorPresentation { APP_WINDOW, OVERLAY }
 
 internal enum class AdvancedNativeDestination(@StringRes val label: Int, @DrawableRes val symbol: Int) {
     EDITOR(R.string.advanced_native_editor, UiR.drawable.ic_edit),
@@ -116,6 +130,7 @@ internal fun AdvancedMacroEditorScreen(
     onCapture: (String) -> Unit,
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
     uiState: AdvancedMacroEditorUiState? = null,
+    presentation: AdvancedEditorPresentation = AdvancedEditorPresentation.APP_WINDOW,
 ) {
     val ui = uiState ?: remember(session) { AdvancedMacroEditorUiState() }
     val current by session.state.collectAsStateWithLifecycle()
@@ -222,31 +237,35 @@ internal fun AdvancedMacroEditorScreen(
 
     if (child is AdvancedNativeChild.Step) {
         key(child) {
-            AdvancedStepEditorScreen(child.request, child.draft.source, analysisService,
-                child.draft.imageTargets.map { it.id to it.name }, child.draft.colorTargets.map { it.id to it.name },
-                child.draft.textTargets.map { it.id to it.name }, child.draft.settings.map { it.key to it.name },
-                onApplySource = { updated, patch, request ->
-                    val live = session.state.value
-                    if (live.generation != child.generation || live.draft?.source != child.draft.source || live.busy)
-                        false
-                    else {
-                        live.editor?.setSource(updated, patch, request)
-                        session.state.value.draft?.source == updated
-                    }
-                }, onDismiss = { ui.child = null }, onOpenPython = ::openPython,
-                registerBackHandler = registerBackHandler, uiState = child.uiState)
+            Box(if (presentation == AdvancedEditorPresentation.APP_WINDOW) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier) {
+                AdvancedStepEditorScreen(child.request, child.draft.source, analysisService,
+                    child.draft.imageTargets.map { it.id to it.name }, child.draft.colorTargets.map { it.id to it.name },
+                    child.draft.textTargets.map { it.id to it.name }, child.draft.settings.map { it.key to it.name },
+                    onApplySource = { updated, patch, request ->
+                        val live = session.state.value
+                        if (live.generation != child.generation || live.draft?.source != child.draft.source || live.busy)
+                            false
+                        else {
+                            live.editor?.setSource(updated, patch, request)
+                            session.state.value.draft?.source == updated
+                        }
+                    }, onDismiss = { ui.child = null }, onOpenPython = ::openPython,
+                    registerBackHandler = registerBackHandler, uiState = child.uiState)
+            }
         }
         return
     }
     if (child is AdvancedNativeChild.Resource) {
         key(child) {
-            AdvancedResourceEditorScreen(child.request, child.draft, child.generation,
-                onApply = { expected, transform ->
-                    val live = session.state.value
-                    live.generation == child.generation && expected == child.generation &&
-                        live.draft?.source == child.draft.source && session.updateDraft(expected, transform)
-                }, onDismiss = { ui.child = null }, registerBackHandler = registerBackHandler,
-                uiState = child.uiState)
+            Box(if (presentation == AdvancedEditorPresentation.APP_WINDOW) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier) {
+                AdvancedResourceEditorScreen(child.request, child.draft, child.generation,
+                    onApply = { expected, transform ->
+                        val live = session.state.value
+                        live.generation == child.generation && expected == child.generation &&
+                            live.draft?.source == child.draft.source && session.updateDraft(expected, transform)
+                    }, onDismiss = { ui.child = null }, registerBackHandler = registerBackHandler,
+                    uiState = child.uiState)
+            }
         }
         return
     }
@@ -254,21 +273,19 @@ internal fun AdvancedMacroEditorScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val rail = maxWidth >= 600.dp
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            contentWindowInsets = if (presentation == AdvancedEditorPresentation.OVERLAY)
+                WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
             topBar = {
-                TopAppBar(title = { Text(draft?.name ?: stringResource(R.string.advanced_native_macro),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = {
-                        IconButton(onClick = ::requestClose, enabled = !busy) {
-                            Icon(painterResource(UiR.drawable.ic_back), stringResource(R.string.advanced_native_back))
-                        }
-                    }, actions = {
-                        IconButton(onClick = { session.save() }, enabled = draft != null && !busy) {
-                            Icon(painterResource(UiR.drawable.ic_menu_save), stringResource(R.string.advanced_native_save))
-                        }
-                        IconButton(onClick = { saveThen(onRun, true) }, enabled = draft != null && canEdit) {
-                            Icon(painterResource(UiR.drawable.ic_play_arrow), stringResource(R.string.advanced_native_play))
-                        }
-                    })
+                EditorTopBar(
+                    title = draft?.name ?: stringResource(R.string.advanced_native_macro),
+                    closeEnabled = !busy,
+                    saveEnabled = draft != null && !busy,
+                    runEnabled = draft != null && canEdit,
+                    onClose = ::requestClose,
+                    onSave = { session.save() },
+                    onRun = { saveThen(onRun, true) },
+                )
             },
             bottomBar = { if (!rail) EditorNavigation(ui, false, !busy) },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -419,21 +436,62 @@ internal fun AdvancedMacroEditorScreen(
     )
 }
 
+/** Reuses Smart's overlay chrome, including the filled Save action. */
+@Composable
+private fun EditorTopBar(
+    title: String,
+    closeEnabled: Boolean,
+    saveEnabled: Boolean,
+    runEnabled: Boolean,
+    onClose: () -> Unit,
+    onSave: () -> Unit,
+    onRun: () -> Unit,
+) {
+    val context = LocalContext.current
+    val bar = remember(context) { TopBarNavigationView(context) }
+    val closeLabel = stringResource(R.string.advanced_native_close)
+    val saveLabel = stringResource(R.string.advanced_native_save)
+    val playLabel = stringResource(R.string.advanced_native_play)
+    SideEffect {
+        bar.setTitle(title)
+        bar.setButtonVisibility(DialogNavigationButton.SAVE, View.VISIBLE)
+        bar.setButtonVisibility(DialogNavigationButton.DELETE, View.GONE)
+        bar.setButtonEnabledState(DialogNavigationButton.DISMISS, closeEnabled)
+        bar.setButtonEnabledState(DialogNavigationButton.SAVE, saveEnabled)
+        bar.setButtonClickListener(DialogNavigationButton.DISMISS, onClose)
+        bar.setButtonClickListener(DialogNavigationButton.SAVE, onSave)
+        bar.setButtonModifier(DialogNavigationButton.DISMISS) {
+            Modifier.semantics { contentDescription = closeLabel }
+        }
+        bar.setButtonModifier(DialogNavigationButton.SAVE) {
+            Modifier.semantics { contentDescription = saveLabel }
+        }
+        bar.extraAction = {
+            FilledTonalIconButton(onClick = onRun, enabled = runEnabled) {
+                Icon(painterResource(UiR.drawable.ic_play_arrow), playLabel)
+            }
+        }
+    }
+    bar.Content()
+}
+
 @Composable
 private fun EditorNavigation(ui: AdvancedMacroEditorUiState, rail: Boolean, enabled: Boolean) {
-    if (rail) NavigationRail {
+    if (rail) NavigationRail(modifier = Modifier.fillMaxHeight()) {
+        Spacer(Modifier.weight(1f))
         AdvancedNativeDestination.entries.forEach { destination ->
             NavigationRailItem(selected = ui.destination == destination, enabled = enabled,
                 onClick = { ui.destination = destination },
-                icon = { Icon(painterResource(destination.symbol), null) },
-                label = { Text(stringResource(destination.label)) })
+                icon = { Icon(painterResource(destination.symbol), stringResource(destination.label)) })
+            Spacer(Modifier.weight(1f))
         }
     } else NavigationBar {
         AdvancedNativeDestination.entries.forEach { destination ->
             NavigationBarItem(selected = ui.destination == destination, enabled = enabled,
                 onClick = { ui.destination = destination },
-                icon = { Icon(painterResource(destination.symbol), null) },
-                label = { Text(stringResource(destination.label), maxLines = 1) })
+                icon = { Icon(painterResource(destination.symbol), stringResource(destination.label)) },
+                label = { Text(stringResource(destination.label), maxLines = 1) },
+                alwaysShowLabel = false)
         }
     }
 }
