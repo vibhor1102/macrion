@@ -73,6 +73,10 @@ OPERATION_VALUES_SOURCE = (
     Path(__file__).resolve().parents[6]
     / "smartautoclicker/src/debug/assets/advanced-proofs/operation-values.py"
 ).read_text(encoding="utf-8")
+MUTABLE_STATE_SOURCE = (
+    Path(__file__).resolve().parents[6]
+    / "smartautoclicker/src/debug/assets/advanced-proofs/mutable-state.py"
+).read_text(encoding="utf-8")
 
 
 class Output:
@@ -113,6 +117,60 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_prepared_mutable_state_updates_nested_items_counter_and_list_alias_with_chosen_settings(self):
+        for chosen, expected_total in ((3, 10), (5, 12)):
+            with self.subTest(reward_points=chosen):
+                output = Output()
+                results = []
+                failures = []
+                runtimes = []
+
+                class ObservedRuntime(macrion_authored_program.Runtime):
+                    def __init__(self, on_event=None):
+                        super().__init__(on_event=on_event)
+                        runtimes.append(self)
+
+                def reply(operation, payload):
+                    self.assertEqual("read_setting", operation,
+                                     "This local mutation proof must not capture or inject screen input")
+                    self.assertEqual({"key": "reward_points"}, payload)
+                    return {"value": chosen}
+
+                bridge = Bridge(reply)
+                snapshot = {
+                    "id": "mutable-state-proof", "revision": 1, "name": "Mutable state proof",
+                    "targets": [], "settings": {"reward_points": 3},
+                }
+
+                def execute():
+                    try:
+                        results.append(run_source(MUTABLE_STATE_SOURCE, json.dumps(snapshot), output, bridge))
+                    except BaseException as error:
+                        failures.append(error)
+
+                thread = threading.Thread(target=execute, daemon=True)
+                with patch.object(macrion_authored_program, "Runtime", ObservedRuntime):
+                    thread.start()
+                    try:
+                        thread.join(3)
+                        self.assertFalse(thread.is_alive(), f"The mutable state proof did not finish: {output.errors}")
+                    finally:
+                        if thread.is_alive() and runtimes:
+                            runtimes[0].stop_macro()
+                        thread.join(1)
+
+                self.assertFalse(thread.is_alive(), "The test must drain its managed peer even after failure")
+                self.assertEqual([], failures)
+                self.assertEqual([], output.errors)
+                self.assertEqual("completed", results[0]["status"])
+                self.assertEqual([{"name": "Mutable rewards", "status": "completed"}], results[0]["routines"])
+                self.assertEqual([("read_setting", {"key": "reward_points"})], bridge.requests)
+                self.assertEqual([
+                    f"Nested reward state: {{'rounds': [{{'points': 4}}, {{'points': {2 + chosen}}}], 'bonus': 1}}",
+                    f"In-place list alias retained: True; values: [2, {chosen}]",
+                    f"Mutable state proof passed: 2 rounds; total points: {expected_total}; shared list last: {chosen}",
+                ], output.messages)
+
     def test_prepared_operation_values_uses_selected_bounds_and_fresh_arithmetic_gesture_arguments(self):
         phase = "ready"
         checks = {"ready": 0, "held": 0, "done": 0}

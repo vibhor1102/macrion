@@ -190,6 +190,16 @@ sealed interface PythonSourceTemplate {
     data class Report(val text: String) : PythonSourceTemplate
     data class ReportValue(val value: PythonSourceValue) : PythonSourceTemplate
     data class Assign(val name: String, val value: PythonSourceValue) : PythonSourceTemplate
+    data class SetItem(
+        val collection: PythonSourceValue,
+        val key: PythonSourceValue,
+        val value: PythonSourceValue,
+    ) : PythonSourceTemplate
+    data class Update(
+        val target: PythonSourceValue,
+        val operator: String,
+        val value: PythonSourceValue,
+    ) : PythonSourceTemplate
     data class ValueIf(val value: PythonSourceValue, val includeElse: Boolean = true) : PythonSourceTemplate
     data class Tap(
         val x: PythonSourceValue,
@@ -506,6 +516,20 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
         is PythonSourceTemplate.Report -> put("kind", "report").put("text", template.text)
         is PythonSourceTemplate.ReportValue -> put("kind", "report_value").put("value", template.value.toJson())
         is PythonSourceTemplate.Assign -> put("kind", "assign").put("name", template.name).put("value", template.value.toJson())
+        is PythonSourceTemplate.SetItem -> {
+            val values = PythonSourceValueSerializer()
+            put("kind", "set_item").put("collection", values.serialize(template.collection))
+                .put("key", values.serialize(template.key)).put("value", values.serialize(template.value))
+        }
+        is PythonSourceTemplate.Update -> {
+            require(template.target is PythonSourceValue.Reference || template.target is PythonSourceValue.ItemAccess) {
+                "An update needs a variable or item target."
+            }
+            require(template.operator in arithmeticValueOperators) { "Choose a supported Python arithmetic update." }
+            val values = PythonSourceValueSerializer()
+            put("kind", "update").put("target", values.serialize(template.target))
+                .put("operator", template.operator).put("value", values.serialize(template.value))
+        }
         is PythonSourceTemplate.ValueIf -> put("kind", "value_if").put("value", template.value.toJson())
             .put("include_else", template.includeElse)
         is PythonSourceTemplate.Tap -> {
@@ -603,7 +627,8 @@ private fun PythonSourceValue.toJson(): JSONObject = PythonSourceValueSerializer
 /** Retain the one numeric spelling JSONObject otherwise reduces to integer zero. */
 private fun Double.timeoutJsonValue(): Any = if (toRawBits() == Long.MIN_VALUE) "-0.0" else this
 
-private val binaryValueOperators = setOf("+", "-", "*", "/", "//", "%", "**", "and", "or",
+private val arithmeticValueOperators = setOf("+", "-", "*", "/", "//", "%", "**")
+private val binaryValueOperators = arithmeticValueOperators + setOf("and", "or",
     "==", "!=", "<", "<=", ">", ">=", "is", "is not", "in", "not in")
 private val unaryValueOperators = setOf("not", "+", "-")
 

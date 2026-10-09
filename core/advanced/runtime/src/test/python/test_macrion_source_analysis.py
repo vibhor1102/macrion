@@ -2798,6 +2798,231 @@ class SourceAnalysisTests(unittest.TestCase):
                     self.assert_rejected(source, self.patch(source, analysis, field, replacement))
             self.assertFalse(marker.exists())
 
+    def test_mutation_templates_emit_real_item_stores_and_arithmetic_updates(self):
+        reference = {"kind": "reference", "name": "progress"}
+        key = {"kind": "text", "value": "battles:🙂"}
+        leaf = {"kind": "int", "value": 2}
+        target = {"kind": "item_access", "collection": reference, "key": key}
+        result = self.insert("# keep\r\n", template={"kind": "set_item", "collection": reference,
+                                                      "key": key, "value": leaf})
+        self.assert_structure_applied("# keep\r\n", result)
+        self.assertEqual("# keep\r\n(progress)['battles:🙂'] = 2\r\n", result["analysis"]["source"])
+        for operator in ("+", "-", "*", "/", "//", "%", "**"):
+            for selected in (reference, target):
+                with self.subTest(operator=operator, target=selected):
+                    result = self.insert("", template={"kind": "update", "target": selected,
+                                                       "operator": operator, "value": leaf})
+                    self.assert_structure_applied("", result)
+                    statement = ast.parse(result["analysis"]["source"]).body[0]
+                    self.assertIsInstance(statement, ast.AugAssign)
+                    self.assertEqual(operator, analyzer._BINARY_OPERATORS[type(statement.op)])
+                    self.assertIsInstance(statement.target.ctx, ast.Store)
+
+    def test_set_item_and_update_keep_python_target_rhs_evaluation_order(self):
+        # These are trusted semantic probes of emitted syntax, not authored macros.
+        def call(name):
+            return {"kind": "function_call", "name": name}
+        for kind in ("set_item", "update"):
+            with self.subTest(kind=kind):
+                calls = []
+                original = [4]
+                class Items:
+                    def __getitem__(self, key):
+                        calls.append(("get", key))
+                        return original
+                    def __setitem__(self, key, value):
+                        calls.append(("set", key, list(value)))
+                items = Items()
+                def collection():
+                    calls.append("collection")
+                    return items
+                def key():
+                    calls.append("key")
+                    return "selected"
+                def value():
+                    calls.append("value")
+                    return [7]
+                target = {"kind": "item_access", "collection": call("collection"), "key": call("key")}
+                template = {"kind": kind, "value": call("value")}
+                if kind == "set_item":
+                    template.update(collection=call("collection"), key=call("key"))
+                else:
+                    template.update(target=target, operator="+")
+                result = self.insert("", template=template)
+                self.assert_structure_applied("", result)
+                exec(result["analysis"]["source"], {"collection": collection, "key": key, "value": value})
+                if kind == "set_item":
+                    self.assertEqual(["value", "collection", "key", ("set", "selected", [7])], calls)
+                    self.assertEqual([4], original)
+                else:
+                    self.assertEqual(["collection", "key", ("get", "selected"), "value",
+                                      ("set", "selected", [4, 7])], calls)
+                    self.assertEqual([4, 7], original)
+
+    def test_augmented_assignment_retains_list_aliasing_for_name_and_item_targets(self):
+        for target in ({"kind": "reference", "name": "items"},
+                       {"kind": "item_access", "collection": {"kind": "reference", "name": "progress"},
+                        "key": {"kind": "text", "value": "items"}}):
+            with self.subTest(target=target):
+                result = self.insert("", template={"kind": "update", "target": target, "operator": "+",
+                                                   "value": {"kind": "list", "items": [{"kind": "int", "value": 2}]}})
+                self.assert_structure_applied("", result)
+                items = [1]
+                namespace = {"items": items, "progress": {"items": items}}
+                exec(result["analysis"]["source"], namespace)
+                self.assertEqual([1, 2], items)
+                self.assertIs(items, namespace["items"])
+                self.assertIs(items, namespace["progress"]["items"])
+
+    def test_mutation_projection_offers_only_load_children_and_rhs(self):
+        source = ("résumé['routes'][index]  =  choose()\r\n"
+                  "résumé['routes'][index]  +=  adjustment\r\n"
+                  "count  +=  1\r\n"
+                  "remaining: int = count\r\n")
+        analysis = self.analyze(source)
+        self.assertTrue(analysis["valid"])
+        for statement in analysis["statements"][:2]:
+            self.assertEqual(["target/collection", "target/key", "value"],
+                             [field["id"].split("/expression/")[1] for field in statement["expressions"]])
+            self.assertEqual(["résumé['routes']", "index"],
+                             [field["source_text"] for field in statement["expressions"][:2]])
+            self.assertTrue(all(field["source_text"] != "résumé['routes'][index]"
+                                for field in statement["expressions"]))
+        self.assertEqual(["1"], [field["source_text"] for field in analysis["statements"][2]["expressions"]])
+        self.assertEqual(["count"], [field["source_text"] for field in analysis["statements"][3]["expressions"]])
+
+    def test_mutation_child_edits_preserve_surrounding_unicode_crlf_comments_and_spacing(self):
+        source = "# 🙂 keep\r\ndef update():\r\n\trésumé[choisir()][('x', 2)]  +=  amount  # exact\r\n\treturn résumé\r\n"
+        choices = (("résumé[choisir()]", {"kind": "item_access", "collection": {"kind": "reference", "name": "routes"},
+                                        "key": {"kind": "int", "value": 1}}),
+                   ("('x', 2)", {"kind": "text", "value": "位置:🙂"}),
+                   ("amount", {"kind": "binary", "left": {"kind": "reference", "name": "offset"},
+                               "operator": "+", "right": {"kind": "int", "value": 3}}))
+        for text, replacement in choices:
+            with self.subTest(field=text):
+                field = self.expression(self.analyze(source), text)
+                unchanged = self.replace_expression(source, field, field["value"])
+                self.assert_structure_applied(source, unchanged)
+                self.assertEqual(source, unchanged["analysis"]["source"])
+                result = self.replace_expression(source, field, replacement)
+                self.assert_structure_applied(source, result)
+                self.assertEqual(source.replace(text, analyzer._value_source(replacement)), result["analysis"]["source"])
+
+    def test_unsupported_mutation_targets_operators_and_layout_keep_source_fallback(self):
+        sources = ("first = second = 3\n", "first, second = (1, 2)\n", "object.value = 3\n",
+                   "items[1:] = [3]\n", "items[1:][0] = 3\n", "object.value += 3\n",
+                   "items[1:] += [3]\n", "items[index] <<= 1\n", "items[index] @= matrix\n",
+                   "macro = 3\n")
+        for source in sources:
+            with self.subTest(source=source):
+                analysis = self.analyze(source)
+                self.assertTrue(analysis["valid"])
+                fields = list(expressions_in(analysis))
+                if isinstance(ast.parse(source).body[0], ast.Assign):
+                    # Existing exact RHS editing survives unsupported target
+                    # syntax; no new target child fields are offered there.
+                    self.assertEqual(["value"], [field["id"].split("/expression/")[1] for field in fields])
+                else:
+                    self.assertEqual([], fields)
+                self.assertEqual(source, analysis["source"])
+        source = "items[(first +  # retain\n       second)] += 3\n"
+        analysis = self.analyze(source)
+        self.assertEqual(["items", "3"], [field["source_text"] for field in expressions_in(analysis)])
+
+    def test_mutation_templates_validate_exact_fields_targets_and_arithmetic_operators(self):
+        leaf = {"kind": "int", "value": 1}
+        reference = {"kind": "reference", "name": "items"}
+        valid_set = {"kind": "set_item", "collection": reference, "key": leaf, "value": leaf}
+        valid_update = {"kind": "update", "target": reference, "operator": "+", "value": leaf}
+        invalid = [
+            {**valid_set, "collection": "items"}, {**valid_set, "key": None},
+            {**valid_set, "source": "evil()"}, {key: value for key, value in valid_set.items() if key != "key"},
+            {**valid_update, "target": leaf}, {**valid_update, "target": {"kind": "list", "items": []}},
+            {**valid_update, "target": {"kind": "attribute", "source": "items.value"}},
+            {**valid_update, "target": {"kind": "reference", "name": "macro"}},
+            {**valid_update, "operator": "and"}, {**valid_update, "operator": "=="},
+            {**valid_update, "operator": "<<"}, {**valid_update, "operator": "+="},
+            {**valid_update, "operator": "\nraise RuntimeError()"}, {**valid_update, "operator": None},
+            {**valid_update, "value": None}, {**valid_update, "extra": 1},
+        ]
+        for template in invalid:
+            with self.subTest(template=template):
+                self.assert_rejected("# unchanged\r\n", self.insert("# unchanged\r\n", template=template))
+
+    def test_mutation_templates_share_one_value_budget_and_keep_depth_limits(self):
+        leaf = {"kind": "int", "value": 1}
+        reference = {"kind": "reference", "name": "items"}
+        def expression(nodes):
+            return {"kind": "function_call", "name": "choose",
+                    "arguments": [{"value": leaf} for _ in range(nodes - 1)]}
+        bounded = [
+            {"kind": "set_item", "collection": expression(32), "key": expression(31), "value": leaf},
+            {"kind": "update", "target": reference, "operator": "+", "value": expression(63)},
+            {"kind": "update", "target": {"kind": "item_access", "collection": expression(30), "key": leaf},
+             "operator": "+", "value": expression(32)},
+        ]
+        for template in bounded:
+            self.assert_structure_applied("", self.insert("", template=template))
+        excessive = copy.deepcopy(bounded)
+        excessive[0]["key"] = expression(32)
+        excessive[1]["value"] = expression(64)
+        excessive[2]["value"] = expression(33)
+        deep = reference
+        for _ in range(8):
+            deep = {"kind": "item_access", "collection": deep, "key": leaf}
+        excessive.extend([
+            {"kind": "set_item", "collection": deep, "key": leaf, "value": leaf},
+            {"kind": "update", "target": deep, "operator": "+", "value": leaf},
+        ])
+        for template in excessive:
+            with self.subTest(template=template):
+                self.assert_rejected("", self.insert("", template=template))
+        depth_eight = reference
+        for _ in range(7):
+            depth_eight = {"kind": "function_call", "name": "choose", "arguments": [{"value": depth_eight}]}
+        result = self.insert("", template={"kind": "set_item", "collection": depth_eight, "key": leaf, "value": leaf})
+        self.assert_structure_applied("", result)
+        self.assertEqual(["target/collection", "target/key", "value"],
+                         [field["id"].split("/expression/")[1] for field in expressions_in(result["analysis"])])
+
+    def test_mutation_fresh_values_require_original_and_regenerated_group_authority(self):
+        source = ("with macro.execution_group('Ready', entry_check=lambda: macro.detect_image('ready')) as group:\n"
+                  "    if group.allowed:\n        values['last'] = 1\n    else:\n        pass\n")
+        allowed, denied = self.analyze(source)["statements"][0]["blocks"][0]["statements"][0]["blocks"]
+        fresh = {"kind": "entry_result", "binding": "group"}
+        reference = {"kind": "reference", "name": "values"}
+        key = {"kind": "text", "value": "last"}
+        set_item = {"kind": "set_item", "collection": reference, "key": key, "value": fresh}
+        update = {"kind": "update", "target": {"kind": "item_access", "collection": reference, "key": key},
+                  "operator": "+", "value": {"kind": "item_access", "collection": fresh, "key": {"kind": "text", "value": "x"}}}
+        for template in (set_item, update):
+            self.assert_structure_applied(source, self.insert(source, allowed["id"], template))
+            self.assert_rejected(source, self.insert(source, denied["id"], template))
+        # These edits initially have fresh authority but their target write hides
+        # the group's owner in the regenerated candidate source.
+        group = {"kind": "reference", "name": "group"}
+        for template in ({**set_item, "collection": group},
+                         {**update, "target": group},
+                         {**update, "target": {"kind": "item_access", "collection": group, "key": key}}):
+            self.assert_rejected(source, self.insert(source, allowed["id"], template))
+        field = self.expression(self.analyze(source), "values")
+        hidden = {"kind": "item_access", "collection": group, "key": fresh}
+        self.assert_rejected(source, self.replace_expression(source, field, hidden))
+
+    def test_mutation_analysis_and_insertion_never_evaluate_collection_key_or_rhs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "not-created"
+            source = "def mark():\n    open(" + repr(str(marker)) + ", 'w').write('bad')\nitems = {}\n"
+            call = {"kind": "function_call", "name": "mark"}
+            templates = ({"kind": "set_item", "collection": call, "key": call, "value": call},
+                         {"kind": "update", "target": {"kind": "item_access", "collection": call, "key": call},
+                          "operator": "+", "value": call})
+            for template in templates:
+                result = self.insert(source, template=template)
+                self.assert_structure_applied(source, result)
+                self.assertTrue(result["analysis"]["valid"])
+            self.assertFalse(marker.exists())
+
 
 if __name__ == "__main__":
     print(f"CPython {sys.version_info.major}.{sys.version_info.minor}", flush=True)

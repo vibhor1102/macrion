@@ -186,10 +186,14 @@ private fun ExpressionDialog(
             Column(Modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val argumentIndex = selection.field.id.substringAfterLast("/argument/", "").toIntOrNull()
                 val keyword = selection.field.id.substringAfterLast("/keyword/", "")
+                val targetPart = selection.field.id.substringAfterLast("/expression/target/", "")
                 if (argumentIndex != null) Text(stringResource(R.string.operation_value_authoring_proof_argument, argumentIndex + 1),
                     style = MaterialTheme.typography.titleSmall)
                 else if (keyword.isNotEmpty()) Text(stringResource(R.string.operation_value_authoring_proof_keyword, keyword),
                     style = MaterialTheme.typography.titleSmall)
+                else if (targetPart == "collection" || targetPart == "key") Text(stringResource(
+                    if (targetPart == "collection") R.string.mutable_state_authoring_proof_collection
+                    else R.string.mutable_state_authoring_proof_key), style = MaterialTheme.typography.titleSmall)
                 Text(selection.field.sourceText, style = MaterialTheme.typography.bodySmall)
                 ProofValueEditor(draft, { draft = it }, imageTargets, colorTargets, textTargets, settings)
                 if (!canApply) Text(stringResource(R.string.source_structure_proof_stale))
@@ -235,6 +239,8 @@ private enum class ProofTemplate(val label: Int) {
     PARALLEL(R.string.source_structure_proof_parallel),
     STOP_MACRO(R.string.source_structure_proof_stop_macro),
     ASSIGN(R.string.source_structure_proof_assign),
+    SET_ITEM(R.string.mutable_state_authoring_proof_set_item),
+    UPDATE(R.string.mutable_state_authoring_proof_update),
     VALUE_IF(R.string.source_structure_proof_value_if),
     REPORT_VALUE(R.string.source_structure_proof_report_value),
     TAP_OBSERVED(R.string.source_structure_proof_tap_observed),
@@ -306,6 +312,12 @@ private fun InsertDialog(
     var forEachName by remember { mutableStateOf("item") }
     var iterableDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.LIST)) }
     var whileDraft by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.BOOLEAN)) }
+    var itemCollection by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "progress")) }
+    var itemKey by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.TEXT, text = "points")) }
+    var updateTarget by remember { mutableStateOf(ProofValueDraft(kind = ProofValueKind.REFERENCE, reference = "counter")) }
+    var mutationValue by remember { mutableStateOf(coordinateDraft("1")) }
+    var updateOperator by remember { mutableStateOf("+") }
+    var mutationPart by remember(chosen) { mutableStateOf(0) }
 
     val entryResults = selection.block.entryResults
     val delayValue = delay.toDurationValue(entryResults)
@@ -317,10 +329,17 @@ private fun InsertDialog(
     val tapDrafts = listOf(xDraft, yDraft) + if (tapDurationEnabled) listOf(tapDurationDraft) else emptyList()
     val swipeDrafts = listOf(xDraft, yDraft, endXDraft, endYDraft) +
         if (swipeDurationEnabled) listOf(swipeDurationDraft) else emptyList()
-    val tapValues = tapDrafts.toGestureValues(entryResults)
-    val swipeValues = swipeDrafts.toGestureValues(entryResults)
+    val tapValues = tapDrafts.toBoundedValues(entryResults)
+    val swipeValues = swipeDrafts.toBoundedValues(entryResults)
     val tapDuration = if (tapDurationEnabled) tapDurationDraft.toValue(entryResults) else null
     val tapDurationValid = !tapDurationEnabled || tapDuration != null
+    val itemDrafts = listOf(itemCollection, itemKey, mutationValue)
+    val updateDrafts = listOf(updateTarget, mutationValue)
+    val itemValues = itemDrafts.toBoundedValues(entryResults)
+    val updateValues = updateDrafts.toBoundedValues(entryResults)?.takeIf {
+        (it[0] is PythonSourceValue.Reference || it[0] is PythonSourceValue.ItemAccess) &&
+            proofOperators(ProofValueKind.ARITHMETIC).any { option -> option.value == updateOperator }
+    }
     val template: PythonSourceTemplate? = when (chosen) {
         ProofTemplate.REPORT -> PythonSourceTemplate.Report(text)
         ProofTemplate.DELAY -> delayValue?.let {
@@ -397,6 +416,8 @@ private fun InsertDialog(
         ProofTemplate.STOP_MACRO -> PythonSourceTemplate.StopMacro
         ProofTemplate.ASSIGN -> if (variableName.isPythonProofIdentifier()) valueDraft.toValue(entryResults)
             ?.let { PythonSourceTemplate.Assign(variableName, it) } else null
+        ProofTemplate.SET_ITEM -> itemValues?.let { PythonSourceTemplate.SetItem(it[0], it[1], it[2]) }
+        ProofTemplate.UPDATE -> updateValues?.let { PythonSourceTemplate.Update(it[0], updateOperator, it[1]) }
         ProofTemplate.VALUE_IF -> valueDraft.toValue(entryResults)?.let { PythonSourceTemplate.ValueIf(it, includeElse) }
         ProofTemplate.REPORT_VALUE -> valueDraft.toValue(entryResults)?.let { PythonSourceTemplate.ReportValue(it) }
         ProofTemplate.TAP_OBSERVED -> variableName.takeIf { it.isPythonProofIdentifier() && tapDurationValid }
@@ -449,7 +470,7 @@ private fun InsertDialog(
                         fun replacing(index: Int, draft: ProofValueDraft): Boolean =
                             (if (isSwipe) swipeDrafts else tapDrafts).mapIndexed { position, old ->
                                 if (position == index) draft else old
-                            }.gestureValuesWithinBounds()
+                            }.valuesWithinBounds()
                         ProofGestureValueEditor(xDraft, { xDraft = it },
                             if (isSwipe) R.string.gesture_authoring_proof_start_x else R.string.gesture_authoring_proof_x,
                             imageTargets, colorTargets, textTargets, settings, canReplace = { replacing(0, it) })
@@ -464,14 +485,14 @@ private fun InsertDialog(
                             ProofGestureDurationEditor(swipeDurationEnabled, { swipeDurationEnabled = it },
                                 swipeDurationDraft, { swipeDurationDraft = it }, imageTargets, colorTargets, textTargets, settings,
                                 R.string.gesture_authoring_proof_swipe_duration_notice,
-                                canReplace = { (listOf(xDraft, yDraft, endXDraft, endYDraft) + it).gestureValuesWithinBounds() })
+                                canReplace = { (listOf(xDraft, yDraft, endXDraft, endYDraft) + it).valuesWithinBounds() })
                         } else {
                             ProofGestureDurationEditor(tapDurationEnabled, { tapDurationEnabled = it },
                                 tapDurationDraft, { tapDurationDraft = it }, imageTargets, colorTargets, textTargets, settings,
                                 R.string.gesture_authoring_proof_tap_duration_notice,
-                                canReplace = { (listOf(xDraft, yDraft) + it).gestureValuesWithinBounds() })
+                                canReplace = { (listOf(xDraft, yDraft) + it).valuesWithinBounds() })
                         }
-                        if (!(if (isSwipe) swipeDrafts else tapDrafts).gestureValuesWithinBounds()) {
+                        if (!(if (isSwipe) swipeDrafts else tapDrafts).valuesWithinBounds()) {
                             Text(stringResource(R.string.gesture_authoring_proof_value_limits),
                                 style = MaterialTheme.typography.bodySmall)
                         }
@@ -578,6 +599,55 @@ private fun InsertDialog(
                                 !variableName.isPythonProofIdentifier())
                         }
                         ProofValueEditor(valueDraft, { valueDraft = it }, imageTargets, colorTargets, textTargets, settings)
+                    }
+                    ProofTemplate.SET_ITEM, ProofTemplate.UPDATE -> {
+                        val settingItem = chosen == ProofTemplate.SET_ITEM
+                        val drafts = if (settingItem) itemDrafts else updateDrafts
+                        val labels = if (settingItem) listOf(R.string.mutable_state_authoring_proof_collection,
+                            R.string.mutable_state_authoring_proof_key, R.string.collection_authoring_proof_value)
+                        else listOf(R.string.mutable_state_authoring_proof_target, R.string.collection_authoring_proof_value)
+                        Text(stringResource(if (settingItem) R.string.mutable_state_authoring_proof_set_notice
+                            else R.string.mutable_state_authoring_proof_update_notice), style = MaterialTheme.typography.bodySmall)
+                        labels.forEachIndexed { index, label ->
+                            TextButton(enabled = mutationPart != index, onClick = { mutationPart = index }) {
+                                Text(stringResource(R.string.mutable_state_authoring_proof_part,
+                                    stringResource(label), drafts[index].collectionSummary()))
+                            }
+                        }
+                        if (!settingItem) {
+                            Text(stringResource(R.string.mutable_state_authoring_proof_operator), style = MaterialTheme.typography.titleSmall)
+                            proofOperators(ProofValueKind.ARITHMETIC).chunked(3).forEach { options ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    options.forEach { option ->
+                                        TextButton(enabled = updateOperator != option.value,
+                                            onClick = { updateOperator = option.value }) { Text(option.value + "=") }
+                                    }
+                                }
+                            }
+                            Text(updateOperator + "=", style = MaterialTheme.typography.labelMedium)
+                        }
+                        fun replacing(next: ProofValueDraft) = drafts.mapIndexed { index, old ->
+                            if (index == mutationPart) next else old
+                        }
+                        fun changePart(next: ProofValueDraft) {
+                            if (settingItem) when (mutationPart) {
+                                0 -> itemCollection = next
+                                1 -> itemKey = next
+                                else -> mutationValue = next
+                            } else if (mutationPart == 0) updateTarget = next else mutationValue = next
+                        }
+                        ProofNestedForm {
+                            Text(stringResource(labels[mutationPart]), style = MaterialTheme.typography.titleSmall)
+                            key(chosen, mutationPart) {
+                                ProofValueEditor(drafts[mutationPart], ::changePart, imageTargets, colorTargets, textTargets, settings,
+                                    canReplace = { replacing(it).valuesWithinBounds() },
+                                    allowedKinds = if (!settingItem && mutationPart == 0)
+                                        setOf(ProofValueKind.REFERENCE, ProofValueKind.ITEM_ACCESS) else null)
+                            }
+                        }
+                        if ((if (settingItem) itemValues else updateValues) == null) {
+                            Text(stringResource(R.string.mutable_state_authoring_proof_invalid), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     ProofTemplate.TAP_OBSERVED -> {
                         ProofField(variableName, { variableName = it }, R.string.source_structure_proof_variable_name,
@@ -961,11 +1031,11 @@ private fun PythonSourceValue.toProofDraft(): ProofValueDraft = when (this) {
     is PythonSourceValue.Unary -> ProofValueDraft(kind = ProofValueKind.UNARY, operator = operator, operand = operand.toProofDraft())
 }
 
-private fun List<ProofValueDraft>.gestureValuesWithinBounds(): Boolean =
+private fun List<ProofValueDraft>.valuesWithinBounds(): Boolean =
     sumOf { it.nodeCount } <= 64 && all { it.withinBounds() }
 
-private fun List<ProofValueDraft>.toGestureValues(entryResults: List<PythonSourceEntryResult>? = null): List<PythonSourceValue>? {
-    if (!gestureValuesWithinBounds()) return null
+private fun List<ProofValueDraft>.toBoundedValues(entryResults: List<PythonSourceEntryResult>? = null): List<PythonSourceValue>? {
+    if (!valuesWithinBounds()) return null
     return map { it.toValue(entryResults) ?: return null }
 }
 
@@ -1054,10 +1124,12 @@ private fun ProofValueEditor(
     settings: List<Pair<String, String>>,
     literalOnly: Boolean = false,
     canReplace: (ProofValueDraft) -> Boolean = { it.withinBounds() },
+    allowedKinds: Set<ProofValueKind>? = null,
 ) {
     val entryResults = LocalProofEntryResults.current
     Text(stringResource(R.string.source_structure_proof_value_type), style = MaterialTheme.typography.titleSmall)
     ProofValueKind.entries.filter { (!literalOnly || it in proofDefaultValueKinds) &&
+        (allowedKinds == null || it in allowedKinds) &&
         (it != ProofValueKind.ENTRY_RESULT || entryResults.isNotEmpty()) }.chunked(2).forEach { options ->
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             options.forEach { option ->

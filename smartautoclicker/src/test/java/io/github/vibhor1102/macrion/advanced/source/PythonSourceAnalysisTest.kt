@@ -1399,6 +1399,142 @@ class PythonSourceAnalysisTest {
         assertEquals(8, calls)
     }
 
+    @Test
+    fun `mutation transport preserves typed item inputs and genuine arithmetic update operators`() = runTest {
+        val collection = PythonSourceValue.ItemAccess(PythonSourceValue.Reference("progress"),
+            PythonSourceValue.TextLiteral("routes:🙂"))
+        val key = PythonSourceValue.TupleLiteral(listOf(PythonSourceValue.IntegerLiteral(1), PythonSourceValue.IntegerLiteral(2)))
+        val value = PythonSourceValue.ListLiteral(listOf(PythonSourceValue.DecimalLiteral(-0.0)))
+        val target = PythonSourceValue.ItemAccess(collection, key)
+        val operators = listOf("+", "-", "*", "/", "//", "%", "**")
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals("# exact\r\n", arguments.first())
+            val request = JSONObject(arguments.last())
+            assertEquals("revision", request.getString("revision"))
+            assertEquals("statement", request.getString("block_id"))
+            val template = request.getJSONObject("template")
+            val item = if (calls == 0) {
+                assertEquals(setOf("kind", "collection", "key", "value"), template.keys().asSequence().toSet())
+                assertEquals("set_item", template.getString("kind"))
+                template
+            } else {
+                assertEquals(setOf("kind", "target", "operator", "value"), template.keys().asSequence().toSet())
+                assertEquals("update", template.getString("kind"))
+                assertEquals(operators[calls - 1], template.getString("operator"))
+                template.getJSONObject("target").also { assertEquals("item_access", it.getString("kind")) }
+            }
+            val nested = item.getJSONObject("collection")
+            assertEquals("item_access", nested.getString("kind"))
+            assertEquals("progress", nested.getJSONObject("collection").getString("name"))
+            assertEquals("routes:🙂", nested.getJSONObject("key").getString("value"))
+            assertEquals("tuple", item.getJSONObject("key").getString("kind"))
+            assertEquals(2, item.getJSONObject("key").getJSONArray("items").length())
+            assertEquals("-0.0", template.getJSONObject("value").getJSONArray("items").getJSONObject(0).get("value"))
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson("# exact\r\n"))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        val templates = listOf(PythonSourceTemplate.SetItem(collection, key, value)) +
+            operators.map { PythonSourceTemplate.Update(target, it, value) }
+        templates.forEach { analyzer.applyStructure("# exact\r\n",
+            PythonSourceStructureRequest.Insert("revision", "statement", null, it)) }
+        assertEquals(8, calls)
+    }
+
+    @Test
+    fun `mutation serialization shares one budget and rejects unsupported targets and operators before transport`() = runTest {
+        val leaf = PythonSourceValue.IntegerLiteral(1)
+        val reference = PythonSourceValue.Reference("items")
+        fun expression(nodes: Int) = PythonSourceValue.FunctionCall("choose", List(nodes - 1) { PythonSourceArgument(leaf) })
+        var depthEight: PythonSourceValue = reference
+        repeat(7) { depthEight = PythonSourceValue.FunctionCall("choose", listOf(PythonSourceArgument(depthEight))) }
+        val bounded = listOf(
+            PythonSourceTemplate.SetItem(expression(32), expression(31), leaf),
+            PythonSourceTemplate.SetItem(depthEight, leaf, leaf),
+            PythonSourceTemplate.Update(reference, "+", expression(63)),
+            PythonSourceTemplate.Update(PythonSourceValue.ItemAccess(expression(30), leaf), "+", expression(32)),
+        )
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        bounded.forEach { analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null, it)) }
+        assertEquals(bounded.size, calls)
+        val cyclicItems = mutableListOf<PythonSourceValue>()
+        val cyclic = PythonSourceValue.ListLiteral(cyclicItems)
+        cyclicItems.add(cyclic)
+        val invalid = listOf(
+            PythonSourceTemplate.SetItem(expression(32), expression(32), leaf),
+            PythonSourceTemplate.SetItem(PythonSourceValue.ListLiteral(listOf(depthEight)), leaf, leaf),
+            PythonSourceTemplate.SetItem(reference, leaf, cyclic),
+            PythonSourceTemplate.Update(reference, "+", expression(64)),
+            PythonSourceTemplate.Update(PythonSourceValue.ItemAccess(expression(30), leaf), "+", expression(33)),
+            PythonSourceTemplate.Update(PythonSourceValue.ItemAccess(depthEight, leaf), "+", leaf),
+            PythonSourceTemplate.Update(leaf, "+", leaf),
+            PythonSourceTemplate.Update(PythonSourceValue.EntryResult("group"), "+", leaf),
+            PythonSourceTemplate.Update(PythonSourceValue.ListLiteral(emptyList()), "+", leaf),
+            PythonSourceTemplate.Update(reference, "and", leaf),
+            PythonSourceTemplate.Update(reference, "==", leaf),
+            PythonSourceTemplate.Update(reference, "+=", leaf),
+            PythonSourceTemplate.Update(reference, "\nraise RuntimeError()", leaf),
+        )
+        invalid.forEach { template ->
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null, template))
+                throw AssertionError("Expected mutation validation rejection for $template")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        assertEquals("Rejected mutations must not reach the backend", bounded.size, calls)
+    }
+
+    @Test
+    fun `mutation child projection and exact replacement retain parser owned paths and fresh scope metadata`() = runTest {
+        val source = "résumé['last'] += 1  # 🙂 exact\r\n"
+        val values = listOf(
+            Triple("target/collection", "résumé", JSONObject().put("kind", "reference").put("name", "résumé")),
+            Triple("target/key", "'last'", JSONObject().put("kind", "text").put("value", "last")),
+            Triple("value", "1", JSONObject().put("kind", "int").put("value", 1)),
+        )
+        val expressions = JSONArray(values.map { (path, text, value) ->
+            JSONObject().put("id", "statement/0/expression/$path").put("source_text", text).put("value", value)
+                .put("span", JSONObject().put("start", source.indexOf(text)).put("end", source.indexOf(text) + text.length))
+                .put("entry_results", JSONArray().put(JSONObject().put("binding", "group").put("label", "Ready")))
+        })
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            if (calls++ == 0) {
+                assertEquals("analyze_source", function)
+                analysisJson(source).put("statements", JSONArray().put(
+                    statementJson("statement/0", "AugAssign", "Update item", source.length).put("expressions", expressions),
+                )).toString()
+            } else {
+                assertEquals("apply_structure", function)
+                val request = JSONObject(arguments.last())
+                assertEquals("replace_expression", request.getString("operation"))
+                assertEquals("statement/0/expression/target/key", request.getString("field_id"))
+                assertEquals("entry_result", request.getJSONObject("value").getString("kind"))
+                assertEquals("group", request.getJSONObject("value").getString("binding"))
+                JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                    .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+            }
+        }, UnconfinedTestDispatcher(testScheduler))
+        val projected = analyzer.analyze(source).statements.single().expressions
+        assertEquals(values.map { "statement/0/expression/${it.first}" }, projected.map { it.id })
+        assertEquals(values.map { it.second }, projected.map { it.sourceText })
+        assertEquals(listOf(PythonSourceValue.Reference("résumé"), PythonSourceValue.TextLiteral("last"),
+            PythonSourceValue.IntegerLiteral(1)), projected.map { it.value })
+        projected.forEach { assertEquals(listOf(PythonSourceEntryResult("group", "Ready")), it.entryResults) }
+        analyzer.applyStructure(source, PythonSourceStructureRequest.ReplaceExpression("revision",
+            projected[1].id, PythonSourceValue.EntryResult("group")))
+        assertEquals(2, calls)
+    }
+
     private fun analysisJson(source: String): JSONObject = JSONObject()
         .put("source", source).put("revision", "revision:$source").put("valid", true)
         .put("diagnostics", JSONArray()).put("statements", JSONArray())

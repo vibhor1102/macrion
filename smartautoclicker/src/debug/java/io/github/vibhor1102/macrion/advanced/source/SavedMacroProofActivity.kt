@@ -229,6 +229,12 @@ class SavedMacroProofActivity : ComponentActivity() {
                                 ) { Text(stringResource(R.string.collection_saved_proof_create)) }
                                 Text(stringResource(R.string.collection_saved_proof_create_notice))
                                 OutlinedButton(
+                                    onClick = { selected = null; viewModel.createMutableStateProof() },
+                                    enabled = !viewModel.busy && !state.isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.mutable_state_saved_proof_create)) }
+                                Text(stringResource(R.string.mutable_state_saved_proof_create_notice))
+                                OutlinedButton(
                                     onClick = { selected = null; viewModel.createMovingTargetProof(capturedDisplaySize()) },
                                     enabled = !viewModel.busy && !state.isApplying,
                                     modifier = Modifier.fillMaxWidth(),
@@ -972,6 +978,12 @@ internal class SavedMacroProofViewModel(
 
     fun createCollectionsProof() = createPreparedProof(
         "Collections proof", "collections.py", settings = emptyList(), localOnly = true,
+    )
+
+    fun createMutableStateProof() = createPreparedProof(
+        "Mutable state proof", "mutable-state.py", settings = listOf(
+            AdvancedSettingDeclaration("reward_points", "Reward points", AdvancedSettingValue.IntegerValue(3)),
+        ), localOnly = true,
     )
 
     fun createMovingTargetProof(dimensions: Point) = createPreparedProof(

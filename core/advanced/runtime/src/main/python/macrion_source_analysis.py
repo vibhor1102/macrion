@@ -683,10 +683,44 @@ def _action_arguments(call):
         [("keyword/" + option.arg, option.value) for option in call.keywords]
 
 
+def _mutation_target_fields(target, item_inputs=False):
+    """Recognize one bounded target, exposing only its Load-context item inputs."""
+    if not isinstance(target, (ast.Name, ast.Subscript)):
+        return None
+    try:
+        # Recognition never offers the Store-context target itself as a value
+        # field. A nested subscript's collection and key remain ordinary loads.
+        if item_inputs and isinstance(target, ast.Subscript):
+            # SetItem budgets its collection/key as ordinary top-level inputs;
+            # its generated Store wrapper is not an additional value node/depth.
+            budget = [64]
+            _value_source(_project_value(target.value), budget)
+            _value_source(_project_value(target.slice), budget)
+        else:
+            _value_source(_project_value(target))
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return None
+    if isinstance(target, ast.Name):
+        return []
+    return [("target/collection", target.value), ("target/key", target.slice)]
+
+
 def _expression_fields(statement, statement_id, positions, tokens, entry_results):
     candidates = []
     if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+        if len(targets) == 1:
+            target_fields = _mutation_target_fields(targets[0], item_inputs=True)
+            if target_fields is not None:
+                candidates.extend(target_fields)
+        # Existing assignment RHS edits remain safe regardless of whether its
+        # targets are supported by the new mutation forms.
         candidates.append(("value", statement.value))
+    elif isinstance(statement, ast.AugAssign) and type(statement.op) in _BINARY_OPERATORS:
+        target_fields = _mutation_target_fields(statement.target)
+        if target_fields is not None:
+            candidates.extend(target_fields)
+            candidates.append(("value", statement.value))
     elif isinstance(statement, (ast.If, ast.While)):
         candidates.append(("test", statement.test))
     elif isinstance(statement, ast.Return) and statement.value is not None:
@@ -1366,6 +1400,26 @@ def _template_source(template, tree, block):
     if kind == "assign":
         require_keys({"name", "value"})
         return identifier() + " = " + _value_source(template["value"])
+    if kind == "set_item":
+        require_keys({"collection", "key", "value"})
+        budget = [64]
+        collection = _value_source(template["collection"], budget)
+        key = _value_source(template["key"], budget)
+        value = _value_source(template["value"], budget)
+        return "(" + collection + ")[" + key + "] = " + value
+    if kind == "update":
+        require_keys({"target", "operator", "value"})
+        target = template["target"]
+        if not isinstance(target, dict) or target.get("kind") not in ("reference", "item_access"):
+            raise ValueError("An update needs a variable or item target.")
+        operator = template["operator"]
+        if not isinstance(operator, str) or operator not in _BINARY_OPERATORS.values():
+            raise ValueError("Choose a supported Python arithmetic update.")
+        budget = [64]
+        rendered_target = _value_source(target, budget)
+        value = _value_source(template["value"], budget)
+        # Preserve Python's in-place operation and once-only item target lookup.
+        return rendered_target + " " + operator + "= " + value
     if kind == "value_if":
         require_keys({"value", "include_else"})
         if type(template["include_else"]) is not bool:

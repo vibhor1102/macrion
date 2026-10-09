@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Internal architecture proof controls, not approved production UI. -->
+    <string name="mutable_state_saved_proof_create" translatable="false">Create mutable state proof</string>
+    <string name="mutable_state_saved_proof_create_notice" translatable="false">Load the prepared macro and press Play: it updates nested reward items, increments a counter and keeps a shared list alias. Default Reward points 3 reports two rounds and total 10. Change Reward points to 5 and replay for total 12. In Structure, change the first item assignment in update_rewards from 4 to 6 for another 2 points. No playground, screen targets or gestures are used.</string>
+</resources>

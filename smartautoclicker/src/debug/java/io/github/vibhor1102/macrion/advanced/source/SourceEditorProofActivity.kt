@@ -240,11 +240,16 @@ internal fun SourceStatements(
                             TextButton(enabled = canEdit, onClick = { onEditExpression(field) }) {
                                 val argumentIndex = field.id.substringAfterLast("/argument/", "").toIntOrNull()
                                 val keyword = field.id.substringAfterLast("/keyword/", "").takeIf(String::isNotEmpty)
+                                val targetPart = field.id.substringAfterLast("/expression/target/", "")
                                 Text(when {
                                     argumentIndex != null -> stringResource(R.string.operation_parameter_edit_argument,
                                         argumentIndex + 1, field.sourceText)
                                     keyword != null -> stringResource(R.string.operation_parameter_edit_keyword,
                                         keyword, field.sourceText)
+                                    targetPart == "collection" -> stringResource(R.string.mutable_state_authoring_proof_edit_collection,
+                                        field.sourceText)
+                                    targetPart == "key" -> stringResource(R.string.mutable_state_authoring_proof_edit_key,
+                                        field.sourceText)
                                     else -> stringResource(R.string.control_flow_authoring_proof_expression_field, field.sourceText)
                                 })
                             }
