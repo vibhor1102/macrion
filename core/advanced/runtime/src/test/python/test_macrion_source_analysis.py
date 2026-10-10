@@ -136,6 +136,64 @@ class SourceAnalysisTests(unittest.TestCase):
         request.update(overrides)
         return json.loads(analyzer.apply_structure(source, json.dumps(request)))
 
+    def rename(self, source, statement_id, name, **overrides):
+        request = {"revision": self.analyze(source)["revision"], "operation": "rename",
+                   "statement_id": statement_id, "name": name}
+        request.update(overrides)
+        return json.loads(analyzer.apply_structure(source, json.dumps(request)))
+
+    def test_names_preserve_code_and_user_comments_through_move_and_remove(self):
+        source = "macro.tap(10, 20, duration=.5)  # timing matters\r\nmacro.sleep(1)\r\n"
+        named = self.rename(source, "statement/0", 'Collect "reward" 🎁')
+        self.assert_structure_applied(source, named)
+        changed = named["analysis"]["source"]
+        self.assertIn("# timing matters", changed)
+        self.assertEqual('Collect "reward" 🎁', named["analysis"]["statements"][0]["name"])
+        moved = self.move(changed, "statement/0", 1)
+        self.assert_structure_applied(changed, moved)
+        self.assertEqual('Collect "reward" 🎁', moved["analysis"]["statements"][1]["name"])
+        removed = self.rename(changed, "statement/0", "")
+        self.assert_structure_applied(changed, removed)
+        self.assertEqual(source, removed["analysis"]["source"])
+
+    def test_names_survive_compound_children_edits_and_delete_with_the_owner(self):
+        source = "if macro.find_image('start'):\n    macro.tap(10, 20)\nelse:\n    macro.sleep(1)\nmacro.report('done')\n"
+        named = self.rename(source, "statement/0", "Start battle")
+        self.assert_structure_applied(source, named)
+        changed = named["analysis"]["source"]
+        self.assertTrue(named["analysis"]["statements"][0]["can_delete"])
+        child = self.rename(changed, "statement/0/body/0", "Confirm")
+        self.assert_structure_applied(changed, child)
+        deleted = self.delete(child["analysis"]["source"], "statement/0")
+        self.assert_structure_applied(child["analysis"]["source"], deleted)
+        self.assertNotIn("macrion-name", deleted["analysis"]["source"])
+        self.assertIn("macro.report('done')", deleted["analysis"]["source"])
+        tail = self.rename(changed, "statement/0/orelse/0", "Wait")
+        deleted_tail = self.delete(tail["analysis"]["source"], "statement/0")
+        self.assert_structure_applied(tail["analysis"]["source"], deleted_tail)
+        self.assertNotIn("macrion-name", deleted_tail["analysis"]["source"])
+        leaf = self.rename("macro.tap(10, 20)\n", "statement/0", "Tap reward")
+        deleted_leaf = self.delete(leaf["analysis"]["source"], "statement/0")
+        self.assert_structure_applied(leaf["analysis"]["source"], deleted_leaf)
+        self.assertNotIn("macrion-name", deleted_leaf["analysis"]["source"])
+
+    def test_naming_rejects_shared_lines_stale_edits_and_multiline_names(self):
+        source = "macro.tap(1, 2)\n"
+        for name in ("a\nb", "a" * 161):
+            self.assertFalse(self.rename(source, "statement/0", name)["applied"])
+        self.assertFalse(self.rename(source, "statement/0", "New", revision="stale")["applied"])
+        shared = "macro.tap(1, 2); macro.sleep(1)\n"
+        self.assertFalse(self.rename(shared, "statement/0", "New")["applied"])
+        self.assertFalse(self.rename("if True: macro.tap(1, 2)\n", "statement/0", "New")["applied"])
+
+    def test_multiline_gesture_name_and_nested_user_comments_are_preserved(self):
+        source = "macro.tap(\n    10,  # coordinate\n    20,\n)\n"
+        named = self.rename(source, "statement/0", "Target")
+        self.assert_structure_applied(source, named)
+        self.assertIn("# coordinate", named["analysis"]["source"])
+        self.assertEqual("Target", named["analysis"]["statements"][0]["name"])
+        self.assertFalse(named["analysis"]["statements"][0]["can_delete"])
+
     def replace_group_options(self, source, statement_id="statement/0", name="Updated", policy="cancel", **overrides):
         request = {"revision": self.analyze(source)["revision"], "operation": "replace_execution_group_options",
                    "statement_id": statement_id, "name": name, "policy": policy}

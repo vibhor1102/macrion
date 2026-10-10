@@ -277,4 +277,6 @@
     <string name="advanced_gesture_start">Start delay (seconds)</string>
     <string name="advanced_gesture_invalid_timing">Each touch needs a positive duration and must end within 60 seconds.</string>
     <string name="advanced_step_options">Edit options</string>
+    <string name="advanced_if_image">If image detected</string>
+    <string name="advanced_branch_actions">Actions</string>
 </resources>

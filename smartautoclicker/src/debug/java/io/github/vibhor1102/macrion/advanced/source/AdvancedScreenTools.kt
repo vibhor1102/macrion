@@ -144,3 +144,28 @@ internal fun recordedGesturePythonLiteral(json: String): String {
     }
     return render(JSONArray(json))
 }
+
+/** A fixed gesture handle changes only its coordinates/path, preserving other Python inputs. */
+internal fun movedScreenGestureSource(source: String, statement: PythonSourceStatement, moved: ItemBriefDescription): String? {
+    val gesture = statement.gesture
+    if (gesture != null) {
+        val span = gesture.span
+        return source.replaceRange(span.start, span.end, "macro.gesture(${recordedGesturePythonLiteral(recordedGestureJson(moved))})")
+    }
+    val points = when (moved) {
+        is ClickDescription -> listOfNotNull(moved.position)
+        is SwipeDescription -> listOfNotNull(moved.from, moved.to)
+        else -> return null
+    }
+    val names = if (points.size == 1) listOf("x", "y") else listOf("start_x", "start_y", "end_x", "end_y")
+    val values = points.flatMap { listOf(it.x.toLong(), it.y.toLong()) }
+    if (values.size != names.size) return null
+    val patches = names.mapIndexed { index, name ->
+        val field = statement.expressions.firstOrNull { it.id.endsWith("/argument/$index") || it.id.endsWith("/keyword/$name") }
+            ?: return null
+        field.span to values[index].toString()
+    }
+    var result = source
+    patches.sortedByDescending { it.first.start }.forEach { (span, value) -> result = result.replaceRange(span.start, span.end, value) }
+    return result
+}

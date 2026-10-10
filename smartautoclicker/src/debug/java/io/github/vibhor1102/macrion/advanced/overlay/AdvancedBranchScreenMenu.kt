@@ -18,7 +18,12 @@ import io.github.vibhor1102.macrion.advanced.source.*
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
-import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.PositionSelectorMenu
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.focusedHandlePosition
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.withFocusedHandleMoved
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.MoveToDialog
+import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ActionCarouselDescription
+import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.NumberedActionPreview
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBriefMenu
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
@@ -85,12 +90,13 @@ internal class AdvancedBranchScreenMenu(
     private fun updatePreview() {
         val index = getFocusedItemIndex()
         val selected = rows.getOrNull(index)
-        briefViewBinding.viewBrief.setDescription(selected?.screenGesture())
+        val previews = rows.mapIndexedNotNull { order, row -> row.screenGesture()?.let { NumberedActionPreview(order + 1, it) } }
+        briefViewBinding.viewBrief.setDescription(ActionCarouselDescription(previews, index + 1))
         briefViewBinding.updateControls(ItemBriefControlsState(
             indexText = "${if (rows.isEmpty()) 0 else index + 1}/${rows.size}",
             canDelete = selected?.canDelete == true && !previewBusy,
             canReorder = rows.size > 1 && !previewBusy,
-            canSelectPosition = false,
+            canSelectPosition = rows.size > 1 && !previewBusy,
             canPlay = selected?.screenGesture() != null && !previewBusy,
         ))
     }
@@ -183,6 +189,31 @@ internal class AdvancedBranchScreenMenu(
                 }
             }), hideCurrent = true)
     }
+    override fun onItemPositionCardClicked(index: Int, itemCount: Int) {
+        if (itemCount < 2) return
+        overlayManager.navigateTo(context, MoveToDialog(theme = UiR.style.AppTheme, defaultValue = index + 1,
+            itemCount = itemCount, titleRes = OverlayR.string.dialog_jump_to_title,
+            onValueSelected = { briefViewBinding.scrollToItem((it - 1).coerceIn(0, itemCount - 1)) }))
+    }
+
+    override fun onHandleMoved(move: BriefHandleMove): (() -> Boolean)? {
+        val before = controller.state.value
+        if (!before.canEditStructure || previewBusy || getFocusedItemBrief()?.id != move.actionId) return null
+        val selected = getFocusedItemBrief()?.data as? PythonSourceStatement ?: return null
+        val description = selected.screenGesture() ?: return null
+        val bounds = displayConfigManager.displayConfig.sizePx
+        if (!move.newPosition.x.isFinite() || !move.newPosition.y.isFinite() ||
+            move.newPosition.x !in 0f..bounds.x.toFloat() || move.newPosition.y !in 0f..bounds.y.toFloat() ||
+            description.focusedHandlePosition(move.handle) != move.handle.position) return null
+        val moved = description.withFocusedHandleMoved(move.handle, move.newPosition)
+        val changed = movedScreenGestureSource(before.source, selected, moved) ?: return null
+        if (changed == before.source) return null
+        controller.setSource(changed)
+        return {
+            if (controller.state.value.source == changed) { controller.setSource(before.source); true } else false
+        }
+    }
+
     override fun onPlayItemClicked(index: Int) {
         val description = rows.getOrNull(index)?.screenGesture() ?: return
         if (previewBusy) return
@@ -205,7 +236,7 @@ internal fun PythonSourceAnalysis.findBranch(id: String): PythonSourceBlock? {
     }
     return rootBlock?.let(::visit)
 }
-private fun screenTitle(statement: PythonSourceStatement): String = when {
+private fun screenTitle(statement: PythonSourceStatement): String = statement.name ?: when {
     statement.gesture != null -> "Recorded gesture"
     statement.title.startsWith("macro.tap(") -> "Tap"
     statement.title.startsWith("macro.swipe(") -> "Swipe"

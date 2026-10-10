@@ -147,6 +147,7 @@ internal fun AdvancedMacroEditorScreen(
     val sourceState = current.sourceState
     val draft = current.draft
     val analysis = sourceState?.analysis?.takeIf { it.source == sourceState.source }
+    val tools = LocalAdvancedScreenTools.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val busy = current.busy || sourceState?.isApplying == true
@@ -221,6 +222,18 @@ internal fun AdvancedMacroEditorScreen(
         ui.child = AdvancedNativeChild.Step(AdvancedStepRequest.Edit(liveAnalysis.revision, statement, block),
             snapshot.draft ?: return, snapshot.generation)
     }
+    fun editOnScreen(block: PythonSourceBlock, title: String) {
+        val snapshot = session.state.value
+        val liveAnalysis = snapshot.sourceState?.analysis ?: return
+        val original = snapshot.draft ?: return
+        if (snapshot.sourceState?.canEditStructure != true || snapshot.busy || !liveAnalysis.hasBlockIdentity(block)) return
+        tools?.invoke(AdvancedScreenTool.Branch(title, original, block, onConfirm = { updated ->
+            val live = session.state.value
+            live.generation == snapshot.generation && live.draft?.source == original.source && !live.busy &&
+                session.updateSourceDraft(snapshot.generation, updated, null, null)
+        }))
+    }
+
     fun insertStep(block: PythonSourceBlock, before: String? = null) {
         val snapshot = session.state.value
         val liveAnalysis = snapshot.sourceState?.analysis ?: return
@@ -320,6 +333,12 @@ internal fun AdvancedMacroEditorScreen(
                                     modifier = Modifier.combinedClickable(enabled = !busy, onClick = { ui.unitPicker = true })
                                         .heightIn(min = 56.dp),
                                 )
+                                if (tools != null) TextButton(enabled = canEdit, onClick = {
+                                    ui.outline.selectedUnit?.let { editOnScreen(it.block, it.title) }
+                                }) {
+                                    Icon(painterResource(UiR.drawable.ic_gesture_record), null, Modifier.size(24.dp))
+                                    Text(stringResource(R.string.advanced_screen_edit), Modifier.padding(start = 8.dp))
+                                }
                                 if (ui.outline.focusPath.isNotEmpty()) {
                                     TextButton(onClick = { ui.outline = ui.outlineController.clearFocus() }) {
                                         Icon(painterResource(UiR.drawable.ic_back), null, Modifier.size(20.dp))
@@ -336,11 +355,18 @@ internal fun AdvancedMacroEditorScreen(
                                             onEdit = { when (row) {
                                                 is AdvancedEditorOutlineRow.Step -> editStep(row.statement, row.parentBlock)
                                                 is AdvancedEditorOutlineRow.Branch -> {
-                                                    val parent = analysis.statements.parentOf(row.owner.id, analysis.rootBlock)
-                                                    if (parent != null) editStep(row.owner, parent)
+                                                    if (tools != null) editOnScreen(row.block, row.owner.name ?: row.label)
+                                                    else analysis.statements.parentOf(row.owner.id, analysis.rootBlock)?.let { editStep(row.owner, it) }
                                                 }
                                                 is AdvancedEditorOutlineRow.Add -> insertStep(row.block)
                                             } },
+                                            onScreen = if (tools == null) null else when (row) {
+                                                is AdvancedEditorOutlineRow.Step -> row.statement.screenBranches().firstOrNull()?.let { body ->
+                                                    { editOnScreen(body, displayTitle(row.statement, row.summary)) }
+                                                }
+                                                is AdvancedEditorOutlineRow.Branch -> ({ editOnScreen(row.block, row.label) })
+                                                else -> null
+                                            },
                                             onToggle = { ui.outline = ui.outlineController.toggleCollapsed(row.key) },
                                             onMenu = { ui.contextKey = row.key },
                                             onDismissMenu = { ui.contextKey = null },
@@ -583,6 +609,7 @@ private fun OutlineRow(
     enabled: Boolean,
     menuOpen: Boolean,
     onEdit: () -> Unit,
+    onScreen: (() -> Unit)?,
     onToggle: () -> Unit,
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
@@ -623,6 +650,9 @@ private fun OutlineRow(
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (row is AdvancedEditorOutlineRow.Add) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (onScreen != null) IconButton(enabled = enabled, onClick = onScreen) {
+                Icon(painterResource(UiR.drawable.ic_gesture_record), stringResource(R.string.advanced_screen_edit))
             }
             if (row is AdvancedEditorOutlineRow.Step && row.statement.blocks.isNotEmpty()) {
                 IconButton(enabled = enabled, onClick = onToggle,
@@ -682,6 +712,7 @@ private fun PythonSourceAnalysis.hasBlockIdentity(selected: PythonSourceBlock): 
 @Composable
 private fun displaySummary(row: AdvancedEditorOutlineRow, draft: AdvancedMacroDraft): String? {
     if (row !is AdvancedEditorOutlineRow.Step) return null
+    row.statement.name?.let { return it }
     if (row.statement.executionGroup != null && row.symbol == AdvancedEditorSymbol.IF) {
         val predicate = row.statement.expressions.firstOrNull { it.id.endsWith("/expression/entry_predicate") }?.value
         if (predicate != null) return stringResource(R.string.advanced_condition_if_summary,
@@ -759,3 +790,5 @@ private fun AdvancedEditorSymbol.drawable(): Int = when (this) {
     AdvancedEditorSymbol.IMPORT -> UiR.drawable.ic_download
     AdvancedEditorSymbol.CODE -> R.drawable.ic_advanced_code
 }
+
+internal fun displayTitle(statement: PythonSourceStatement, fallback: String): String = statement.name ?: fallback

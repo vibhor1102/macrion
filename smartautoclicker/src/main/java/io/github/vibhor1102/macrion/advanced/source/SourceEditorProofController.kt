@@ -272,6 +272,16 @@ internal class SourceEditorProofController(
         )
     }
 
+    fun renameStatement(statement: PythonSourceStatement, name: String) {
+        if (closed) return
+        val current = mutableState.value
+        val analysis = current.analysis
+        if (!current.canEditStructure || analysis == null || !statement.canRename ||
+            !analysis.statements.containsStatement(statement)) return
+        applyStructure(current, PythonSourceStructureRequest.Rename(analysis.revision, statement.id, name),
+            "Updated the step name.")
+    }
+
     fun moveStatement(statement: PythonSourceStatement, direction: Int) {
         if (closed) return
         val current = mutableState.value

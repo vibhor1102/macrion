@@ -106,6 +106,8 @@ data class PythonSourceStatement(
     val matchedTap: PythonSourceMatchedTap? = null,
     val gesture: PythonSourceGesture? = null,
     val flowLabel: String? = null,
+    val name: String? = null,
+    val canRename: Boolean = false,
 )
 
 data class PythonSourceGesture(val strokes: String, val span: PythonSourceSpan)
@@ -368,6 +370,8 @@ sealed interface PythonSourceStructureRequest {
         }
     }
 
+    data class Rename(override val revision: String, val statementId: String, val name: String) : PythonSourceStructureRequest
+
     data class ReplaceExpression(
         override val revision: String,
         val fieldId: String,
@@ -485,6 +489,11 @@ class PythonSourceAnalyzer(
                 is PythonSourceStructureRequest.Delete -> {
                     put("operation", "delete")
                     put("statement_id", request.statementId)
+                }
+                is PythonSourceStructureRequest.Rename -> {
+                    put("operation", "rename")
+                    put("statement_id", request.statementId)
+                    put("name", request.name)
                 }
                 is PythonSourceStructureRequest.Move -> {
                     put("operation", "move")
@@ -614,6 +623,8 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
             group.getJSONObject("span").toSpan(), group.getString("source_text"))
     },
     flowLabel = nullableString("flow_label"),
+    name = nullableString("name"),
+    canRename = optBoolean("can_rename", false),
     gesture = optJSONObject("gesture")?.let { PythonSourceGesture(it.getString("strokes"), it.getJSONObject("span").toSpan()) },
     matchedTap = optJSONObject("matched_tap")?.let { tap ->
         PythonSourceMatchedTap(tap.getString("binding"), tap.nullableString("alias"),

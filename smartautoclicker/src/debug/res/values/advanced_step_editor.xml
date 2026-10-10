@@ -25,7 +25,7 @@
     <string name="advanced_step_sleep">Wait</string>
     <string name="advanced_step_report">Report</string>
     <string name="advanced_step_stop">Stop macro</string>
-    <string name="advanced_step_if">If / Else</string>
+    <string name="advanced_step_if">If</string>
     <string name="advanced_step_repeat">Repeat</string>
     <string name="advanced_step_while">While</string>
     <string name="advanced_step_break">Break</string>

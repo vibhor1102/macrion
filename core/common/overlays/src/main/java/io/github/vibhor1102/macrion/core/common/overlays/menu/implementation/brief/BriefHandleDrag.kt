@@ -67,7 +67,7 @@ internal fun ItemBriefDescription.findFocusedHandle(touch: PointF, hitRadiusPx: 
         ?.value
 }
 
-internal fun ItemBriefDescription.withFocusedHandleMoved(handle: BriefHandle, position: PointF): ItemBriefDescription {
+fun ItemBriefDescription.withFocusedHandleMoved(handle: BriefHandle, position: PointF): ItemBriefDescription {
     fun move(action: ItemBriefDescription): ItemBriefDescription {
         return when (action) {
             is ClickDescription -> action.copy(position = position)
@@ -100,7 +100,7 @@ internal fun ItemBriefDescription.withFocusedHandleMoved(handle: BriefHandle, po
     }
 }
 
-internal fun ItemBriefDescription.focusedHandlePosition(handle: BriefHandle): PointF? {
+fun ItemBriefDescription.focusedHandlePosition(handle: BriefHandle): PointF? {
     val focused = when (this) {
         is ActionCarouselDescription -> previews.firstOrNull { it.order == focusedOrder }?.description
         else -> this

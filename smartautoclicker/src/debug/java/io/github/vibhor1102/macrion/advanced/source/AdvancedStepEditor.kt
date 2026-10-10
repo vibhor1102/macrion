@@ -134,6 +134,7 @@ internal fun AdvancedStepEditorScreen(
     screenDraft: AdvancedMacroDraft? = null,
     onScreenDraft: (AdvancedMacroDraft) -> Unit = {},
 ) {
+    val captureTarget = LocalAdvancedTargetCapture.current
     val tools = LocalAdvancedScreenTools.current
     val scope = rememberCoroutineScope()
     val retained = uiState ?: remember(request) { AdvancedStepEditorUiState() }
@@ -166,6 +167,9 @@ internal fun AdvancedStepEditorScreen(
     var editingGestureOptions by fields.state("editingGestureOptions") { false }
     var choosingGestureStroke by fields.state("choosingGestureStroke") { false }
     var choosingFlow by fields.state("choosingFlow") { false }
+    var choosingImage by fields.state("choosingImage") { false }
+    var stepName by fields.state("stepName") { (request as? AdvancedStepRequest.Edit)?.statement?.name.orEmpty() }
+
     var selectingFreshMatch by fields.state("selectingFreshMatch") { false }
     var deleting by fields.state("deleting") { false }
     var insertionPrepared by fields.state("insertionPrepared") { false }
@@ -243,10 +247,6 @@ internal fun AdvancedStepEditorScreen(
         else error = conflictMessage
     }
 
-    fun publish() {
-        if (ready) publishCurrent()
-    }
-
     fun mutate(successPrefix: String, operation: () -> Unit, onSuccess: () -> Unit) {
         if (!ready) return
         busy = true
@@ -266,6 +266,40 @@ internal fun AdvancedStepEditorScreen(
                 onSuccess()
             } else error = result.message ?: failedMessage
         }
+    }
+
+    fun publishNamed(selected: PythonSourceStatement?) {
+        if (selected != null && selected.canRename && stepName.trim() != selected.name.orEmpty()) {
+            mutate("Updated the step name", { controller.renameStatement(selected, stepName.trim()) }, ::publishCurrent)
+        } else publishCurrent()
+    }
+
+    fun publish() {
+        if (ready) publishNamed(statement)
+    }
+
+    if (choosingImage) {
+        fun choose(id: String) {
+            draft = NewStepDraft.create(NewStepKind.IfImage, defaultGroupName).let {
+                it.copy(values = it.values + ("condition" to PythonSourceValue.ImageCheck(id)))
+            }
+            choosingImage = false
+        }
+        AdvancedStepScaffold(title = stringResource(R.string.advanced_if_image), busy = !ready, error = error,
+            onBack = { choosingImage = false }, registerBackHandler = registerBackHandler,
+            applyEnabled = false, onApply = {}, showApply = false) {
+            LazyColumn {
+                if (captureTarget != null) item {
+                    AdvancedStepMenuRow(stringResource(R.string.advanced_capture_image), UiR.drawable.ic_capture, ready) {
+                        captureTarget(false, ::choose)
+                    }
+                }
+                items(imageTargets, key = { it.first }) { target ->
+                    AdvancedStepMenuRow(target.second, UiR.drawable.ic_image_condition, ready) { choose(target.first) }
+                }
+            }
+        }
+        return
     }
 
     val valueSelection = selectedValue
@@ -420,8 +454,8 @@ internal fun AdvancedStepEditorScreen(
             LazyColumn {
                 items(state.analysis?.statements.orEmpty().filter { it.kind == "FunctionDef" && it.functionParameters != null }) { flow ->
                     val name = Regex("def\\s+([\\p{L}_][\\p{L}\\p{N}_]*)").find(flow.title)?.groupValues?.get(1)
-                    if (name != null) AdvancedStepMenuRow(flow.flowLabel ?: name, R.drawable.ic_advanced_function, editable) {
-                        draft = draft?.copy(name = name, label = flow.flowLabel ?: name); choosingFlow = false
+                    if (name != null) AdvancedStepMenuRow(flow.name ?: flow.flowLabel ?: name, R.drawable.ic_advanced_function, editable) {
+                        draft = draft?.copy(name = name, label = flow.name ?: flow.flowLabel ?: name); choosingFlow = false
                     }
                 }
             }
@@ -568,7 +602,10 @@ internal fun AdvancedStepEditorScreen(
                         controller.insertStatement(block, template, request.beforeId)
                     }) {
                         insertionPrepared = true
-                        publishCurrent()
+                        val liveBlock = controller.state.value.analysis?.findStepBlock(request.block.id)
+                        val insertedIndex = request.beforeId?.let { id -> request.block.statements.indexOfFirst { it.id == id } }
+                            ?: request.block.statements.size
+                        publishNamed(liveBlock?.statements?.getOrNull(insertedIndex))
                     }
                 }
             }
@@ -582,7 +619,17 @@ internal fun AdvancedStepEditorScreen(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
+            if (!isPicker && !insertionPrepared && !deletionPrepared && (draft != null || statement?.canRename == true)) item {
+                OutlinedTextField(stepName, { stepName = it.take(160) }, singleLine = true,
+                    label = { Text(stringResource(R.string.advanced_step_name)) }, enabled = editable,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+            }
             if (isPicker) {
+                item {
+                    AdvancedStepMenuRow(stringResource(R.string.advanced_if_image), UiR.drawable.ic_image_condition, ready) {
+                        choosingImage = true
+                    }
+                }
                 if (tools != null && screenDraft != null) item {
                     AdvancedStepMenuRow(stringResource(R.string.advanced_record), UiR.drawable.ic_gesture_record, ready) {
                         val block = state.analysis?.findStepBlock((request as AdvancedStepRequest.Insert).block.id)
@@ -597,7 +644,7 @@ internal fun AdvancedStepEditorScreen(
                     item { Text(stringResource(section.title), style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-                    items(NewStepKind.entries.filter { it.category == section && it.allowedIn(block) && it != NewStepKind.TapMatch && it != NewStepKind.Function }) { kind ->
+                    items(NewStepKind.entries.filter { it.category == section && it.allowedIn(block) && it != NewStepKind.TapMatch && it != NewStepKind.Function && it != NewStepKind.IfImage }) { kind ->
                         AdvancedStepMenuRow(stringResource(kind.title), kind.icon, enabled = ready) {
                             val created = NewStepDraft.create(kind, defaultGroupName)
                             draft = created
@@ -749,14 +796,14 @@ internal fun AdvancedStepEditorScreen(
                 }
                 if (tools != null && screenDraft != null && statement.blocks.isNotEmpty()) {
                     items(statement.screenBranches(), key = { it.id }) { body ->
-                        AdvancedStepMenuRow("${stringResource(R.string.advanced_screen_edit)} · ${body.label}", UiR.drawable.ic_gesture_record, ready) {
+                        AdvancedStepMenuRow("${stringResource(R.string.advanced_screen_edit)} · ${if (body.label == "Body") stringResource(R.string.advanced_branch_actions) else body.label}", UiR.drawable.ic_gesture_record, ready) {
                             tools(AdvancedScreenTool.Branch(body.label, screenDraft.copy(source = state.source), body,
                                 onConfirm = { updated -> onScreenDraft(updated); controller.setSource(updated.source); true }))
                         }
                     }
                 }
                 statement.executionGroup?.let { group ->
-                    item {
+                    if (statement.screenBranches().firstOrNull()?.id == statement.blocks.firstOrNull()?.id) item {
                         AdvancedStepValueRow(stringResource(R.string.advanced_step_group_name), group.name, editable) {
                             fields.resetChild("value"); selectedValue = StepValueSelection.GroupName
                         }
@@ -867,6 +914,9 @@ private enum class NewStepKind(
         NewStepField("value", R.string.advanced_step_message, PythonSourceValue.TextLiteral("")),
     )),
     Stop(StepCategory.Actions, R.string.advanced_step_stop, UiR.drawable.ic_stop),
+    IfImage(StepCategory.Flow, R.string.advanced_if_image, UiR.drawable.ic_image_condition, listOf(
+        NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.NoneLiteral),
+    )),
     If(StepCategory.Flow, R.string.advanced_step_if, UiR.drawable.ic_condition, listOf(
         NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.BooleanLiteral(true)),
     )),
@@ -935,7 +985,7 @@ private data class NewStepDraft(
             NewStepKind.Sleep -> PythonSourceTemplate.DelayValue(values.getValue("seconds"))
             NewStepKind.Report -> PythonSourceTemplate.ReportValue(values.getValue("value"))
             NewStepKind.Stop -> PythonSourceTemplate.StopMacro
-            NewStepKind.If -> values.getValue("condition").let { condition ->
+            NewStepKind.If, NewStepKind.IfImage -> values.getValue("condition").let { condition ->
                 if (condition is PythonSourceValue.ImageCheck || condition is PythonSourceValue.ColorCheck ||
                     condition is PythonSourceValue.TextCheck || condition is PythonSourceValue.ImagesCheck) PythonSourceTemplate.ValueExecutionGroup("If", "wait", condition)
                 else PythonSourceTemplate.ValueIf(condition, includeElse = true)

@@ -234,6 +234,45 @@ def _before_location(node, positions):
     return start, None
 
 
+def _step_name_header(node, positions, tokens):
+    """Own a suffix on the logical header, never an adjacent user's comment."""
+    if _before_location(node, positions)[1]:
+        return None
+    first = positions.span(node)["start"]
+    newline = next((start for kind, start, end in tokens if kind == tokenize.NEWLINE and start >= first), None)
+    if newline is None:
+        return None
+    end = positions.python_index(newline)
+    line_start = max(positions.source.rfind("\n", 0, end), positions.source.rfind("\r", 0, end)) + 1
+    if any(positions.span(child)["start"] < newline for child in getattr(node, "body", ())):
+        return None  # Inline suites share a header with executable statements.
+    comment = next(((start, stop) for kind, start, stop in tokens if kind == tokenize.COMMENT
+                    and positions.utf16[line_start] <= start < newline), None)
+    if comment:
+        comment_start = positions.python_index(comment[0])
+        text = positions.source[comment_start:positions.python_index(comment[1])]
+        match = re.search(r"(?:^#|  #) macrion-name: (.+)$", text)
+        if match:
+            try:
+                name = json.loads(match.group(1))
+                if isinstance(name, str) and name.strip() and len(name) <= 160:
+                    start = comment_start + match.start()
+                    return (start, end, name, start == comment_start)
+            except (ValueError, TypeError):
+                pass
+    return (end, end, None, False)
+
+
+def _owned_name_comment(text):
+    try:
+        if not text.startswith("# macrion-name: "):
+            return False
+        name = json.loads(text[len("# macrion-name: "):])
+        return isinstance(name, str) and bool(name.strip()) and len(name) <= 160
+    except (ValueError, TypeError):
+        return False
+
+
 def _delete_rejection(node, positions, tokens):
     _, reason = _before_location(node, positions)
     if reason:
@@ -242,6 +281,7 @@ def _delete_rejection(node, positions, tokens):
         return "Deleting a decorated definition needs the Python editor in this proof."
     span = positions.span(node)
     if any(kind == tokenize.COMMENT and start < span["end"] and end > span["start"]
+           and not _owned_name_comment(positions.text({"start": start, "end": end}))
            for kind, start, end in tokens):
         return "This step contains comments; keep those comments through the Python editor when deleting it."
     return None
@@ -250,7 +290,10 @@ def _delete_rejection(node, positions, tokens):
 def _statement_metadata(node, positions, tokens):
     _, insert_reason = _before_location(node, positions)
     delete_reason = _delete_rejection(node, positions, tokens)
+    name_header = _step_name_header(node, positions, tokens)
     return {
+        "name": name_header[2] if name_header else None,
+        "can_rename": name_header is not None,
         "can_insert_before": insert_reason is None,
         "insert_before_rejection": insert_reason,
         "can_delete": delete_reason is None,
@@ -1914,7 +1957,27 @@ def apply_structure(source, request_json):
         method_expression_owner = None
         wait_expression_owner = None
         entry_expression_owner = None
-        if operation == "insert":
+        if operation == "rename":
+            identity, name = request.get("statement_id"), request.get("name")
+            if not isinstance(name, str) or len(name) > 160 or "\n" in name or "\r" in name:
+                return reject("Choose a single-line name up to 160 characters.")
+            matches = [node for block_id, block in structure.items() for index, node in enumerate(block["nodes"])
+                       if identity == block_id + "/" + str(index)]
+            if len(matches) != 1:
+                return reject("The selected step no longer exists.")
+            header = _step_name_header(matches[0], positions, tokens)
+            if header is None:
+                return reject("This header needs the Python editor to rename it safely.")
+            start, end, old_name, owns_comment = header
+            name = name.strip()
+            replacement = ("# macrion-name: " + json.dumps(name, ensure_ascii=True)) if name else ""
+            if old_name is None and name:
+                replacement = "  " + replacement
+            elif old_name is not None and not owns_comment and name:
+                replacement = "  " + replacement
+            if not name and old_name is None:
+                replacement = ""
+        elif operation == "insert":
             block_id = request.get("block_id")
             if not isinstance(block_id, str) or block_id not in structure:
                 return reject("The selected source block no longer exists.")
@@ -2171,6 +2234,9 @@ def apply_structure(source, request_json):
             span = positions.span(node)
             start = positions.python_index(span["start"])
             end = positions.python_index(span["end"])
+            _, line_end, _ = _line_parts(positions, node.end_lineno)
+            if _owned_name_comment(source[end:line_end].lstrip(" \t\f")):
+                end = line_end  # Includes the final child's label when deleting a compound step.
             replacement = "pass" if not block["module"] and len(block["nodes"]) == 1 else ""
             expected_nodes = expected_structure[block_id]["nodes"]
             if replacement:
@@ -2187,7 +2253,7 @@ def apply_structure(source, request_json):
         actual = ast.parse(changed, filename=_FILENAME, mode="exec")
         if ast.dump(expected, include_attributes=False) != ast.dump(actual, include_attributes=False):
             return reject("The edit would also change surrounding Python code; use the Python editor for this layout.")
-        if operation not in ("delete", "move"):
+        if operation not in ("delete", "move", "rename"):
             # A new assignment/function/loop binding may shadow its group's name.
             # The requested fresh references must remain authorized after the edit.
             candidate_structure = _structure(actual, _Positions(changed))

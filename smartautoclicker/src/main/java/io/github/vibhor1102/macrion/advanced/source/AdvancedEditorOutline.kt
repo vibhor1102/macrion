@@ -207,12 +207,12 @@ class AdvancedEditorOutlineController {
         fun flatten(body: PythonSourceBlock, depth: Int, ancestors: List<String>) {
             val bodyKey = blockKeys.getValue(body.id)
             val content = if (body === selected.block && selected.statement?.flowLabel != null) body.statements.drop(1) else body.statements
-            val statements = content.takeUnless { it.size == 1 && it.single().kind == "Pass" }.orEmpty()
+            val statements = content.filter { it.kind != "Pass" }
             statements.forEach { statement ->
                 val key = statementKeys.getValue(statement.id)
                 val expanded = statement.blocks.isNotEmpty() && key !in collapsed
                 val (symbol, summary) = describe(statement, body)
-                rows += AdvancedEditorOutlineRow.Step(key, statement, body, bodyKey, depth, summary, symbol,
+                rows += AdvancedEditorOutlineRow.Step(key, statement, body, bodyKey, depth, statement.name ?: summary, symbol,
                     expanded, ancestors)
                 val guarded = statement.executionGroup?.let {
                     statement.blocks.singleOrNull()?.statements?.singleOrNull()?.takeIf { guard ->
@@ -254,7 +254,7 @@ class AdvancedEditorOutlineController {
                     ?.let { Normalizer.normalize(it, Normalizer.Form.NFKC) } ?: return@mapNotNull null
                 val body = statement.blocks.firstOrNull { it.label == "Body" } ?: return@mapNotNull null
                 val labels = launches[name].orEmpty().distinct()
-                AdvancedEditorUnit(statementKeys.getValue(statement.id), labels.firstOrNull() ?: statement.flowLabel?.takeIf(String::isNotBlank) ?: name,
+                AdvancedEditorUnit(statementKeys.getValue(statement.id), statement.name ?: labels.firstOrNull() ?: statement.flowLabel?.takeIf(String::isNotBlank) ?: name,
                     name, labels, statement, body)
             }
     }
