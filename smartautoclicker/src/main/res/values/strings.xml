@@ -256,4 +256,25 @@
     <string name="settings_screenshot_rate_limit_dialog_desc">Enter the maximum number of screenshots allowed per rolling minute. Enter 0 to disable the limit.</string>
     <string name="settings_screenshot_rate_limit_dialog_label">Screenshots per minute</string>
     <string name="settings_screenshot_rate_limit_invalid">Please enter a valid number (0 or greater)</string>
+    <string name="advanced_more_setting">Advanced toolbar: More</string>
+    <string name="advanced_more_setting_desc">Show run details and utilities on the floating toolbar</string>
+    <string name="advanced_inputs_setting">Show Inputs on toolbar</string>
+    <string name="advanced_flows">Flows</string>
+    <string name="advanced_add_flow">Add flow</string>
+    <string name="advanced_flow_startup">Run when macro starts</string>
+    <string name="advanced_screen_edit">Edit on screen</string>
+    <string name="advanced_record">Record</string>
+    <string name="advanced_swipe">Swipe</string>
+    <string name="advanced_screen_position">Screen position</string>
+    <string name="advanced_capture_image">Capture image</string>
+    <string name="advanced_capture_color">Capture color</string>
+    <string name="advanced_screen_empty">Add or record steps in this branch</string>
+    <string name="advanced_action_sequence">Action sequence</string>
+    <string name="advanced_move_steps">Reorder steps</string>
+    <string name="advanced_gesture_touch">Touch %1$d</string>
+    <string name="advanced_gesture_touches">Touches: %1$d</string>
+    <string name="advanced_gesture_duration">Duration (seconds)</string>
+    <string name="advanced_gesture_start">Start delay (seconds)</string>
+    <string name="advanced_gesture_invalid_timing">Each touch needs a positive duration and must end within 60 seconds.</string>
+    <string name="advanced_step_options">Edit options</string>
 </resources>

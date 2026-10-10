@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.R
 import java.text.Normalizer
 
@@ -86,6 +87,7 @@ internal fun AdvancedValueEditorScreen(
     uiState: AdvancedFormDraftState? = null,
     purpose: AdvancedValueEditorPurpose = AdvancedValueEditorPurpose.VALUE,
 ) {
+    val captureTarget = LocalAdvancedTargetCapture.current
     val retained = uiState ?: remember(initialValue) { AdvancedFormDraftState() }
     val originalValue by retained.state("originalValue", tracksEdits = false) { initialValue }
     val originalDraft by retained.state("originalDraft", tracksEdits = false) { originalValue.toAdvancedValueDraft() }
@@ -165,6 +167,12 @@ internal fun AdvancedValueEditorScreen(
             ValuePageScaffold(stringResource(if (draft.kind == ValueKind.SETTING)
                 R.string.advanced_value_setting else R.string.advanced_value_target), { page = null },
                 busy = busy, registerBackHandler = registerBackHandler) {
+                if (captureTarget != null && draft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR)) {
+                    ValueRow(stringResource(if (draft.kind == ValueKind.COLOR) R.string.advanced_capture_color else R.string.advanced_capture_image),
+                        icon = UiR.drawable.ic_capture, enabled = !busy) {
+                        captureTarget(draft.kind == ValueKind.COLOR) { id -> draft = draft.copy(text = id); page = null }
+                    }
+                }
                 if (resources.isEmpty()) Text(stringResource(R.string.advanced_value_empty_resources), Modifier.padding(16.dp))
                 resources.forEach { (id, label) ->
                     ValueRow(label, icon = draft.kind.icon, enabled = !busy) { draft = draft.copy(text = id); page = null }

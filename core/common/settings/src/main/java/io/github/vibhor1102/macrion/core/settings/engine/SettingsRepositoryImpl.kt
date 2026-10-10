@@ -172,6 +172,9 @@ internal class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
+    override val isAdvancedMoreEnabledFlow = dataSource.isAdvancedMoreEnabled()
+    override fun toggleAdvancedMore() { coroutineScope.launch { dataSource.toggleAdvancedMore() } }
+
     override val allowPreviewHandleEditingFlow: Flow<Boolean> =
         dataSource.allowPreviewHandleEditing()
 

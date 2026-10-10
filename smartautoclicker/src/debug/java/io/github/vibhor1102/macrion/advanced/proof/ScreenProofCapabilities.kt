@@ -136,6 +136,7 @@ internal class ScreenProofCapabilities(
             "detect_color" -> detectColor(arguments)
             "detect_text" -> detectText(arguments)
             "detect_screen" -> detectScreen(arguments)
+            "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(arguments, gestureArea))
             "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
             "read_setting" -> readSetting(arguments.getString("key"))
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
@@ -436,6 +437,24 @@ internal class ScreenProofCapabilities(
             ensureSessionUsable()
             check(!closed) { "The screen session has ended." }
             check(completed) { "Android did not complete the ${if (options.isSwipe) "swipe" else "tap"}." }
+            JSONObject().put("completed", true).toString()
+        }
+    }
+
+    private suspend fun dispatchRecordedGesture(gesture: GestureDescription): String = gestureMutex.withLock {
+        withContext(Dispatchers.Main.immediate) {
+            val submittingContext = currentCoroutineContext()
+            submittingContext.ensureActive()
+            ensureSessionUsable()
+            check(!closed) { "The screen session has ended." }
+            val completed = withContext(NonCancellable) {
+                submittingContext.ensureActive()
+                ensureSessionUsable()
+                actions.dispatchGestureResult(gesture)
+            }
+            submittingContext.ensureActive()
+            ensureSessionUsable()
+            check(completed) { "Android did not complete the recorded gesture." }
             JSONObject().put("completed", true).toString()
         }
     }

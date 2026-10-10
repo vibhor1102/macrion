@@ -16,6 +16,7 @@ internal data class OverlayMacroProofState(
     val revision: Long? = null,
     val settings: List<AdvancedSettingDeclaration> = emptyList(),
     val chosenValues: Map<String, AdvancedSettingValue> = emptyMap(),
+    val showInputs: Boolean = false,
     val settingsSaving: Boolean = false,
     val settingsError: String? = null,
     val imageTargetNames: Map<String, String> = emptyMap(),

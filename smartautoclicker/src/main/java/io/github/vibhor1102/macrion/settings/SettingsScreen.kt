@@ -106,6 +106,7 @@ internal fun SettingsRoute(
 ) {
     val isScenarioFiltersEnabled by viewModel.isScenarioFiltersUiEnabled.collectAsStateWithLifecycle(false)
     val isScenarioSwitcherEnabled by viewModel.isScenarioSwitcherEnabled.collectAsStateWithLifecycle(false)
+    val isAdvancedMoreEnabled by viewModel.isAdvancedMoreEnabled.collectAsStateWithLifecycle(false)
     val isHomeButtonEnabled by viewModel.isHomeButtonEnabled.collectAsStateWithLifecycle(false)
     val isStopConfirmationEnabled by viewModel.isStopConfirmationEnabled.collectAsStateWithLifecycle(false)
     val isLegacyNotificationUiEnabled by viewModel.isLegacyNotificationUiEnabled.collectAsStateWithLifecycle(false)
@@ -215,6 +216,7 @@ internal fun SettingsRoute(
                                 onClick = viewModel::toggleToolbarAutoHide,
                             ),
                             SettingsItem.Switch(R.string.field_scenario_switcher_title, R.string.field_scenario_switcher_desc, isScenarioSwitcherEnabled, viewModel::toggleScenarioSwitcher),
+                            SettingsItem.Switch(R.string.advanced_more_setting, R.string.advanced_more_setting_desc, isAdvancedMoreEnabled, viewModel::toggleAdvancedMore),
                             SettingsItem.Switch(R.string.field_home_button_title, R.string.field_home_button_desc, isHomeButtonEnabled, viewModel::toggleHomeButton),
                             SettingsItem.Switch(R.string.field_stop_confirmation_title, R.string.field_stop_confirmation_desc, isStopConfirmationEnabled, viewModel::toggleStopConfirmation),
                         ),

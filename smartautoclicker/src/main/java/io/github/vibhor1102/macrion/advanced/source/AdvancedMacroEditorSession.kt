@@ -66,7 +66,15 @@ internal class AdvancedMacroEditorSession(
     init { reloadDiscardingDraft() }
 
     /** A child applies only to the exact working version it opened. Cancel needs no mutation. */
-    fun updateDraft(expectedGeneration: Long, transform: (AdvancedMacroDraft) -> AdvancedMacroDraft): Boolean {
+    fun updateDraft(expectedGeneration: Long, transform: (AdvancedMacroDraft) -> AdvancedMacroDraft): Boolean =
+        applyDraft(expectedGeneration, transform)
+
+    fun updateSourceDraft(expectedGeneration: Long, updated: AdvancedMacroDraft,
+        patch: PythonSourceTextPatch?, request: PythonSourceStructureRequest?): Boolean =
+        applyDraft(expectedGeneration, { updated }, patch, request)
+
+    private fun applyDraft(expectedGeneration: Long, transform: (AdvancedMacroDraft) -> AdvancedMacroDraft,
+        patch: PythonSourceTextPatch? = null, request: PythonSourceStructureRequest? = null): Boolean {
         val current = mutableState.value
         val draft = current.draft ?: return false
         val editor = current.editor ?: return false
@@ -85,7 +93,7 @@ internal class AdvancedMacroEditorSession(
         }
         if (draft.sameContentAs(updated)) return true
         mutableState.value = current.copy(draft = updated, generation = current.generation + 1, message = null)
-        if (editor.state.value.source != updated.source) editor.setSource(updated.source)
+        if (editor.state.value.source != updated.source) editor.setSource(updated.source, patch, request)
         return true
     }
 
@@ -208,7 +216,7 @@ private fun AdvancedMacroDraft.detached(): AdvancedMacroDraft = copy(
 
 /** ByteArray identity must not mark independently loaded or copied assets as edited. */
 private fun AdvancedMacroDraft.sameContentAs(other: AdvancedMacroDraft): Boolean =
-    name == other.name && source == other.source && settings == other.settings &&
+    name == other.name && source == other.source && showInputs == other.showInputs && settings == other.settings &&
         colorTargets == other.colorTargets && textTargets == other.textTargets &&
         imageTargets.size == other.imageTargets.size && imageTargets.zip(other.imageTargets).all { (left, right) ->
             left.id == right.id && left.name == right.name && left.threshold == right.threshold &&

@@ -11,6 +11,7 @@ import json
 import math
 import time
 
+from macrion_gestures import validate_recorded_strokes
 from macrion_runtime import GroupCancelled, MacroStopped
 
 
@@ -158,6 +159,21 @@ class Capabilities:
         if duration is not None:
             payload["durationMs"] = self._duration_ms(duration)
         result = self._request("swipe", payload)
+        return self._gesture_completed(result)
+
+    def gesture(self, strokes):
+        """One faithful recorded gesture; strokes share the existing gesture lane."""
+        detached = validate_recorded_strokes(strokes)
+        payload = []
+        for stroke in detached:
+            if not isinstance(stroke, dict) or set(stroke) != {"path", "duration", "start"}:
+                raise ValueError("A stroke requires path, duration and start")
+            duration = self._duration_ms(stroke["duration"])
+            start = self._number(stroke["start"])
+            if start < 0 or start * 1000 + duration > 60000:
+                raise ValueError("Gesture timing must fit within sixty seconds")
+            payload.append({"path": stroke["path"], "durationMs": duration, "startMs": round(start * 1000)})
+        result = self._request("gesture", {"strokes": payload})
         return self._gesture_completed(result)
 
     @staticmethod

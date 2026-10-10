@@ -47,6 +47,9 @@ class SettingsViewModel @Inject constructor(
     val isScenarioSwitcherEnabled: Flow<Boolean> =
         settingsRepository.isScenarioSwitcherEnabledFlow
 
+    val isAdvancedMoreEnabled = settingsRepository.isAdvancedMoreEnabledFlow
+    fun toggleAdvancedMore() = settingsRepository.toggleAdvancedMore()
+
     val isHomeButtonEnabled: Flow<Boolean> =
         settingsRepository.isHomeButtonEnabledFlow
 

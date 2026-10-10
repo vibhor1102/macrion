@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -96,6 +99,12 @@ internal class AdvancedMacroEditorUiState {
     val listStates = mutableMapOf<String, LazyListState>()
     var child by mutableStateOf<AdvancedNativeChild?>(null)
     var unitPicker by mutableStateOf(false)
+    var flowCreation by mutableStateOf(false)
+    var flowProperties by mutableStateOf(false)
+    var flowName by mutableStateOf("")
+    var pendingFlow by mutableStateOf<String?>(null)
+    var flowStartup by mutableStateOf(true)
+    var flowError by mutableStateOf<String?>(null)
     var closeConfirmation by mutableStateOf(false)
     var captureConfirmation by mutableStateOf(false)
     var contextKey by mutableStateOf<String?>(null)
@@ -132,6 +141,7 @@ internal fun AdvancedMacroEditorScreen(
     uiState: AdvancedMacroEditorUiState? = null,
     presentation: AdvancedEditorPresentation = AdvancedEditorPresentation.APP_WINDOW,
 ) {
+    val captureTarget = LocalAdvancedTargetCapture.current
     val ui = uiState ?: remember(session) { AdvancedMacroEditorUiState() }
     val current by session.state.collectAsStateWithLifecycle()
     val sourceState = current.sourceState
@@ -151,6 +161,10 @@ internal fun AdvancedMacroEditorScreen(
             val move = sourceState?.lastStructureRequest as? PythonSourceStructureRequest.Move
             ui.outline = ui.outlineController.update(analysis, sourceState?.lastSourcePatch,
                 move?.statementId, move?.direction ?: 0)
+            ui.pendingFlow?.let { label ->
+                ui.outline.units.lastOrNull { it.title == label }?.let { unit -> ui.outline = ui.outlineController.selectUnit(unit.key) }
+                ui.pendingFlow = null
+            }
             ui.outlineAnalysis = analysis
         }
     }
@@ -238,19 +252,13 @@ internal fun AdvancedMacroEditorScreen(
     if (child is AdvancedNativeChild.Step) {
         key(child) {
             Box(if (presentation == AdvancedEditorPresentation.APP_WINDOW) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier) {
-                AdvancedStepEditorScreen(child.request, child.draft.source, analysisService,
-                    child.draft.imageTargets.map { it.id to it.name }, child.draft.colorTargets.map { it.id to it.name },
-                    child.draft.textTargets.map { it.id to it.name }, child.draft.settings.map { it.key to it.name },
-                    onApplySource = { updated, patch, request ->
+                AdvancedTransactionalStepEditor(child.request, child.draft, analysisService, child.uiState,
+                    onApply = { updated, patch, request ->
                         val live = session.state.value
-                        if (live.generation != child.generation || live.draft?.source != child.draft.source || live.busy)
-                            false
-                        else {
-                            live.editor?.setSource(updated, patch, request)
-                            session.state.value.draft?.source == updated
-                        }
+                        if (live.generation != child.generation || live.draft?.source != child.draft.source || live.busy) false
+                        else session.updateSourceDraft(child.generation, updated, patch, request)
                     }, onDismiss = { ui.child = null }, onOpenPython = ::openPython,
-                    registerBackHandler = registerBackHandler, uiState = child.uiState)
+                    registerBackHandler = registerBackHandler)
             }
         }
         return
@@ -387,20 +395,60 @@ internal fun AdvancedMacroEditorScreen(
                         }
                         ui.destination == AdvancedNativeDestination.RESOURCES -> AdvancedResourcesList(draft,
                             onEdit = { request -> if (!busy) ui.child = AdvancedNativeChild.Resource(request, draft, current.generation) },
-                            onCapture = {
+                            onCapture = { color ->
                                 if (!busy) {
-                                    if (current.dirty) ui.captureConfirmation = true else saveThen(onCapture, false)
+                                    if (captureTarget != null) captureTarget(color) {}
+                                    else if (current.dirty) ui.captureConfirmation = true else saveThen(onCapture, false)
                                 }
                             }, listState = ui.listStates.getOrPut("resources") { LazyListState() })
                         else -> AdvancedSettingsList(draft,
                             onEdit = { request -> if (!busy) ui.child = AdvancedNativeChild.Resource(request, draft, current.generation) },
-                            listState = ui.listStates.getOrPut("settings") { LazyListState() })
+                            listState = ui.listStates.getOrPut("settings") { LazyListState() },
+                            onShowInputs = { value -> session.updateDraft(current.generation) { it.copy(showInputs = value) } })
                     }
                 }
             }
         }
     }
-    if (ui.unitPicker) EditorUnitPicker(ui, onDismiss = { ui.unitPicker = false })
+    if (ui.unitPicker) EditorUnitPicker(ui, onDismiss = { ui.unitPicker = false }, onAdd = {
+        ui.unitPicker = false; ui.flowName = ""; ui.flowStartup = true; ui.flowCreation = true
+    }, onProperties = { ui.unitPicker = false; ui.flowProperties = true })
+    if (ui.flowCreation || ui.flowProperties) AlertDialog(
+        properties = advancedEditorDialogProperties(),
+        onDismissRequest = { ui.flowCreation = false; ui.flowProperties = false; ui.flowError = null },
+        title = { Text(if (ui.flowCreation) stringResource(R.string.advanced_add_flow) else ui.outline.selectedUnit?.title.orEmpty()) },
+        text = { Column {
+            if (ui.flowCreation) OutlinedTextField(ui.flowName, { ui.flowName = it }, singleLine = true,
+                label = { Text(stringResource(R.string.advanced_step_name)) })
+            val startup = if (ui.flowCreation) ui.flowStartup else ui.outline.selectedUnit?.routineLabels?.isNotEmpty() == true
+            ListItem(headlineContent = { Text(stringResource(R.string.advanced_flow_startup)) },
+                trailingContent = { Checkbox(startup, null) }, modifier = Modifier.clickable {
+                    if (ui.flowCreation) ui.flowStartup = !ui.flowStartup
+                    else if (analysis != null) try {
+                        val unit = ui.outline.selectedUnit ?: return@clickable
+                        current.editor?.setSource(AdvancedFlowAuthoring.setStartup(analysis, unit, !startup))
+                        ui.flowProperties = false
+                    } catch (error: IllegalArgumentException) { ui.flowError = error.message }
+                })
+            if (ui.flowProperties && ui.outline.selectedUnit?.statement?.functionParameters != null) ListItem(
+                headlineContent = { Text(stringResource(R.string.advanced_step_parameters)) },
+                modifier = Modifier.clickable {
+                    val unit = ui.outline.selectedUnit
+                    val root = analysis?.rootBlock
+                    if (unit?.statement != null && root != null) { ui.flowProperties = false; editStep(unit.statement, root) }
+                })
+            ui.flowError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(enabled = !ui.flowCreation || ui.flowName.isNotBlank(), onClick = {
+            if (ui.flowCreation && analysis != null) try {
+                ui.pendingFlow = ui.flowName
+                current.editor?.setSource(AdvancedFlowAuthoring.create(analysis, ui.flowName, ui.flowStartup))
+                ui.flowCreation = false
+            } catch (error: IllegalArgumentException) { ui.flowError = error.message }
+            else ui.flowProperties = false
+        }) { Text(stringResource(if (ui.flowCreation) R.string.advanced_step_apply else R.string.advanced_native_close)) } },
+        dismissButton = { if (ui.flowCreation) TextButton(onClick = { ui.flowCreation = false }) { Text(stringResource(R.string.advanced_native_cancel)) } },
+    )
     if (ui.closeConfirmation) AlertDialog(
         properties = advancedEditorDialogProperties(),
         onDismissRequest = { ui.closeConfirmation = false },
@@ -500,13 +548,19 @@ private fun EditorNavigation(ui: AdvancedMacroEditorUiState, rail: Boolean, enab
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun EditorUnitPicker(ui: AdvancedMacroEditorUiState, onDismiss: () -> Unit) {
+private fun EditorUnitPicker(ui: AdvancedMacroEditorUiState, onDismiss: () -> Unit, onAdd: () -> Unit, onProperties: () -> Unit) {
     BackHandler(onBack = onDismiss)
     AlertDialog(properties = advancedEditorDialogProperties(), onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.advanced_native_select_unit)) },
+        title = { Text(stringResource(R.string.advanced_flows)) },
         text = {
             LazyColumn {
-                items(ui.outline.units, key = { it.key }) { unit ->
+                item { ListItem(headlineContent = { Text(stringResource(R.string.advanced_add_flow)) },
+                    leadingContent = { Icon(painterResource(UiR.drawable.ic_add), null) }, modifier = Modifier.clickable(onClick = onAdd)) }
+                if (ui.outline.selectedUnit?.functionName != null) item {
+                    ListItem(headlineContent = { Text(stringResource(R.string.advanced_native_settings)) },
+                        leadingContent = { Icon(painterResource(UiR.drawable.ic_settings), null) }, modifier = Modifier.clickable(onClick = onProperties))
+                }
+                items(ui.outline.units.sortedBy { it.functionName == null }, key = { it.key }) { unit ->
                     ListItem(headlineContent = { Text(unit.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingContent = { Icon(painterResource(if (unit.functionName == null)
                             R.drawable.ic_advanced_code else R.drawable.ic_advanced_function), null) },
@@ -628,6 +682,12 @@ private fun PythonSourceAnalysis.hasBlockIdentity(selected: PythonSourceBlock): 
 @Composable
 private fun displaySummary(row: AdvancedEditorOutlineRow, draft: AdvancedMacroDraft): String? {
     if (row !is AdvancedEditorOutlineRow.Step) return null
+    if (row.statement.executionGroup != null && row.symbol == AdvancedEditorSymbol.IF) {
+        val predicate = row.statement.expressions.firstOrNull { it.id.endsWith("/expression/entry_predicate") }?.value
+        if (predicate != null) return stringResource(R.string.advanced_condition_if_summary,
+            advancedValueSummary(predicate, draft.imageTargets.map { it.id to it.name },
+                draft.colorTargets.map { it.id to it.name }, draft.textTargets.map { it.id to it.name }))
+    }
     if (row.summary == "Run" && row.statement.kind == "If") return stringResource(R.string.advanced_step_run)
     if (row.summary == "Handle cancellation" && row.statement.kind == "Try")
         return stringResource(R.string.advanced_step_cancellation_handler)

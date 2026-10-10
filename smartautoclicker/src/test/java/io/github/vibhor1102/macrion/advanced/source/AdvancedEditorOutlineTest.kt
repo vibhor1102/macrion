@@ -214,7 +214,7 @@ class AdvancedEditorOutlineTest {
         val initial = controller.update(analysis(source, condition))
         val branch = initial.rows.filterIsInstance<AdvancedEditorOutlineRow.Branch>().single()
         val focused = controller.focusBlock(branch.blockKey)
-        assertEquals(listOf("Program", "If · Else"), focused.focusPath.map { it.title })
+        assertEquals(listOf("Setup", "If · Else"), focused.focusPath.map { it.title })
         assertEquals(listOf("Stop macro"), focused.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().map { it.summary })
         assertEquals(0, focused.rows.first().depth)
         assertEquals(initial.rows.map { it.key }, controller.clearFocus().rows.map { it.key })
@@ -237,7 +237,7 @@ class AdvancedEditorOutlineTest {
         assertEquals("Collect reward", row.summary)
         assertEquals(AdvancedEditorSymbol.GROUP, row.symbol)
         val body = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Add>().first()
-        assertEquals(listOf("Program", "Collect reward"), controller.focusBlock(body.blockKey).focusPath.map { it.title })
+        assertEquals(listOf("Setup", "Collect reward"), controller.focusBlock(body.blockKey).focusPath.map { it.title })
     }
 
     @Test
@@ -322,7 +322,7 @@ class AdvancedEditorOutlineTest {
         assertEquals("Skipped", branch.label)
         assertEquals("Else", branch.block.label)
         assertEquals("if group.allowed:", row.statement.title)
-        assertEquals(listOf("Program", "Run · Skipped"), controller.focusBlock(branch.blockKey).focusPath.map { it.title })
+        assertEquals(listOf("Setup", "Run · Skipped"), controller.focusBlock(branch.blockKey).focusPath.map { it.title })
     }
 
     @Test

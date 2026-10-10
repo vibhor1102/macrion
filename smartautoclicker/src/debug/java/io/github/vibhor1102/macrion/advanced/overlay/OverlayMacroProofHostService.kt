@@ -59,6 +59,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.vibhor1102.macrion.advanced.source.AdvancedScreenTool
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.PositionSelectorMenu
+import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import javax.inject.Inject
@@ -323,10 +326,85 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                 editor, onRequestDismiss = { returnFromEditor(session, editor) },
                 onRun = { returnFromEditor(session, editor) { play() } },
                 onCapture = { returnFromEditor(session, editor) { captureImageTarget() } },
+                onScreenTool = { tool -> openEditorTool(session, tool) },
             ), hideCurrent = true)
             event("Macro editor opened over the underlying app; Play waits until it returns.")
         } catch (error: Exception) {
             finish(session, "Unable to open the macro editor: ${error.message}")
+        }
+    }
+
+    private fun openEditorTool(session: LoadedSession, tool: AdvancedScreenTool) {
+        if (active !== session || session.closing || session.editor == null) return
+        val context = checkNotNull(session.overlayContext)
+        when (tool) {
+            is AdvancedScreenTool.Position -> overlays.navigateTo(context,
+                PositionSelectorMenu(itemBriefDescription = tool.description, onConfirm = tool.onConfirm,
+                    useRecordedSwipeDuration = true), hideCurrent = true)
+            is AdvancedScreenTool.Branch -> overlays.navigateTo(context,
+                AdvancedBranchScreenMenu(tool, { openEditorTool(session, it) }) { description ->
+                    val request = org.json.JSONObject().put("strokes", org.json.JSONArray(
+                        io.github.vibhor1102.macrion.advanced.source.recordedGestureJson(description)))
+                    val strokes = request.getJSONArray("strokes")
+                    for (index in 0 until strokes.length()) {
+                        val stroke = strokes.getJSONObject(index)
+                        stroke.put("durationMs", (stroke.remove("duration") as Number).toDouble().times(1000).toLong())
+                        stroke.put("startMs", (stroke.remove("start") as Number).toDouble().times(1000).toLong())
+                    }
+                    val gesture = io.github.vibhor1102.macrion.advanced.proof.resolveAdvancedRecordedGesture(
+                        request, Rect(0, 0, session.dimensions.x, session.dimensions.y))
+                    session.editorPreviewJob = kotlinx.coroutines.currentCoroutineContext()[Job]
+                    try {
+                        check(active === session && session.allowed.get() && session.editor != null)
+                        delay(CAPTURE_REDRAW_DELAY_MS)
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        check(session.allowed.get())
+                        // An accepted physical gesture must finish before closing releases capture.
+                        check(withContext(NonCancellable) { actions.dispatchGestureResult(gesture) }) {
+                            "Android did not complete the test gesture."
+                        }
+                    } finally { session.editorPreviewJob = null }
+                }, hideCurrent = true)
+            is AdvancedScreenTool.Capture -> {
+                lateinit var menu: AdvancedOverlayImageCaptureMenu
+                var cancelled = false
+                menu = AdvancedOverlayImageCaptureMenu(
+                    onRequestScreenshot = {
+                        if (session.editorToolJob?.isActive != true) session.editorToolJob = scope.launch {
+                            var copy: Bitmap? = null
+                            try {
+                                withContext(nativeDispatcher) { recorder.acquireFreshBitmap(); Unit }
+                                if (!menu.hideForCapture()) return@launch
+                                delay(CAPTURE_REDRAW_DELAY_MS)
+                                val deadline = SystemClock.elapsedRealtime() + CAPTURE_START_TIMEOUT_MS
+                                while (!cancelled && session.allowed.get() && copy == null && SystemClock.elapsedRealtime() < deadline) {
+                                    withContext(nativeDispatcher) {
+                                        recorder.acquireFreshBitmap()?.let { frame ->
+                                            check(frame.width == session.dimensions.x && frame.height == session.dimensions.y)
+                                            copy = checkNotNull(frame.copy(Bitmap.Config.ARGB_8888, false))
+                                        }
+                                    }
+                                    if (copy == null) delay(20)
+                                }
+                                if (!cancelled && session.allowed.get()) {
+                                    if (menu.showCapture(checkNotNull(copy) { "No fresh screen frame arrived." })) copy = null
+                                }
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
+                                if (!cancelled && session.allowed.get()) menu.showError(error.message ?: "Capture failed")
+                            } finally { copy?.recycle() }
+                        }
+                    },
+                    onSave = { area, bitmap ->
+                        if (!cancelled && session.allowed.get()) {
+                            menu.complete { tool.onConfirm(area, bitmap, session.dimensions.x, session.dimensions.y) }
+                        } else bitmap.recycle()
+                    },
+                    onCancelled = { cancelled = true; session.editorToolJob?.cancel() },
+                    onClose = { overlays.navigateUp(context) }, colorCapture = tool.color, returnToParent = true,
+                )
+                overlays.navigateTo(context, menu, hideCurrent = true)
+            }
         }
     }
 
@@ -705,6 +783,8 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                     // cannot be abandoned by cancelling its coroutine during Close.
                     session.settingsUpdate?.join()
                     session.editorReturn?.join()
+                    session.editorPreviewJob?.cancelAndJoin()
+                    session.editorToolJob?.cancelAndJoin()
                     session.editor?.closeAndDrain()
                     session.capture?.let { capture ->
                         capture.cancelled = true
@@ -758,7 +838,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
     private fun updateDocument(document: AdvancedMacroDocument) {
         mutableState.value = mutableState.value.copy(
             macroName = document.draft.name, macroId = document.id, revision = document.revision,
-            settings = document.draft.settings, chosenValues = document.settingValues(),
+            settings = document.draft.settings, chosenValues = document.settingValues(), showInputs = document.draft.showInputs,
             imageTargetNames = document.draft.imageTargets.associate { it.id to it.name },
             colorTargetNames = document.draft.colorTargets.associate { it.id to it.name },
             textTargetNames = document.draft.textTargets.associate { it.id to it.name },
@@ -813,6 +893,8 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         var settingsUpdate: Job? = null
         var editor: AdvancedMacroEditorSession? = null
         var editorReturn: Job? = null
+        var editorToolJob: Job? = null
+        var editorPreviewJob: Job? = null
         var capture: ScreenTargetCapture? = null
         var closing = false
         var error: String? = null

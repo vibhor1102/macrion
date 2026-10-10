@@ -1,6 +1,9 @@
 /* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.advanced.overlay
 
+import io.github.vibhor1102.macrion.advanced.source.AdvancedDraftScreenTools
+import io.github.vibhor1102.macrion.advanced.source.AdvancedScreenTool
+import io.github.vibhor1102.macrion.advanced.source.LocalAdvancedScreenTools
 import android.app.Dialog
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -35,6 +38,7 @@ internal class AdvancedOverlayEditorDialog(
     private val onRequestDismiss: () -> Unit,
     private val onRun: () -> Unit,
     private val onCapture: () -> Unit,
+    private val onScreenTool: (AdvancedScreenTool) -> Unit,
 ) : OverlayDialog(UiR.style.AppTheme) {
     private var requestBack: (() -> Unit)? = null
     private val uiState = AdvancedMacroEditorUiState()
@@ -45,6 +49,7 @@ internal class AdvancedOverlayEditorDialog(
         setContent {
             CompositionLocalProvider(
                 LocalAdvancedEditorDialogWindowType provides OverlayManager.OVERLAY_WINDOW_TYPE,
+                LocalAdvancedScreenTools provides onScreenTool,
             ) {
                 MacrionTheme {
                     val childOpen = uiState.child != null
@@ -56,12 +61,15 @@ internal class AdvancedOverlayEditorDialog(
                         // Focused children size to their contents and keep the underlying app visible.
                         Box(if (childOpen) Modifier.fillMaxWidth().heightIn(max = maximumHeight)
                             else Modifier.fillMaxSize()) {
+                            AdvancedDraftScreenTools(draft = { checkNotNull(session.state.value.draft) },
+                                update = { updated -> session.updateDraft(session.state.value.generation) { updated } }) {
                             AdvancedMacroEditorScreen(session, analysisService,
                                 onClose = onRequestDismiss,
                                 onRun = { onRun() },
                                 onCapture = { onCapture() },
                                 registerBackHandler = { requestBack = it }, uiState = uiState,
                                 presentation = AdvancedEditorPresentation.OVERLAY)
+                            }
                         }
                     }
                 }

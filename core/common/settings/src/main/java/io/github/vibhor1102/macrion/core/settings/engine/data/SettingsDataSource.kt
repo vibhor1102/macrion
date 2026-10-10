@@ -51,6 +51,7 @@ internal class SettingsDataSource @Inject constructor(
             booleanPreferencesKey("isFilterScenarioUiEnabled")
         val KEY_IS_SCENARIO_SWITCHER_ENABLED: Preferences.Key<Boolean> =
             booleanPreferencesKey("isScenarioSwitcherEnabled")
+        val KEY_ADVANCED_MORE = booleanPreferencesKey("advancedMore")
         val KEY_IS_HOME_BUTTON_ENABLED: Preferences.Key<Boolean> =
             booleanPreferencesKey("isHomeButtonEnabled")
         val KEY_IS_STOP_CONFIRMATION_ENABLED: Preferences.Key<Boolean> =
@@ -92,6 +93,13 @@ internal class SettingsDataSource @Inject constructor(
         dataStore.edit { preferences ->
             preferences[KEY_IS_FILTER_SCENARIO_UI_ENABLED] = !(preferences[KEY_IS_FILTER_SCENARIO_UI_ENABLED] ?: true)
         }
+
+    internal fun isAdvancedMoreEnabled(): Flow<Boolean> =
+        dataStore.data.map { it[KEY_ADVANCED_MORE] ?: false }
+
+    internal suspend fun toggleAdvancedMore() = dataStore.edit {
+        it[KEY_ADVANCED_MORE] = !(it[KEY_ADVANCED_MORE] ?: false)
+    }
 
     internal fun isScenarioSwitcherEnabled(): Flow<Boolean> =
         dataStore.data.map { preferences -> preferences[KEY_IS_SCENARIO_SWITCHER_ENABLED] ?: false }

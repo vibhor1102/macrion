@@ -44,6 +44,32 @@ def source_at(source, span):
 
 
 class SourceAnalysisTests(unittest.TestCase):
+    def test_recorded_gesture_roundtrip_preserves_curve_timing_and_comments(self):
+        strokes = [{"path": {"nodes": [{"position": {"x": 10, "y": 20}, "controlOut": {"x": 20, "y": 30}},
+                                       {"position": {"x": 40, "y": 50}, "controlIn": {"x": 30, "y": 40}}]},
+                    "duration": .5, "start": .1}]
+        source = "# Keep me\nmacro.gesture(" + repr(strokes) + ")  # Tail\n"
+        result = analyzer.analyze_source(source)
+        if isinstance(result, str): result = json.loads(result)
+        self.assertTrue(result["valid"])
+        step = result["statements"][0]
+        self.assertEqual(strokes, json.loads(step["gesture"]["strokes"]))
+        self.assertEqual("macro.gesture(" + repr(strokes) + ")", source_at(source, step["gesture"]["span"]))
+        self.assertEqual(source, result["source"])
+
+    def test_invalid_recorded_gesture_stays_in_python_without_native_projection(self):
+        for strokes in ([], [{"path": {"nodes": []}, "duration": .2, "start": 0}],
+                        [{"path": {"nodes": [{"position": {"x": 1, "y": 1}}]}, "duration": -1, "start": 0}]):
+            result = analyzer.analyze_source("macro.gesture(" + repr(strokes) + ")\n")
+            if isinstance(result, str): result = json.loads(result)
+            self.assertTrue(result["valid"])
+            self.assertIsNone(result["statements"][0]["gesture"])
+
+    def test_flow_docstring_is_a_label_without_executing_function(self):
+        result = analyzer.analyze_source('def collect():\n    "Collect rewards"\n    raise RuntimeError("Never run")\n')
+        if isinstance(result, str): result = json.loads(result)
+        self.assertEqual("Collect rewards", result["statements"][0]["flow_label"])
+
     def expression(self, analysis, text):
         matches = [field for field in expressions_in(analysis) if field["source_text"] == text]
         self.assertEqual(1, len(matches), f"Expected one supported expression {text!r}, found {matches!r}")

@@ -104,7 +104,11 @@ data class PythonSourceStatement(
     val functionParameters: PythonSourceFunctionParameters? = null,
     val executionGroup: PythonSourceExecutionGroup? = null,
     val matchedTap: PythonSourceMatchedTap? = null,
+    val gesture: PythonSourceGesture? = null,
+    val flowLabel: String? = null,
 )
+
+data class PythonSourceGesture(val strokes: String, val span: PythonSourceSpan)
 
 /** The complete source remains authoritative, including invalid drafts. */
 data class PythonSourceAnalysis(
@@ -221,6 +225,7 @@ data class PythonSourceArgument(val value: PythonSourceValue, val name: String? 
 
 /** Values for bundled templates, never arbitrary generated source or evaluated expressions. */
 sealed interface PythonSourceTemplate {
+    data class Gesture(val strokes: String) : PythonSourceTemplate
     data class Report(val text: String) : PythonSourceTemplate
     data class ReportValue(val value: PythonSourceValue) : PythonSourceTemplate
     data class Assign(val name: String, val value: PythonSourceValue) : PythonSourceTemplate
@@ -608,6 +613,8 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
         PythonSourceExecutionGroup(group.getString("name"), group.getString("policy"),
             group.getJSONObject("span").toSpan(), group.getString("source_text"))
     },
+    flowLabel = nullableString("flow_label"),
+    gesture = optJSONObject("gesture")?.let { PythonSourceGesture(it.getString("strokes"), it.getJSONObject("span").toSpan()) },
     matchedTap = optJSONObject("matched_tap")?.let { tap ->
         PythonSourceMatchedTap(tap.getString("binding"), tap.nullableString("alias"),
             tap.getJSONObject("span").toSpan(), tap.getString("source_text"))
@@ -636,6 +643,7 @@ private fun JSONObject.toEntryResults(): List<PythonSourceEntryResult> = optJSON
 
 private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
     when (val template = this@toJson) {
+        is PythonSourceTemplate.Gesture -> put("kind", "gesture").put("strokes", template.strokes)
         is PythonSourceTemplate.Report -> put("kind", "report").put("text", template.text)
         is PythonSourceTemplate.ReportValue -> put("kind", "report_value").put("value", template.value.toJson())
         is PythonSourceTemplate.Assign -> put("kind", "assign").put("name", template.name).put("value", template.value.toJson())

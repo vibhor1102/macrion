@@ -38,6 +38,9 @@ interface SettingsRepository {
     suspend fun isScenarioSwitcherEnabled(): Boolean
     fun toggleScenarioSwitcher()
 
+    val isAdvancedMoreEnabledFlow: Flow<Boolean>
+    fun toggleAdvancedMore()
+
     val isHomeButtonEnabledFlow: Flow<Boolean>
     suspend fun isHomeButtonEnabled(): Boolean
     fun toggleHomeButton()

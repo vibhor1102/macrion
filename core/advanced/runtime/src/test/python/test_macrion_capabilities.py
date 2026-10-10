@@ -115,6 +115,28 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(expected, result["status"], result)
         return result
 
+    def test_recorded_gesture_preserves_strokes_and_converts_timing_before_host_submission(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"completed": True}))
+        capability = Capabilities(runtime, bridge)
+        strokes = [{"path": {"nodes": [{"position": {"x": 12, "y": 34}}]}, "duration": .08, "start": .2}]
+        runtime.start_routine("touch", lambda: capability.gesture(strokes))
+        self.finish(runtime)
+        self.assertEqual("gesture", bridge.requests[0][1])
+        sent = bridge.requests[0][2]["strokes"][0]
+        self.assertEqual(80, sent["durationMs"])
+        self.assertEqual(200, sent["startMs"])
+        self.assertEqual(strokes[0]["path"], sent["path"])
+
+    def test_malformed_recordings_are_rejected_without_touching_host(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"completed": True}))
+        capability = Capabilities(runtime, bridge)
+        for strokes in ([], [{"path": {"nodes": []}, "duration": 1, "start": 0}],
+                        [{"path": {"nodes": [{"position": {"x": -1, "y": 2}}]}, "duration": .1, "start": 0}]):
+            with self.assertRaises(ValueError): capability.gesture(strokes)
+        self.assertEqual([], bridge.requests)
+
     def test_absent_target_is_none_and_does_not_stop_a_routine(self):
         runtime = self.runtime()
         bridge = Bridge(lambda *_: envelope({"match": None}))

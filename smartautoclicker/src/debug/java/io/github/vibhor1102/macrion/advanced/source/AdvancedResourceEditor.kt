@@ -150,7 +150,7 @@ internal class AdvancedResourceEditorUiState {
 internal fun AdvancedResourcesList(
     draft: AdvancedMacroDraft,
     onEdit: (AdvancedResourceRequest) -> Unit,
-    onCapture: () -> Unit,
+    onCapture: (Boolean) -> Unit,
     listState: LazyListState = rememberLazyListState(),
 ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -177,7 +177,10 @@ internal fun AdvancedResourcesList(
         }
         item("capture") {
             ResourceRow(stringResource(R.string.advanced_resource_capture), UiR.drawable.ic_capture,
-                onClick = onCapture)
+                onClick = { onCapture(false) })
+        }
+        item("capture_color") {
+            ResourceRow(stringResource(R.string.advanced_capture_color), UiR.drawable.ic_color_condition) { onCapture(true) }
         }
         item("add_text") {
             ResourceRow(stringResource(R.string.advanced_resource_add_text), UiR.drawable.ic_add) {
@@ -192,8 +195,13 @@ internal fun AdvancedSettingsList(
     draft: AdvancedMacroDraft,
     onEdit: (AdvancedResourceRequest) -> Unit,
     listState: LazyListState = rememberLazyListState(),
+    onShowInputs: (Boolean) -> Unit = {},
 ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
+        item("inputs_toolbar") {
+            ListItem(headlineContent = { Text(stringResource(R.string.advanced_inputs_setting)) },
+                trailingContent = { Switch(draft.showInputs, onShowInputs) })
+        }
         item("macro_name") {
             ResourceRow(stringResource(R.string.advanced_resource_macro_name), UiR.drawable.ic_edit,
                 value = draft.name) { onEdit(AdvancedResourceRequest.MacroName) }

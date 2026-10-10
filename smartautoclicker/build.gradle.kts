@@ -190,6 +190,7 @@ dependencies {
 
     implementation(composeBom)
     debugImplementation(libs.androidx.compose.runtime.tracing)
+    debugImplementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)

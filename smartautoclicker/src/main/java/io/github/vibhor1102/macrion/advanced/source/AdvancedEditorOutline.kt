@@ -206,14 +206,22 @@ class AdvancedEditorOutlineController {
 
         fun flatten(body: PythonSourceBlock, depth: Int, ancestors: List<String>) {
             val bodyKey = blockKeys.getValue(body.id)
-            val statements = body.statements.takeUnless { it.size == 1 && it.single().kind == "Pass" }.orEmpty()
+            val content = if (body === selected.block && selected.statement?.flowLabel != null) body.statements.drop(1) else body.statements
+            val statements = content.takeUnless { it.size == 1 && it.single().kind == "Pass" }.orEmpty()
             statements.forEach { statement ->
                 val key = statementKeys.getValue(statement.id)
                 val expanded = statement.blocks.isNotEmpty() && key !in collapsed
                 val (symbol, summary) = describe(statement, body)
                 rows += AdvancedEditorOutlineRow.Step(key, statement, body, bodyKey, depth, summary, symbol,
                     expanded, ancestors)
-                if (expanded) statement.blocks.forEachIndexed { index, child ->
+                val guarded = statement.executionGroup?.let {
+                    statement.blocks.singleOrNull()?.statements?.singleOrNull()?.takeIf { guard ->
+                        isAdmissionGuard(guard) && statement.expressions.any { expression ->
+                            expression.id.endsWith("/expression/entry_predicate") }
+                    }
+                }
+                val children = guarded?.blocks ?: statement.blocks
+                if (expanded) children.forEachIndexed { index, child ->
                     val childKey = blockKeys.getValue(child.id)
                     if (index > 0 || child.label != "Body") {
                         rows += AdvancedEditorOutlineRow.Branch("$childKey/header", branchLabel(statement, child), statement, child,
@@ -239,14 +247,14 @@ class AdvancedEditorOutlineController {
                 as? PythonSourceValue.TextLiteral ?: return@mapNotNull null
             name.name to label.value
         }.groupBy({ it.first }, { it.second })
-        return listOf(AdvancedEditorUnit(PROGRAM_KEY, "Program", null, emptyList(), null, root)) +
+        return listOf(AdvancedEditorUnit(PROGRAM_KEY, "Setup", null, emptyList(), null, root)) +
             root.statements.mapNotNull { statement ->
                 if (statement.kind !in functionKinds) return@mapNotNull null
                 val name = functionHeader.find(statement.title)?.groupValues?.get(1)
                     ?.let { Normalizer.normalize(it, Normalizer.Form.NFKC) } ?: return@mapNotNull null
                 val body = statement.blocks.firstOrNull { it.label == "Body" } ?: return@mapNotNull null
                 val labels = launches[name].orEmpty().distinct()
-                AdvancedEditorUnit(statementKeys.getValue(statement.id), labels.firstOrNull() ?: name,
+                AdvancedEditorUnit(statementKeys.getValue(statement.id), labels.firstOrNull() ?: statement.flowLabel?.takeIf(String::isNotBlank) ?: name,
                     name, labels, statement, body)
             }
     }
@@ -303,8 +311,9 @@ class AdvancedEditorOutlineController {
             } else AdvancedEditorSymbol.FOR_EACH to "For each"
             "FunctionDef", "AsyncFunctionDef" -> AdvancedEditorSymbol.FUNCTION to
                 (functionHeader.find(title)?.groupValues?.get(1) ?: "Function")
-            "With", "AsyncWith" -> AdvancedEditorSymbol.GROUP to
-                (statement.executionGroup?.name ?: statement.fields.firstOrNull { it.kind == "text" }?.displayValue ?: "Group")
+            "With", "AsyncWith" -> if (statement.executionGroup != null && statement.expressions.any { it.id.endsWith("/expression/entry_predicate") })
+                AdvancedEditorSymbol.IF to "If"
+            else AdvancedEditorSymbol.GROUP to (statement.executionGroup?.name ?: statement.fields.firstOrNull { it.kind == "text" }?.displayValue ?: "Group")
             "Try" -> AdvancedEditorSymbol.CODE to if (statement.blocks.any { it.label == "Except macro.GroupCancelled" })
                 "Handle cancellation" else title
             "Assign", "AnnAssign", "AugAssign" -> AdvancedEditorSymbol.ASSIGN to
@@ -323,6 +332,7 @@ class AdvancedEditorOutlineController {
                     AdvancedEditorSymbol.TAP to summary("Tap", target ?: short(value("argument/0")))
                 }
                 "swipe" -> AdvancedEditorSymbol.SWIPE to "Swipe"
+                "gesture" -> AdvancedEditorSymbol.SWIPE to "Recorded gesture"
                 "sleep", "wait_for" -> AdvancedEditorSymbol.WAIT to "Wait"
                 "report" -> AdvancedEditorSymbol.REPORT to summary("Report", short(value("argument/0")))
                 "start_routine" -> AdvancedEditorSymbol.START_ROUTINE to summary("Start", short(value("argument/0")))

@@ -27,6 +27,7 @@ internal class AdvancedOverlayImageCaptureMenu(
     private val onCancelled: () -> Unit,
     private val onClose: () -> Unit,
     private val colorCapture: Boolean = false,
+    private val returnToParent: Boolean = false,
 ) : OverlayMenu(theme = UiR.style.AppTheme) {
     private enum class Stage { SELECT, CAPTURE, ADJUST, SAVE }
 
@@ -49,11 +50,11 @@ internal class AdvancedOverlayImageCaptureMenu(
 
     override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup = createOverlayMenuLayout(
         context = context,
-        buttons = listOf(
+        buttons = listOfNotNull(
             OverlayMenuButton(confirmId, UiR.drawable.ic_capture, R.string.advanced_capture_proof_take),
             OverlayMenuButton(retryId, UiR.drawable.ic_capture, R.string.advanced_capture_proof_retry),
             OverlayMenuButton(cancelId, UiR.drawable.ic_cancel, R.string.advanced_capture_proof_cancel),
-            OverlayMenuButton(closeId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
+            if (!returnToParent) OverlayMenuButton(closeId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close) else null,
             OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
         ),
     ).also { menuView = it }
@@ -79,7 +80,7 @@ internal class AdvancedOverlayImageCaptureMenu(
                 else -> Unit
             }
             retryId -> if (stage == Stage.ADJUST) requestScreenshot()
-            cancelId -> if (stage != Stage.SAVE) overlayManager.navigateUpToRoot(context)
+            cancelId -> if (stage != Stage.SAVE) back()
             closeId -> onClose()
         }
     }
@@ -146,7 +147,8 @@ internal class AdvancedOverlayImageCaptureMenu(
     fun complete(onCompleted: () -> Unit) {
         if (disposed) return
         completed = true
-        overlayManager.navigateUpToRoot(context, onCompleted)
+        if (returnToParent) { overlayManager.navigateUp(context); onCompleted() }
+        else overlayManager.navigateUpToRoot(context, onCompleted)
     }
 
     private fun updateControls() {
@@ -160,7 +162,12 @@ internal class AdvancedOverlayImageCaptureMenu(
         setMenuItemViewEnabled(confirm, stage == Stage.SELECT || (stage == Stage.ADJUST && selectionValid))
         setMenuItemVisibility(menuView.findOverlayView(retryId), stage == Stage.ADJUST)
         setMenuItemViewEnabled(menuView.findOverlayView(cancelId), stage != Stage.SAVE)
-        setMenuItemViewEnabled(menuView.findOverlayView(closeId), true)
+        if (!returnToParent) setMenuItemViewEnabled(menuView.findOverlayView(closeId), true)
+    }
+
+    override fun back() {
+        if (stage == Stage.SAVE) return
+        if (returnToParent) overlayManager.navigateUp(context) else overlayManager.navigateUpToRoot(context)
     }
 
     private fun releaseFrame() {

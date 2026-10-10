@@ -44,6 +44,14 @@ class PythonWorkerCapabilitiesTest {
     }
 
     @Test
+    fun `recorded gestures use the real capability transport`() {
+        val bridge = bridge()
+        val id = offMain { bridge.submit("gesture", "{\"strokes\":[]}") }
+        complete(bridge, id, "ok", "{\"completed\":true}")
+        assertEquals("ok", JSONObject(offMain { bridge.poll(id, 0) }!!).getString("status"))
+    }
+
+    @Test
     fun `replies belong to their request IDs and the first terminal reply wins`() {
         val bridge = bridge()
         val first = offMain { bridge.submit("detect_image", "{\"target\":\"ready\"}") }

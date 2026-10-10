@@ -19,6 +19,7 @@ import math
 import re
 import tokenize
 import unicodedata
+from macrion_gestures import validate_recorded_strokes
 
 
 _FILENAME = "<macrion-editor>"
@@ -1065,6 +1066,29 @@ def _block_metadata(block):
             "can_continue": block["can_continue"]}
 
 
+def _recorded_gesture(node, positions, tokens):
+    if not isinstance(node, ast.Expr) or not _macro_call(node.value, "gesture"):
+        return None
+    call = node.value
+    span = positions.span(call)
+    if any(kind == tokenize.COMMENT and start < span["end"] and end > span["start"] for kind, start, end in tokens):
+        return None
+    if len(call.args) != 1 or call.keywords:
+        return None
+    try:
+        if sum(1 for _ in ast.walk(call.args[0])) > 12000:
+            return None
+        value = validate_recorded_strokes(ast.literal_eval(call.args[0]))
+        if not isinstance(value, list) or not 1 <= len(value) <= 10:
+            return None
+        encoded = json.dumps(value, allow_nan=False)
+        if len(encoded) > 128000:
+            return None
+        return {"strokes": encoded, "span": positions.span(call)}
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def _statements(nodes, path, positions, tokens, structure):
     projected = []
     for index, node in enumerate(nodes):
@@ -1109,6 +1133,8 @@ def _statements(nodes, path, positions, tokens, structure):
                                                          structure[path]["entry_results"]),
             "execution_group": _execution_group_options(node, positions, tokens),
             "matched_tap": _matched_tap(node, positions, tokens, structure[path]["image_results"]),
+            "gesture": _recorded_gesture(node, positions, tokens),
+            "flow_label": (ast.get_docstring(node, clean=False) or "").splitlines()[0] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(node, clean=False) else None,
             "blocks": blocks,
             **_statement_metadata(node, positions, tokens),
         })
@@ -1684,6 +1710,12 @@ def _template_source(template, tree, block):
             raise ValueError("Choose whether this condition has an Else branch.")
         return "if " + _value_source(template["value"]) + ":\n    pass" + \
             ("\nelse:\n    pass" if template["include_else"] else "")
+    if kind == "gesture":
+        require_keys({"strokes"})
+        strokes = validate_recorded_strokes(json.loads(text("strokes")))
+        if not isinstance(strokes, list) or not 1 <= len(strokes) <= 10 or len(repr(strokes)) > 128000:
+            raise ValueError("A recorded gesture needs one to ten bounded strokes")
+        return "macro.gesture(" + repr(strokes) + ")"
     if kind in ("tap", "swipe"):
         coordinates = ("x", "y") if kind == "tap" else ("start_x", "start_y", "end_x", "end_y")
         require_keys(set(coordinates), {"duration"})

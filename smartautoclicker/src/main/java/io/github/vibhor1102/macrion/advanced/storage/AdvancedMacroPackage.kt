@@ -104,6 +104,7 @@ internal object AdvancedMacroPackage {
             settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
             colorTargets = colors,
             textTargets = texts,
+            showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
         )
         AdvancedMacroFormat.validateDraft(draft)
         val values = AdvancedMacroFormat.decodeValues(manifest.getJSONObject("chosenValues"))

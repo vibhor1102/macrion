@@ -134,6 +134,9 @@ class _Macro:
             start_x, start_y, end_x, end_y, duration=duration,
         ))
 
+    def gesture(self, strokes):
+        return self._runtime.action("Recorded gesture", fn=lambda: self._capabilities.gesture(strokes))
+
     def stop_macro(self):
         return self._runtime.stop_macro()
 

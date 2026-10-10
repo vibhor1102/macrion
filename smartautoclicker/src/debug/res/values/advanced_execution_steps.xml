@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="advanced_step_execution_group">Execution group</string>
+    <string name="advanced_step_execution_group">Action sequence</string>
     <string name="advanced_step_group_name">Name</string>
     <string name="advanced_step_default_group_name">Screen actions</string>
     <string name="advanced_step_execution_policy">When another group is running</string>

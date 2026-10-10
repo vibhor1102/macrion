@@ -30,7 +30,7 @@ class PythonWorkerCapabilities internal constructor(
         requireWorkerThread()
         require(operation == "detect_image" || operation == "detect_images" || operation == "detect_color" ||
             operation == "detect_text" || operation == "detect_screen" || operation == "tap" || operation == "swipe" ||
-            operation == "read_setting") {
+            operation == "gesture" || operation == "read_setting") {
             "Unknown alpha capability: $operation"
         }
         // ID assignment and nonblocking post stay in order across Python routine threads.

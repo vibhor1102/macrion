@@ -45,6 +45,14 @@ class AdvancedMacroPackageTest {
     }
 
     @Test
+    fun `inputs toolbar choice survives persistence and copying through portable packages`() {
+        val original = store.create(draft().copy(showInputs = true), chosenValues())
+        assertTrue(AdvancedMacroStore(root).load(original.id).draft.showInputs)
+        val imported = store.importPackage(ByteArrayInputStream(export(original.id)))
+        assertTrue(imported.draft.showInputs)
+    }
+
+    @Test
     fun `portable package retains exact drafts assets defaults and chosen values with fresh identity`() {
         val original = store.create(draft(), chosenValues())
         val saved = store.save(original.id, original.draft.copy(name = "Café battle 🍃"), 1)

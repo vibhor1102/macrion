@@ -249,6 +249,7 @@ class AdvancedMacroStore internal constructor(
             settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
             colorTargets = colors,
             textTargets = texts,
+            showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
         )
         validateDraft(draft)
         return AdvancedMacroDocument(id, revision, draft, readValues(directory))

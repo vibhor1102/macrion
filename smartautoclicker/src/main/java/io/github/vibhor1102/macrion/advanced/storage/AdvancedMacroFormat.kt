@@ -23,7 +23,7 @@ internal object AdvancedMacroFormat {
     private val KEY_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
 
     fun encodeDraftMetadata(draft: AdvancedMacroDraft): JSONObject =
-        JSONObject().put("name", draft.name)
+        JSONObject().put("name", draft.name).put("showInputs", draft.showInputs)
             .put("imageTargets", JSONArray().also { images ->
                 draft.imageTargets.forEach { target ->
                     images.put(JSONObject().put("id", target.id).put("name", target.name)
@@ -53,6 +53,12 @@ internal object AdvancedMacroFormat {
             })
 
     /** Text targets are additive format-one metadata; absent fields retain the alpha defaults. */
+    fun decodeShowInputs(metadata: JSONObject): Boolean {
+        if (!metadata.has("showInputs")) return false
+        return metadata.get("showInputs") as? Boolean
+            ?: throw IllegalArgumentException("Invalid Inputs toolbar preference")
+    }
+
     fun decodeTextTargets(metadata: JSONObject): List<AdvancedTextTarget> {
         if (!metadata.has("textTargets")) return emptyList()
         val texts = metadata.get("textTargets")

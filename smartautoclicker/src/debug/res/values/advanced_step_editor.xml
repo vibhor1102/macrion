@@ -19,7 +19,7 @@
     <string name="advanced_step_keep_editing">Keep editing</string>
     <string name="advanced_step_actions">Actions</string>
     <string name="advanced_step_flow">Flow</string>
-    <string name="advanced_step_functions">Functions</string>
+    <string name="advanced_step_functions">Flows</string>
     <string name="advanced_step_values">Values</string>
     <string name="advanced_step_tap">Tap</string>
     <string name="advanced_step_sleep">Wait</string>
@@ -30,13 +30,13 @@
     <string name="advanced_step_while">While</string>
     <string name="advanced_step_break">Break</string>
     <string name="advanced_step_continue">Continue</string>
-    <string name="advanced_step_function">Function</string>
-    <string name="advanced_step_call">Call function</string>
-    <string name="advanced_step_start">Start routine</string>
+    <string name="advanced_step_function">Flow</string>
+    <string name="advanced_step_call">Run flow</string>
+    <string name="advanced_step_start">Start flow</string>
     <string name="advanced_step_return">Return</string>
     <string name="advanced_step_assign">Set variable</string>
     <string name="advanced_step_name">Name</string>
-    <string name="advanced_step_routine_name">Routine name</string>
+    <string name="advanced_step_routine_name">Flow name</string>
     <string name="advanced_step_condition">Condition</string>
     <string name="advanced_step_count">Count</string>
     <string name="advanced_step_x">X</string>
