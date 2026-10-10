@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="saved_macro_proof_moving" translatable="false">Create moving image proof</string>
-    <string name="saved_macro_proof_moving_notice" translatable="false">A prepared program checks a target on the left, finds it after moving right, and taps fresh results. Capture a small crop while stopped to replace its sample target.</string>
-    <string name="saved_macro_proof_open_moving" translatable="false">Open moving overlay proof</string>
-</resources>

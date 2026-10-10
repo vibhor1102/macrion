@@ -44,7 +44,11 @@ class BackupRepository @Inject constructor(
     private val dumbRepository: IDumbRepository,
     private val smartDatabase: ClickDatabase,
     private val smartRepository: IRepository,
+    private val additionalBackups: Set<@JvmSuppressWildcards AdditionalScenarioBackup> = emptySet(),
 ) {
+
+    private val backupContentResolver = context.contentResolver
+    private fun backupEngineInput(uri: Uri) = backupContentResolver.openInputStream(uri)
 
     private val backupEngine: BackupEngine = BackupEngine(
         appDataDir = context.filesDir,
@@ -66,9 +70,13 @@ class BackupRepository @Inject constructor(
         dumbScenarios: List<Long>,
         smartScenarios: List<Long>,
         screenSize: Point,
+        additionalScenarios: List<String> = emptyList(),
     ) = channelFlow {
         launch {
-            val plan = prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = false)
+            val extra = try { additionalBackups.flatMap { it.export(additionalScenarios) } }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (invalid: Exception) { send(Backup.Error()); return@launch }
+            val plan = prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = false).copy(additionalEntries = extra)
             backupEngine.createBackup(
                 zipFileUri = zipFileUri,
                 plan = plan,
@@ -78,7 +86,7 @@ class BackupRepository @Inject constructor(
                     onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
                     onCompleted = { dumbs, smarts, failureCount, compatWarning, omittedComponentCount ->
                         send(Backup.Completed(
-                            successCount = dumbs.size + smarts.size,
+                            successCount = dumbs.size + smarts.size + plan.additionalEntries.size,
                             failureCount = failureCount,
                             compatWarning = compatWarning,
                             klickrCompatibleExport = false,
@@ -131,7 +139,7 @@ class BackupRepository @Inject constructor(
                     onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
                     onCompleted = { dumbs, smarts, failureCount, compatWarning, omittedComponentCount ->
                         send(Backup.Completed(
-                            successCount = dumbs.size + smarts.size,
+                            successCount = dumbs.size + smarts.size + plan.additionalEntries.size,
                             failureCount = failureCount,
                             compatWarning = compatWarning,
                             klickrCompatibleExport = plan.format == BackupArchiveFormat.KLICKR_COMPATIBLE,
@@ -153,6 +161,14 @@ class BackupRepository @Inject constructor(
      */
     fun restoreScenarioBackup(zipFileUri: Uri, screenSize: Point) = channelFlow {
         launch {
+            try {
+                for (extension in additionalBackups) {
+                    val imported = extension.restoreStandalone { requireNotNull(backupEngineInput(zipFileUri)) }
+                    if (imported != null) { send(Backup.Completed(successCount = imported, failureCount = 0, compatWarning = false)); return@launch }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (invalid: Exception) { send(Backup.Error(malformedArchive = true)); return@launch }
+            var additionalSuccesses = 0
             backupEngine.loadBackup(
                 zipFileUri,
                 screenSize,
@@ -184,12 +200,17 @@ class BackupRepository @Inject constructor(
                         }
 
                         send(Backup.Completed(
-                            successCount = dumbsSuccess.size + smartsSuccess.size,
+                            successCount = dumbsSuccess.size + smartsSuccess.size + additionalSuccesses,
                             failureCount = totalFailures,
                             compatWarning = compatWarning,
                         ))
                     }
-                )
+                ),
+                restoreAdditional = { path, input ->
+                    val restored = additionalBackups.firstNotNullOfOrNull { it.restore(path, input) } == true
+                    if (restored) additionalSuccesses++
+                    restored
+                },
             )
         }
     }

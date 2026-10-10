@@ -142,7 +142,7 @@ private fun ValidScenarioCard(
     }
 }
 
-/** Advanced UUIDs stay separate from legacy database IDs and legacy export selection. */
+/** Advanced UUIDs use the shared card and backup-selection behavior. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AdvancedMacroListItem(
@@ -161,8 +161,8 @@ internal fun AdvancedMacroListItem(
     val lastRun = context.getTimeSinceString(macro.lastStartTimestamp)
     val lastRunLabel = stringResource(R.string.advanced_library_usage_last_run, lastRun)
     ScenarioCard(
-        onClick = { onLaunch(item) },
-        modifier = modifier.semantics { onClick(label = loadLabel, action = null) },
+        onClick = { if (item.showExportCheckbox) onExport(item) else onLaunch(item) },
+        modifier = modifier.semantics { if (!item.showExportCheckbox) onClick(label = loadLabel, action = null) },
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -173,53 +173,34 @@ internal fun AdvancedMacroListItem(
                 )
                 Spacer(Modifier.width(8.dp))
                 ScenarioTitle(macro.name, Modifier.weight(1f))
-                VerticalDivider(Modifier.height(32.dp).padding(start = 16.dp, end = 8.dp))
-                IconButton(onClick = { onExpand(item) }) {
-                    Icon(
-                        painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
-                        stringResource(
-                            if (item.expanded) R.string.advanced_library_collapse_named else R.string.advanced_library_expand_named,
-                            macro.name,
-                        ),
-                    )
+                if (item.showExportCheckbox) RadioButton(item.checkedForExport, onClick = { onExport(item) })
+                else {
+                    VerticalDivider(Modifier.height(32.dp).padding(start = 16.dp, end = 8.dp))
+                    IconButton(onClick = { onExpand(item) }) {
+                        Icon(
+                            painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
+                            stringResource(
+                                if (item.expanded) R.string.advanced_library_collapse_named else R.string.advanced_library_expand_named,
+                                macro.name,
+                            ),
+                        )
+                    }
                 }
             }
             AnimatedVisibility(
-                visible = item.expanded,
+                visible = item.expanded && !item.showExportCheckbox,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
-                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Stat(
-                            R.drawable.ic_most_used,
-                            macro.startCount.toString(),
-                            Modifier.clearAndSetSemantics { contentDescription = runsLabel },
-                        )
-                        Stat(
-                            R.drawable.ic_sort_recent,
-                            lastRun,
-                            Modifier.clearAndSetSemantics { contentDescription = lastRunLabel },
-                        )
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Stat(R.drawable.ic_most_used, macro.startCount.toString(),
+                            Modifier.clearAndSetSemantics { contentDescription = runsLabel })
+                        Stat(R.drawable.ic_sort_recent, lastRun,
+                            Modifier.clearAndSetSemantics { contentDescription = lastRunLabel })
                     }
-                    FlowRow(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        FilledTonalIconButton(onClick = { onCopy(item) }) {
-                            Icon(painterResource(R.drawable.ic_copy), stringResource(R.string.advanced_library_copy_named, macro.name))
-                        }
-                        FilledTonalIconButton(onClick = { onExport(item) }) {
-                            Icon(painterResource(UiR.drawable.ic_save_filled), stringResource(R.string.advanced_library_export_named, macro.name))
-                        }
-                        FilledTonalIconButton(onClick = { onDelete(item) }) {
-                            Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.advanced_library_delete_named, macro.name))
-                        }
-                    }
+                    Spacer(Modifier.width(16.dp))
+                    ActionButtons({ onCopy(item) }, { onDelete(item) })
                 }
             }
         }

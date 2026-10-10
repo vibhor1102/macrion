@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Internal architecture proof controls, not approved production UI. -->
-    <string name="function_parameters_saved_proof_create" translatable="false">Create function parameters proof</string>
-    <string name="function_parameters_saved_proof_create_notice" translatable="false">Load the prepared macro and press Play: both default calls report 7, the explicit override reports 3, and the default helper runs once. Change Reward points from 3 to 5 and replay for defaults 9. In Structure, edit the nested reward function’s points default from 3 to 5, save and replay for defaults 11. The explicit override and evaluation count stay 3 and 1. No playground, screen targets or gestures are used.</string>
-</resources>

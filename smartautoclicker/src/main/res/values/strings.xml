@@ -279,4 +279,8 @@
     <string name="advanced_step_options">Edit options</string>
     <string name="advanced_if_image">If image detected</string>
     <string name="advanced_branch_actions">Actions</string>
+    <string name="advanced_native_discard_title">Discard changes?</string>
+    <string name="advanced_native_discard_message">Your unsaved changes will be lost.</string>
+    <string name="advanced_switch_macro">Switch scenario</string>
+    <string name="advanced_overlay_retry">Try again</string>
 </resources>

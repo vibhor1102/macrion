@@ -9,6 +9,7 @@ internal const val MACRION_MANIFEST_FILE_NAME = "macrion-manifest.macrion.json"
 internal const val MACRION_FORMAT_NAME = "macrion"
 
 internal fun detectBackupEntryFormat(fileName: String): BackupArchiveFormat? = when {
+    isAdditionalScenarioEntry(fileName) -> BackupArchiveFormat.MACRION_NATIVE
     fileName == MACRION_MANIFEST_FILE_NAME -> BackupArchiveFormat.MACRION_NATIVE
     fileName.matches(MACRION_SMART_SCENARIO_BACKUP_MATCH_REGEX.toRegex()) -> BackupArchiveFormat.MACRION_NATIVE
     fileName.matches(MACRION_DUMB_SCENARIO_BACKUP_MATCH_REGEX.toRegex()) -> BackupArchiveFormat.MACRION_NATIVE
@@ -43,3 +44,6 @@ internal fun String.withMacrionSubExtension(): String {
 
 internal fun String.withoutMacrionSubExtension(): String =
     replace(Regex("\\.macrion(?=\\.[^./]+$)"), "")
+
+internal fun isAdditionalScenarioEntry(path: String): Boolean =
+    Regex("advanced/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\\.macrion\\.zip").matches(path)

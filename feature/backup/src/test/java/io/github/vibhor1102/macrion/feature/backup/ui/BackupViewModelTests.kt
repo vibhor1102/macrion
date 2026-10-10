@@ -31,4 +31,14 @@ class BackupViewModelTests {
 
         assertTrue(viewModel.backupState.value?.klickrCompatibleChecked == true)
     }
+    @Test
+    fun advancedSelectionCannotSilentlyExportAsKlickr() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val viewModel = BackupViewModel(mockk<BackupRepository>(), mockk<DisplayConfigManager>())
+        viewModel.initialize(context, isImport = false, hasAdditional = true)
+        viewModel.setKlickrCompatibleExport(context, enabled = true)
+        assertTrue(viewModel.backupState.value?.klickrCompatibleChecked == false)
+        assertTrue(viewModel.backupState.value?.klickrCheckboxVisibility == android.view.View.GONE)
+    }
+
 }

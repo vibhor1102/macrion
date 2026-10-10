@@ -11,7 +11,6 @@ import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofHostServic
 import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofPhase
 import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofState
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
-import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorEntry
 
 /** Explicit internal intents cannot accidentally reuse an earlier loaded session's controls. */
 internal object AdvancedMacroNotificationIntents {
@@ -23,7 +22,6 @@ internal object AdvancedMacroNotificationIntents {
         Intent(context, GeneralMacroOverlayActivity::class.java)
             .setData(sessionUri(sessionToken, "open"))
             .putExtra(AdvancedAlphaNavigation.EXTRA_MACRO_ID, macroId)
-            .putExtra(AdvancedMacroEditorEntry.EXTRA_AUTHORING, true)
             .putExtra(EXTRA_SESSION_TOKEN, sessionToken)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 

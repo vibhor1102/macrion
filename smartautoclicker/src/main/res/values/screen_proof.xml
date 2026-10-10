@@ -1,16 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="screen_proof_title" translatable="false">Screen capability proof</string>
-    <string name="screen_proof_description" translatable="false">Python will find the pattern in a real screen capture, tap it through Macrion’s accessibility service, then detect the changed pattern. Keep this screen open and leave the pattern for the proof to tap.</string>
-    <string name="screen_proof_start" translatable="false">Start screen proof</string>
-    <string name="screen_proof_stop" translatable="false">Stop screen proof</string>
-    <string name="screen_proof_target" translatable="false">Proof target</string>
-    <string name="screen_proof_target_ready" translatable="false">Waiting for a real tap</string>
-    <string name="screen_proof_target_done" translatable="false">Target received a real tap</string>
-    <string name="screen_proof_target_visible" translatable="false">Keep the whole pattern visible before starting the proof.</string>
-    <string name="screen_proof_preconditions" translatable="false">Unload any scenario and enable Macrion’s accessibility service before starting this proof.</string>
+    <string name="screen_proof_preconditions" translatable="false">Unload any scenario and enable Macrion’s accessibility service before loading this macro.</string>
     <string name="screen_proof_reserved" translatable="false">Another screen session is still active. Wait for it to stop.</string>
-    <string name="screen_proof_permission" translatable="false">Waiting for screen capture permission</string>
     <string name="screen_proof_permission_denied" translatable="false">Screen capture permission was not granted.</string>
-    <string name="screen_proof_unavailable" translatable="false">Unable to start the screen proof: %1$s</string>
+    <string name="screen_proof_unavailable" translatable="false">Unable to load screen capture: %1$s</string>
 </resources>

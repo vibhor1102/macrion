@@ -52,6 +52,7 @@ class BackupViewModel @Inject constructor(
     private val displayConfigManager: DisplayConfigManager,
 ) : ViewModel() {
 
+    private var hasAdditionalScenarios: Boolean = false
     private var isImportMode: Boolean = false
     private var klickrCompatibleExport: Boolean = false
     private var preparedKlickrExport: BackupExportPlan? = null
@@ -65,9 +66,10 @@ class BackupViewModel @Inject constructor(
      * Setup this view model by specifying if we want to import or export.
      * @param isImport true for import, false for export.
      */
-    fun initialize(context: Context, isImport: Boolean) {
+    fun initialize(context: Context, isImport: Boolean, hasAdditional: Boolean = false) {
         if (_backupState.value != null) return
 
+        hasAdditionalScenarios = hasAdditional
         isImportMode = isImport
         _backupState.value = getInitialState(context, isImport)
     }
@@ -79,7 +81,7 @@ class BackupViewModel @Inject constructor(
     }
 
     fun setKlickrCompatibleExport(context: Context, enabled: Boolean) {
-        if (isImportMode) return
+        if (isImportMode || hasAdditionalScenarios) return
         klickrCompatibleExport = enabled
         preparedKlickrExport = null
         _backupState.value = getInitialState(context, isImport = false)
@@ -141,6 +143,7 @@ class BackupViewModel @Inject constructor(
         isImport: Boolean,
         dumbScenarios: List<Long> = emptyList(),
         smartScenarios: List<Long> = emptyList(),
+        additionalScenarios: List<String> = emptyList(),
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             if (isImport) {
@@ -159,6 +162,7 @@ class BackupViewModel @Inject constructor(
                     dumbScenarios,
                     smartScenarios,
                     displayConfigManager.displayConfig.sizePx,
+                    additionalScenarios,
                 )
                 backupFlow.collect { backup ->
                     updateBackupState(context, backup, false)
@@ -192,7 +196,7 @@ class BackupViewModel @Inject constructor(
         loadingVisibility = View.GONE,
         textStatusVisibility = View.GONE,
         compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = if (isImport) View.GONE else View.VISIBLE,
+        klickrCheckboxVisibility = if (isImport || hasAdditionalScenarios) View.GONE else View.VISIBLE,
         klickrExportWarningVisibility = if (!isImport && klickrCompatibleExport) View.VISIBLE else View.GONE,
         klickrCompatibleChecked = klickrCompatibleExport,
         iconStatusVisibility = View.VISIBLE,

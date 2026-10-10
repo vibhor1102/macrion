@@ -16,18 +16,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,14 +40,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.vibhor1102.macrion.R
-import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
 import io.github.vibhor1102.macrion.core.common.permissions.ui.PermissionsHost
 import io.github.vibhor1102.macrion.core.common.quality.ui.AccessibilityTroubleshootingDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-/** Alpha launcher only: a loaded session belongs to the service after permission is transferred. */
+/** Permission bridge: home selection loads the floating session without an intermediate launcher. */
 @AndroidEntryPoint
 class GeneralMacroOverlayActivity : ComponentActivity() {
     private val viewModel: AdvancedOverlayLauncherViewModel by viewModels()
@@ -87,74 +82,35 @@ class GeneralMacroOverlayActivity : ComponentActivity() {
             val state by viewModel.hostState.collectAsStateWithLifecycle()
             val loadState by viewModel.loadState.collectAsStateWithLifecycle()
             val ownsSession = viewModel.ownsSession(state)
-            val authoring = viewModel.authoring
-            LaunchedEffect(state.phase, state.sessionToken, loadState.stage, ownsSession) {
-                if (viewModel.returnAfterLoad && ownsSession && state.isLoaded &&
-                    loadState.stage == AdvancedOverlayLoadStage.LOADED) finishLoaded()
+            LaunchedEffect(viewModel.loading, viewModel.hostConnected) {
+                viewModel.beginAutomaticLoad()
+            }
+            LaunchedEffect(state.phase, ownsSession) {
+                if (ownsSession && state.isLoaded) finishLoaded()
             }
             MacrionTheme {
                 Scaffold(topBar = {
-                    TopAppBar(title = { Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_title
-                        else R.string.general_overlay_proof_title)) }, navigationIcon = {
+                    TopAppBar(title = { Text(viewModel.document?.draft?.name.orEmpty()) }, navigationIcon = {
                         IconButton(onClick = ::finish) {
                             Icon(painterResource(R.drawable.ic_back), stringResource(R.string.content_desc_back))
                         }
                     })
                 }) { padding ->
-                    LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        item {
-                            Text(viewModel.document?.draft?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
-                            Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_notice
-                                else R.string.general_overlay_proof_notice))
-                            if (authoring) Text(stringResource(state.launcherStatus()))
-                            else Text(stringResource(R.string.overlay_macro_proof_phase, state.phase.name, state.run.status.name))
-                            if (viewModel.loading) Text(stringResource(R.string.saved_macro_proof_loading))
-                            viewModel.message?.let { Text(it) }
-                            loadState.failure?.messageResource()?.let { Text(stringResource(it)) }
-                            if (viewModel.notificationEntry && viewModel.hostConnected && !ownsSession)
-                                Text(stringResource(R.string.advanced_overlay_launcher_stale_session))
-                            if (state.isLoaded && !ownsSession) Text(stringResource(R.string.overlay_macro_proof_other_macro))
+                    Column(Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        val preparing = viewModel.loading || !viewModel.hostConnected || loadState.isBusy
+                        if (preparing) {
+                            CircularProgressIndicator()
+                            Text(stringResource(R.string.advanced_overlay_launcher_preparing))
                         }
-                        item {
-                            if (!viewModel.notificationEntry) Button(onClick = viewModel::beginLoad,
-                                modifier = Modifier.fillMaxWidth(), enabled = viewModel.canLoad(state)) {
-                                Text(stringResource(if (loadState.isBusy) R.string.advanced_overlay_launcher_preparing
-                                    else R.string.overlay_macro_proof_load))
-                            }
-                            if (!authoring) {
-                                OutlinedButton(onClick = {
-                                    startActivity(Intent(this@GeneralMacroOverlayActivity, GeneralGesturePlaygroundActivity::class.java)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(R.string.general_overlay_proof_playground))
-                                }
-                                OutlinedButton(onClick = {
-                                    startActivity(Intent(this@GeneralMacroOverlayActivity, ColorScreenPlaygroundActivity::class.java)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(R.string.color_screen_playground_open))
-                                }
-                                OutlinedButton(onClick = {
-                                    startActivity(Intent(this@GeneralMacroOverlayActivity, TextScreenPlaygroundActivity::class.java)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(R.string.text_screen_playground_open))
-                                }
-                            }
-                            if (ownsSession && state.isLoaded) Button(onClick = ::finishLoaded,
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.advanced_overlay_launcher_return))
-                            }
-                            if (ownsSession) TextButton(onClick = viewModel::closeSession) {
-                                Text(stringResource(R.string.overlay_macro_proof_close))
-                            }
-                        }
-                        item {
-                            Text(stringResource(if (authoring) R.string.alpha_overlay_launcher_messages
-                                else R.string.python_worker_proof_events), style = MaterialTheme.typography.titleSmall)
-                            SelectionContainer { Text((state.events + state.run.events).joinToString("\n"),
-                                style = MaterialTheme.typography.bodySmall) }
+                        viewModel.message?.let { Text(it) }
+                        loadState.failure?.messageResource()?.let { Text(stringResource(it)) }
+                        if (viewModel.notificationEntry && viewModel.hostConnected && !ownsSession)
+                            Text(stringResource(R.string.advanced_overlay_launcher_stale_session))
+                        if (state.isLoaded && !ownsSession)
+                            Text(stringResource(R.string.overlay_macro_proof_other_macro))
+                        if (!preparing && viewModel.canLoad(state)) TextButton(onClick = viewModel::beginLoad) {
+                            Text(stringResource(R.string.advanced_overlay_retry))
                         }
                     }
                 }
@@ -200,20 +156,4 @@ private fun AdvancedOverlayLoadFailure.messageResource(): Int? = when (this) {
     AdvancedOverlayLoadFailure.RESERVED, AdvancedOverlayLoadFailure.OWNERSHIP_LOST,
     AdvancedOverlayLoadFailure.HOST_REJECTED -> R.string.screen_proof_reserved
     AdvancedOverlayLoadFailure.PREPARATION_FAILED, AdvancedOverlayLoadFailure.LOAD_FAILED -> null
-}
-
-private fun OverlayMacroProofState.launcherStatus(): Int = when (phase) {
-    OverlayMacroProofPhase.EMPTY -> R.string.alpha_overlay_launcher_empty
-    OverlayMacroProofPhase.LOADING -> R.string.alpha_overlay_launcher_loading
-    OverlayMacroProofPhase.CLOSING -> R.string.alpha_overlay_launcher_closing
-    OverlayMacroProofPhase.ERROR -> R.string.alpha_overlay_launcher_error
-    OverlayMacroProofPhase.LOADED -> when (run.status) {
-        PythonWorkerProofStatus.IDLE -> R.string.alpha_overlay_launcher_ready
-        PythonWorkerProofStatus.STARTING -> R.string.alpha_overlay_launcher_starting
-        PythonWorkerProofStatus.RUNNING -> R.string.alpha_overlay_launcher_running
-        PythonWorkerProofStatus.STOPPING -> R.string.alpha_overlay_launcher_stopping
-        PythonWorkerProofStatus.COMPLETED -> R.string.alpha_overlay_launcher_completed
-        PythonWorkerProofStatus.STOPPED -> R.string.alpha_overlay_launcher_stopped
-        PythonWorkerProofStatus.ERROR -> R.string.alpha_overlay_launcher_error
-    }
 }

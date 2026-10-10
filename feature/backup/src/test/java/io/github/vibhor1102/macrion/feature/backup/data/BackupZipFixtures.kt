@@ -67,7 +67,7 @@ internal object BackupZipFixtures {
             "notes.txt" to "This is not a backup.",
         )
 
-    private fun zip(vararg entries: Pair<String, String>): InputStream {
+    fun zip(vararg entries: Pair<String, String>): InputStream {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
             entries.forEach { (name, contents) ->

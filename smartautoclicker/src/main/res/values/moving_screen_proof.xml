@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="moving_screen_proof_notice" translatable="false">The proof finds Ready on the left, taps it, then finds it on the right with a search-region override. The second tap changes it to Done. After completion, use Reset target before capturing Ready through the stopped overlay, then Play again.</string>
-    <string name="moving_screen_proof_target_left" translatable="false">Ready on the left: waiting for the first tap</string>
-    <string name="moving_screen_proof_target_right" translatable="false">Ready moved right: waiting for the second tap</string>
-    <string name="moving_screen_proof_target_done" translatable="false">Done on the right: both real taps received</string>
-    <string name="moving_screen_proof_reset" translatable="false">Reset target</string>
-</resources>

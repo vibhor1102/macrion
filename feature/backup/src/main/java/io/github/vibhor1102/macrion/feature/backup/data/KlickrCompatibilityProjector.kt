@@ -57,6 +57,7 @@ internal data class BackupExportPlan(
     val profile: KlickrCompatibilityProfile? = null,
     val losses: List<KlickrCompatibilityLoss> = emptyList(),
     val excludedScenarioCount: Int = 0,
+    val additionalEntries: List<io.github.vibhor1102.macrion.feature.backup.domain.AdditionalBackupEntry> = emptyList(),
 ) {
     val omittedComponentCount: Int = losses.sumOf(KlickrCompatibilityLoss::componentCount)
     val omittedCurvedSwipeCount: Int = losses.filter { it.reason == KlickrCompatibilityLossReason.CURVED_SWIPE }

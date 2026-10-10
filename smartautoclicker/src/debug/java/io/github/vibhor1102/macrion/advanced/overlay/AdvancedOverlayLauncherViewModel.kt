@@ -18,7 +18,6 @@ import io.github.vibhor1102.macrion.advanced.navigation.AdvancedAlphaNavigation
 import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationAuthority
 import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationIntents
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
-import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorEntry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
@@ -52,8 +51,6 @@ internal class AdvancedOverlayLauncherViewModel @Inject constructor(
     @Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     val macroId: String = savedState[AdvancedAlphaNavigation.EXTRA_MACRO_ID] ?: ""
-    val authoring: Boolean = savedState[AdvancedMacroEditorEntry.EXTRA_AUTHORING] ?: false
-    val returnAfterLoad: Boolean = savedState[AdvancedAlphaNavigation.EXTRA_RETURN_AFTER_LOAD] ?: false
     val notificationEntry = savedState.contains(AdvancedMacroNotificationIntents.EXTRA_SESSION_TOKEN)
     private val expectedSessionToken: String? = savedState[AdvancedMacroNotificationIntents.EXTRA_SESSION_TOKEN]
     private val store = AdvancedMacroStore(File(context.filesDir, "advanced-macros-alpha"))
@@ -69,6 +66,7 @@ internal class AdvancedOverlayLauncherViewModel @Inject constructor(
     private var hostConnectionOwner: Any? = null
     private var hostObservation: Job? = null
     private var displaySize = Point()
+    private var automaticAttempted = false
     private var cleared = false
     private var troubleshootingDismissed: (() -> Unit)? = null
 
@@ -86,7 +84,7 @@ internal class AdvancedOverlayLauncherViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             try {
-                require(macroId.isNotEmpty()) { "Open the alpha overlay from a saved macro." }
+                require(macroId.isNotEmpty()) { "Select a saved Advanced macro." }
                 document = withContext(ioDispatcher) { store.snapshot(macroId) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -104,6 +102,12 @@ internal class AdvancedOverlayLauncherViewModel @Inject constructor(
     fun canLoad(state: OverlayMacroProofState): Boolean = !notificationEntry && !loading && document != null &&
         hostConnected && !loadState.value.isBusy &&
         (state.phase == OverlayMacroProofPhase.EMPTY || state.phase == OverlayMacroProofPhase.ERROR)
+
+    fun beginAutomaticLoad() {
+        if (automaticAttempted || notificationEntry || !canLoad(hostState.value)) return
+        automaticAttempted = true
+        beginLoad()
+    }
 
     fun beginLoad() {
         if (cleared || !canLoad(hostState.value) || !loader.begin()) return

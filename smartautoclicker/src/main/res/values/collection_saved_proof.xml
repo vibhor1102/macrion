@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Internal architecture proof controls, not approved production UI. -->
-    <string name="collection_saved_proof_create" translatable="false">Create collections proof</string>
-    <string name="collection_saved_proof_create_notice" translatable="false">Load the prepared macro in its general overlay and press Play. It processes three route dictionaries from a list, looks up tuple positions and reports a total of 9 points. In Structure, edit the routes value and change First’s points from 2 to 4; save and replay to get 11. No playground, screen targets or gestures are used.</string>
-</resources>

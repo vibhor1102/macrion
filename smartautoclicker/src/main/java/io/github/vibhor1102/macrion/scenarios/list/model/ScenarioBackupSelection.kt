@@ -22,10 +22,11 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 data class ScenarioBackupSelection(
     val dumbSelection: Set<Long> = emptySet(),
     val smartSelection: Set<Long> = emptySet(),
+    val advancedSelection: Set<String> = emptySet(),
 )
 
 fun ScenarioBackupSelection.isEmpty(): Boolean =
-    dumbSelection.isEmpty() && smartSelection.isEmpty()
+    dumbSelection.isEmpty() && smartSelection.isEmpty() && advancedSelection.isEmpty()
 
 /**
  * Toggle the selected for backup state of a smart scenario.
@@ -35,25 +36,30 @@ fun ScenarioBackupSelection.toggleScenarioSelectionForBackup(item: ScenarioListU
     when (item) {
         is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> toggleDumbScenarioSelectionForBackup(item.scenario)
         is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> toggleSmartScenarioSelectionForBackup(item.scenario)
+        is ScenarioListUiState.Item.Advanced -> copy(advancedSelection = advancedSelection.toMutableSet().apply {
+            if (!add(item.macro.id)) remove(item.macro.id)
+        })
         else -> null
     }
 
 fun ScenarioBackupSelection.toggleAllScenarioSelectionForBackup(allItems: List<ScenarioListUiState.Item>): ScenarioBackupSelection =
-    if (dumbSelection.isNotEmpty() || smartSelection.isNotEmpty()) {
-        copy(dumbSelection = emptySet(), smartSelection = emptySet())
+    if (!isEmpty()) {
+        copy(dumbSelection = emptySet(), smartSelection = emptySet(), advancedSelection = emptySet())
     } else {
         val dumbIds = mutableSetOf<Long>()
         val smartIds = mutableSetOf<Long>()
+        val advancedIds = mutableSetOf<String>()
 
         allItems.forEach { item ->
             when (item) {
                 is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> dumbIds.add(item.scenario.id.databaseId)
                 is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> smartIds.add(item.scenario.id.databaseId)
+                is ScenarioListUiState.Item.Advanced -> advancedIds.add(item.macro.id)
                 else -> Unit
             }
         }
 
-        copy(dumbSelection = dumbIds, smartSelection = smartIds)
+        copy(dumbSelection = dumbIds, smartSelection = smartIds, advancedSelection = advancedIds)
     }
 
 /**

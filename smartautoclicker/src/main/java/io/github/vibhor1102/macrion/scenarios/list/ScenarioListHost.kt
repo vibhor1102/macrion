@@ -91,6 +91,7 @@ sealed interface ActiveScenarioDialog {
         val isImport: Boolean,
         val smartScenariosToBackup: Collection<Long>? = null,
         val dumbScenariosToBackup: Collection<Long>? = null,
+        val advancedScenariosToBackup: Collection<String>? = null,
     ) : ActiveScenarioDialog
     data object ConditionsMigration : ActiveScenarioDialog
     data class CrashReport(val reportId: String) : ActiveScenarioDialog
@@ -126,13 +127,6 @@ class ScenarioListHost(
 
     private val loadAdvancedMacro = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == android.app.Activity.RESULT_OK) activity.finish()
-    }
-
-    private val importAdvancedPackage = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
-        advancedLibraryViewModel?.import(it)
-    }
-    private val exportAdvancedPackage = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
-        advancedLibraryViewModel?.export(it)
     }
 
     fun hasActiveDialog(): Boolean = activeDialog != null || advancedLibraryViewModel?.nameDraft != null ||
@@ -202,7 +196,7 @@ class ScenarioListHost(
                         onExpandAdvanced = scenarioListViewModel::expandCollapseItem,
                         onCopyAdvanced = { advancedLibraryViewModel?.showDuplicate(it.macro) },
                         onDeleteAdvanced = { advancedLibraryViewModel?.showDelete(it.macro) },
-                        onExportAdvanced = { chooseAdvancedExport(it.macro) },
+                        onExportAdvanced = ::onExportClicked,
                         statusContent = { AdvancedLibraryStatusContent() },
                     )
 
@@ -283,6 +277,7 @@ class ScenarioListHost(
                                 isImport = currentDialog.isImport,
                                 exportSmartScenarios = currentDialog.smartScenariosToBackup?.toList().orEmpty(),
                                 exportDumbScenarios = currentDialog.dumbScenariosToBackup?.toList().orEmpty(),
+                                exportAdditionalScenarios = currentDialog.advancedScenariosToBackup?.toList().orEmpty(),
                                 viewModel = backupViewModel,
                                 onDismiss = ::dismissActiveDialog,
                             )
@@ -348,6 +343,7 @@ class ScenarioListHost(
                 isImport = false,
                 smartScenariosToBackup = scenarioListViewModel.getSmartScenariosSelectedForBackup(),
                 dumbScenariosToBackup = scenarioListViewModel.getDumbScenariosSelectedForBackup(),
+                advancedScenariosToBackup = scenarioListViewModel.getAdvancedScenariosSelectedForBackup(),
             )
         }
         else if (scenarioListViewModel.getScenarioValidForBackupCount() == 0 && advancedLibraryViewModel == null)
@@ -392,7 +388,7 @@ class ScenarioListHost(
     }
 
     private fun openAdvancedMacro(id: String) {
-        val intent = AdvancedAlphaNavigation.macroIntent(activity, id, returnAfterLoad = true)
+        val intent = AdvancedAlphaNavigation.macroIntent(activity, id)
         advancedLaunchError = if (intent == null) true else try {
             loadAdvancedMacro.launch(intent)
             false
@@ -407,23 +403,6 @@ class ScenarioListHost(
         advancedLibraryViewModel?.createNamed(name)
     }
 
-    private fun chooseAdvancedImport() {
-        val library = advancedLibraryViewModel ?: return
-        if (!library.prepareImport()) return
-        dismissActiveDialog()
-        try { importAdvancedPackage.launch(arrayOf("application/zip", "application/octet-stream")) }
-        catch (failure: Exception) { library.pickerFailed(failure) }
-    }
-
-    private fun chooseAdvancedExport(macro: AdvancedMacroSummary) {
-        val library = advancedLibraryViewModel ?: return
-        if (!library.prepareExport(macro.id)) return
-        val name = macro.name.take(80).replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
-            .trim().ifEmpty { "advanced-macro" }
-        try { exportAdvancedPackage.launch("$name.macrion.zip") }
-        catch (failure: Exception) { library.pickerFailed(failure) }
-    }
-
     @Composable
     private fun AdvancedLibraryStatusContent() {
         val catalogError by scenarioListViewModel.advancedCatalogError.collectAsStateWithLifecycle()
@@ -433,10 +412,6 @@ class ScenarioListHost(
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (library?.working == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (library?.pickingFile == true) {
-                Text(stringResource(R.string.advanced_library_picker_pending))
-                TextButton(onClick = library::cancelPicker) { Text(stringResource(R.string.advanced_library_cancel_transfer)) }
-            }
             library?.status?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
             if (advancedLaunchError) Text(stringResource(R.string.library_advanced_load_failed),
                 color = MaterialTheme.colorScheme.error)
@@ -476,24 +451,17 @@ class ScenarioListHost(
             Text(stringResource(R.string.message_backup), textAlign = TextAlign.Center)
             OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
                 Icon(painterResource(R.drawable.ic_backup_load), contentDescription = null)
-                Text(stringResource(if (advancedLibraryViewModel == null) R.string.button_import else R.string.library_import_legacy),
+                Text(stringResource(R.string.button_import),
                     modifier = Modifier.padding(start = 8.dp))
             }
             OutlinedButton(onClick = onExport,
                 enabled = scenarioListViewModel.getScenarioValidForBackupCount() > 0,
                 modifier = Modifier.fillMaxWidth()) {
                 Icon(painterResource(R.drawable.ic_menu_save), contentDescription = null)
-                Text(stringResource(if (advancedLibraryViewModel == null) R.string.button_export else R.string.library_export_legacy),
+                Text(stringResource(R.string.button_export),
                     modifier = Modifier.padding(start = 8.dp))
             }
-            if (advancedLibraryViewModel != null) OutlinedButton(
-                onClick = ::chooseAdvancedImport,
-                enabled = !advancedLibraryViewModel.busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(painterResource(R.drawable.ic_backup_load), contentDescription = null)
-                Text(stringResource(R.string.library_import_advanced), modifier = Modifier.padding(start = 8.dp))
-            }
+
         }
     }
 
@@ -508,11 +476,13 @@ class ScenarioListHost(
         isImport: Boolean,
         smartScenariosToBackup: Collection<Long>? = null,
         dumbScenariosToBackup: Collection<Long>? = null,
+        advancedScenariosToBackup: Collection<String>? = null,
     ) {
         activeDialog = ActiveScenarioDialog.Backup(
             isImport = isImport,
             smartScenariosToBackup = smartScenariosToBackup,
             dumbScenariosToBackup = dumbScenariosToBackup,
+            advancedScenariosToBackup = advancedScenariosToBackup,
         )
         scenarioListViewModel.setUiState(ScenarioListUiState.Type.SELECTION)
     }

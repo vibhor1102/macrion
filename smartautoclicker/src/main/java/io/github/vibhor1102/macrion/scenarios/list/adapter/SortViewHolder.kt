@@ -2,7 +2,7 @@
 package io.github.vibhor1102.macrion.scenarios.list.adapter
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -47,8 +47,8 @@ internal fun ScenarioSortControls(
     modifier: Modifier = Modifier,
 ) {
     val ordering: @Composable (Modifier) -> Unit = { orderingModifier ->
-        Box(orderingModifier, contentAlignment = Alignment.Center) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        Row(orderingModifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
                 listOf(
                     Triple(R.drawable.ic_sort_name, R.string.item_scenario_filter_by_name, ScenarioSortType.NAME),
                     Triple(R.drawable.ic_sort_recent, R.string.item_scenario_filter_by_recent, ScenarioSortType.RECENT),
@@ -60,12 +60,34 @@ internal fun ScenarioSortControls(
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = 3),
                         icon = {},
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(painterResource(icon), null, Modifier.size(18.dp))
-                            Text(stringResource(label), Modifier.padding(start = 8.dp).weight(1f), maxLines = 2, textAlign = TextAlign.Center)
+                        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            val showIcon = maxWidth >= 76.dp
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (showIcon) Icon(painterResource(icon), null, Modifier.size(18.dp))
+                                Text(stringResource(label), Modifier.padding(start = if (showIcon) 8.dp else 0.dp),
+                                    maxLines = 1, textAlign = TextAlign.Center,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
+            }
+            OutlinedIconToggleButton(
+                checked = state.changeOrderChecked,
+                onCheckedChange = onSortOrderClicked,
+                colors = IconButtonDefaults.outlinedIconToggleButtonColors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedContainerColor = MaterialTheme.colorScheme.primary,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_sort_order),
+                    contentDescription = stringResource(R.string.advanced_library_sort_reverse),
+                    tint = if (state.changeOrderChecked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
     }
@@ -101,23 +123,7 @@ internal fun ScenarioSortControls(
                     },
                 )
             }
-            OutlinedIconToggleButton(
-                checked = state.changeOrderChecked,
-                onCheckedChange = onSortOrderClicked,
-                colors = IconButtonDefaults.outlinedIconToggleButtonColors(
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedContainerColor = MaterialTheme.colorScheme.primary,
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_sort_order),
-                    contentDescription = stringResource(R.string.advanced_library_sort_reverse),
-                    tint = if (state.changeOrderChecked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                )
-            }
+
         }
     }
     Column(

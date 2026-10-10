@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Internal architecture proof controls. -->
+<!-- Advanced floating toolbar and input controls. -->
 <resources>
     <string name="overlay_macro_proof_play" translatable="false">Play macro run</string>
     <string name="overlay_macro_proof_stop" translatable="false">Stop macro run</string>

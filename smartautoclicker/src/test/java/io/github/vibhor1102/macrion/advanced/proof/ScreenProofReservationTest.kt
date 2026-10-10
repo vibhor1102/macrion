@@ -42,4 +42,36 @@ class ScreenProofReservationTest {
         assertTrue(ScreenProofReservation.state.value.canDeleteMacro("macro-a"))
         assertEquals(null, ScreenProofReservation.state.value.macroId)
     }
+    @Test
+    fun `switch pins both macros until commit and failed switches preserve the original`() {
+        assertTrue(ScreenProofReservation.tryAcquire(owner, "macro-a"))
+        assertFalse(ScreenProofReservation.beginMacroSwitch(Any(), "macro-b"))
+        assertTrue(ScreenProofReservation.beginMacroSwitch(owner, "macro-b"))
+        assertFalse(ScreenProofReservation.state.value.canDeleteMacro("macro-a"))
+        assertFalse(ScreenProofReservation.state.value.canDeleteMacro("macro-b"))
+        assertTrue(ScreenProofReservation.state.value.canDeleteMacro("macro-c"))
+        assertFalse(ScreenProofReservation.completeMacroSwitch(owner, "macro-c"))
+        ScreenProofReservation.cancelMacroSwitch(owner)
+        assertEquals("macro-a", ScreenProofReservation.state.value.macroId)
+        assertTrue(ScreenProofReservation.state.value.canDeleteMacro("macro-b"))
+        assertTrue(ScreenProofReservation.beginMacroSwitch(owner, "macro-b"))
+        assertTrue(ScreenProofReservation.completeMacroSwitch(owner, "macro-b"))
+        assertTrue(ScreenProofReservation.state.value.canDeleteMacro("macro-a"))
+        assertFalse(ScreenProofReservation.state.value.canDeleteMacro("macro-b"))
+    }
+
+    @Test
+    fun `late switch cannot acquire or alter a replacement session`() {
+        assertTrue(ScreenProofReservation.tryAcquire(owner, "macro-a"))
+        assertTrue(ScreenProofReservation.beginMacroSwitch(owner, "macro-b"))
+        ScreenProofReservation.release(owner)
+        val replacement = Any()
+        try {
+            assertTrue(ScreenProofReservation.tryAcquire(replacement, "macro-c"))
+            assertFalse(ScreenProofReservation.completeMacroSwitch(owner, "macro-b"))
+            ScreenProofReservation.cancelMacroSwitch(owner)
+            assertEquals("macro-c", ScreenProofReservation.state.value.macroId)
+        } finally { ScreenProofReservation.release(replacement) }
+    }
+
 }

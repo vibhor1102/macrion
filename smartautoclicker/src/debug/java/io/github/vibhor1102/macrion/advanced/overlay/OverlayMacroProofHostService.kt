@@ -179,7 +179,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
             }
             session.coordinator = OverlayMacroProofRunCoordinator(
                 scope,
-                snapshot = { withContext(Dispatchers.IO) { store.snapshot(macroId) } },
+                snapshot = { withContext(Dispatchers.IO) { store.snapshot(session.macroId) } },
                 factory = { document, runAllowed -> createRun(session, document, runAllowed) },
             )
         } catch (error: Exception) {
@@ -261,9 +261,8 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                     onPlay = ::play,
                     onStopRun = ::stopRun,
                     onSettingsUpdated = ::updateChosenValues,
-                    onCaptureTarget = ::captureImageTarget,
-                    onCaptureColor = ::captureColorTarget,
                     onEditMacro = ::editMacro,
+                    onSwitchMacro = ::openScenarioSwitcher,
                     onClose = ::close,
                     onAttached = { attached ->
                         if (active === session && !session.closing) {
@@ -301,6 +300,31 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
     fun stopRun() {
         Log.d(TAG, "Stop requested: phase=${state.value.phase}, run=${state.value.run.status}")
         active?.takeIf { !it.closing }?.coordinator?.stop()
+    }
+
+    private fun openScenarioSwitcher() {
+        val session = active ?: return
+        if (!session.generalOverlay || !state.value.canEditMacro || session.closing) return
+        overlays.navigateTo(checkNotNull(session.overlayContext), AdvancedScenarioSwitchDialog(session.store, session.macroId) { id ->
+            if (active !== session || session.closing || !state.value.canEditMacro) return@AdvancedScenarioSwitchDialog false
+            if (!ScreenProofReservation.beginMacroSwitch(session.owner, id)) return@AdvancedScenarioSwitchDialog false
+            mutableState.value = state.value.copy(switchingMacro = true)
+            try {
+                session.coordinator.reset()
+                val document = withContext(Dispatchers.IO) { session.store.snapshot(id) }
+                if (active !== session || session.closing) return@AdvancedScenarioSwitchDialog false
+                if (!ScreenProofReservation.completeMacroSwitch(session.owner, id)) return@AdvancedScenarioSwitchDialog false
+                session.macroId = id
+                session.lastDocument = document
+                mutableState.value = state.value.copy(macroId = id, run = PythonWorkerProofState(), settingsError = null)
+                updateDocument(document)
+                event("Switched scenario; capture stays loaded and Play starts the selected macro.")
+                true
+            } finally {
+                ScreenProofReservation.cancelMacroSwitch(session.owner)
+                if (active === session) mutableState.value = state.value.copy(switchingMacro = false)
+            }
+        }, hideCurrent = true)
     }
 
     /** Editing owns a stopped session turn; capture stays loaded for the next saved Play. */
@@ -873,7 +897,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         val owner: Any,
         val dimensions: Point,
         var area: Rect,
-        val macroId: String,
+        var macroId: String,
         val store: AdvancedMacroStore,
         val generalOverlay: Boolean,
     ) {

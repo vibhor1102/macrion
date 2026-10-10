@@ -3,52 +3,12 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity
-            android:name="io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorActivity"
-            android:exported="false" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.library.AdvancedMacroLibraryActivity"
-            android:exported="false" />
-        <activity
             android:name="io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity"
-            android:exported="false" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.overlay.GeneralGesturePlaygroundActivity"
-            android:exported="false"
-            android:taskAffinity="${applicationId}.advancedPlayground" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.overlay.ColorScreenPlaygroundActivity"
-            android:exported="false"
-            android:taskAffinity="${applicationId}.advancedPlayground" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.overlay.TextScreenPlaygroundActivity"
-            android:exported="true"
-            android:taskAffinity="${applicationId}.advancedPlayground" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofActivity"
             android:exported="false" />
         <service
             android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofHostService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.source.SavedMacroProofActivity"
-            android:exported="false" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.proof.ScreenProofActivity"
-            android:exported="false" />
-        <service
-            android:name="io.github.vibhor1102.macrion.advanced.proof.ScreenProofHostService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.proof.RoutineProofActivity"
-            android:exported="false" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.source.SourceEditorProofActivity"
-            android:exported="false" />
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofActivity"
-            android:exported="false" />
         <service
             android:name="io.github.vibhor1102.macrion.advanced.proof.PythonWorkerService"
             android:exported="false"

@@ -28,7 +28,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.di.OverlaysEntryPoint
 import io.github.vibhor1102.macrion.core.common.overlays.R as OverlaysR
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 
-/** Small architecture diagnostic with run controls available over the underlying app. */
+/** Advanced run controls floating over the underlying app. */
 internal class AdvancedOverlayProofMenu(
     private val state: StateFlow<OverlayMacroProofState>,
     private val onPlay: () -> Unit,
@@ -37,17 +37,15 @@ internal class AdvancedOverlayProofMenu(
     private val onClose: () -> Unit,
     private val onAttached: (Boolean) -> Unit = {},
     private val onDisposed: () -> Unit = {},
-    private val onCaptureTarget: () -> Unit = {},
-    private val onCaptureColor: () -> Unit = {},
     private val onEditMacro: () -> Unit = {},
+    private val onSwitchMacro: () -> Unit = {},
 ) : OverlayMenu(theme = UiR.style.AppTheme) {
 
     private val runButtonId = View.generateViewId()
     private val inputsButtonId = View.generateViewId()
-    private val captureButtonId = View.generateViewId()
-    private val colorCaptureButtonId = View.generateViewId()
     private val feedbackButtonId = View.generateViewId()
     private val editorButtonId = View.generateViewId()
+    private val switchButtonId = View.generateViewId()
     private val closeButtonId = View.generateViewId()
     private lateinit var menuView: ViewGroup
     private var showMore = false
@@ -94,6 +92,7 @@ internal class AdvancedOverlayProofMenu(
             context = context,
             buttons = listOf(
                 OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow, R.string.overlay_macro_proof_play),
+                OverlayMenuButton(switchButtonId, UiR.drawable.ic_swap_horiz, R.string.advanced_switch_macro),
                 OverlayMenuButton(editorButtonId, UiR.drawable.ic_settings_filled, R.string.advanced_overlay_editor_open),
                 OverlayMenuButton(inputsButtonId, R.drawable.ic_advanced_inputs, R.string.advanced_overlay_inputs),
                 OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_more, R.string.overlay_macro_proof_feedback),
@@ -133,6 +132,8 @@ internal class AdvancedOverlayProofMenu(
         setMenuItemViewEnabled(menuView.findOverlayView(inputsButtonId), current.isLoaded && !current.imageCaptureBusy && !current.editorOpen)
         menuView.findOverlayView<View>(inputsButtonId).visibility = if (current.showInputs && current.settings.isNotEmpty()) View.VISIBLE else View.GONE
         menuView.findOverlayView<View>(feedbackButtonId).visibility = if (showMore || current.phase == OverlayMacroProofPhase.CLOSING) View.VISIBLE else View.GONE
+        menuView.findOverlayView<View>(switchButtonId).visibility = if (current.generalOverlay) View.VISIBLE else View.GONE
+        setMenuItemViewEnabled(menuView.findOverlayView(switchButtonId), current.canEditMacro)
         setMenuItemViewEnabled(menuView.findOverlayView(editorButtonId), current.canEditMacro)
         setMenuItemViewEnabled(menuView.findOverlayView(feedbackButtonId), canShowFeedback(current))
         setMenuItemViewEnabled(
@@ -153,8 +154,7 @@ internal class AdvancedOverlayProofMenu(
                     AdvancedOverlayProofSettingsDialog(state, onSettingsUpdated, onStopRun),
                 )
             }
-            captureButtonId -> if (current.canCaptureTarget) onCaptureTarget()
-            colorCaptureButtonId -> if (current.canCaptureTarget) onCaptureColor()
+            switchButtonId -> if (current.canEditMacro) onSwitchMacro()
             editorButtonId -> if (current.canEditMacro) onEditMacro()
             feedbackButtonId -> if (canShowFeedback(current)) {
                 overlayManager.navigateTo(

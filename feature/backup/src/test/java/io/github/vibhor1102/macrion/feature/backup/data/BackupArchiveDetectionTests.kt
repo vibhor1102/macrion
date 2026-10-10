@@ -58,4 +58,27 @@ class BackupArchiveDetectionTests {
     fun unrelatedZipIsRejected() {
         detectArchiveFormat(BackupZipFixtures.unrelated)
     }
+    @Test
+    fun advancedOnlyAndMixedNativeBackupsAreDetected() {
+        val manifest = "macrion-manifest.macrion.json" to
+            """{"format":"macrion","containerVersion":1,"databaseVersion":23}"""
+        val advanced = "advanced/12345678-1234-1234-1234-123456789abc.macrion.zip" to "nested package"
+        assertEquals(BackupArchiveFormat.MACRION_NATIVE, detectArchiveFormat(BackupZipFixtures.zip(manifest, advanced)))
+        assertEquals(BackupArchiveFormat.MACRION_NATIVE, detectArchiveFormat(BackupZipFixtures.zip(
+            manifest, advanced, "12/12.macrion.json" to """{"format":"macrion"}""")))
+    }
+
+    @Test(expected = MalformedBackupArchiveException::class)
+    fun advancedBackupsCannotMixWithKlickrFormat() {
+        detectArchiveFormat(BackupZipFixtures.zip(
+            "advanced/12345678-1234-1234-1234-123456789abc.macrion.zip" to "nested package",
+            "12/12.json" to "{}"))
+    }
+
+    @Test(expected = MalformedBackupArchiveException::class)
+    fun advancedOnlyArchiveStillRequiresNativeManifest() {
+        detectArchiveFormat(BackupZipFixtures.zip(
+            "advanced/12345678-1234-1234-1234-123456789abc.macrion.zip" to "nested package"))
+    }
+
 }

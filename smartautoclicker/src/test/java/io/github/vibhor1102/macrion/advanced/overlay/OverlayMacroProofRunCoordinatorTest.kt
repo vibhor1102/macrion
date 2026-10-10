@@ -222,6 +222,29 @@ class OverlayMacroProofRunCoordinatorTest {
         proof.coordinator.close()
     }
 
+    @Test
+    fun `switch reset drains the old runner and starts the next selected document`() = runTest {
+        var selected = document(1)
+        val proof = Proof(this, snapshot = { selected })
+        proof.coordinator.play()
+        runCurrent()
+        val old = proof.runners.single()
+        proof.coordinator.reset()
+        assertEquals(1, old.closeCalls)
+        assertFalse(old.isAllowed())
+        assertEquals(null, proof.state.document)
+        assertEquals(PythonWorkerProofStatus.IDLE, proof.state.worker.status)
+        selected = document(1).copy(id = "another-macro")
+        assertTrue(proof.coordinator.play())
+        runCurrent()
+        assertSame(selected, proof.state.document)
+        assertEquals(2, proof.runners.size)
+        old.mutableState.value = PythonWorkerProofState(status = PythonWorkerProofStatus.ERROR)
+        runCurrent()
+        assertEquals(PythonWorkerProofStatus.RUNNING, proof.state.worker.status)
+        proof.coordinator.close()
+    }
+
     private class Proof(
         scope: CoroutineScope,
         snapshot: suspend () -> AdvancedMacroDocument = { document(1) },

@@ -304,7 +304,7 @@ internal fun AdvancedMacroEditorScreen(
                     saveEnabled = draft != null && !busy,
                     runEnabled = draft != null && canEdit,
                     onClose = ::requestClose,
-                    onSave = { session.save() },
+                    onSave = { session.save { if (!session.dirty) onClose() } },
                     onRun = { saveThen(onRun, true) },
                 )
             },
@@ -478,20 +478,14 @@ internal fun AdvancedMacroEditorScreen(
     if (ui.closeConfirmation) AlertDialog(
         properties = advancedEditorDialogProperties(),
         onDismissRequest = { ui.closeConfirmation = false },
-        title = { Text(stringResource(R.string.advanced_native_save_changes)) },
+        title = { Text(stringResource(R.string.advanced_native_discard_title)) },
+        text = { Text(stringResource(R.string.advanced_native_discard_message)) },
         confirmButton = { TextButton(enabled = !busy, onClick = {
-            session.save { if (!session.dirty) { ui.closeConfirmation = false; onClose() } }
-        }) { Text(stringResource(R.string.advanced_native_save)) } },
-        dismissButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                TextButton(enabled = !busy, onClick = { ui.closeConfirmation = false; onClose() }) {
-                    Text(stringResource(R.string.advanced_native_discard))
-                }
-                TextButton(onClick = { ui.closeConfirmation = false }) {
-                    Text(stringResource(R.string.advanced_native_keep_editing))
-                }
-            }
-        },
+            ui.closeConfirmation = false; onClose()
+        }) { Text(stringResource(R.string.advanced_native_discard)) } },
+        dismissButton = { TextButton(onClick = { ui.closeConfirmation = false }) {
+            Text(stringResource(R.string.advanced_native_keep_editing))
+        } },
     )
     if (ui.captureConfirmation) AlertDialog(
         properties = advancedEditorDialogProperties(),

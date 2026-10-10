@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Internal architecture proof controls, not approved production UI. -->
-    <string name="progress_loop_saved_proof_create" translatable="false">Create progress and loops proof</string>
-    <string name="progress_loop_saved_proof_create_notice" translatable="false">Load the prepared macro in its general overlay and press Play. It reports three completed rounds, one handled cancellation with progress retained, then stops. To test live loop bounds, change Round limit to 5 in overlay Settings while it runs. No playground, screen targets or gestures are used.</string>
-</resources>

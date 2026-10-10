@@ -111,7 +111,8 @@ data class ScenarioListUiState(
         ): Item()
 
         /** UUID-backed macros keep their ownership separate from the legacy database scenarios. */
-        data class Advanced(val macro: AdvancedMacroSummary, val expanded: Boolean = false) : Item()
+        data class Advanced(val macro: AdvancedMacroSummary, val expanded: Boolean = false,
+            val showExportCheckbox: Boolean = false, val checkedForExport: Boolean = false) : Item()
 
         sealed class ScenarioItem(val displayName: String): Item() {
 

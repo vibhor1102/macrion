@@ -96,6 +96,12 @@ internal class OverlayMacroProofRunCoordinator(
         check(active !== run) { "The macro run has not finished its cleanup." }
     }
 
+    suspend fun reset() {
+        check(!closed)
+        stopAndDrain()
+        mutableState.value = OverlayMacroProofRunState()
+    }
+
     suspend fun close() {
         closed = true
         stopAndDrain()

@@ -10,7 +10,6 @@ import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofPhase
 import io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofState
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofState
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
-import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -37,8 +36,6 @@ class AdvancedMacroNotificationIntentsTest {
         assertEquals(GeneralMacroOverlayActivity::class.java.name, intent.component?.className)
         assertEquals("macro-a", intent.getStringExtra(AdvancedAlphaNavigation.EXTRA_MACRO_ID))
         assertEquals("load-a", intent.getStringExtra(AdvancedMacroNotificationIntents.EXTRA_SESSION_TOKEN))
-        assertTrue(intent.getBooleanExtra(AdvancedMacroEditorEntry.EXTRA_AUTHORING, false))
-        assertFalse(intent.getBooleanExtra(AdvancedAlphaNavigation.EXTRA_RETURN_AFTER_LOAD, false))
     }
 
     @Test

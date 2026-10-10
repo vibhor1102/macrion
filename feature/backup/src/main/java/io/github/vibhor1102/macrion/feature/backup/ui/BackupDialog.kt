@@ -42,13 +42,14 @@ fun BackupDialog(
     isImport: Boolean,
     exportSmartScenarios: List<Long> = emptyList(),
     exportDumbScenarios: List<Long> = emptyList(),
+    exportAdditionalScenarios: List<String> = emptyList(),
     viewModel: BackupViewModel,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
 
     LaunchedEffect(isImport) {
-        viewModel.initialize(context, isImport)
+        viewModel.initialize(context, isImport, exportAdditionalScenarios.isNotEmpty())
     }
 
     val backupActivityResult = rememberLauncherForActivityResult(
@@ -62,6 +63,7 @@ fun BackupDialog(
                     isImport = isImport,
                     dumbScenarios = exportDumbScenarios,
                     smartScenarios = exportSmartScenarios,
+                    additionalScenarios = exportAdditionalScenarios,
                 )
             }
         }

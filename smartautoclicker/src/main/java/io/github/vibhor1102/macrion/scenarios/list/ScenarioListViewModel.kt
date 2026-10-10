@@ -108,6 +108,7 @@ class ScenarioListViewModel @Inject constructor(
         selectedForBackup.value = selectedForBackup.value.copy(
             dumbSelection = emptySet(),
             smartSelection = emptySet(),
+            advancedSelection = emptySet(),
         )
     }
 
@@ -141,11 +142,13 @@ class ScenarioListViewModel @Inject constructor(
 
     fun getScenarioValidForBackupCount(): Int =
         uiState.value?.listContent?.fold(initial = 0) { acc, item ->
-            if (item is ScenarioListUiState.Item.ScenarioItem.Valid) acc + 1
+            if (item is ScenarioListUiState.Item.ScenarioItem.Valid || item is ScenarioListUiState.Item.Advanced) acc + 1
             else acc
         } ?: 0
 
     /** @return the list of selected dumb scenario identifiers. */
+    fun getAdvancedScenariosSelectedForBackup(): Collection<String> = selectedForBackup.value.advancedSelection.toList()
+
     fun getDumbScenariosSelectedForBackup(): Collection<Long> =
         selectedForBackup.value.dumbSelection.toList()
 
@@ -254,6 +257,8 @@ class ScenarioListViewModel @Inject constructor(
                 showExportCheckbox = true,
                 checkedForExport = backupSelection.smartSelection.contains(item.scenario.id.databaseId)
             )
+            is ScenarioListUiState.Item.Advanced -> item.copy(showExportCheckbox = true,
+                checkedForExport = item.macro.id in backupSelection.advancedSelection)
             else -> null
         }
     }

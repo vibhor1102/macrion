@@ -13,11 +13,11 @@ import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingReposi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal data class ScreenProofReservationState(val reserved: Boolean = false, val macroId: String? = null) {
-    fun canDeleteMacro(id: String): Boolean = !reserved || (macroId != null && macroId != id)
+internal data class ScreenProofReservationState(val reserved: Boolean = false, val macroId: String? = null, val switchingMacroId: String? = null) {
+    fun canDeleteMacro(id: String): Boolean = !reserved || (macroId != null && macroId != id && switchingMacroId != id)
 }
 
-/** A diagnostic capture owner must not share the recorder or gesture stream with a loaded scenario. */
+/** An Advanced capture owner must not share the recorder or gesture stream with a loaded scenario. */
 internal object ScreenProofReservation {
     private var owner: Any? = null
     private val mutableState = MutableStateFlow(ScreenProofReservationState())
@@ -29,6 +29,26 @@ internal object ScreenProofReservation {
         owner = candidate
         mutableState.value = ScreenProofReservationState(reserved = true, macroId = macroId)
         return true
+    }
+
+    /** Pin both documents while a switch loads, so deletion cannot race the transfer. */
+    @Synchronized
+    fun beginMacroSwitch(candidate: Any, macroId: String): Boolean {
+        if (owner !== candidate || mutableState.value.switchingMacroId != null) return false
+        mutableState.value = mutableState.value.copy(switchingMacroId = macroId)
+        return true
+    }
+
+    @Synchronized
+    fun completeMacroSwitch(candidate: Any, macroId: String): Boolean {
+        if (owner !== candidate || mutableState.value.switchingMacroId != macroId) return false
+        mutableState.value = ScreenProofReservationState(reserved = true, macroId = macroId)
+        return true
+    }
+
+    @Synchronized
+    fun cancelMacroSwitch(candidate: Any) {
+        if (owner === candidate) mutableState.value = mutableState.value.copy(switchingMacroId = null)
     }
 
     @Synchronized
@@ -55,16 +75,16 @@ internal object ScreenProofReservation {
     fun canStart(context: Context): Boolean = unavailableReason(context) == null
 
     fun unavailableReason(context: Context, ignoreReservation: Boolean = false): String? {
-        if (!ignoreReservation && isReserved()) return "Another screen proof is using capture."
+        if (!ignoreReservation && isReserved()) return "Another macro is using capture."
         val dependencies = EntryPoints.get(context.applicationContext, ScreenProofEntryPoint::class.java)
         if (!dependencies.accessibilityConnection().isServiceStarted()) {
-            return "Enable Macrion's accessibility service before starting this proof."
+            return "Enable Macrion's accessibility service before loading this macro."
         }
         if (!dependencies.overlays().isEmpty() || dependencies.dumbEngine().isInitialized() ||
             dependencies.smartProcessing().getScenarioId() != null ||
             !dependencies.smartProcessing().isFullyStopped()
         ) {
-            return "Stop and close the loaded scenario before starting this proof."
+            return "Stop and close the loaded scenario before loading this macro."
         }
         return null
     }

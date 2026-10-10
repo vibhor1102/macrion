@@ -95,11 +95,6 @@ internal fun SettingsRoute(
     onShowPrivacySettings: () -> Unit,
     onShowPurchase: () -> Unit,
     onShowCrashReports: () -> Unit,
-    onShowPythonWorkerProof: () -> Unit,
-    onShowSourceEditorProof: () -> Unit,
-    onShowRoutineProof: () -> Unit,
-    onShowScreenProof: () -> Unit,
-    onShowSavedMacroProof: () -> Unit,
     onOpenGithub: () -> Unit,
     onJoinDiscord: () -> Unit,
     onReportBug: () -> Unit,
@@ -247,18 +242,6 @@ internal fun SettingsRoute(
                         ),
                     ),
                 )
-                if (BuildConfig.LOCAL_DIAGNOSTICS) {
-                    add(SettingsSection(
-                        R.string.python_worker_proof_section,
-                        listOf(
-                            SettingsItem.Action(R.string.python_worker_proof_title, onShowPythonWorkerProof),
-                            SettingsItem.Action(R.string.source_editor_proof_title, onShowSourceEditorProof),
-                            SettingsItem.Action(R.string.routine_proof_title, onShowRoutineProof),
-                            SettingsItem.Action(R.string.screen_proof_title, onShowScreenProof),
-                            SettingsItem.Action(R.string.saved_macro_proof_title, onShowSavedMacroProof),
-                        ),
-                    ))
-                }
                 val maxDiffLabel = if (displayedMaxDifference == 20) {
                     stringResource(R.string.settings_max_difference_item_default, 20)
                 } else {

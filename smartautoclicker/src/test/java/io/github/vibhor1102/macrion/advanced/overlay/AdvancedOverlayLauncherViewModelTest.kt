@@ -192,4 +192,22 @@ class AdvancedOverlayLauncherViewModelTest {
         assertEquals(AdvancedOverlayLoadStage.IDLE, launcher.loadState.value.stage)
         verify(exactly = 0) { service.loadGeneral(any(), any(), any(), any(), any(), any()) }
     }
+    @Test
+    fun `home selection loads automatically once and denied capture waits for explicit retry`() {
+        val launcher = launcher()
+        launcher.beginAutomaticLoad() // Cannot consume the attempt before the host connects.
+        assertEquals(AdvancedOverlayLoadStage.IDLE, launcher.loadState.value.stage)
+        val service = host(MutableStateFlow(OverlayMacroProofState()))
+        launcher.attachHost(Any(), service, Point(1080, 2400))
+        launcher.beginAutomaticLoad()
+        assertTrue(launcher.reserveProjection(Point(1080, 2400)))
+        launcher.projectionResult(Activity.RESULT_CANCELED, null, Point(1080, 2400))
+        assertTrue(launcher.canLoad(launcher.hostState.value))
+        launcher.beginAutomaticLoad()
+        verify(exactly = 1) { permissions.startPermissionsUiFlow(any(), any(), any(), any()) }
+        launcher.beginLoad()
+        verify(exactly = 2) { permissions.startPermissionsUiFlow(any(), any(), any(), any()) }
+        verify(exactly = 0) { service.loadGeneral(any(), any(), any(), any(), any(), any()) }
+    }
+
 }

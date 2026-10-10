@@ -2,7 +2,6 @@
 package io.github.vibhor1102.macrion.advanced.library
 
 import android.app.Application
-import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,13 +31,10 @@ class AdvancedMacroLibraryViewModel(
     private val savedState: SavedStateHandle,
 ) : AndroidViewModel(application) {
     private val store = AdvancedMacroStore(File(application.filesDir, "advanced-macros-alpha"))
-    private val transfers = AdvancedMacroLibraryTransfers(savedState)
     private val creationRequest = AdvancedMacroLibraryCreationRequest(savedState)
     var macros by mutableStateOf<List<AdvancedMacroSummary>>(emptyList())
         private set
     var working by mutableStateOf(false)
-        private set
-    var pickingFile by mutableStateOf(transfers.pending)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -54,7 +50,7 @@ class AdvancedMacroLibraryViewModel(
         AdvancedMacroDeleteDraft(it, savedState.get<String>(DELETE_NAME).orEmpty())
     })
         private set
-    val busy: Boolean get() = working || pickingFile
+    val busy: Boolean get() = working
 
     init {
         // The main creation sheet already collected and confirmed this name. Consume that request
@@ -73,8 +69,6 @@ class AdvancedMacroLibraryViewModel(
     }
 
     fun refresh() {
-        // A restored picker result can arrive before the first catalog read has finished.
-        // Keeping refresh out of a pending transfer lets that result consume its ID and start I/O.
         if (busy) return
         working = true
         viewModelScope.launch {
@@ -180,55 +174,6 @@ class AdvancedMacroLibraryViewModel(
             // cannot reserve this macro between the UI check and deleting its live input values.
             ScreenProofReservation.withMacroDeletionAllowed(current.id) { store.delete(current.id) }
             null
-        }
-    }
-
-    fun prepareExport(id: String): Boolean {
-        if (busy || !transfers.beginExport(id)) return false
-        pickingFile = true
-        return true
-    }
-
-    fun prepareImport(): Boolean {
-        if (busy || !transfers.beginImport()) return false
-        pickingFile = true
-        return true
-    }
-
-    fun pickerFailed(failure: Exception) {
-        transfers.cancel()
-        pickingFile = false
-        error = failureMessage(R.string.advanced_library_file_picker, failure)
-    }
-
-    fun cancelPicker() {
-        if (working) return
-        transfers.cancel()
-        pickingFile = false
-        status = text(R.string.advanced_library_transfer_cancelled)
-        refresh()
-    }
-
-    fun export(uri: Uri?) {
-        val id = transfers.takeExport() ?: return
-        pickingFile = false
-        if (uri == null) { status = text(R.string.advanced_library_export_cancelled); refresh(); return }
-        perform(R.string.advanced_library_export, R.string.advanced_library_exported, reload = true) {
-            getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
-                ?.use { store.exportPackage(id, it) }
-                ?: throw IllegalStateException("The document provider did not open the destination")
-            null
-        }
-    }
-
-    fun import(uri: Uri?) {
-        if (!transfers.takeImport()) return
-        pickingFile = false
-        if (uri == null) { status = text(R.string.advanced_library_import_cancelled); refresh(); return }
-        perform(R.string.advanced_library_import, R.string.advanced_library_imported, reload = true) {
-            getApplication<Application>().contentResolver.openInputStream(uri)
-                ?.use { store.importPackage(it).id }
-                ?: throw IllegalStateException("The document provider did not open the package")
         }
     }
 

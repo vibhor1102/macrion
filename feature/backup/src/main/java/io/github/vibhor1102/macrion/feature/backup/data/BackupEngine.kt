@@ -46,6 +46,8 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import java.util.zip.ZipEntry
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import io.github.vibhor1102.macrion.feature.backup.data.base.isAdditionalScenarioEntry
 
 /** [BackupEngine] internal implementation. */
 internal class BackupEngine(private val appDataDir: File, private val contentResolver: ContentResolver) {
@@ -72,7 +74,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
         smartBackupDataSource.reset()
 
         var currentProgress = 0
-        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size)
+        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size + plan.additionalEntries.size)
 
         // Create the zip file containing the scenarios and their events conditions.
         withContext(Dispatchers.IO) {
@@ -97,9 +99,18 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                         )
 
                         currentProgress++
-                        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size)
+                        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size + plan.additionalEntries.size)
                     }
 
+                    require(plan.format == BackupArchiveFormat.MACRION_NATIVE || plan.additionalEntries.isEmpty())
+                    plan.additionalEntries.forEach { entry ->
+                        require(isAdditionalScenarioEntry(entry.path))
+                        zipStream.putNextEntry(ZipEntry(entry.path))
+                        entry.write(zipStream)
+                        zipStream.closeEntry()
+                        currentProgress++
+                        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size + plan.additionalEntries.size)
+                    }
                     plan.smartScenarios.forEach { completeScenario ->
                         Log.d(TAG, "Backup smart scenario ${completeScenario.scenario.id}")
 
@@ -112,7 +123,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                         )
 
                         currentProgress++
-                        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size)
+                        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size + plan.additionalEntries.size)
                     }
                 }
 
@@ -123,6 +134,10 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                     false,
                     plan.omittedComponentCount,
                 )
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (invalid: IllegalArgumentException) {
+                Log.e(TAG, "Unable to export a scenario", invalid)
+                progress.onError(BackupError.GENERIC)
             } catch (ioEx: IOException) {
                 Log.e(TAG, "Error while creating backup archive.")
                 progress.onError(BackupError.GENERIC)
@@ -143,7 +158,8 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
      * @param screenSize the size of this device screen.
      * @param progress the object notified about the backup import progress.
      */
-    suspend fun loadBackup(zipFileUri: Uri, screenSize: Point, progress: BackupProgress) {
+    suspend fun loadBackup(zipFileUri: Uri, screenSize: Point, progress: BackupProgress,
+        restoreAdditional: suspend (String, InputStream) -> Boolean = { _, _ -> false }) {
         Log.i(TAG, "Load backup: $zipFileUri")
 
         val importStagingDir = File(appDataDir, "backup-import-${UUID.randomUUID()}")
@@ -155,6 +171,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
         val importSmartDataSource = SmartBackupDataSource(importStagingDir)
 
         var currentProgress = 0
+        var additionalFailures = 0
         progress.onProgressChanged(currentProgress, null)
 
         withContext(Dispatchers.IO) {
@@ -169,6 +186,14 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                             if (zipEntry.name == MACRION_MANIFEST_FILE_NAME) return@forEach
                             if (entryFormat != archiveFormat) return@forEach
 
+                            if (isAdditionalScenarioEntry(zipEntry.name)) {
+                                try { if (!restoreAdditional(zipEntry.name, zipStream)) additionalFailures++ }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (invalid: Exception) { additionalFailures++ }
+                                currentProgress++
+                                progress.onProgressChanged(currentProgress, null)
+                                return@forEach
+                            }
                             Log.d(TAG, "Extracting file ${zipEntry.name}")
                             when {
                                 importDumbDataSource.extractFromZip(zipStream, zipEntry.name, archiveFormat) -> {
@@ -203,7 +228,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                 progress.onCompleted(
                     importDumbDataSource.validBackups,
                     importSmartDataSource.validBackups,
-                    importDumbDataSource.failureCount + importSmartDataSource.failureCount,
+                    importDumbDataSource.failureCount + importSmartDataSource.failureCount + additionalFailures,
                     importSmartDataSource.screenCompatWarning,
                     0,
                 )
@@ -241,12 +266,17 @@ internal fun detectArchiveFormat(inputStream: InputStream): BackupArchiveFormat 
     var archiveFormat: BackupArchiveFormat? = null
     var nativeManifestFound = false
     var scenarioEntryFound = false
+    val additionalEntries = mutableSetOf<String>()
 
     ZipInputStream(inputStream).use { zipStream ->
         generateSequence { zipStream.nextEntry }
             .forEach { zipEntry ->
                 if (zipEntry.isDirectory) return@forEach
 
+                if (isAdditionalScenarioEntry(zipEntry.name)) {
+                    if (!additionalEntries.add(zipEntry.name) || additionalEntries.size > 256) throw MalformedBackupArchiveException()
+                    scenarioEntryFound = true
+                }
                 val entryFormat = detectBackupEntryFormat(zipEntry.name)
                 archiveFormat = mergeDetectedFormat(archiveFormat, entryFormat)
                 if (entryFormat != null && zipEntry.name.endsWith(".json") &&
