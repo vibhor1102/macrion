@@ -89,7 +89,9 @@ class DisplayConfigManager @Inject constructor(
             configToPatch = getCurrentDisplayConfig(),
         )
 
-        configChangedReceiver.register(context)
+        // A screen-macro handoff changes the foreground owner without stopping capture.
+        configChangedReceiver.unregister()
+        configChangedReceiver.register(context.applicationContext ?: context)
         displayManager?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
     }
 

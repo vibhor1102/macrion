@@ -46,7 +46,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-/** Permission bridge: home selection loads the floating session without an intermediate launcher. */
+/** Notification entry for an existing floating session. Home loading uses the shared ScenarioActivity flow. */
 @AndroidEntryPoint
 class GeneralMacroOverlayActivity : ComponentActivity() {
     private val viewModel: AdvancedOverlayLauncherViewModel by viewModels()

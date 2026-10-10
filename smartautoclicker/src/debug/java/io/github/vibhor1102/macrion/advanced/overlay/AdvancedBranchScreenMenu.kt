@@ -1,6 +1,8 @@
 /* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.advanced.overlay
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
@@ -81,9 +83,20 @@ internal class AdvancedBranchScreenMenu(
     @Composable
     override fun ItemBriefContent(item: ItemBrief, orientation: Int, onClick: () -> Unit) {
         val statement = item.data as PythonSourceStatement
-        ListItem(modifier = Modifier.clickable(onClick = onClick), headlineContent = { Text(screenTitle(statement), maxLines = 2) },
-            supportingContent = { Text(request.title, maxLines = 1) },
-            leadingContent = { Icon(painterResource(if (statement.screenGesture() is SwipeDescription) UiR.drawable.ic_swipe else UiR.drawable.ic_click), null) })
+        io.github.vibhor1102.macrion.core.ui.compose.BriefItemCard(orientation, onClick) {
+            androidx.compose.foundation.layout.Row(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                    Text(screenTitle(statement), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                    Text(request.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                }
+                Icon(painterResource(if (statement.screenGesture() is SwipeDescription) UiR.drawable.ic_swipe else UiR.drawable.ic_click), null)
+            }
+        }
     }
 
     override fun onFocusedItemChanged(index: Int) { super.onFocusedItemChanged(index); updatePreview() }

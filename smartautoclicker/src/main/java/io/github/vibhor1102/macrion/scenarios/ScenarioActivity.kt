@@ -17,6 +17,7 @@
  */
 package io.github.vibhor1102.macrion.scenarios
 
+import io.github.vibhor1102.macrion.advanced.navigation.AdvancedScenarioLoader
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -75,6 +76,7 @@ class ScenarioActivity : ComponentActivity() {
     private val conditionsMigrationViewModel: ConditionsMigrationViewModel by viewModels()
     private val advancedLibraryViewModel: AdvancedMacroLibraryViewModel by viewModels()
     private lateinit var scenarioListHost: ScenarioListHost
+    @Inject lateinit var advancedLoaders: Set<@JvmSuppressWildcards AdvancedScenarioLoader>
     @Inject lateinit var localePluginLaunchFailureStore: LocalePluginLaunchFailureStore
     @Inject lateinit var localePluginNotifications: LocalePluginNotificationController
 
@@ -83,6 +85,8 @@ class ScenarioActivity : ComponentActivity() {
 
     /** Scenario clicked by the user. */
     private var requestedItem: ScenarioListUiState.Item.ScenarioItem? = null
+    private var requestedAdvancedId: String? = null
+    private var advancedLoading = false
     private var startupHelpChecked = false
     private var startupCheckJob: Job? = null
     private var checkingCrashReport = false
@@ -106,6 +110,7 @@ class ScenarioActivity : ComponentActivity() {
             conditionsMigrationViewModel = conditionsMigrationViewModel,
             permissionsController = scenarioViewModel.permissionController,
             onLaunchScenario = ::launchScenario,
+            onLaunchAdvanced = ::launchAdvanced,
             advancedLibraryViewModel = if (AdvancedAlphaNavigation.isAvailable(this)) advancedLibraryViewModel else null,
             onDialogDismissed = { window.decorView.post { offerLocalCrashReport() } },
         )
@@ -177,6 +182,7 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun launchScenario(item: ScenarioListUiState.Item.ScenarioItem) {
+        requestedAdvancedId = null
         requestedItem = item
 
         scenarioViewModel.startPermissionFlowIfNeeded(
@@ -185,10 +191,38 @@ class ScenarioActivity : ComponentActivity() {
         )
     }
 
+    private fun launchAdvanced(id: String) {
+        if (advancedLoading || advancedLoaders.isEmpty()) return
+        requestedItem = null
+        requestedAdvancedId = id
+        scenarioViewModel.startPermissionFlowIfNeeded(this, ::onMandatoryPermissionsGranted)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun loadAdvanced(resultCode: Int, data: Intent, id: String) {
+        if (advancedLoading) return
+        advancedLoading = true
+        val size = if (android.os.Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let {
+            android.graphics.Point(it.width(), it.height())
+        } else android.graphics.Point().also { windowManager.defaultDisplay.getRealSize(it) }
+        lifecycleScope.launch {
+            try { handleScenarioStartResult(advancedLoaders.single().load(this@ScenarioActivity, id, resultCode, data, size)) }
+            finally { advancedLoading = false; requestedAdvancedId = null }
+        }
+    }
+
     private fun onMandatoryPermissionsGranted() {
         scenarioViewModel.startTroubleshootingFlowIfNeeded(
             showTroubleshooting = scenarioListHost::showAccessibilityTroubleshootingDialog,
         ) {
+            val advancedId = requestedAdvancedId
+            if (advancedId != null) {
+                mediaProjectionRequest.showMediaProjectionWarning(this, scenarioViewModel.isEntireScreenCaptureForced(),
+                    onSuccess = { code, data -> loadAdvanced(code, data, advancedId) },
+                    onFailure = { requestedAdvancedId = null; showProjectionDeniedToast() },
+                    onError = { requestedAdvancedId = null; showUnsupportedDeviceDialog() })
+                return@startTroubleshootingFlowIfNeeded
+            }
             when (val scenario = requestedItem?.scenario) {
                 is DumbScenario -> launchDumbScenario(scenario)
                 is Scenario -> mediaProjectionRequest.showMediaProjectionWarning(

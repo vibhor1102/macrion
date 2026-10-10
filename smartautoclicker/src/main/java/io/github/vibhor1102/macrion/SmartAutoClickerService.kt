@@ -166,6 +166,11 @@ class SmartAutoClickerService : AccessibilityService() {
                 onScenarioStateChanged = externalLaunchRepository::notifyScenarioStateChanged,
                 onStop = ::onLocalServiceStopped,
                 onAccessibilityLoss = ::onAccessibilityServiceLost,
+                onCaptureTransferred = {
+                    qualityMetricsMonitor.onServiceForegroundEnd()
+                    requestFilterKeyEvents(false)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                },
             )
         )
     }

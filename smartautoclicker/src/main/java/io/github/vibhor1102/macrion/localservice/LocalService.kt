@@ -17,6 +17,11 @@
  */
 package io.github.vibhor1102.macrion.localservice
 
+import io.github.vibhor1102.macrion.scenarios.switcher.ScreenScenarioSwitchDialog
+import io.github.vibhor1102.macrion.scenarios.switcher.ScreenScenarioChoice
+import io.github.vibhor1102.macrion.scenarios.switcher.ScreenScenarioSwitchDependencies
+import io.github.vibhor1102.macrion.core.processing.domain.model.ScenarioSwitchResult
+import dagger.hilt.EntryPoints
 import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 
@@ -45,7 +50,6 @@ import io.github.vibhor1102.macrion.feature.notifications.ServiceNotificationLis
 import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
 import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher.ScenarioSwitchDialog
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +82,7 @@ class LocalService(
     private val onScenarioStateChanged: () -> Unit,
     private val onStop: () -> Unit,
     private val onAccessibilityLoss: () -> Unit,
+    private val onCaptureTransferred: () -> Unit = onStop,
 ) : LocalAccessibilityService {
 
     /** Scope for this LocalService. */
@@ -212,6 +217,14 @@ class LocalService(
         scenario: Scenario,
         autoStart: Boolean,
     ): Boolean {
+        return launchSmartScenarioInternal(resultCode, data, scenario, autoStart, false)
+    }
+
+    override fun launchSmartScenarioWithCurrentCapture(scenario: Scenario): Boolean =
+        launchSmartScenarioInternal(0, Intent(), scenario, false, true)
+
+    private fun launchSmartScenarioInternal(resultCode: Int, data: Intent, scenario: Scenario,
+        autoStart: Boolean, useCurrentCapture: Boolean): Boolean {
         if (ScreenProofReservation.isReserved() || !isCleanForFreshLaunch()) return false
         state = LocalServiceState(isStarted = true, isSmartLoaded = true, sessionId = ++nextServiceSessionId)
 
@@ -249,7 +262,8 @@ class LocalService(
                 newOverlay = mainMenu,
             )
 
-            smartProcessingRepository.startScreenRecord(
+            if (useCurrentCapture) smartProcessingRepository.adoptScreenRecord()
+            else smartProcessingRepository.startScreenRecord(
                 resultCode = resultCode,
                 data = data,
             )
@@ -270,6 +284,31 @@ class LocalService(
             hasSmartScenario = smartProcessingRepository.getScenarioId() != null,
             hasDumbScenario = dumbEngine.isInitialized(),
         )
+
+    override suspend fun detachSmartScenarioForCaptureTransfer(): Boolean = scenarioChangeMutex.withLock {
+        if (!state.isStarted || !state.isSmartLoaded ||
+            smartProcessingRepository.detectionState.first() != DetectionState.RECORDING) return@withLock false
+        startJob?.join()
+        state = state.copy(isStarted = false, isSmartLoaded = false)
+        scenarioSwitcherOpeningJob?.cancel(); scenarioSwitcherOpeningJob = null
+        onScenarioStateChanged()
+        try {
+            overlayManager.closeAll(context)
+            check(withTimeoutOrNull(SCENARIO_STOP_TIMEOUT_MS) {
+                overlayManager.backStackTopFlow.first { overlayManager.isEmpty() }; true
+            } == true) { "The previous overlay did not close." }
+            check(smartProcessingRepository.detachScreenRecord()) { "The previous engine did not release capture." }
+            true
+        } catch (failure: Exception) {
+            smartProcessingRepository.stopScreenRecord()
+            throw failure
+        }
+    }
+
+    override fun completeCaptureTransfer() {
+        notificationController.destroyNotification()
+        onCaptureTransferred()
+    }
 
     override fun stopScenario() {
         if (ScreenProofReservation.isReserved() && !state.isStarted) return
@@ -531,13 +570,22 @@ class LocalService(
     private fun openScenarioSwitcher() {
         if (!state.isStarted || !state.isSmartLoaded) return
         if (smartProcessingRepository.getScenarioId() == null) return
-        if (overlayManager.getBackStackTop() is ScenarioSwitchDialog) return
+        if (overlayManager.getBackStackTop() is ScreenScenarioSwitchDialog) return
 
         overlayManager.navigateTo(
             context = context,
-            newOverlay = ScenarioSwitchDialog(
-                onScenarioSelected = smartScenarioSwitcher::switchTo,
-            ),
+            newOverlay = ScreenScenarioSwitchDialog(
+                "smart:${smartProcessingRepository.getScenarioId()?.databaseId}",
+            ) { choice ->
+                when (choice) {
+                    is ScreenScenarioChoice.Smart ->
+                        smartScenarioSwitcher.switchTo(choice.scenario) == ScenarioSwitchResult.Success
+                    is ScreenScenarioChoice.Advanced ->
+                        EntryPoints.get(context.applicationContext,
+                            ScreenScenarioSwitchDependencies::class.java)
+                            .loaders().singleOrNull()?.switchFromSmart(context, choice.macro.id) == true
+                }
+            },
             hideCurrent = true,
         )
     }

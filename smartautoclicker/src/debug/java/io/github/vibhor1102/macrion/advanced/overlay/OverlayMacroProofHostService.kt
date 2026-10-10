@@ -1,6 +1,9 @@
 /* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.advanced.overlay
 
+import io.github.vibhor1102.macrion.scenarios.switcher.ScreenScenarioSwitchDialog
+import io.github.vibhor1102.macrion.scenarios.switcher.ScreenScenarioChoice
+import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
@@ -138,6 +141,10 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         reservationOwner, macroId, store, generalOverlay = true,
     )
 
+    fun loadWithCurrentCapture(size: Point, owner: Any, id: String, store: AdvancedMacroStore): Boolean =
+        loadSession(0, Intent(), null, null, Rect(0, 0, size.x, size.y), size, owner, id, store,
+            generalOverlay = true, useCurrentCapture = true)
+
     private fun loadSession(
         resultCode: Int,
         data: Intent,
@@ -149,6 +156,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         macroId: String,
         store: AdvancedMacroStore,
         generalOverlay: Boolean,
+        useCurrentCapture: Boolean = false,
     ): Boolean {
         if (destroyed || active != null) return false
         if (!ScreenProofReservation.isOwnedBy(reservationOwner)) {
@@ -246,12 +254,16 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                 check(session.allowed.get()) { "The loaded macro session has ended." }
                 session.lastDocument = document
                 updateDocument(document)
-                recorder.startProjection(resultCode, data) {
+                val stopped: () -> Unit = {
                     scope.launch {
                         if (active === session && !session.closing) finish(session, "Screen capture permission ended.")
                     }
                 }
-                withContext(nativeDispatcher) { recorder.startScreenRecord(session.dimensions) }
+                if (useCurrentCapture) check(recorder.adoptProjection(stopped)) { "Screen capture ended during the switch." }
+                else {
+                    recorder.startProjection(resultCode, data, stopped)
+                    withContext(nativeDispatcher) { recorder.startScreenRecord(session.dimensions) }
+                }
                 awaitFirstFrame(session)
                 check(session.allowed.get()) { "The loaded macro session has ended." }
                 val overlayContext = checkNotNull(accessibilityConnection.getLocalService()).getOverlayContext()
@@ -305,15 +317,18 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
     private fun openScenarioSwitcher() {
         val session = active ?: return
         if (!session.generalOverlay || !state.value.canEditMacro || session.closing) return
-        overlays.navigateTo(checkNotNull(session.overlayContext), AdvancedScenarioSwitchDialog(session.store, session.macroId) { id ->
-            if (active !== session || session.closing || !state.value.canEditMacro) return@AdvancedScenarioSwitchDialog false
-            if (!ScreenProofReservation.beginMacroSwitch(session.owner, id)) return@AdvancedScenarioSwitchDialog false
+        overlays.navigateTo(checkNotNull(session.overlayContext), ScreenScenarioSwitchDialog("advanced:${session.macroId}") { choice ->
+            if (choice is ScreenScenarioChoice.Smart)
+                return@ScreenScenarioSwitchDialog switchToSmart(choice.scenario)
+            val id = (choice as ScreenScenarioChoice.Advanced).macro.id
+            if (active !== session || session.closing || !state.value.canEditMacro) return@ScreenScenarioSwitchDialog false
+            if (!ScreenProofReservation.beginMacroSwitch(session.owner, id)) return@ScreenScenarioSwitchDialog false
             mutableState.value = state.value.copy(switchingMacro = true)
             try {
                 session.coordinator.reset()
                 val document = withContext(Dispatchers.IO) { session.store.snapshot(id) }
-                if (active !== session || session.closing) return@AdvancedScenarioSwitchDialog false
-                if (!ScreenProofReservation.completeMacroSwitch(session.owner, id)) return@AdvancedScenarioSwitchDialog false
+                if (active !== session || session.closing) return@ScreenScenarioSwitchDialog false
+                if (!ScreenProofReservation.completeMacroSwitch(session.owner, id)) return@ScreenScenarioSwitchDialog false
                 session.macroId = id
                 session.lastDocument = document
                 mutableState.value = state.value.copy(macroId = id, run = PythonWorkerProofState(), settingsError = null)
@@ -787,6 +802,36 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         error("Screen capture did not provide a frame within two seconds.")
     }
 
+    private suspend fun switchToSmart(scenario: Scenario): Boolean {
+        val session = active ?: return false
+        if (!state.value.canEditMacro || session.closing) return false
+        return withContext(NonCancellable) {
+            session.preserveCapture = true
+            finish(session, null)
+            session.cleanup?.join()
+            if (active != null) {
+                session.preserveCapture = false
+                close()
+                return@withContext false
+            }
+            var smartAccepted = false
+            try {
+                // Release and admit Smart synchronously, after the old windows/worker have drained.
+                ScreenProofReservation.release(session.owner)
+                smartAccepted = accessibilityConnection.getLocalService()?.launchSmartScenarioWithCurrentCapture(scenario) == true
+                smartAccepted
+            } finally {
+                if (!smartAccepted) {
+                    recorder.stopProjection()
+                    displayConfig.stopMonitoring()
+                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                notifications.destroy()
+                stopSelf()
+            }
+        }
+    }
+
     private fun finish(session: LoadedSession, error: String?) {
         if (active !== session || session.closing) return
         // Loaded ownership and run ownership are both revoked before any remote/physical cleanup.
@@ -825,15 +870,17 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                         })
                     }
                     overlays.awaitEmptyForProof(OVERLAY_STOP_TIMEOUT_MS)
-                    withContext(nativeDispatcher) { recorder.stopProjection() }
+                    if (!session.preserveCapture) withContext(nativeDispatcher) { recorder.stopProjection() }
                     displayConfig.removeOrientationListener(session.orientationListener)
-                    displayConfig.stopMonitoring()
+                    if (!session.preserveCapture) displayConfig.stopMonitoring()
                     session.ready?.recycle()
                     session.done?.recycle()
                     session.notificationObservation?.cancelAndJoin()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    notifications.destroy()
-                    ScreenProofReservation.release(session.owner)
+                    if (!session.preserveCapture) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        notifications.destroy()
+                    }
+                    if (!session.preserveCapture) ScreenProofReservation.release(session.owner)
                     if (active === session) {
                         active = null
                         mutableState.value = mutableState.value.copy(
@@ -847,7 +894,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                         )
                         event("Worker, capture and overlay released; another scenario can load.")
                     }
-                    stopSelf()
+                    if (!session.preserveCapture) stopSelf()
                 }
             } catch (error: Exception) {
                 // Do not transfer capture ownership until host work and actual overlay destruction are proven.
@@ -913,6 +960,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         var observation: Job? = null
         var accessibilityObservation: Job? = null
         var notificationObservation: Job? = null
+        var preserveCapture = false
         var cleanup: Job? = null
         var settingsUpdate: Job? = null
         var editor: AdvancedMacroEditorSession? = null

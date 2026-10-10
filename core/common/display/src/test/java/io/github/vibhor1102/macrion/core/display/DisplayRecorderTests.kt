@@ -221,6 +221,35 @@ class DisplayRecorderTests {
     }
 
     @Test
+    fun adoptingCaptureKeepsVirtualDisplayAndReplacesStopListener() = runBlocking {
+        displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped)
+        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        var newOwnerStopped = false
+        org.junit.Assert.assertTrue(displayRecorder.adoptProjection { newOwnerStopped = true })
+        val callback = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
+        verify(mockMediaProjection).registerCallback(callback.capture(), anyNotNull())
+        callback.value.onStop()
+        org.junit.Assert.assertTrue(newOwnerStopped)
+        org.junit.Assert.assertFalse(displayRecorder.adoptProjection {})
+        verify(mockStoppedListener, never()).onStopped()
+        verify(mockMediaProjection, times(1)).createVirtualDisplay(VIRTUAL_DISPLAY_NAME,
+            TEST_DATA_DISPLAY_SIZE_WIDTH, TEST_DATA_DISPLAY_SIZE_HEIGHT, TEST_DATA_DENSITY_DPI,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, mockSurface, null, null)
+        verify(mockVirtualDisplay, never()).release()
+    }
+
+    @Test
+    fun adoptingCaptureRejectsMissingOrReleasedDisplay() = runBlocking {
+        org.junit.Assert.assertFalse(displayRecorder.adoptProjection {})
+        displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT) {}
+        org.junit.Assert.assertFalse(displayRecorder.adoptProjection {})
+        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.stopProjection()
+        org.junit.Assert.assertFalse(displayRecorder.adoptProjection {})
+    }
+
+    @Test
     fun onStoppedCallback() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)

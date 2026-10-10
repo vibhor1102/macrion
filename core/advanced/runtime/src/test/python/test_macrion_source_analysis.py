@@ -267,7 +267,7 @@ class SourceAnalysisTests(unittest.TestCase):
                 self.assertEqual(
                     "with macro.execution_group('Ready action', policy=" + repr(policy) +
                     ", entry_check=lambda: macro.detect_image('Ready button')) as _macrion_group_1:\n"
-                    "    if _macrion_group_1.allowed:\n        pass\n    else:\n        pass\n",
+                    "    if _macrion_group_1.allowed:\n        pass\n",
                     result["analysis"]["source"],
                 )
                 self.assertEqual(["With"], [statement["kind"] for statement in result["analysis"]["statements"]])
@@ -471,8 +471,7 @@ class SourceAnalysisTests(unittest.TestCase):
                 result = self.insert("", template=template)
                 self.assert_structure_applied("", result)
                 self.assertEqual("with macro.execution_group('Ready', policy='cancel', entry_check=lambda: " +
-                    predicate + ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n"
-                    "    else:\n        pass\n", result["analysis"]["source"])
+                    predicate + ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n", result["analysis"]["source"])
 
     def test_value_execution_group_template_plain_none_and_batch_conditions_share_existing_behavior(self):
         for condition in (None, {"kind": "none"}):
@@ -990,7 +989,7 @@ class SourceAnalysisTests(unittest.TestCase):
              "if macro.wait_for(lambda: " + check + ", timeout=0.5):\n    pass\nelse:\n    pass\n"),
             ({"kind": "images_execution_group", "condition": condition, "label": "Together", "policy": "cancel"},
              "with macro.execution_group('Together', policy='cancel', entry_check=lambda: " + check +
-             ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n    else:\n        pass\n"),
+             ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n"),
             ({"kind": "call", "name": "decide", "arguments": [{"value": {"kind": "images_check", "condition": condition}}]},
              "decide(" + check + ")\n"),
         )
@@ -1078,7 +1077,7 @@ class SourceAnalysisTests(unittest.TestCase):
              "if macro.wait_for(lambda: " + check + ", timeout=0.5):\n    pass\nelse:\n    pass\n"),
             ({"kind": "images_execution_group", "condition": condition, "label": "Together", "policy": "cancel"},
              "with macro.execution_group('Together', policy='cancel', entry_check=lambda: " + check +
-             ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n    else:\n        pass\n"),
+             ") as _macrion_group_1:\n    if _macrion_group_1.allowed:\n        pass\n"),
         )
         for template, expected in cases:
             with self.subTest(template=template):
@@ -1171,7 +1170,7 @@ class SourceAnalysisTests(unittest.TestCase):
              "\t\tpass\r\n\telse:\r\n\t\tpass\r\n"),
             ({"kind": "image_execution_group", "label": "Ready", "policy": "wait", "target_id": "ready"},
              "with macro.execution_group('Ready', policy='wait', entry_check=lambda: macro.detect_image('ready'{threshold})) as _macrion_group_1:\r\n"
-             "\t\tif _macrion_group_1.allowed:\r\n\t\t\tpass\r\n\t\telse:\r\n\t\t\tpass\r\n"),
+             "\t\tif _macrion_group_1.allowed:\r\n\t\t\tpass\r\n"),
         )
         for template, expected in forms:
             for threshold in (None, 1, 7, 20):
@@ -1225,7 +1224,7 @@ class SourceAnalysisTests(unittest.TestCase):
              "if macro.wait_for(lambda: {check}, timeout=5):\r\n\t\tpass\r\n"),
             ({"kind": "image_execution_group", "label": "Ready", "policy": "wait", "target_id": target},
              "with macro.execution_group('Ready', policy='wait', entry_check=lambda: {check}) as _macrion_group_1:\r\n"
-             "\t\tif _macrion_group_1.allowed:\r\n\t\t\tpass\r\n\t\telse:\r\n\t\t\tpass\r\n"),
+             "\t\tif _macrion_group_1.allowed:\r\n\t\t\tpass\r\n"),
         )
         for template, expected in forms:
             for threshold in (None, 7):
@@ -1258,7 +1257,7 @@ class SourceAnalysisTests(unittest.TestCase):
              "if macro.wait_for(lambda: " + check + ", timeout=5):\n    pass\n"),
             ({"kind": "images_execution_group", "label": "Together", "policy": "cancel", "condition": condition},
              "with macro.execution_group('Together', policy='cancel', entry_check=lambda: " + check + ") as _macrion_group_1:\n"
-             "    if _macrion_group_1.allowed:\n        pass\n    else:\n        pass\n"),
+             "    if _macrion_group_1.allowed:\n        pass\n"),
         )
         source = "# untouched 😀\n"
         for template, expected in forms:

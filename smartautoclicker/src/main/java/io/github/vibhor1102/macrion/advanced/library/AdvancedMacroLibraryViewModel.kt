@@ -225,10 +225,10 @@ class AdvancedMacroLibraryViewModel(
         private const val DELETE_ID = "advanced.library.deleteId"
         private const val DELETE_NAME = "advanced.library.deleteName"
         private val INITIAL_SOURCE = """
-            def routine():
+            def flow():
                 pass
 
-            macro.start_routine("Routine", routine)
+            macro.start_routine("Flow", flow)
         """.trimIndent() + "\n"
     }
 }

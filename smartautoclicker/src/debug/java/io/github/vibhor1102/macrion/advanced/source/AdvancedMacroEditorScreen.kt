@@ -10,6 +10,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -147,7 +148,6 @@ internal fun AdvancedMacroEditorScreen(
     val sourceState = current.sourceState
     val draft = current.draft
     val analysis = sourceState?.analysis?.takeIf { it.source == sourceState.source }
-    val tools = LocalAdvancedScreenTools.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val busy = current.busy || sourceState?.isApplying == true
@@ -222,18 +222,6 @@ internal fun AdvancedMacroEditorScreen(
         ui.child = AdvancedNativeChild.Step(AdvancedStepRequest.Edit(liveAnalysis.revision, statement, block),
             snapshot.draft ?: return, snapshot.generation)
     }
-    fun editOnScreen(block: PythonSourceBlock, title: String) {
-        val snapshot = session.state.value
-        val liveAnalysis = snapshot.sourceState?.analysis ?: return
-        val original = snapshot.draft ?: return
-        if (snapshot.sourceState?.canEditStructure != true || snapshot.busy || !liveAnalysis.hasBlockIdentity(block)) return
-        tools?.invoke(AdvancedScreenTool.Branch(title, original, block, onConfirm = { updated ->
-            val live = session.state.value
-            live.generation == snapshot.generation && live.draft?.source == original.source && !live.busy &&
-                session.updateSourceDraft(snapshot.generation, updated, null, null)
-        }))
-    }
-
     fun insertStep(block: PythonSourceBlock, before: String? = null) {
         val snapshot = session.state.value
         val liveAnalysis = snapshot.sourceState?.analysis ?: return
@@ -310,6 +298,13 @@ internal fun AdvancedMacroEditorScreen(
             },
             bottomBar = { if (!rail) EditorNavigation(ui, false, !busy) },
             snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = {
+                if (ui.destination == AdvancedNativeDestination.EDITOR && canEdit) {
+                    androidx.compose.material3.FloatingActionButton(onClick = {
+                        (ui.outline.focusPath.lastOrNull()?.block ?: ui.outline.selectedUnit?.block)?.let { insertStep(it) }
+                    }) { Icon(painterResource(UiR.drawable.ic_add), stringResource(R.string.advanced_native_add)) }
+                }
+            },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
                 if (rail) EditorNavigation(ui, true, !busy)
@@ -329,16 +324,19 @@ internal fun AdvancedMacroEditorScreen(
                                         overflow = TextOverflow.Ellipsis) },
                                     leadingContent = { Icon(painterResource(if (ui.outline.selectedUnit?.functionName == null)
                                         R.drawable.ic_advanced_code else R.drawable.ic_advanced_function), null) },
-                                    trailingContent = { Icon(painterResource(UiR.drawable.ic_chevron_down), null) },
+                                    trailingContent = { Row {
+                                        IconButton(enabled = canEdit, onClick = {
+                                            val unit = ui.outline.selectedUnit
+                                            if (unit?.statement != null) analysis.rootBlock?.let { editStep(unit.statement, it) }
+                                            else ui.destination = AdvancedNativeDestination.SETTINGS
+                                        }) { Icon(painterResource(UiR.drawable.ic_settings), stringResource(R.string.advanced_native_settings)) }
+                                        IconButton(enabled = !busy, onClick = { ui.unitPicker = true }) {
+                                            Icon(painterResource(UiR.drawable.ic_chevron_down), stringResource(R.string.advanced_flows))
+                                        }
+                                    } },
                                     modifier = Modifier.combinedClickable(enabled = !busy, onClick = { ui.unitPicker = true })
                                         .heightIn(min = 56.dp),
                                 )
-                                if (tools != null) TextButton(enabled = canEdit, onClick = {
-                                    ui.outline.selectedUnit?.let { editOnScreen(it.block, it.title) }
-                                }) {
-                                    Icon(painterResource(UiR.drawable.ic_gesture_record), null, Modifier.size(24.dp))
-                                    Text(stringResource(R.string.advanced_screen_edit), Modifier.padding(start = 8.dp))
-                                }
                                 if (ui.outline.focusPath.isNotEmpty()) {
                                     TextButton(onClick = { ui.outline = ui.outlineController.clearFocus() }) {
                                         Icon(painterResource(UiR.drawable.ic_back), null, Modifier.size(20.dp))
@@ -349,22 +347,22 @@ internal fun AdvancedMacroEditorScreen(
                                 val listKey = ui.outline.selectedUnit?.key.orEmpty() + "/" +
                                     ui.outline.focusPath.lastOrNull()?.blockKey.orEmpty()
                                 val listState = ui.listStates.getOrPut(listKey) { LazyListState() }
-                                LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                                    items(ui.outline.rows, key = { it.key }) { row ->
+                                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
+                                    items(ui.outline.rows.filterNot {
+                                        it is AdvancedEditorOutlineRow.Add || (it is AdvancedEditorOutlineRow.Branch &&
+                                            it.block.label == "Else" && it.block.statements.all { statement -> statement.kind == "Pass" })
+                                    }, key = { it.key }) { row ->
                                         OutlineRow(row, displaySummary(row, draft), canEdit, ui.contextKey == row.key,
                                             onEdit = { when (row) {
                                                 is AdvancedEditorOutlineRow.Step -> editStep(row.statement, row.parentBlock)
                                                 is AdvancedEditorOutlineRow.Branch -> {
-                                                    if (tools != null) editOnScreen(row.block, row.owner.name ?: row.label)
-                                                    else analysis.statements.parentOf(row.owner.id, analysis.rootBlock)?.let { editStep(row.owner, it) }
+                                                    analysis.statements.parentOf(row.owner.id, analysis.rootBlock)?.let { editStep(row.owner, it) }
                                                 }
                                                 is AdvancedEditorOutlineRow.Add -> insertStep(row.block)
                                             } },
-                                            onScreen = if (tools == null) null else when (row) {
-                                                is AdvancedEditorOutlineRow.Step -> row.statement.screenBranches().firstOrNull()?.let { body ->
-                                                    { editOnScreen(body, displayTitle(row.statement, row.summary)) }
-                                                }
-                                                is AdvancedEditorOutlineRow.Branch -> ({ editOnScreen(row.block, row.label) })
+                                            onAddBody = when (row) {
+                                                is AdvancedEditorOutlineRow.Step -> row.statement.screenBranches().firstOrNull()?.let { body -> ({ insertStep(body) }) }
+                                                is AdvancedEditorOutlineRow.Branch -> ({ insertStep(row.block) })
                                                 else -> null
                                             },
                                             onToggle = { ui.outline = ui.outlineController.toggleCollapsed(row.key) },
@@ -603,7 +601,7 @@ private fun OutlineRow(
     enabled: Boolean,
     menuOpen: Boolean,
     onEdit: () -> Unit,
-    onScreen: (() -> Unit)?,
+    onAddBody: (() -> Unit)?,
     onToggle: () -> Unit,
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
@@ -645,8 +643,8 @@ private fun OutlineRow(
                     color = if (row is AdvancedEditorOutlineRow.Add) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (onScreen != null) IconButton(enabled = enabled, onClick = onScreen) {
-                Icon(painterResource(UiR.drawable.ic_gesture_record), stringResource(R.string.advanced_screen_edit))
+            if (onAddBody != null) IconButton(enabled = enabled, onClick = onAddBody) {
+                Icon(painterResource(UiR.drawable.ic_add), stringResource(R.string.advanced_native_add))
             }
             if (row is AdvancedEditorOutlineRow.Step && row.statement.blocks.isNotEmpty()) {
                 IconButton(enabled = enabled, onClick = onToggle,

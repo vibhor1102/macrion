@@ -1807,7 +1807,7 @@ def _template_source(template, tree, block):
             raise ValueError("Choose an immediate detection or condition helper call.")
         predicate = _value_source(condition)
         return (group + ", entry_check=lambda: " + predicate + ") as " + binding +
-                ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
+                ":\n    if " + binding + ".allowed:\n        pass")
     if kind in ("execution_group", "image_execution_group", "color_execution_group", "text_execution_group", "images_execution_group"):
         single = kind in ("image_execution_group", "color_execution_group", "text_execution_group")
         is_text = kind == "text_execution_group"
@@ -1825,7 +1825,7 @@ def _template_source(template, tree, block):
         detection = (_screen_source(template["condition"]) if kind == "images_execution_group" else
                      "macro." + method + "(" + repr(text("target_id", nonempty=True)) + _detection_keywords(template, is_text) + ")")
         return (group + ", entry_check=lambda: " + detection + ") as " +
-                binding + ":\n    if " + binding + ".allowed:\n        pass\n    else:\n        pass")
+                binding + ":\n    if " + binding + ".allowed:\n        pass")
     if kind == "cancellation_handler":
         require_keys(set())
         return "try:\n    pass\nexcept macro.GroupCancelled:\n    pass"

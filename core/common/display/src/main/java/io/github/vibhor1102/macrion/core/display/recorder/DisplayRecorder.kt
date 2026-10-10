@@ -87,6 +87,13 @@ class DisplayRecorder @Inject internal constructor(
      * [android.app.Activity.onActivityResult]
      * @param stoppedListener listener called when the projection have been stopped unexpectedly.
      */
+    /** Transfer a live capture without recreating its Android 14 single-use VirtualDisplay. */
+    suspend fun adoptProjection(stoppedListener: () -> Unit): Boolean = mutex.withLock {
+        if (!mediaProjectionProxy.isMediaProjectionStarted() || virtualDisplay == null) return@withLock false
+        mediaProjectionProxy.replaceStopListener(stoppedListener)
+        true
+    }
+
     suspend fun startProjection(resultCode: Int, data: Intent, stoppedListener: () -> Unit) = mutex.withLock {
         if (mediaProjectionProxy.isMediaProjectionStarted()) {
             Log.w(TAG, "Attempting to start media projection while already started.")

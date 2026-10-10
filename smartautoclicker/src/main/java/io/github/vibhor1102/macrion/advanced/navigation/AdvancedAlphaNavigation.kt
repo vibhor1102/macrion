@@ -18,16 +18,8 @@ object AdvancedAlphaNavigation {
     fun isAvailable(context: Context): Boolean = BuildConfig.LOCAL_DIAGNOSTICS &&
         Intent().setComponent(ComponentName(context.packageName, OVERLAY_ACTIVITY)).resolveActivity(context.packageManager) != null
 
-    /** The common library waits for an attached overlay before leaving the underlying app. */
-    fun macroIntent(context: Context, macroId: String): Intent? {
-        if (!isAvailable(context) || !MACRO_ID.matches(macroId)) return null
-        val intent = Intent().setComponent(ComponentName(context.packageName, OVERLAY_ACTIVITY))
-            .putExtra(EXTRA_MACRO_ID, macroId)
-        return intent.takeIf { it.resolveActivity(context.packageManager) != null }
-    }
 
 }
 
 private const val OVERLAY_ACTIVITY =
     "io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity"
-private val MACRO_ID = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")

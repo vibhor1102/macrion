@@ -67,10 +67,7 @@ internal fun SmartActionBriefItem(
                     else Modifier.fillMaxWidth().fillMaxHeight(),
             )
         } else {
-            ElevatedCard(
-                onClick = onClick,
-                modifier = if (portrait) Modifier.fillMaxWidth().height(80.dp) else Modifier.width(136.dp).fillMaxHeight(),
-            ) {
+            io.github.vibhor1102.macrion.core.ui.compose.BriefItemCard(orientation, onClick) {
                 if (portrait) {
                     Row(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),

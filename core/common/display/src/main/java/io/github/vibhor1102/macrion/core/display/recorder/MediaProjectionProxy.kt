@@ -50,6 +50,8 @@ internal class MediaProjectionProxy @Inject constructor() {
     private var onStopListener: (() -> Unit)? = null
 
 
+    fun replaceStopListener(listener: () -> Unit) { onStopListener = listener }
+
     fun isMediaProjectionStarted(): Boolean =
         projection != null
 
@@ -123,7 +125,8 @@ internal class MediaProjectionProxy @Inject constructor() {
 
         override fun onStop() {
             Log.i(TAG, "Projection stopped by the user")
-            // We only notify, we let the detector take care of calling stopScreenRecord
+            // Capture cannot be adopted after the system has revoked it, including between engine owners.
+            projection = null
             onStopListener?.invoke()
         }
     }

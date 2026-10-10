@@ -36,6 +36,9 @@ interface LocalAccessibilityService {
     fun replaceDumbScenario(dumbScenario: DumbScenario)
     fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false)
     fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario)
+    suspend fun detachSmartScenarioForCaptureTransfer(): Boolean = false
+    fun completeCaptureTransfer() {}
+    fun launchSmartScenarioWithCurrentCapture(scenario: Scenario): Boolean = false
     fun runCurrentScenario()
     fun stopScenario()
     fun shutdownForAccessibilityLoss()

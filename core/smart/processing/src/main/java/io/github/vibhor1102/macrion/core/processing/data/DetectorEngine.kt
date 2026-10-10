@@ -162,6 +162,7 @@ class DetectorEngine @Inject constructor(
         resultCode: Int,
         data: Intent,
         onRecordingStopped: (() -> Unit)?,
+        useCurrentProjection: Boolean = false,
     ) {
         if (_state.value != DetectorState.CREATED) {
             Log.w(TAG, "startScreenRecord: Screen record is already started")
@@ -184,12 +185,19 @@ class DetectorEngine @Inject constructor(
 
         recordingStartJob = processingScope?.launch {
             displayRecorder.apply {
-                startProjection(resultCode, data) {
+                val stopped: () -> Unit = {
                     Log.w(TAG, "projection lost")
                     this@DetectorEngine.stopScreenRecord()
                     onRecordingStopped?.invoke()
                 }
-                startScreenRecord(displaySize)
+                if (useCurrentProjection) {
+                    if (!adoptProjection(stopped)) {
+                        _state.emit(DetectorState.ERROR_SCREEN_IMAGE_CAPTURE_FAILED)
+                        onRecordingStopped?.invoke()
+                        return@launch
+                    }
+                }
+                else { startProjection(resultCode, data, stopped); startScreenRecord(displaySize) }
             }
 
             _state.emit(
@@ -413,14 +421,20 @@ class DetectorEngine @Inject constructor(
      * First, calls [stopDetection] if the detection was active. Then, stop the screen recording and release any related
      * resources.
      */
-    internal fun stopScreenRecord() {
+    internal fun stopScreenRecord(preserveCapture: Boolean = false) {
         if (_state.value == DetectorState.CREATED) return
         if (_state.value == DetectorState.DETECTING || _state.value == DetectorState.STARTING_DETECTION) stopDetection()
-        stopRecording()
+        stopRecording(preserveCapture)
     }
 
-    private fun stopRecording() {
-        if (recordingStopJob?.isActive == true) return
+    @Volatile private var preserveRecordingCapture = false
+
+    private fun stopRecording(preserveCapture: Boolean = false) {
+        if (recordingStopJob?.isActive == true) {
+            if (!preserveCapture) preserveRecordingCapture = false
+            return
+        }
+        preserveRecordingCapture = preserveCapture
         Log.i(TAG, "stopScreenRecord")
         _state.value = DetectorState.TRANSITIONING
 
@@ -443,7 +457,7 @@ class DetectorEngine @Inject constructor(
             scalingManager.stopScaling()
 
             displayConfigManager.removeOrientationListener(screenOrientationListener)
-            displayRecorder.stopProjection()
+            if (!preserveRecordingCapture) displayRecorder.stopProjection()
             _state.emit(DetectorState.CREATED)
 
             processingScope?.cancel()

@@ -796,12 +796,19 @@ internal fun AdvancedStepEditorScreen(
                 }
                 if (tools != null && screenDraft != null && statement.blocks.isNotEmpty()) {
                     items(statement.screenBranches(), key = { it.id }) { body ->
-                        AdvancedStepMenuRow("${stringResource(R.string.advanced_screen_edit)} · ${if (body.label == "Body") stringResource(R.string.advanced_branch_actions) else body.label}", UiR.drawable.ic_gesture_record, ready) {
+                        AdvancedStepMenuRow(if (body.label == "Body") stringResource(R.string.advanced_branch_actions) else body.label, UiR.drawable.ic_gesture_record, ready) {
                             tools(AdvancedScreenTool.Branch(body.label, screenDraft.copy(source = state.source), body,
                                 onConfirm = { updated -> onScreenDraft(updated); controller.setSource(updated.source); true }))
                         }
                     }
                 }
+                statement.addElsePatch(state.source)?.let { patch -> item {
+                    AdvancedStepMenuRow(stringResource(R.string.advanced_add_else), UiR.drawable.ic_add, editable) {
+                        mutate("Added Else", {
+                            controller.setSource(state.source.replaceRange(patch.span.start, patch.span.end, patch.replacementText), patch)
+                        }) {}
+                    }
+                } }
                 statement.executionGroup?.let { group ->
                     if (statement.screenBranches().firstOrNull()?.id == statement.blocks.firstOrNull()?.id) item {
                         AdvancedStepValueRow(stringResource(R.string.advanced_step_group_name), group.name, editable) {
@@ -988,7 +995,7 @@ private data class NewStepDraft(
             NewStepKind.If, NewStepKind.IfImage -> values.getValue("condition").let { condition ->
                 if (condition is PythonSourceValue.ImageCheck || condition is PythonSourceValue.ColorCheck ||
                     condition is PythonSourceValue.TextCheck || condition is PythonSourceValue.ImagesCheck) PythonSourceTemplate.ValueExecutionGroup("If", "wait", condition)
-                else PythonSourceTemplate.ValueIf(condition, includeElse = true)
+                else PythonSourceTemplate.ValueIf(condition, includeElse = false)
             }
             NewStepKind.Repeat -> PythonSourceTemplate.RepeatValue(values.getValue("count"))
             NewStepKind.While -> PythonSourceTemplate.While(values.getValue("condition"))

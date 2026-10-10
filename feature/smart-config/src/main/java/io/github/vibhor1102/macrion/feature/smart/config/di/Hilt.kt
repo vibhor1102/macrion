@@ -64,7 +64,6 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.Co
 import io.github.vibhor1102.macrion.feature.smart.config.ui.event.EventDialogViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu.debugging.LiveDebuggingViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.ScenarioDialogViewModel
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher.ScenarioSwitchViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ScenarioConfigViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.imageevents.ImageEventListViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.more.MoreViewModel
@@ -117,7 +116,6 @@ interface ScenarioConfigViewModelsEntryPoint {
     fun playSoundViewModel(): PlaySoundViewModel
     fun scenarioConfigViewModel(): ScenarioConfigViewModel
     fun scenarioDialogViewModel(): ScenarioDialogViewModel
-    fun scenarioSwitchViewModel(): ScenarioSwitchViewModel
     fun screenConditionSelectionViewModel(): ScreenConditionSelectionViewModel
     fun setTextViewModel(): SetTextViewModel
     fun smartActionsBriefViewModel(): SmartActionsBriefViewModel

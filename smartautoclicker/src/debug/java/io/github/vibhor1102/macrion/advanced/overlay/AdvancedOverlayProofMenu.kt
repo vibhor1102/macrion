@@ -49,6 +49,7 @@ internal class AdvancedOverlayProofMenu(
     private val closeButtonId = View.generateViewId()
     private lateinit var menuView: ViewGroup
     private var showMore = false
+    private var showSwitcher = false
     private val preferences by lazy { EntryPoints.get(context.applicationContext, OverlaysEntryPoint::class.java).settingsRepository() }
     private var stopKeyHandled = false
     private val attachmentHandler = Handler(Looper.getMainLooper())
@@ -78,6 +79,7 @@ internal class AdvancedOverlayProofMenu(
         super.onCreate()
         updateControls(state.value)
         lifecycleScope.launch { preferences.isAdvancedMoreEnabledFlow.collect { showMore = it; updateControls(state.value) } }
+        lifecycleScope.launch { preferences.isScenarioSwitcherEnabledFlow.collect { showSwitcher = it; updateControls(state.value) } }
         // View.post never runs for a menu whose WindowManager.addView failed.
         attachmentHandler.postDelayed(attachmentCheck, 1_000L)
         lifecycleScope.launch {
@@ -132,7 +134,7 @@ internal class AdvancedOverlayProofMenu(
         setMenuItemViewEnabled(menuView.findOverlayView(inputsButtonId), current.isLoaded && !current.imageCaptureBusy && !current.editorOpen)
         menuView.findOverlayView<View>(inputsButtonId).visibility = if (current.showInputs && current.settings.isNotEmpty()) View.VISIBLE else View.GONE
         menuView.findOverlayView<View>(feedbackButtonId).visibility = if (showMore || current.phase == OverlayMacroProofPhase.CLOSING) View.VISIBLE else View.GONE
-        menuView.findOverlayView<View>(switchButtonId).visibility = if (current.generalOverlay) View.VISIBLE else View.GONE
+        menuView.findOverlayView<View>(switchButtonId).visibility = if (current.generalOverlay && showSwitcher) View.VISIBLE else View.GONE
         setMenuItemViewEnabled(menuView.findOverlayView(switchButtonId), current.canEditMacro)
         setMenuItemViewEnabled(menuView.findOverlayView(editorButtonId), current.canEditMacro)
         setMenuItemViewEnabled(menuView.findOverlayView(feedbackButtonId), canShowFeedback(current))

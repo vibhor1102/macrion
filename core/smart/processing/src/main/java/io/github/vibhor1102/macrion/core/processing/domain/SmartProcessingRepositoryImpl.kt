@@ -56,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -182,9 +183,9 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     override fun isFullyStopped(): Boolean = detectorEngine.state.value == DetectorState.CREATED
 
     override fun startScreenRecord(resultCode: Int, data: Intent) {
-        detectorEngine.startScreenRecord(resultCode, data) {
+        detectorEngine.startScreenRecord(resultCode, data, onRecordingStopped = {
             coroutineScopeMain.launch { projectionErrorHandler?.invoke() }
-        }
+        })
     }
 
     override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration?): Boolean {
@@ -244,6 +245,25 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         detectorEngine.stopDetection()
         autoStopJob?.cancel()
         autoStopJob = null
+    }
+
+    override fun adoptScreenRecord() {
+        detectorEngine.startScreenRecord(0, Intent(), {
+            coroutineScopeMain.launch { projectionErrorHandler?.invoke() }
+        }, useCurrentProjection = true)
+    }
+
+    override suspend fun detachScreenRecord(): Boolean {
+        projectionErrorHandler = null
+        synchronized(detectionSessionLock) {
+            detectionSessionId++
+            autoStopJob?.cancel(); autoStopJob = null
+            detectorEngine.stopScreenRecord(preserveCapture = true)
+        }
+        _scenarioId.value = null
+        return kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            detectorEngine.state.first { it == DetectorState.CREATED }; true
+        } == true
     }
 
     override fun stopScreenRecord() {

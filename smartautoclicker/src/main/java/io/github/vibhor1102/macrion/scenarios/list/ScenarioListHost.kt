@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.scenarios.list
 
 import android.content.Intent
 import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -113,6 +112,7 @@ class ScenarioListHost(
     private val permissionsController: PermissionsController,
     private val onLaunchScenario: (ScenarioListUiState.Item.ScenarioItem) -> Unit,
     private val advancedLibraryViewModel: AdvancedMacroLibraryViewModel? = null,
+    private val onLaunchAdvanced: (String) -> Unit = {},
     private val onDialogDismissed: () -> Unit = {},
 ) {
 
@@ -123,11 +123,6 @@ class ScenarioListHost(
     private var uiState by mutableStateOf<ScenarioListUiState?>(null)
     private var searchQuery by mutableStateOf("")
     private var activeDialog by mutableStateOf<ActiveScenarioDialog?>(null)
-    private var advancedLaunchError by mutableStateOf(false)
-
-    private val loadAdvancedMacro = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == android.app.Activity.RESULT_OK) activity.finish()
-    }
 
     fun hasActiveDialog(): Boolean = activeDialog != null || advancedLibraryViewModel?.nameDraft != null ||
         advancedLibraryViewModel?.deleteDraft != null
@@ -388,15 +383,7 @@ class ScenarioListHost(
     }
 
     private fun openAdvancedMacro(id: String) {
-        val intent = AdvancedAlphaNavigation.macroIntent(activity, id)
-        advancedLaunchError = if (intent == null) true else try {
-            loadAdvancedMacro.launch(intent)
-            false
-        } catch (_: android.content.ActivityNotFoundException) {
-            true
-        } catch (_: SecurityException) {
-            true
-        }
+        onLaunchAdvanced(id)
     }
 
     private fun createAdvancedMacro(name: String) {
@@ -408,13 +395,11 @@ class ScenarioListHost(
         val catalogError by scenarioListViewModel.advancedCatalogError.collectAsStateWithLifecycle()
         val library = advancedLibraryViewModel
         val error = library?.error ?: catalogError
-        if (library?.busy != true && error == null && library?.status == null && !advancedLaunchError) return
+        if (library?.busy != true && error == null && library?.status == null) return
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (library?.working == true) LinearProgressIndicator(Modifier.fillMaxWidth())
             library?.status?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-            if (advancedLaunchError) Text(stringResource(R.string.library_advanced_load_failed),
-                color = MaterialTheme.colorScheme.error)
             error?.let { message ->
                 Text(message, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

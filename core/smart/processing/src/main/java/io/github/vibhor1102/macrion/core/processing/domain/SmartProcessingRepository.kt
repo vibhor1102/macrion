@@ -131,6 +131,9 @@ interface SmartProcessingRepository : Dumpable {
      * [DetectionState.DETECTING].
      */
     fun stopScreenRecord()
+    /** Detach the stopped Smart engine while the next screen macro takes capture ownership. */
+    suspend fun detachScreenRecord(): Boolean = false
+    fun adoptScreenRecord() {}
 
     /**
      * Creates a dedicated scenario containing only the [ScreenEvent] to be tested.
