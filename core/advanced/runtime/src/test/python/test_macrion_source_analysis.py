@@ -2917,6 +2917,79 @@ class SourceAnalysisTests(unittest.TestCase):
                          delay["analysis"]["source"])
         self.assertEqual(timeout, next(expressions_in(delay["analysis"]))["value"])
 
+    def test_standalone_wait_template_reopens_immediate_predicates_with_one_dynamic_timeout(self):
+        condition = {"kind": "all", "children": [
+            {"kind": "image", "alias": "ready", "target_id": "ready image"},
+            {"kind": "not", "child": {"kind": "color", "alias": "red", "target_id": "red pixel"}}]}
+        cases = (
+            ({"kind": "image_check", "target_id": "ready"}, "macro.detect_image('ready')"),
+            ({"kind": "color_check", "target_id": "red", "threshold": 7}, "macro.detect_color('red', threshold=7)"),
+            ({"kind": "text_check", "target_id": "start", "min_similarity": 90},
+             "macro.detect_text('start', min_similarity=90)"),
+            ({"kind": "images_check", "condition": condition},
+             "macro.check_screen({'ready': {'kind': 'image', 'target': 'ready image'}, "
+             "'red': {'kind': 'color', 'target': 'red pixel'}}, lambda found: (found['ready'] and (not found['red'])))"),
+            ({"kind": "function_call", "name": "ready", "arguments": [
+                {"value": {"kind": "setting", "key": "mode"}}, {"name": "attempt", "value": {"kind": "int", "value": 2}}]},
+             "ready(macro.setting('mode'), attempt=2)"),
+        )
+        timeout = {"kind": "setting", "key": "timeout"}
+        for predicate, expression in cases:
+            with self.subTest(kind=predicate["kind"]):
+                result = self.insert("", template={"kind": "wait_for_value", "detection": predicate, "timeout": timeout})
+                self.assert_structure_applied("", result)
+                source = result["analysis"]["source"]
+                expected = "macro.wait_for(lambda: " + expression + ", timeout=macro.setting('timeout'))"
+                self.assertEqual(expected + "\n", source)
+                fields = result["analysis"]["statements"][0]["expressions"]
+                self.assertEqual(["wait", "timeout", "predicate"],
+                                 [field["id"].split("/expression/")[1] for field in fields])
+                self.assertEqual({"kind": "wait_value", "detection": predicate, "timeout": timeout}, fields[0]["value"])
+                self.assertEqual(timeout, fields[1]["value"])
+                self.assertEqual(predicate, fields[2]["value"])
+                self.assert_structure_applied(source, self.replace_expression(source, fields[2], predicate))
+                changed = self.replace_expression(source, fields[1], {"kind": "function_call", "name": "seconds"})
+                self.assert_structure_applied(source, changed)
+                self.assertEqual(expected.replace("macro.setting('timeout')", "seconds()") + "\n",
+                                 changed["analysis"]["source"])
+
+    def test_standalone_wait_insertion_preserves_utf16_crlf_body_and_literal_timeout(self):
+        source = "# 🙂 retained\r\ndef battle():\r\n\tmacro.report('keep')  # exact\r\nafter = 7\r\n"
+        target = "quoted ' target\n🙂"
+        template = {"kind": "wait_for_value", "detection": {"kind": "image_check", "target_id": target},
+                    "timeout": {"kind": "decimal", "value": 0.5}}
+        result = self.insert(source, "statement/0/body", template)
+        self.assert_structure_applied(source, result)
+        expected_wait = "\tmacro.wait_for(lambda: macro.detect_image(" + repr(target) + "), timeout=0.5)\r\n"
+        self.assertEqual(source.replace("after = 7\r\n", expected_wait + "after = 7\r\n"),
+                         result["analysis"]["source"])
+        fields = result["analysis"]["statements"][0]["blocks"][0]["statements"][1]["expressions"]
+        self.assertEqual({"kind": "image_wait", "target_id": target, "timeout_seconds": 0.5}, fields[0]["value"])
+        self.assert_rejected(source, self.insert(source, "statement/0/body", template, revision="stale"))
+
+    def test_standalone_wait_rejects_nested_waits_unsupported_predicates_and_shared_budget_overflow(self):
+        immediate = {"kind": "image_check", "target_id": "ready"}
+        timeout = {"kind": "int", "value": 2}
+        invalid_predicates = (
+            {"kind": "image_wait", "target_id": "ready", "timeout_seconds": 5},
+            {"kind": "images_wait", "condition": {"kind": "image", "alias": "a", "target_id": "ready"}, "timeout_seconds": 5},
+            {"kind": "wait_value", "detection": immediate, "timeout": timeout},
+            {"kind": "helper_wait", "name": "ready", "timeout": timeout},
+            {"kind": "bool", "value": True}, {"kind": "reference", "name": "ready"},
+            {"kind": "binary", "operator": "and", "left": immediate, "right": immediate},
+        )
+        source = "# retained\nvalue  =  3\n"
+        base = {"kind": "wait_for_value", "detection": immediate, "timeout": timeout}
+        for predicate in invalid_predicates:
+            with self.subTest(predicate=predicate):
+                self.assert_rejected(source, self.insert(source, template={**base, "detection": predicate}))
+        for malformed in ({**base, "unexpected": True}, {"kind": "wait_for_value", "detection": immediate}):
+            self.assert_rejected(source, self.insert(source, template=malformed))
+        helper = {"kind": "function_call", "name": "ready", "arguments": [{"value": {"kind": "none"}} for _ in range(61)]}
+        self.assert_structure_applied(source, self.insert(source, template={**base, "detection": helper}))
+        too_wide = {**helper, "arguments": helper["arguments"] + [{"value": {"kind": "none"}}]}
+        self.assert_rejected(source, self.insert(source, template={**base, "detection": too_wide}))
+
     def test_legacy_wait_timeout_transport_retains_unchanged_source_and_signed_zero(self):
         detectors = ("macro.detect_image('ready')", "macro.detect_color('red')", "macro.detect_text('start')",
                      "macro.check_images({'a': {'target': 'ready'}}, lambda found: found['a'])")

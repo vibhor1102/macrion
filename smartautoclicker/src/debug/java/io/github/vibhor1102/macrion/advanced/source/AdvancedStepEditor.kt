@@ -263,6 +263,12 @@ internal fun AdvancedStepEditorScreen(
                         valueSelection is StepValueSelection.Draft && valueSelection.key == "groupName" -> AdvancedValueEditorPurpose.TEXT
                     valueSelection is StepValueSelection.Draft && draft?.kind == NewStepKind.ExecutionGroup &&
                         valueSelection.key == "condition" -> AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION
+                    valueSelection is StepValueSelection.Draft && draft?.kind == NewStepKind.WaitFor &&
+                        valueSelection.key == "condition" -> AdvancedValueEditorPurpose.ENTRY_CONDITION
+                    statement?.title?.startsWith("macro.wait_for(") == true &&
+                        expression?.id?.endsWith("/expression/predicate") == true -> AdvancedValueEditorPurpose.ENTRY_CONDITION
+                    statement?.title?.startsWith("macro.wait_for(") == true &&
+                        expression?.id?.endsWith("/expression/callback") == true -> AdvancedValueEditorPurpose.HELPER_CALLBACK
                     statement?.executionGroup != null && expression?.id?.endsWith("/expression/entry_predicate") == true ->
                         AdvancedValueEditorPurpose.ENTRY_CONDITION
                     statement?.executionGroup != null && expression?.id?.endsWith("/expression/keyword/entry_check") == true ->
@@ -390,6 +396,7 @@ internal fun AdvancedStepEditorScreen(
                 onOpenPython = ::openPython,
                 registerBackHandler = registerChildBack,
                 uiState = fields.child("argument"),
+                busy = busy || state.isApplying || state.isAnalyzing,
             )
         }
         PythonDiscardConfirmation()
@@ -542,9 +549,15 @@ internal fun AdvancedStepEditorScreen(
                         label = stringResource(field.label),
                         summary = if (current.kind == NewStepKind.ExecutionGroup && field.key == "condition" &&
                             value == PythonSourceValue.NoneLiteral) stringResource(R.string.advanced_step_no_entry_check)
+                            else if (current.kind == NewStepKind.WaitFor && field.key == "condition" &&
+                                value == PythonSourceValue.NoneLiteral) stringResource(R.string.advanced_value_choose)
                             else advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings),
                         enabled = editable,
                     ) { fields.resetChild("value"); selectedValue = StepValueSelection.Draft(field.key, field.label) }
+                }
+                if (current.kind == NewStepKind.WaitFor && current.values["timeout"]?.validLiteralTimeout() == false) item {
+                    Text(stringResource(R.string.advanced_value_invalid_timeout), color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp))
                 }
                 if (current.kind == NewStepKind.Function) item {
                     AdvancedStepValueRow(
@@ -588,8 +601,13 @@ internal fun AdvancedStepEditorScreen(
                         selectingFreshMatch = true
                     }
                 } }
-                items(statement.expressions.filterNot { field -> matchedTap != null &&
-                    field.id.substringAfter("/expression/") in setOf("argument/0", "argument/1", "keyword/x", "keyword/y") },
+                items(statement.expressions.filterNot { field ->
+                    matchedTap != null && field.id.substringAfter("/expression/") in
+                        setOf("argument/0", "argument/1", "keyword/x", "keyword/y") ||
+                    field.id.endsWith("/expression/wait") && statement.expressions.any { expression ->
+                        expression.id.endsWith("/expression/predicate") || expression.id.endsWith("/expression/callback")
+                    }
+                },
                     key = { it.id }) { field ->
                     AdvancedStepValueRow(
                         label = field.stepFieldLabel(statement),
@@ -689,6 +707,10 @@ private enum class NewStepKind(
         NewStepField("groupName", R.string.advanced_step_group_name, PythonSourceValue.TextLiteral("Screen actions")),
         NewStepField("condition", R.string.advanced_step_entry_check, PythonSourceValue.NoneLiteral),
     )),
+    WaitFor(StepCategory.Flow, R.string.advanced_step_wait_for, UiR.drawable.ic_wait, listOf(
+        NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.NoneLiteral),
+        NewStepField("timeout", R.string.advanced_step_timeout, PythonSourceValue.IntegerLiteral(5)),
+    )),
     CancellationHandler(StepCategory.Flow, R.string.advanced_step_cancellation_handler, UiR.drawable.ic_cancel),
     Break(StepCategory.Flow, R.string.advanced_step_break, UiR.drawable.ic_stop),
     Continue(StepCategory.Flow, R.string.advanced_step_continue, UiR.drawable.ic_play_arrow),
@@ -743,6 +765,9 @@ private data class NewStepDraft(
             NewStepKind.ExecutionGroup -> (values["groupName"] as? PythonSourceValue.TextLiteral)?.value
                 ?.takeIf(String::isNotBlank)?.let { PythonSourceTemplate.ValueExecutionGroup(it, policy,
                     values["condition"]?.takeUnless { value -> value == PythonSourceValue.NoneLiteral }) }
+            NewStepKind.WaitFor -> values["condition"]?.takeIf { it.isImmediateEntryCondition() }?.let { condition ->
+                values["timeout"]?.takeIf { it.validLiteralTimeout() }?.let { PythonSourceTemplate.WaitForValue(condition, it) }
+            }
             NewStepKind.CancellationHandler -> PythonSourceTemplate.CancellationHandler
             NewStepKind.Break -> PythonSourceTemplate.Break
             NewStepKind.Continue -> PythonSourceTemplate.Continue
@@ -918,6 +943,7 @@ private fun PythonSourceStatement.stepTitleResource(): Int = when {
         else -> when {
             title.startsWith("macro.tap(") -> R.string.advanced_step_tap
             title.startsWith("macro.sleep(") -> R.string.advanced_step_sleep
+            title.startsWith("macro.wait_for(") -> R.string.advanced_step_wait_for
             title.startsWith("macro.report(") -> R.string.advanced_step_report
             title.startsWith("macro.stop(") -> R.string.advanced_step_stop
             title.startsWith("macro.start_routine(") -> R.string.advanced_step_start

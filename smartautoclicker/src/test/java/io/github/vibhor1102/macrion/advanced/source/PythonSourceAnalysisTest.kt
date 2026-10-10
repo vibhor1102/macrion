@@ -1946,6 +1946,89 @@ class PythonSourceAnalysisTest {
     }
 
     @Test
+    fun `standalone waits transport immediate mixed predicates and dynamic timeout without source generation`() = runTest {
+        val source = "# 🙂 preserve exactly\r\nraise RuntimeError('never executed')\r\n"
+        val condition = PythonSourceImageCondition.All(listOf(
+            PythonSourceImageCondition.Image("ready", "ready image"),
+            PythonSourceImageCondition.Not(PythonSourceImageCondition.Color("red", "red pixel", threshold = 7)),
+        ))
+        val checks = listOf(
+            PythonSourceValue.ImageCheck("ready"), PythonSourceValue.ColorCheck("red", threshold = 7),
+            PythonSourceValue.TextCheck("start", minSimilarity = 90), PythonSourceValue.ImagesCheck(condition),
+            PythonSourceValue.FunctionCall("ready", listOf(
+                PythonSourceArgument(PythonSourceValue.Setting("mode")),
+                PythonSourceArgument(PythonSourceValue.IntegerLiteral(2), "attempt"),
+            )),
+        )
+        val timeout = PythonSourceValue.Binary(PythonSourceValue.Setting("seconds"), "+", PythonSourceValue.IntegerLiteral(1))
+        val templates = mutableListOf<JSONObject>()
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { function, arguments ->
+            assertEquals("apply_structure", function)
+            assertEquals(source, arguments.first())
+            val request = JSONObject(arguments.last())
+            assertEquals("captured-revision", request.getString("revision"))
+            assertEquals("statement/0/body", request.getString("block_id"))
+            assertEquals("statement/0/body/1", request.getString("before_statement_id"))
+            templates += request.getJSONObject("template")
+            JSONObject().put("applied", false).put("analysis", analysisJson(source))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        checks.forEach { analyzer.applyStructure(source, PythonSourceStructureRequest.Insert(
+            "captured-revision", "statement/0/body", "statement/0/body/1", PythonSourceTemplate.WaitForValue(it, timeout))) }
+        assertEquals(listOf("image_check", "color_check", "text_check", "images_check", "function_call"),
+            templates.map { it.getJSONObject("detection").getString("kind") })
+        templates.forEach { template ->
+            assertEquals(setOf("kind", "detection", "timeout"), template.keys().asSequence().toSet())
+            assertEquals("wait_for_value", template.getString("kind"))
+            val seconds = template.getJSONObject("timeout")
+            assertEquals("binary", seconds.getString("kind"))
+            assertEquals("seconds", seconds.getJSONObject("left").getString("key"))
+            assertEquals(1, seconds.getJSONObject("right").getInt("value"))
+        }
+        val group = templates[3].getJSONObject("detection").getJSONObject("condition")
+        assertEquals("all", group.getString("kind"))
+        assertEquals("not", group.getJSONArray("children").getJSONObject(1).getString("kind"))
+        assertEquals("red", group.getJSONArray("children").getJSONObject(1).getJSONObject("child").getString("alias"))
+        val helperArguments = templates[4].getJSONObject("detection").getJSONArray("arguments")
+        assertFalse(helperArguments.getJSONObject(0).has("name"))
+        assertEquals("mode", helperArguments.getJSONObject(0).getJSONObject("value").getString("key"))
+        assertEquals("attempt", helperArguments.getJSONObject(1).getString("name"))
+    }
+
+    @Test
+    fun `standalone waits reject nested waits and retain the shared wait tree budget before transport`() = runTest {
+        val timeout = PythonSourceValue.IntegerLiteral(2)
+        val image = PythonSourceValue.ImageCheck("ready")
+        val condition = PythonSourceImageCondition.Image("ready", "ready")
+        val boundedHelper = PythonSourceValue.FunctionCall("ready", List(61) { PythonSourceArgument(PythonSourceValue.NoneLiteral) })
+        var calls = 0
+        val analyzer = PythonSourceAnalyzer(PythonSourceJsonBackend { _, _ ->
+            calls++
+            JSONObject().put("applied", false).put("analysis", analysisJson(""))
+                .put("rejection", "Fixture").put("source_patch", JSONObject.NULL).toString()
+        }, UnconfinedTestDispatcher(testScheduler))
+        analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null,
+            PythonSourceTemplate.WaitForValue(boundedHelper, timeout)))
+        val invalid = listOf(
+            PythonSourceValue.ImageWait("ready", 5.0), PythonSourceValue.ImagesWait(condition, 5.0),
+            PythonSourceValue.WaitValue(image, timeout), PythonSourceValue.HelperWait("ready", timeout),
+            PythonSourceValue.Reference("ready"), PythonSourceValue.BooleanLiteral(true),
+            PythonSourceValue.Binary(image, "and", image),
+            boundedHelper.copy(arguments = boundedHelper.arguments + PythonSourceArgument(PythonSourceValue.NoneLiteral)),
+        )
+        invalid.forEach { detection ->
+            try {
+                analyzer.applyStructure("", PythonSourceStructureRequest.Insert("revision", "statement", null,
+                    PythonSourceTemplate.WaitForValue(detection, timeout)))
+                throw AssertionError("Expected standalone wait predicate or budget rejection")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().isNotEmpty())
+            }
+        }
+        assertEquals("Invalid standalone waits must not reach the backend", 1, calls)
+    }
+
+    @Test
     fun `helper waits and execution groups transport captured callbacks and inline predicates as distinct data`() = runTest {
         val source = "# Never execute source in transport\nraise RuntimeError('untrusted')\n"
         val timeout = PythonSourceValue.Binary(PythonSourceValue.Setting("seconds"), "+", PythonSourceValue.IntegerLiteral(1))

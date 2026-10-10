@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_value_screen_conditions">Screen conditions</string>
+    <string name="advanced_step_wait_for">Wait for</string>
+    <string name="advanced_condition_if_summary">If %1$s</string>
+    <string name="advanced_condition_while_summary">While %1$s</string>
+    <string name="advanced_condition_wait_summary">Wait for %1$s</string>
+</resources>

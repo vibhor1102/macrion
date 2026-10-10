@@ -66,7 +66,7 @@ internal class AdvancedFormDraftState {
 }
 
 /** Entry admission uses an immediate predicate; waiting belongs before the group's execution turn. */
-internal enum class AdvancedValueEditorPurpose { VALUE, TEXT, ENTRY_CONDITION, OPTIONAL_ENTRY_CONDITION, HELPER_CALLBACK }
+internal enum class AdvancedValueEditorPurpose { VALUE, TEXT, ENTRY_CONDITION, OPTIONAL_ENTRY_CONDITION, HELPER_CALLBACK, SCREEN_LEAF }
 
 /** A transactional value form. Child pages edit only this form's working value. */
 @Composable
@@ -87,10 +87,13 @@ internal fun AdvancedValueEditorScreen(
     purpose: AdvancedValueEditorPurpose = AdvancedValueEditorPurpose.VALUE,
 ) {
     val retained = uiState ?: remember(initialValue) { AdvancedFormDraftState() }
-    var draft by retained.state("draft") { initialValue.toAdvancedValueDraft() }
+    val originalValue by retained.state("originalValue", tracksEdits = false) { initialValue }
+    val originalDraft by retained.state("originalDraft", tracksEdits = false) { originalValue.toAdvancedValueDraft() }
+    var draft by retained.state("draft") { originalDraft }
     var page by retained.state<ValuePage?>("page", tracksEdits = false) { null }
     var argumentIndex by retained.state<Int?>("argumentIndex", tracksEdits = false) { null }
     var editTimeout by retained.state("editTimeout", tracksEdits = false) { false }
+    var editScreenConditions by retained.state("editScreenConditions", tracksEdits = false) { false }
     val resources = when (draft.kind) {
         ValueKind.IMAGE -> imageTargets
         ValueKind.COLOR -> colorTargets
@@ -104,8 +107,20 @@ internal fun AdvancedValueEditorScreen(
             initialValue = draft.timeout, imageTargets, colorTargets, textTargets, settings,
             onApply = { draft = draft.copy(timeout = it); true },
             onDismiss = { editTimeout = false }, onOpenPython = onOpenPython,
+            busy = busy, error = error,
             registerBackHandler = registerBackHandler,
             uiState = retained.child("timeout"),
+        )
+        return
+    }
+    if (editScreenConditions) {
+        AdvancedScreenConditionEditorScreen(
+            initialCondition = draft.screenCondition,
+            imageTargets = imageTargets, colorTargets = colorTargets, textTargets = textTargets, settings = settings,
+            onApply = { draft = draft.copy(screenCondition = it); true },
+            onDismiss = { editScreenConditions = false }, onOpenPython = onOpenPython,
+            busy = busy, error = error, registerBackHandler = registerBackHandler,
+            uiState = retained.child("screenConditions"),
         )
         return
     }
@@ -128,6 +143,7 @@ internal fun AdvancedValueEditorScreen(
                 onDismiss = { argumentIndex = null }, onOpenPython,
                 registerBackHandler = registerBackHandler,
                 uiState = retained.child("argument"),
+                busy = busy,
             )
         }
         return
@@ -135,9 +151,9 @@ internal fun AdvancedValueEditorScreen(
     when (page) {
         ValuePage.SOURCE -> {
             ValuePageScaffold(stringResource(R.string.advanced_value_source), { page = null },
-                registerBackHandler = registerBackHandler) {
+                busy = busy, registerBackHandler = registerBackHandler) {
                 ValueKind.entries.filter { it.allowedFor(purpose) }.forEach { kind ->
-                    ValueRow(stringResource(kind.label), icon = kind.icon) {
+                    ValueRow(stringResource(kind.label), icon = kind.icon, enabled = !busy) {
                         if (kind != draft.kind) draft = kind.defaultDraft()
                         page = null
                     }
@@ -148,10 +164,10 @@ internal fun AdvancedValueEditorScreen(
         ValuePage.RESOURCE -> {
             ValuePageScaffold(stringResource(if (draft.kind == ValueKind.SETTING)
                 R.string.advanced_value_setting else R.string.advanced_value_target), { page = null },
-                registerBackHandler = registerBackHandler) {
+                busy = busy, registerBackHandler = registerBackHandler) {
                 if (resources.isEmpty()) Text(stringResource(R.string.advanced_value_empty_resources), Modifier.padding(16.dp))
                 resources.forEach { (id, label) ->
-                    ValueRow(label, icon = draft.kind.icon) { draft = draft.copy(text = id); page = null }
+                    ValueRow(label, icon = draft.kind.icon, enabled = !busy) { draft = draft.copy(text = id); page = null }
                 }
             }
             return
@@ -160,13 +176,15 @@ internal fun AdvancedValueEditorScreen(
             DetectionOptionsPage(draft.threshold, draft.region, draft.kind == ValueKind.OCR,
                 onApply = { threshold, region -> draft = draft.copy(threshold = threshold, region = region); page = null },
                 onDismiss = { page = null }, registerBackHandler = registerBackHandler,
-                uiState = retained.child("options"))
+                uiState = retained.child("options"), busy = busy)
             return
         }
         null -> Unit
     }
 
-    val rawValue = draft.toValue()
+    // Applying an untouched form must retain its existing projected value, including the exact
+    // literal/dynamic wait representation. Only deliberate edits render a replacement value.
+    val rawValue = draft.toValue()?.let { if (draft == originalDraft) originalValue else it }
     val value = rawValue?.takeIf { it.allowedFor(purpose) }
     ValuePageScaffold(title, onDismiss, busy, value != null, onApply = {
         value?.let { if (onApply(it)) onDismiss() }
@@ -185,7 +203,8 @@ internal fun AdvancedValueEditorScreen(
                 }
                 val validation = when {
                     draft.kind == ValueKind.NUMBER && rawValue == null -> R.string.advanced_value_invalid_number
-                    draft.kind in setOf(ValueKind.VARIABLE, ValueKind.FUNCTION) && rawValue == null -> R.string.advanced_value_invalid_name
+                    draft.kind in setOf(ValueKind.VARIABLE, ValueKind.FUNCTION) && !draft.text.validValueIdentifier() ->
+                        R.string.advanced_value_invalid_name
                     else -> null
                 }
                 OutlinedTextField(
@@ -225,24 +244,17 @@ internal fun AdvancedValueEditorScreen(
                     resources.firstOrNull { it.first == draft.text }?.second ?: draft.text.ifBlank {
                         stringResource(R.string.advanced_value_choose)
                     }, draft.kind.icon, enabled = !busy) { page = ValuePage.RESOURCE }
-                if (purpose == AdvancedValueEditorPurpose.VALUE || draft.wait) Column(Modifier.selectableGroup()) { listOf(false, true).forEach { wait ->
-                    ListItem(headlineContent = { Text(stringResource(if (wait) R.string.advanced_value_wait
-                        else R.string.advanced_value_check_now)) }, leadingContent = {
-                        RadioButton(draft.wait == wait, null, enabled = !busy)
-                    }, modifier = Modifier.selectable(selected = draft.wait == wait, enabled = !busy,
-                        role = Role.RadioButton, onClick = { draft = draft.copy(wait = wait) }))
-                } }
-                if (draft.wait) ValueRow(stringResource(R.string.advanced_value_timeout),
-                    advancedValueSummary(draft.timeout, imageTargets, colorTargets, textTargets, settings),
-                    R.drawable.ic_duration, enabled = !busy) { retained.resetChild("timeout"); editTimeout = true }
                 ValueRow(stringResource(R.string.advanced_value_options), stringResource(
                     if (draft.threshold == null && draft.region == null) R.string.advanced_value_defaults
                     else R.string.advanced_value_overrides), R.drawable.ic_settings, enabled = !busy) {
                     retained.resetChild("options"); page = ValuePage.OPTIONS
                 }
-                if (draft.wait && !draft.timeout.validLiteralTimeout()) Text(
-                    stringResource(R.string.advanced_value_invalid_timeout),
-                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+            ValueKind.SCREEN -> ValueRow(stringResource(R.string.advanced_value_screen_conditions),
+                draft.screenCondition?.let { advancedScreenConditionSummary(it, imageTargets, colorTargets, textTargets) }
+                    ?: stringResource(R.string.advanced_value_choose),
+                R.drawable.ic_condition, enabled = !busy) {
+                retained.resetChild("screenConditions"); editScreenConditions = true
             }
             ValueKind.PRESERVED -> {
                 Text(stringResource(R.string.advanced_value_preserved), Modifier.padding(16.dp),
@@ -252,6 +264,23 @@ internal fun AdvancedValueEditorScreen(
                 }
             }
             ValueKind.NONE -> Unit
+        }
+        if (draft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.SCREEN, ValueKind.FUNCTION)) {
+            if (purpose == AdvancedValueEditorPurpose.VALUE || draft.wait) Column(Modifier.selectableGroup()) {
+                listOf(false, true).forEach { wait ->
+                    ListItem(headlineContent = { Text(stringResource(if (wait) R.string.advanced_value_wait
+                        else R.string.advanced_value_check_now)) }, leadingContent = {
+                        RadioButton(draft.wait == wait, null, enabled = !busy)
+                    }, modifier = Modifier.selectable(selected = draft.wait == wait, enabled = !busy,
+                        role = Role.RadioButton, onClick = { draft = draft.copy(wait = wait) }))
+                }
+            }
+            if (draft.wait) ValueRow(stringResource(R.string.advanced_value_timeout),
+                advancedValueSummary(draft.timeout, imageTargets, colorTargets, textTargets, settings),
+                R.drawable.ic_duration, enabled = !busy) { retained.resetChild("timeout"); editTimeout = true }
+            if (draft.wait && !draft.timeout.validLiteralTimeout()) Text(
+                stringResource(R.string.advanced_value_invalid_timeout),
+                color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
         }
         if (rawValue != null && value == null) Text(
             stringResource(R.string.advanced_step_immediate_check),
@@ -263,11 +292,13 @@ private fun PythonSourceValue.allowedFor(purpose: AdvancedValueEditorPurpose): B
     AdvancedValueEditorPurpose.VALUE -> true
     AdvancedValueEditorPurpose.TEXT -> this is PythonSourceValue.TextLiteral
     AdvancedValueEditorPurpose.HELPER_CALLBACK -> this is PythonSourceValue.Reference
+    AdvancedValueEditorPurpose.SCREEN_LEAF -> this is PythonSourceValue.ImageCheck ||
+        this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck
     AdvancedValueEditorPurpose.ENTRY_CONDITION -> isImmediateEntryCondition()
     AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION -> this == PythonSourceValue.NoneLiteral || isImmediateEntryCondition()
 }
 
-private fun PythonSourceValue.isImmediateEntryCondition(): Boolean = this is PythonSourceValue.ImageCheck ||
+internal fun PythonSourceValue.isImmediateEntryCondition(): Boolean = this is PythonSourceValue.ImageCheck ||
     this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck ||
     this is PythonSourceValue.ImagesCheck || this is PythonSourceValue.FunctionCall
 
@@ -275,9 +306,10 @@ private fun ValueKind.allowedFor(purpose: AdvancedValueEditorPurpose): Boolean =
     AdvancedValueEditorPurpose.VALUE -> this != ValueKind.PRESERVED
     AdvancedValueEditorPurpose.TEXT -> this == ValueKind.TEXT
     AdvancedValueEditorPurpose.HELPER_CALLBACK -> this == ValueKind.VARIABLE
-    AdvancedValueEditorPurpose.ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.FUNCTION)
+    AdvancedValueEditorPurpose.SCREEN_LEAF -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR)
+    AdvancedValueEditorPurpose.ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.SCREEN, ValueKind.FUNCTION)
     AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR,
-        ValueKind.FUNCTION, ValueKind.NONE)
+        ValueKind.SCREEN, ValueKind.FUNCTION, ValueKind.NONE)
 }
 
 /** Summaries deliberately omit per-use details, which belong to the focused editor. */
@@ -303,8 +335,12 @@ internal fun advancedValueSummary(
     is PythonSourceValue.ColorWait -> stringResource(R.string.advanced_value_wait_summary, colorTargets.targetLabel(value.targetId))
     is PythonSourceValue.TextCheck -> stringResource(R.string.advanced_value_detect_summary, textTargets.targetLabel(value.targetId))
     is PythonSourceValue.TextWait -> stringResource(R.string.advanced_value_wait_summary, textTargets.targetLabel(value.targetId))
+    is PythonSourceValue.ImagesCheck -> advancedScreenConditionSummary(value.condition, imageTargets, colorTargets, textTargets)
+    is PythonSourceValue.ImagesWait -> stringResource(R.string.advanced_value_wait_summary,
+        advancedScreenConditionSummary(value.condition, imageTargets, colorTargets, textTargets))
     is PythonSourceValue.EntryResult -> value.binding
-    is PythonSourceValue.WaitValue -> advancedValueSummary(value.detection, imageTargets, colorTargets, textTargets, settings)
+    is PythonSourceValue.WaitValue -> stringResource(R.string.advanced_value_wait_summary,
+        advancedValueSummary(value.detection, imageTargets, colorTargets, textTargets, settings))
     else -> stringResource(R.string.advanced_value_expression)
 }
 
@@ -322,6 +358,7 @@ private enum class ValueKind(@StringRes val label: Int, @DrawableRes val icon: I
     IMAGE(R.string.advanced_value_image, R.drawable.ic_image_condition),
     COLOR(R.string.advanced_value_color, R.drawable.ic_color_condition),
     OCR(R.string.advanced_value_ocr, R.drawable.ic_text_condition),
+    SCREEN(R.string.advanced_value_screen_conditions, R.drawable.ic_condition),
     NONE(R.string.advanced_value_none, R.drawable.ic_cancel),
     PRESERVED(R.string.advanced_value_expression, R.drawable.ic_write),
 }
@@ -336,15 +373,18 @@ private data class ValueDraft(
     val region: PythonSourceRegion? = null,
     val arguments: List<PythonSourceArgument> = emptyList(),
     val original: PythonSourceValue = PythonSourceValue.NoneLiteral,
+    val screenCondition: PythonSourceImageCondition? = null,
 ) {
     fun toValue(): PythonSourceValue? {
         val detection = when (kind) {
             ValueKind.IMAGE -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, threshold, region) }
             ValueKind.COLOR -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.ColorCheck(it, threshold, region) }
             ValueKind.OCR -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.TextCheck(it, threshold, region) }
+            ValueKind.SCREEN -> screenCondition?.takeIf { it.advancedConditionIssue() == null }?.let(PythonSourceValue::ImagesCheck)
+            ValueKind.FUNCTION -> text.takeIf { it.validValueIdentifier() }?.let { PythonSourceValue.FunctionCall(it, arguments) }
             else -> null
         }
-        if (kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR)) {
+        if (kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.SCREEN, ValueKind.FUNCTION)) {
             if (detection == null || (wait && !timeout.validLiteralTimeout())) return null
             if (!wait) return detection
             // A literal wait keeps its familiar shorthand. Variable-valued timeouts remain ordinary wait_for.
@@ -357,7 +397,8 @@ private data class ValueDraft(
                 is PythonSourceValue.ImageCheck -> PythonSourceValue.ImageWait(text, seconds, threshold, region)
                 is PythonSourceValue.ColorCheck -> PythonSourceValue.ColorWait(text, seconds, threshold, region)
                 is PythonSourceValue.TextCheck -> PythonSourceValue.TextWait(text, seconds, threshold, region)
-                else -> null
+                is PythonSourceValue.ImagesCheck -> PythonSourceValue.ImagesWait(detection.condition, seconds)
+                else -> PythonSourceValue.WaitValue(detection, timeout)
             }
         }
         return when (kind) {
@@ -400,14 +441,18 @@ private fun PythonSourceValue.toAdvancedValueDraft(): ValueDraft = when (this) {
     is PythonSourceValue.TextCheck -> ValueDraft(ValueKind.OCR, text = targetId, threshold = minSimilarity, region = region)
     is PythonSourceValue.TextWait -> ValueDraft(ValueKind.OCR, text = targetId, wait = true,
         timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds), threshold = minSimilarity, region = region)
+    is PythonSourceValue.ImagesCheck -> ValueDraft(ValueKind.SCREEN, screenCondition = condition)
+    is PythonSourceValue.ImagesWait -> ValueDraft(ValueKind.SCREEN, screenCondition = condition, wait = true,
+        timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds))
     is PythonSourceValue.WaitValue -> if (detection is PythonSourceValue.ImageCheck || detection is PythonSourceValue.ColorCheck ||
-        detection is PythonSourceValue.TextCheck) detection.toAdvancedValueDraft().copy(wait = true, timeout = timeout)
+        detection is PythonSourceValue.TextCheck || detection is PythonSourceValue.ImagesCheck ||
+        detection is PythonSourceValue.FunctionCall) detection.toAdvancedValueDraft().copy(wait = true, timeout = timeout)
         else ValueDraft(ValueKind.PRESERVED, original = this)
     else -> ValueDraft(ValueKind.PRESERVED, original = this)
 }
 
 /** Dynamic timeouts are validated by the Python source/runtime contract, rather than guessed here. */
-private fun PythonSourceValue.validLiteralTimeout() = when (this) {
+internal fun PythonSourceValue.validLiteralTimeout() = when (this) {
     is PythonSourceValue.IntegerLiteral -> value >= 0
     is PythonSourceValue.DecimalLiteral -> value.isFinite() && value >= 0
     else -> true
@@ -475,6 +520,7 @@ internal fun AdvancedArgumentEditorScreen(
     onOpenPython: () -> Unit,
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
     uiState: AdvancedFormDraftState? = null,
+    busy: Boolean = false,
 ) {
     val retained = uiState ?: remember { AdvancedFormDraftState() }
     var name by retained.state("name") { initial.name.orEmpty() }
@@ -484,20 +530,20 @@ internal fun AdvancedArgumentEditorScreen(
         AdvancedValueEditorScreen(stringResource(R.string.advanced_value_argument_value), value,
             imageTargets, colorTargets, textTargets, settings,
             onApply = { value = it; true }, onDismiss = { editingValue = false }, onOpenPython,
-            registerBackHandler = registerBackHandler, uiState = retained.child("value"))
+            busy = busy, registerBackHandler = registerBackHandler, uiState = retained.child("value"))
         return
     }
     val valid = name.isBlank() || name.validValueIdentifier()
-    ValuePageScaffold(title, onDismiss, canApply = valid, onApply = {
+    ValuePageScaffold(title, onDismiss, busy = busy, canApply = valid, onApply = {
         onApply(PythonSourceArgument(value, name.takeIf(String::isNotBlank)))
     }, registerBackHandler = registerBackHandler) {
         OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.advanced_value_argument_name)) },
-            singleLine = true, isError = !valid, modifier = Modifier.fillMaxWidth().padding(16.dp))
+            singleLine = true, enabled = !busy, isError = !valid, modifier = Modifier.fillMaxWidth().padding(16.dp))
         ValueRow(stringResource(R.string.advanced_value_argument_value),
-            advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings), R.drawable.ic_write) {
+            advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings), R.drawable.ic_write, enabled = !busy) {
             retained.resetChild("value"); editingValue = true
         }
-        onDelete?.let { delete -> TextButton(onClick = delete, modifier = Modifier.padding(horizontal = 8.dp)) {
+        onDelete?.let { delete -> TextButton(onClick = delete, enabled = !busy, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text(stringResource(R.string.advanced_value_delete_argument), color = MaterialTheme.colorScheme.error)
         } }
     }
@@ -512,6 +558,7 @@ private fun DetectionOptionsPage(
     onDismiss: () -> Unit,
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
     uiState: AdvancedFormDraftState? = null,
+    busy: Boolean = false,
 ) {
     val retained = uiState ?: remember { AdvancedFormDraftState() }
     var threshold by retained.state("threshold") { initialThreshold?.toString().orEmpty() }
@@ -529,29 +576,29 @@ private fun DetectionOptionsPage(
         }.getOrNull() else null
     } else null
     val valid = (threshold.isBlank() || thresholdValue != null) && (!useRegion || region != null)
-    ValuePageScaffold(stringResource(R.string.advanced_value_options), onDismiss, canApply = valid,
+    ValuePageScaffold(stringResource(R.string.advanced_value_options), onDismiss, busy = busy, canApply = valid,
         onApply = { onApply(thresholdValue, region) }, registerBackHandler = registerBackHandler) {
         OutlinedTextField(threshold, { threshold = it }, label = { Text(stringResource(
             if (textDetection) R.string.advanced_value_similarity else R.string.advanced_value_threshold)) },
             supportingText = { Text(stringResource(R.string.advanced_value_target_default_hint)) },
-            singleLine = true, isError = threshold.isNotBlank() && thresholdValue == null,
+            singleLine = true, enabled = !busy, isError = threshold.isNotBlank() && thresholdValue == null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth().padding(16.dp))
         Column(Modifier.selectableGroup()) { listOf(false, true).forEach { regionSelected ->
             ListItem(headlineContent = { Text(stringResource(if (regionSelected) R.string.advanced_value_region
                 else R.string.advanced_value_use_target_region)) }, leadingContent = {
-                RadioButton(useRegion == regionSelected, null)
-            }, modifier = Modifier.selectable(selected = useRegion == regionSelected, role = Role.RadioButton,
+                RadioButton(useRegion == regionSelected, null, enabled = !busy)
+            }, modifier = Modifier.selectable(selected = useRegion == regionSelected, enabled = !busy, role = Role.RadioButton,
                 onClick = { useRegion = regionSelected }))
         } }
         if (useRegion) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RegionField(left, { left = it }, R.string.advanced_value_left, Modifier.weight(1f))
-                RegionField(top, { top = it }, R.string.advanced_value_top, Modifier.weight(1f))
+                RegionField(left, { left = it }, R.string.advanced_value_left, Modifier.weight(1f), enabled = !busy)
+                RegionField(top, { top = it }, R.string.advanced_value_top, Modifier.weight(1f), enabled = !busy)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RegionField(right, { right = it }, R.string.advanced_value_right, Modifier.weight(1f))
-                RegionField(bottom, { bottom = it }, R.string.advanced_value_bottom, Modifier.weight(1f))
+                RegionField(right, { right = it }, R.string.advanced_value_right, Modifier.weight(1f), enabled = !busy)
+                RegionField(bottom, { bottom = it }, R.string.advanced_value_bottom, Modifier.weight(1f), enabled = !busy)
             }
         }
         if (!valid) Text(stringResource(if (textDetection) R.string.advanced_value_invalid_text_options
@@ -561,8 +608,8 @@ private fun DetectionOptionsPage(
 }
 
 @Composable
-private fun RegionField(value: String, onChange: (String) -> Unit, @StringRes label: Int, modifier: Modifier) {
-    OutlinedTextField(value, onChange, label = { Text(stringResource(label)) }, singleLine = true,
+private fun RegionField(value: String, onChange: (String) -> Unit, @StringRes label: Int, modifier: Modifier, enabled: Boolean = true) {
+    OutlinedTextField(value, onChange, label = { Text(stringResource(label)) }, singleLine = true, enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier)
 }
 

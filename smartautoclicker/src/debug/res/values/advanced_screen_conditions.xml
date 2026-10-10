@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_screen_condition_title">Screen condition</string>
+    <string name="advanced_screen_condition_type">Type</string>
+    <string name="advanced_screen_condition_target">Target</string>
+    <string name="advanced_screen_condition_image">Image</string>
+    <string name="advanced_screen_condition_color">Color</string>
+    <string name="advanced_screen_condition_text">Text</string>
+    <string name="advanced_screen_condition_all">All</string>
+    <string name="advanced_screen_condition_any">Any</string>
+    <string name="advanced_screen_condition_not">Not</string>
+    <string name="advanced_screen_condition_add">Add condition</string>
+    <string name="advanced_screen_condition_group_summary">%1$s · %2$d</string>
+    <string name="advanced_screen_condition_leaf_summary">%1$s · %2$s</string>
+    <string name="advanced_screen_condition_not_summary">Not · %1$s</string>
+    <string name="advanced_screen_condition_choose_target">Choose a target</string>
+    <string name="advanced_screen_condition_missing_target">Missing target</string>
+    <string name="advanced_screen_condition_empty">Add at least one condition.</string>
+    <string name="advanced_screen_condition_duplicate">Each detection needs a unique result name.</string>
+    <string name="advanced_screen_condition_parent_limit">This change exceeds the containing condition’s limits.</string>
+    <string name="advanced_screen_condition_invalid_options">Check the detection options.</string>
+</resources>

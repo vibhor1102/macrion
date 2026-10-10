@@ -1700,6 +1700,9 @@ def _template_source(template, tree, block):
     if kind == "delay_value":
         require_keys({"value"})
         return "macro.sleep(" + _value_source(template["value"]) + ")"
+    if kind == "wait_for_value":
+        require_keys({"detection", "timeout"})
+        return _value_source({"kind": "wait_value", "detection": template["detection"], "timeout": template["timeout"]})
     if kind == "helper_wait":
         require_keys({"name", "timeout"})
         return _value_source(template)

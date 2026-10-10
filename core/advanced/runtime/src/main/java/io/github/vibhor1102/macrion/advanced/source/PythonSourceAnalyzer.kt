@@ -250,6 +250,7 @@ sealed interface PythonSourceTemplate {
     data class TapObservedResult(val name: String, val duration: PythonSourceValue? = null) : PythonSourceTemplate
     data class Delay(val seconds: Double) : PythonSourceTemplate
     data class DelayValue(val value: PythonSourceValue) : PythonSourceTemplate
+    data class WaitForValue(val detection: PythonSourceValue, val timeout: PythonSourceValue) : PythonSourceTemplate
     data class HelperWait(val name: String, val timeout: PythonSourceValue) : PythonSourceTemplate
     data class If(val condition: Boolean, val includeElse: Boolean = true) : PythonSourceTemplate
     data class ImageIf(
@@ -670,6 +671,11 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             .apply { template.duration?.let { put("duration", it.toJson()) } }
         is PythonSourceTemplate.Delay -> put("kind", "delay").put("seconds", template.seconds)
         is PythonSourceTemplate.DelayValue -> put("kind", "delay_value").put("value", template.value.toJson())
+        is PythonSourceTemplate.WaitForValue -> {
+            val serialized = PythonSourceValue.WaitValue(template.detection, template.timeout).toJson()
+            serialized.keys().forEach { key -> put(key, serialized.get(key)) }
+            put("kind", "wait_for_value")
+        }
         is PythonSourceTemplate.HelperWait -> {
             val serialized = PythonSourceValue.HelperWait(template.name, template.timeout).toJson()
             serialized.keys().forEach { key -> put(key, serialized.get(key)) }

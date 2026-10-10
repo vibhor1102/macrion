@@ -631,6 +631,29 @@ private fun displaySummary(row: AdvancedEditorOutlineRow, draft: AdvancedMacroDr
     if (row.summary == "Run" && row.statement.kind == "If") return stringResource(R.string.advanced_step_run)
     if (row.summary == "Handle cancellation" && row.statement.kind == "Try")
         return stringResource(R.string.advanced_step_cancellation_handler)
+    val condition = row.statement.expressions.firstOrNull { it.id.endsWith("/expression/test") }?.value
+    if (condition is PythonSourceValue.ImagesCheck || condition is PythonSourceValue.ImagesWait ||
+        condition is PythonSourceValue.WaitValue && condition.detection is PythonSourceValue.ImagesCheck) {
+        return stringResource(if (row.statement.kind == "While") R.string.advanced_condition_while_summary
+            else R.string.advanced_condition_if_summary,
+            advancedValueSummary(condition, draft.imageTargets.map { it.id to it.name },
+                draft.colorTargets.map { it.id to it.name }, draft.textTargets.map { it.id to it.name }))
+    }
+    if (row.statement.title.startsWith("macro.wait_for(")) {
+        val predicate = row.statement.expressions.firstOrNull {
+            it.id.endsWith("/expression/predicate") || it.id.endsWith("/expression/callback")
+        }?.value
+        if (predicate != null) {
+            val summary = when (predicate) {
+                is PythonSourceValue.ImageCheck -> draft.imageTargets.firstOrNull { it.id == predicate.targetId }?.name ?: predicate.targetId
+                is PythonSourceValue.ColorCheck -> draft.colorTargets.firstOrNull { it.id == predicate.targetId }?.name ?: predicate.targetId
+                is PythonSourceValue.TextCheck -> draft.textTargets.firstOrNull { it.id == predicate.targetId }?.name ?: predicate.targetId
+                else -> advancedValueSummary(predicate, draft.imageTargets.map { it.id to it.name },
+                    draft.colorTargets.map { it.id to it.name }, draft.textTargets.map { it.id to it.name })
+            }
+            return stringResource(R.string.advanced_condition_wait_summary, summary)
+        }
+    }
     row.statement.matchedTap?.let { tap ->
         val match = row.parentBlock.imageResults.singleOrNull { it.binding == tap.binding && it.alias == tap.alias }
         if (match != null) return stringResource(R.string.advanced_step_tap_target,
