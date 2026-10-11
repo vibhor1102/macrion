@@ -245,7 +245,7 @@ class LocalService(
             val isHomeButtonEnabled = !isTutorial && settingsRepository.isHomeButtonEnabled()
             val mainMenu = MainMenu(
                 onStopClicked = ::stopScenario,
-                onOpenHomeClicked = ::stopScenarioAndOpenHome,
+                onOpenHomeClicked = ::openHome,
                 onSwitchScenarioClicked = ::openScenarioSwitcher,
                 isSwitchButtonInitiallyVisible = isScenarioSwitcherEnabled,
                 isHomeButtonInitiallyVisible = isHomeButtonEnabled,
@@ -285,10 +285,52 @@ class LocalService(
             hasDumbScenario = dumbEngine.isInitialized(),
         )
 
-    override suspend fun detachSmartScenarioForCaptureTransfer(): Boolean = scenarioChangeMutex.withLock {
-        if (!state.isStarted || !state.isSmartLoaded ||
-            smartProcessingRepository.detectionState.first() != DetectionState.RECORDING) return@withLock false
+    override suspend fun selectSmartScenarioFromHome(scenario: Scenario): Boolean? = scenarioChangeMutex.withLock {
+        if (!state.isStarted || !state.isSmartLoaded) return@withLock null
         startJob?.join()
+        if (getSmartScenarioId() == scenario.id.databaseId) {
+            overlayManager.revealLoadedMacro()
+            return@withLock true
+        }
+        if (overlayManager.hasOverlayAboveRoot()) return@withLock false
+        if (!isSmartScreenRecordActive()) return@withLock null
+        if (!stopDetectionForSelection()) return@withLock false
+        val switched = smartScenarioSwitcher.switchTo(scenario) == ScenarioSwitchResult.Success
+        if (switched) overlayManager.revealLoadedMacro()
+        switched
+    }
+
+    override suspend fun selectDumbScenarioFromHome(scenario: DumbScenario): Boolean? = scenarioChangeMutex.withLock {
+        if (!state.isStarted) return@withLock null
+        startJob?.join()
+        if (!state.isSmartLoaded && getDumbScenarioId() == scenario.id.databaseId) {
+            overlayManager.revealLoadedMacro()
+            return@withLock true
+        }
+        if (overlayManager.hasOverlayAboveRoot()) return@withLock false
+        stopAndWait() && launchDumbScenario(scenario)
+    }
+
+    override suspend fun prepareForNewCapture(): Boolean = scenarioChangeMutex.withLock {
+        if (overlayManager.hasOverlayAboveRoot()) return@withLock false
+        stopAndWait()
+    }
+
+    private suspend fun stopDetectionForSelection(): Boolean {
+        paywallResultJob?.cancel(); paywallResultJob = null
+        smartProcessingRepository.stopDetection()
+        return withTimeoutOrNull(SCENARIO_STOP_TIMEOUT_MS) {
+            smartProcessingRepository.detectionState.first { it == DetectionState.RECORDING || it == DetectionState.INACTIVE }
+        } == DetectionState.RECORDING
+    }
+
+    override suspend fun detachSmartScenarioForCaptureTransfer(): Boolean = scenarioChangeMutex.withLock {
+        if (!state.isStarted || !state.isSmartLoaded) return@withLock false
+        if (overlayManager.hasOverlayAboveRoot() && overlayManager.getBackStackTop() !is ScreenScenarioSwitchDialog)
+            return@withLock false
+        startJob?.join()
+        if (!stopDetectionForSelection()) return@withLock false
+        paywallResultJob?.cancel(); paywallResultJob = null
         state = state.copy(isStarted = false, isSmartLoaded = false)
         scenarioSwitcherOpeningJob?.cancel(); scenarioSwitcherOpeningJob = null
         onScenarioStateChanged()
@@ -316,10 +358,9 @@ class LocalService(
         serviceScope.launch { scenarioChangeMutex.withLock { stopAndWait() } }
     }
 
-    private fun stopScenarioAndOpenHome() {
+    private fun openHome() {
         serviceScope.launch {
             scenarioChangeMutex.withLock {
-                stopAndWait()
                 context.startActivity(Intent().apply {
                     component = appComponentsProvider.scenarioActivityComponentName
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -363,6 +404,7 @@ class LocalService(
     private suspend fun stopAndWait(): Boolean {
         if (ScreenProofReservation.isReserved() && !state.isStarted) return false
         if (isCleanForFreshLaunch()) return true
+        paywallResultJob?.cancel(); paywallResultJob = null
         state = state.copy(isStarted = false, isSmartLoaded = false)
         scenarioSwitcherOpeningJob?.cancel()
         scenarioSwitcherOpeningJob = null
@@ -427,7 +469,7 @@ class LocalService(
     }
 
     private fun play() {
-        if (!state.isStarted) return
+        if (!state.isStarted || ScreenProofReservation.isReserved()) return
         serviceScope.launch {
             if (state.isSmartLoaded && !smartProcessingRepository.isDetectionActive()) {
                 if (shouldStartPaywall()) startPaywall()
@@ -495,7 +537,7 @@ class LocalService(
             // scenario different from the one the user saw when they pressed Play.
             if (!smartScenarioTransitionMutex.tryLock()) return@launch
             try {
-                if (!state.isSmartLoaded || smartProcessingRepository.isDetectionActive()) return@launch
+                if (!state.isSmartLoaded || ScreenProofReservation.isReserved() || smartProcessingRepository.isDetectionActive()) return@launch
                 if (onlyIfRootVisible &&
                     (overlayManager.isOverlayStackHidden() || overlayManager.hasOverlayAboveRoot())
                 ) return@launch
@@ -535,7 +577,7 @@ class LocalService(
 
     private fun showMenu() {
         if (!state.isStarted) return
-        overlayManager.restoreVisibility()
+        overlayManager.revealLoadedMacro()
     }
 
     private fun openScenarioSwitcherAfterPause() {

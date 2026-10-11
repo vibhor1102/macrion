@@ -479,7 +479,6 @@
 
     <string name="scenario_switcher_dismiss">Cerrar el selector de escenarios</string>
     <string name="dialog_title_scenario_switcher">Cambiar escenario</string>
-    <string name="content_desc_open_home">Detener el escenario y abrir la pantalla principal de Macrion</string>
     <string name="scenario_switcher_empty">No hay otros escenarios inteligentes disponibles</string>
     <string name="scenario_switcher_error_service">El servicio de escenarios ya no está disponible.</string>
     <string name="scenario_switcher_error_paused">Pausa el escenario antes de cambiar.</string>

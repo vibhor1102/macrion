@@ -17,7 +17,7 @@ fun mainOverlayMenuButtons(
     add(settings.copy(icon = R.drawable.ic_settings_filled))
     switcher?.let { add(it.copy(icon = R.drawable.ic_swap_horiz)) }
     addAll(extras)
-    home?.let(::add)
+    home?.let { add(it.copy(icon = R.drawable.ic_home, contentDescription = R.string.content_desc_open_home)) }
     add(close.copy(icon = R.drawable.ic_cancel, contentDescription = R.string.content_desc_close_loaded_macro))
     add(move.copy(icon = R.drawable.ic_move))
 }

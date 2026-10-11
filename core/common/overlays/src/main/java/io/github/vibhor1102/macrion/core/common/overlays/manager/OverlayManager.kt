@@ -200,6 +200,14 @@ class OverlayManager @Inject internal constructor(
      * Restore the states of all overlays on the backstack.
      * The states must have been saved using [hideAll].
      */
+    /** Bring an existing macro back into view, keeping any open editor and current run. */
+    fun revealLoadedMacro() {
+        restoreVisibility()
+        overlayBackStack.forEach { overlay ->
+            (overlay as? io.github.vibhor1102.macrion.core.common.overlays.menu.LoadedMacroMenu)?.revealLoadedMenu()
+        }
+    }
+
     fun restoreVisibility() {
         if (!isOverlayStackHidden()) return
 

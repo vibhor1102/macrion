@@ -40,12 +40,14 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class LiveDebuggingViewModel @Inject constructor(
     @ApplicationContext context: Context,
-    debuggingRepository: DebuggingRepository,
+    private val debuggingRepository: DebuggingRepository,
     debugDetectionResultUseCase: GetDebugLiveDetectionResultUseCase,
 ) : ViewModel() {
 
     /** Tells if the current detection is running in debug mode. */
     val isDebugging = debuggingRepository.isLiveDebugging
+
+    fun isDebugViewEnabled(): Boolean = debuggingRepository.isDebugViewEnabled()
 
     /** The info on the last positive detection. */
     val debugLastPositive: Flow<LiveDebuggingUiState?> = debugDetectionResultUseCase

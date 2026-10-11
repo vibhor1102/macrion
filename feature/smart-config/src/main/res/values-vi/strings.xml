@@ -340,7 +340,6 @@
     <string name="content_desc_application_icon">Biểu tượng của ứng dụng để bắt đầu.</string>
 
     <string name="default_external_action_name">Hành động bên ngoài</string>
-    <string name="content_desc_open_home">Dừng kịch bản và mở trang chủ Macrion</string>
     <string name="item_external_action_title">Hành động bên ngoài</string>
     <string name="item_external_action_desc">Kích hoạt một ứng dụng tự động hóa bên ngoài</string>
     <string name="item_external_action_details">Kích hoạt \&quot;%1$s\&quot;</string>

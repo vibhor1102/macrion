@@ -36,6 +36,7 @@ import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
+import io.github.vibhor1102.macrion.core.common.overlays.menu.LoadedMacroMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
@@ -50,9 +51,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.ScenarioDia
 import io.github.vibhor1102.macrion.core.ui.compose.AnimatedPlayStopIcon
 
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 
 /**
@@ -72,7 +71,7 @@ class MainMenu(
     private val isSwitchButtonInitiallyVisible: Boolean,
     private val isHomeButtonInitiallyVisible: Boolean,
     private val shouldConfirmStop: suspend () -> Boolean,
-) : OverlayMenu() {
+) : LoadedMacroMenu() {
 
     override val isDragToDismissEnabled: Boolean = true
 
@@ -104,9 +103,6 @@ class MainMenu(
     private lateinit var viewBinding: MainMenuViews
     private var liveDebugUiState by mutableStateOf<LiveDebuggingUiState?>(null)
     private var isDetecting by mutableStateOf(false)
-    private var isToolbarAutoHideEnabled by mutableStateOf(false)
-    private var toolbarAutoHideDelaySeconds by mutableIntStateOf(60)
-    private var autoHideJob: Job? = null
     /** The coroutine job for the observable used in debug mode. Null when not in debug mode. */
     private var debugObservableJob: Job? = null
 
@@ -183,7 +179,6 @@ class MainMenu(
                     isDetecting = requested
                     viewBinding.btnPlay.contentDescription = context.getString(
                         if (requested) R.string.content_desc_stop_macro_run else R.string.content_desc_start_macro_run)
-                    resetAutoHideTimer()
                 } }
                 launch { viewModel.isSwitchButtonVisible.collect(::updateSwitchButtonVisibility) }
                 launch { viewModel.isMediaProjectionStarted.collect(::updateProjectionErrorBadge) }
@@ -191,19 +186,6 @@ class MainMenu(
                 launch { viewModel.nativeLibError.collect(::showNativeLibErrorDialogIfNeeded) }
                 launch { viewModel.screenCaptureError.collect(::showScreenCaptureErrorDialogIfNeeded) }
                 launch { viewModel.screenshotRateLimitError.collect(::showScreenshotRateLimitErrorDialog) }
-                launch { debuggingViewModel.isDebugging.collect(::updateDebugOverlayViewVisibility) }
-                launch {
-                    viewModel.isToolbarAutoHideEnabled.collect {
-                        isToolbarAutoHideEnabled = it
-                        resetAutoHideTimer()
-                    }
-                }
-                launch {
-                    viewModel.toolbarAutoHideDelaySeconds.collect {
-                        toolbarAutoHideDelaySeconds = it
-                        resetAutoHideTimer()
-                    }
-                }
             }
         }
     }
@@ -213,43 +195,22 @@ class MainMenu(
 
         // Start loading advertisement if needed
         viewModel.loadAdIfNeeded(context)
-        resetAutoHideTimer()
     }
 
     override fun onStop() {
         super.onStop()
-        autoHideJob?.cancel()
         viewBinding.btnPlay.tag = null
     }
 
     override fun onDestroy() {
-        autoHideJob?.cancel()
         viewBinding.root.removeCallbacks(updateTouchableRegion)
         viewBinding.root.removeOnLayoutChangeListener(updateTouchableRegionOnLayout)
         super.onDestroy()
     }
 
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        resetAutoHideTimer()
-    }
-
     override fun onMenuTuckedChanged(isTucked: Boolean) {
+        super.onMenuTuckedChanged(isTucked)
         viewBinding.root.post(updateTouchableRegion)
-        if (!isTucked) {
-            resetAutoHideTimer()
-        }
-    }
-
-    private fun resetAutoHideTimer() {
-        autoHideJob?.cancel()
-        if (isDetecting || isMenuTucked || !isToolbarAutoHideEnabled) return
-        autoHideJob = lifecycleScope.launch {
-            delay(toolbarAutoHideDelaySeconds * 1000L)
-            if (!isDetecting && !isMenuTucked && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                tuckMenu()
-            }
-        }
     }
 
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
@@ -275,7 +236,6 @@ class MainMenu(
     }
 
     override fun onMenuItemClicked(viewId: Int) {
-        resetAutoHideTimer()
         when (viewId) {
             R.id.btn_play -> onPlayStopClicked()
             R.id.btn_click_list -> onConfigureClicked()
@@ -356,6 +316,7 @@ class MainMenu(
             hasReceivedSwitchVisibility = true
             if (effectiveVisible != isSwitchButtonInitiallyVisible) return
         }
+        if (viewBinding.btnPlay.tag == UiState.Detecting) return
         if (viewBinding.btnSwitchScenario.isVisible == effectiveVisible) return
 
         if (viewBinding.btnPlay.tag == null) {
@@ -370,49 +331,19 @@ class MainMenu(
 
     /** Refresh the menu layout according to the detection state. */
     private fun updateDetectionState(newState: UiState) {
-        val currentState = viewBinding.btnPlay.tag
-        if (currentState == newState) return
-
-
+        if (viewBinding.btnPlay.tag == newState) return
         viewBinding.btnPlay.tag = newState
-        val isTutorial = viewModel.isTutorial
-        when (newState) {
-            UiState.Idle -> {
-                if (currentState == null) {
-                    viewBinding.btnStop.isVisible = true
-                    viewBinding.btnClickList.isVisible = true
-                    viewBinding.btnSwitchScenario.isVisible = !isTutorial && isSwitchButtonInitiallyVisible
-                    viewBinding.btnOpenHome.isVisible = !isTutorial && isHomeButtonInitiallyVisible
-                } else {
-                    animateLayoutChanges {
-                        setMenuItemVisibility(viewBinding.btnStop, true)
-                        setMenuItemVisibility(viewBinding.btnClickList, true)
-                        setMenuItemVisibility(viewBinding.btnSwitchScenario, !isTutorial && viewModel.isSwitchButtonVisible.value)
-                        setMenuItemVisibility(viewBinding.btnOpenHome, !isTutorial && isHomeButtonInitiallyVisible)
-                    }
-                }
-                resetAutoHideTimer()
-            }
-
-            UiState.Detecting -> {
-                if (isMenuTucked) {
-                    untuckMenu()
-                }
-                autoHideJob?.cancel()
-                if (currentState == null) {
-                    viewBinding.btnStop.isVisible = false
-                    viewBinding.btnClickList.isVisible = false
-                    viewBinding.btnSwitchScenario.isVisible = false
-                    viewBinding.btnOpenHome.isVisible = false
-                } else {
-                    animateLayoutChanges {
-                        setMenuItemVisibility(viewBinding.btnStop, false)
-                        setMenuItemVisibility(viewBinding.btnClickList, false)
-                        setMenuItemVisibility(viewBinding.btnSwitchScenario, false)
-                        setMenuItemVisibility(viewBinding.btnOpenHome, false)
-                    }
-                }
-            }
+        val running = newState == UiState.Detecting
+        setRunActive(running)
+        // One resize target for the controls and live panel; engine startup must not trigger a second resize.
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            setMenuItemsVisibility(mapOf(
+                viewBinding.btnStop to !running,
+                viewBinding.btnClickList to !running,
+                viewBinding.btnSwitchScenario to (!running && !viewModel.isTutorial && viewModel.isSwitchButtonVisible.value),
+                viewBinding.btnOpenHome to (!running && !viewModel.isTutorial && isHomeButtonInitiallyVisible),
+            ))
+            updateDebugOverlayViewVisibility(running && debuggingViewModel.isDebugViewEnabled())
         }
     }
 

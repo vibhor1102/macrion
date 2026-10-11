@@ -546,7 +546,6 @@
 
     <string name="scenario_switcher_dismiss">إغلاق مبدّل السيناريو</string>
     <string name="dialog_title_scenario_switcher">تبديل السيناريو</string>
-    <string name="content_desc_open_home">إيقاف السيناريو وفتح الصفحة الرئيسية لـ Macrion</string>
     <string name="scenario_switcher_empty">لا توجد سيناريوهات ذكية أخرى متاحة</string>
     <string name="scenario_switcher_error_service">لم تعد خدمة السيناريو متاحة.</string>
     <string name="scenario_switcher_error_paused">أوقف السيناريو مؤقتًا قبل التبديل.</string>

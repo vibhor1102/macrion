@@ -44,7 +44,7 @@ import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
-import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
+import io.github.vibhor1102.macrion.core.common.overlays.menu.LoadedMacroMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
 import io.github.vibhor1102.macrion.core.common.overlays.menu.mainOverlayMenuButtons
@@ -64,7 +64,7 @@ class DumbMainMenu(
     private val dumbScenarioId: Identifier,
     private val shouldConfirmStop: suspend () -> Boolean,
     private val onStopClicked: () -> Unit,
-) : OverlayMenu(theme = R.style.AppTheme) {
+) : LoadedMacroMenu(theme = R.style.AppTheme) {
 
     override val isDragToDismissEnabled: Boolean = true
 
@@ -170,6 +170,7 @@ class DumbMainMenu(
 
         playButton.tag = isPlaying
         this.isPlaying = isPlaying
+        setRunActive(isPlaying)
         playButton.contentDescription = context.getString(
             if (isPlaying) R.string.content_desc_stop_macro_run else R.string.content_desc_start_macro_run)
         if (isPlaying) {

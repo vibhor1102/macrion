@@ -127,6 +127,16 @@ class ScenarioViewModel @Inject constructor(
         return serviceConnection.getLocalService()?.launchDumbScenario(scenario) == true
     }
 
+    suspend fun selectSmartScenarioFromHome(scenario: Scenario): Boolean? =
+        serviceConnection.getLocalService()?.selectSmartScenarioFromHome(scenario)
+
+    suspend fun selectDumbScenarioFromHome(scenario: DumbScenario): Boolean? =
+        serviceConnection.getLocalService()?.selectDumbScenarioFromHome(scenario)
+
+    fun hasSmartCapture(): Boolean = serviceConnection.getLocalService()?.isSmartScreenRecordActive() == true
+
+    suspend fun prepareForNewCapture(): Boolean = serviceConnection.getLocalService()?.prepareForNewCapture() == true
+
     /** Stop the overlay UI and release all associated resources. */
     fun stopScenario() {
         serviceConnection.getLocalService()?.stopScenario()

@@ -19,7 +19,6 @@
     <string name="content_desc_show_all_action_previews">Show all action previews</string>
     <string name="action_previews_all_on">All actions</string>
     <string name="action_previews_all_off">Current action only</string>
-    <string name="content_desc_open_home">Stop scenario and open Macrion home</string>
 
     <!-- Generic =================================================================================================== -->
     <!-- Those values are shared between several dialogs due to their generic meaning, such as name or formatting -->

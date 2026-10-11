@@ -12,6 +12,7 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
+import io.github.vibhor1102.macrion.advanced.navigation.HomeMacroSelection
 import io.github.vibhor1102.macrion.advanced.navigation.AdvancedScenarioLoader
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
@@ -30,11 +31,49 @@ class AdvancedScenarioLoaderImpl @Inject constructor(
     private val display: io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager,
     private val recorder: io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder,
 ) : AdvancedScenarioLoader {
+    override suspend fun selectFromHome(context: Context, selection: HomeMacroSelection): Boolean? {
+        if (!ScreenProofReservation.isReserved()) return null
+        val connected = CompletableDeferred<OverlayMacroProofHostService>()
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                val host = (binder as? OverlayMacroProofHostService.LocalBinder)?.service
+                if (host != null) connected.complete(host)
+                else connected.completeExceptionally(IllegalStateException("Overlay service unavailable"))
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                connected.completeExceptionally(IllegalStateException("Overlay service disconnected"))
+            }
+        }
+        val bound = context.bindService(Intent(context, OverlayMacroProofHostService::class.java), connection, 0)
+        if (!bound) return false
+        return try {
+            withTimeout(15_000) { connected.await().selectFromHome(selection) }
+        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.e("AdvancedScenarioLoader", "Unable to select loaded macro", error)
+            false
+        } finally { context.unbindService(connection) }
+    }
+
     override suspend fun switchFromSmart(context: Context, id: String): Boolean = withContext(kotlinx.coroutines.NonCancellable) {
         loadInternal(context, id, 0, Intent(), display.displayConfig.sizePx, useCurrentCapture = true)
     }
     override suspend fun load(context: Context, id: String, resultCode: Int, data: Intent, size: Point): Boolean {
-        return loadInternal(context, id, resultCode, data, size, false)
+        // Keep the previous macro until permission is granted and the destination is readable.
+        return try {
+            val store = AdvancedMacroStore(File(context.filesDir, "advanced-macros-alpha"))
+            withContext(Dispatchers.IO) { store.snapshot(id) }
+            if (accessibility.getLocalService()?.prepareForNewCapture() != true) return false
+            loadInternal(context, id, resultCode, data, size, false)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.e("AdvancedScenarioLoader", "Unable to prepare macro", error)
+            false
+        }
     }
     private suspend fun loadInternal(context: Context, id: String, resultCode: Int, data: Intent, size: Point,
         useCurrentCapture: Boolean): Boolean {

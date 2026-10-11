@@ -1,6 +1,10 @@
 /* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.advanced.overlay
 
+import io.github.vibhor1102.macrion.advanced.navigation.HomeMacroSelection
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
 import io.github.vibhor1102.macrion.scenarios.switcher.ScreenScenarioSwitchDialog
 import io.github.vibhor1102.macrion.scenarios.switcher.ScreenScenarioChoice
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -95,6 +99,7 @@ internal class OverlayMacroProofHostService : Service() {
     val state: StateFlow<OverlayMacroProofState> = mutableState.asStateFlow()
     private val localBinder = LocalBinder()
     private var active: LoadedSession? = null
+    private val homeSelectionMutex = Mutex()
     private var destroyed = false
     private val notifications by lazy {
         ServiceNotificationController(this, settingsRepository, appComponentsProvider,
@@ -295,6 +300,7 @@ internal class OverlayMacroProofHostService : Service() {
                     onSettingsUpdated = ::updateChosenValues,
                     onEditMacro = ::editMacro,
                     onSwitchMacro = ::openScenarioSwitcher,
+                    onOpenHome = ::openHome,
                     onClose = ::close,
                     onAttached = { attached ->
                         if (active === session && !session.closing) {
@@ -324,7 +330,7 @@ internal class OverlayMacroProofHostService : Service() {
     fun play() {
         Log.d(TAG, "Play requested: phase=${state.value.phase}, run=${state.value.run.status}")
         val session = active ?: return
-        if (!state.value.canPlay || session.closing) return
+        if (!state.value.canPlay || session.closing || homeSelectionMutex.isLocked) return
         session.coordinator.play()
     }
 
@@ -334,9 +340,17 @@ internal class OverlayMacroProofHostService : Service() {
         active?.takeIf { !it.closing }?.coordinator?.stop()
     }
 
+    private fun openHome() {
+        if (active?.closing != false) return
+        startActivity(Intent().apply {
+            component = appComponentsProvider.scenarioActivityComponentName
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        })
+    }
+
     private fun showMenu() {
         if (active?.closing != false) return
-        overlays.restoreVisibility()
+        overlays.revealLoadedMacro()
     }
 
     private fun hideMenu() {
@@ -374,26 +388,53 @@ internal class OverlayMacroProofHostService : Service() {
         overlays.navigateTo(checkNotNull(session.overlayContext), ScreenScenarioSwitchDialog("advanced:${session.macroId}") { choice ->
             if (choice is ScreenScenarioChoice.Smart)
                 return@ScreenScenarioSwitchDialog switchToSmart(choice.scenario)
-            val id = (choice as ScreenScenarioChoice.Advanced).macro.id
-            if (active !== session || session.closing || !state.value.canEditMacro) return@ScreenScenarioSwitchDialog false
-            if (!ScreenProofReservation.beginMacroSwitch(session.owner, id)) return@ScreenScenarioSwitchDialog false
-            mutableState.value = state.value.copy(switchingMacro = true)
-            try {
-                session.coordinator.reset()
-                val document = withContext(Dispatchers.IO) { session.store.snapshot(id) }
-                if (active !== session || session.closing) return@ScreenScenarioSwitchDialog false
-                if (!ScreenProofReservation.completeMacroSwitch(session.owner, id)) return@ScreenScenarioSwitchDialog false
-                session.macroId = id
-                session.lastDocument = document
-                mutableState.value = state.value.copy(macroId = id, run = PythonWorkerProofState(), settingsError = null)
-                updateDocument(document)
-                event("Switched scenario; capture stays loaded and Play starts the selected macro.")
-                true
-            } finally {
-                ScreenProofReservation.cancelMacroSwitch(session.owner)
-                if (active === session) mutableState.value = state.value.copy(switchingMacro = false)
-            }
+            switchToAdvanced((choice as ScreenScenarioChoice.Advanced).macro.id)
         }, hideCurrent = true)
+    }
+
+    private suspend fun switchToAdvanced(id: String): Boolean {
+        val session = active ?: return false
+        if (active !== session || session.closing || !state.value.canEditMacro) return false
+        if (!ScreenProofReservation.beginMacroSwitch(session.owner, id)) return false
+        mutableState.value = state.value.copy(switchingMacro = true)
+        return try {
+            session.coordinator.reset()
+            val document = withContext(Dispatchers.IO) { session.store.snapshot(id) }
+            if (active !== session || session.closing) return false
+            if (!ScreenProofReservation.completeMacroSwitch(session.owner, id)) return false
+            session.macroId = id
+            session.lastDocument = document
+            mutableState.value = state.value.copy(macroId = id, run = PythonWorkerProofState(), settingsError = null)
+            updateDocument(document)
+            event("Switched scenario; capture stays loaded and Play starts the selected macro.")
+            true
+        } finally {
+            ScreenProofReservation.cancelMacroSwitch(session.owner)
+            if (active === session) mutableState.value = state.value.copy(switchingMacro = false)
+        }
+    }
+
+    /** Home and the floating switcher share the same capture-transfer and macro-switch paths. */
+    suspend fun selectFromHome(selection: HomeMacroSelection): Boolean = homeSelectionMutex.withLock {
+        val session = active?.takeIf { it.generalOverlay && !it.closing } ?: return@withLock false
+        if (selection is HomeMacroSelection.Advanced && selection.id == session.macroId) {
+            showMenu()
+            return@withLock true
+        }
+        if (state.value.editorOpen || state.value.imageCaptureBusy || state.value.settingsSaving ||
+            state.value.switchingMacro || overlays.hasOverlayAboveRoot()) return@withLock false
+        stopRun()
+        if (withTimeoutOrNull(5_000) { state.first { !it.isRunning } } == null || active !== session)
+            return@withLock false
+        when (selection) {
+            is HomeMacroSelection.Advanced -> switchToAdvanced(selection.id).also { if (it) showMenu() }
+            is HomeMacroSelection.Smart -> switchToSmart(selection.scenario)
+            is HomeMacroSelection.Simple -> withContext(NonCancellable) {
+                finish(session, null)
+                session.cleanup?.join()
+                active == null && accessibilityConnection.getLocalService()?.launchDumbScenario(selection.scenario) == true
+            }
+        }
     }
 
     /** Editing owns a stopped session turn; capture stays loaded for the next saved Play. */

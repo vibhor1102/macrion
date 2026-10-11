@@ -16,7 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
-import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
+import io.github.vibhor1102.macrion.core.common.overlays.menu.LoadedMacroMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
@@ -50,7 +50,8 @@ internal class AdvancedOverlayProofMenu(
     private val onDisposed: () -> Unit = {},
     private val onEditMacro: () -> Unit = {},
     private val onSwitchMacro: () -> Unit = {},
-) : OverlayMenu(theme = UiR.style.AppTheme) {
+    private val onOpenHome: () -> Unit = {},
+) : LoadedMacroMenu(theme = UiR.style.AppTheme) {
 
     private val runButtonId = View.generateViewId()
     private val inputsButtonId = View.generateViewId()
@@ -58,9 +59,11 @@ internal class AdvancedOverlayProofMenu(
     private val editorButtonId = View.generateViewId()
     private val switchButtonId = View.generateViewId()
     private val closeButtonId = View.generateViewId()
+    private val homeButtonId = View.generateViewId()
     private lateinit var menuView: ViewGroup
     private var showMore = false
     private var showSwitcher = false
+    private var showHome = false
     private val preferences by lazy { EntryPoints.get(context.applicationContext, OverlaysEntryPoint::class.java).settingsRepository() }
     private var stopKeyHandled = false
     private val attachmentHandler = Handler(Looper.getMainLooper())
@@ -91,6 +94,7 @@ internal class AdvancedOverlayProofMenu(
         updateControls(state.value)
         lifecycleScope.launch { preferences.isAdvancedMoreEnabledFlow.collect { showMore = it; updateControls(state.value) } }
         lifecycleScope.launch { preferences.isScenarioSwitcherEnabledFlow.collect { showSwitcher = it; updateControls(state.value) } }
+        lifecycleScope.launch { preferences.isHomeButtonEnabledFlow.collect { showHome = it; updateControls(state.value) } }
         // View.post never runs for a menu whose WindowManager.addView failed.
         attachmentHandler.postDelayed(attachmentCheck, 1_000L)
         lifecycleScope.launch {
@@ -111,6 +115,7 @@ internal class AdvancedOverlayProofMenu(
                     OverlayMenuButton(inputsButtonId, R.drawable.ic_advanced_inputs, R.string.advanced_overlay_inputs),
                     OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_more, R.string.overlay_macro_proof_feedback),
                 ),
+                home = OverlayMenuButton(homeButtonId, UiR.drawable.ic_home, UiR.string.content_desc_open_home),
                 close = OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel),
                 move = OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
             ),
@@ -142,6 +147,15 @@ internal class AdvancedOverlayProofMenu(
     }
 
     private fun updateControls(current: OverlayMacroProofState) {
+        setRunActive(current.isRunning)
+        setMenuItemsVisibility(mapOf(
+            menuView.findOverlayView<View>(editorButtonId) to !current.isRunning,
+            menuView.findOverlayView<View>(closeButtonId) to !current.isRunning,
+            menuView.findOverlayView<View>(homeButtonId) to (!current.isRunning && current.generalOverlay && showHome),
+            menuView.findOverlayView<View>(switchButtonId) to (!current.isRunning && current.generalOverlay && showSwitcher),
+            menuView.findOverlayView<View>(inputsButtonId) to (current.showInputs && current.settings.isNotEmpty()),
+            menuView.findOverlayView<View>(feedbackButtonId) to (showMore || current.phase == OverlayMacroProofPhase.CLOSING),
+        ))
         val runButton = menuView.findOverlayView<OverlayMenuButtonView>(runButtonId)
         runButton.setImageResource(if (current.isRunning) UiR.drawable.ic_stop else UiR.drawable.ic_play_arrow)
         runButton.contentDescription = context.getString(
@@ -152,9 +166,6 @@ internal class AdvancedOverlayProofMenu(
             current.isLoaded && (current.canPlay || current.isRunning),
         )
         setMenuItemViewEnabled(menuView.findOverlayView(inputsButtonId), current.isLoaded && !current.imageCaptureBusy && !current.editorOpen)
-        menuView.findOverlayView<View>(inputsButtonId).visibility = if (current.showInputs && current.settings.isNotEmpty()) View.VISIBLE else View.GONE
-        menuView.findOverlayView<View>(feedbackButtonId).visibility = if (showMore || current.phase == OverlayMacroProofPhase.CLOSING) View.VISIBLE else View.GONE
-        menuView.findOverlayView<View>(switchButtonId).visibility = if (current.generalOverlay && showSwitcher) View.VISIBLE else View.GONE
         setMenuItemViewEnabled(menuView.findOverlayView(switchButtonId), current.canEditMacro)
         setMenuItemViewEnabled(menuView.findOverlayView(editorButtonId), current.canEditMacro)
         setMenuItemViewEnabled(menuView.findOverlayView(feedbackButtonId), canShowFeedback(current))
@@ -184,6 +195,7 @@ internal class AdvancedOverlayProofMenu(
                     AdvancedOverlayFeedbackDialog(state, onStopRun, onClose),
                 )
             }
+            homeButtonId -> if (!current.isRunning) onOpenHome()
             closeButtonId -> onClose()
         }
     }

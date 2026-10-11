@@ -17,6 +17,7 @@
  */
 package io.github.vibhor1102.macrion.scenarios
 
+import io.github.vibhor1102.macrion.advanced.navigation.HomeMacroSelection
 import io.github.vibhor1102.macrion.advanced.navigation.AdvancedScenarioLoader
 import android.content.Intent
 import android.os.Bundle
@@ -87,6 +88,7 @@ class ScenarioActivity : ComponentActivity() {
     private var requestedItem: ScenarioListUiState.Item.ScenarioItem? = null
     private var requestedAdvancedId: String? = null
     private var advancedLoading = false
+    private var selectingMacro = false
     private var startupHelpChecked = false
     private var startupCheckJob: Job? = null
     private var checkingCrashReport = false
@@ -119,7 +121,6 @@ class ScenarioActivity : ComponentActivity() {
         }
         scenarioListHost.start()
 
-        scenarioViewModel.stopScenario()
         scenarioViewModel.requestUserConsentIfNeeded(this) { startupConsentFinished.complete(Unit) }
 
         mediaProjectionRequest.registerForActivityResult(this)
@@ -156,7 +157,7 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun canOfferCrashReport() = startupHelpChecked && !crashPromptOffered &&
-        !isFinishing && requestedItem == null && hasWindowFocus() &&
+        !isFinishing && requestedItem == null && requestedAdvancedId == null && hasWindowFocus() &&
         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         !scenarioListHost.hasActiveDialog()
 
@@ -182,6 +183,7 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun launchScenario(item: ScenarioListUiState.Item.ScenarioItem) {
+        if (selectingMacro) return
         requestedAdvancedId = null
         requestedItem = item
 
@@ -192,7 +194,7 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun launchAdvanced(id: String) {
-        if (advancedLoading || advancedLoaders.isEmpty()) return
+        if (selectingMacro || advancedLoading || advancedLoaders.isEmpty()) return
         requestedItem = null
         requestedAdvancedId = id
         scenarioViewModel.startPermissionFlowIfNeeded(this, ::onMandatoryPermissionsGranted)
@@ -206,7 +208,7 @@ class ScenarioActivity : ComponentActivity() {
             android.graphics.Point(it.width(), it.height())
         } else android.graphics.Point().also { windowManager.defaultDisplay.getRealSize(it) }
         lifecycleScope.launch {
-            try { handleScenarioStartResult(advancedLoaders.single().load(this@ScenarioActivity, id, resultCode, data, size)) }
+            try { handleSelectionResult(advancedLoaders.single().load(this@ScenarioActivity, id, resultCode, data, size)) }
             finally { advancedLoading = false; requestedAdvancedId = null }
         }
     }
@@ -215,24 +217,76 @@ class ScenarioActivity : ComponentActivity() {
         scenarioViewModel.startTroubleshootingFlowIfNeeded(
             showTroubleshooting = scenarioListHost::showAccessibilityTroubleshootingDialog,
         ) {
-            val advancedId = requestedAdvancedId
-            if (advancedId != null) {
-                mediaProjectionRequest.showMediaProjectionWarning(this, scenarioViewModel.isEntireScreenCaptureForced(),
-                    onSuccess = { code, data -> loadAdvanced(code, data, advancedId) },
-                    onFailure = { requestedAdvancedId = null; showProjectionDeniedToast() },
-                    onError = { requestedAdvancedId = null; showUnsupportedDeviceDialog() })
-                return@startTroubleshootingFlowIfNeeded
+            if (selectingMacro) return@startTroubleshootingFlowIfNeeded
+            val selection = requestedAdvancedId?.let(HomeMacroSelection::Advanced) ?: when (val scenario = requestedItem?.scenario) {
+                is DumbScenario -> HomeMacroSelection.Simple(scenario)
+                is Scenario -> HomeMacroSelection.Smart(scenario)
+                else -> return@startTroubleshootingFlowIfNeeded
             }
-            when (val scenario = requestedItem?.scenario) {
-                is DumbScenario -> launchDumbScenario(scenario)
-                is Scenario -> mediaProjectionRequest.showMediaProjectionWarning(
-                    context = this,
-                    forceEntireScreen = scenarioViewModel.isEntireScreenCaptureForced(),
-                    onSuccess = { resultCode, data -> launchSmartScenario(resultCode, data, scenario) },
-                    onFailure = { showProjectionDeniedToast() },
-                    onError = { showUnsupportedDeviceDialog() },
-                )
+            selectingMacro = true
+            lifecycleScope.launch {
+                try {
+                    val advanced = advancedLoaders.singleOrNull()
+                    val loadedAdvancedResult = advanced?.selectFromHome(this@ScenarioActivity, selection)
+                    if (loadedAdvancedResult != null) {
+                        handleSelectionResult(loadedAdvancedResult)
+                        return@launch
+                    }
+                    when (selection) {
+                        is HomeMacroSelection.Simple -> {
+                            val reused = scenarioViewModel.selectDumbScenarioFromHome(selection.scenario)
+                            if (reused != null) handleSelectionResult(reused)
+                            else launchDumbScenario(selection.scenario)
+                        }
+                        is HomeMacroSelection.Smart -> {
+                            val reused = scenarioViewModel.selectSmartScenarioFromHome(selection.scenario)
+                            if (reused != null) handleSelectionResult(reused)
+                            else requestFreshCapture(selection)
+                        }
+                        is HomeMacroSelection.Advanced -> {
+                            if (scenarioViewModel.hasSmartCapture())
+                                handleSelectionResult(advanced?.switchFromSmart(this@ScenarioActivity, selection.id) == true)
+                            else requestFreshCapture(selection)
+                        }
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.e("ScenarioActivity", "Unable to select macro", error)
+                    handleSelectionResult(false)
+                }
             }
+        }
+    }
+
+    private fun requestFreshCapture(selection: HomeMacroSelection) {
+        mediaProjectionRequest.showMediaProjectionWarning(this, scenarioViewModel.isEntireScreenCaptureForced(),
+            onSuccess = { code, data ->
+                when (selection) {
+                    is HomeMacroSelection.Advanced -> loadAdvanced(code, data, selection.id)
+                    is HomeMacroSelection.Smart -> lifecycleScope.launch {
+                        if (scenarioViewModel.prepareForNewCapture()) launchSmartScenario(code, data, selection.scenario)
+                        else handleSelectionResult(false)
+                    }
+                    is HomeMacroSelection.Simple -> Unit
+                }
+            },
+            onFailure = { resetSelection(); showProjectionDeniedToast() },
+            onError = { resetSelection(); showUnsupportedDeviceDialog() },
+        )
+    }
+
+    private fun resetSelection() {
+        selectingMacro = false
+        requestedItem = null
+        requestedAdvancedId = null
+    }
+
+    private fun handleSelectionResult(success: Boolean) {
+        if (success) handleScenarioStartResult(true)
+        else {
+            resetSelection()
+            Toast.makeText(this, R.string.toast_macro_selection_busy, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -261,6 +315,7 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun handleScenarioStartResult(result: Boolean) {
+        resetSelection()
         if (result) {
             localePluginNotifications.cancelLaunchFallback()
             finish()

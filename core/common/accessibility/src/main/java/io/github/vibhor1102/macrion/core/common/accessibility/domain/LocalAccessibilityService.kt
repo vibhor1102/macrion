@@ -39,6 +39,11 @@ interface LocalAccessibilityService {
     suspend fun detachSmartScenarioForCaptureTransfer(): Boolean = false
     fun completeCaptureTransfer() {}
     fun launchSmartScenarioWithCurrentCapture(scenario: Scenario): Boolean = false
+    /** Null means no reusable session; false means busy or failed, and must not trigger a fresh launch. */
+    suspend fun selectSmartScenarioFromHome(scenario: Scenario): Boolean? = null
+    suspend fun selectDumbScenarioFromHome(scenario: DumbScenario): Boolean? = null
+    /** Called only after a fresh projection permission has been granted. */
+    suspend fun prepareForNewCapture(): Boolean = true
     fun runCurrentScenario()
     fun stopScenario()
     fun shutdownForAccessibilityLoss()

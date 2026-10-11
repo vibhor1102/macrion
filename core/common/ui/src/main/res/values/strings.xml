@@ -177,4 +177,5 @@
         <item quantity="one">%d needs setup</item>
         <item quantity="other">%d need setup</item>
     </plurals>
+    <string name="content_desc_open_home">Open Macrion home</string>
 </resources>
