@@ -48,6 +48,10 @@ async function readProject(root) {
     if (Buffer.byteLength(JSON.stringify(payload)) > MAX_BYTES) throw Error('Macro exceeds the transfer size limit.');
     return {config, payload};
 }
+async function readCompletionResources(root) {
+    validateConnection(JSON.parse(utf8(await insideFile(root, '.macrion/connection.json', 4096))));
+    return JSON.parse(utf8(await insideFile(root, 'resources.json', 2 * 1024 * 1024)));
+}
 async function writeConnection(root, config) {
     const target = path.join(root, '.macrion/connection.json');
     const temp = target + '.tmp';
@@ -113,4 +117,4 @@ async function createProject(parent, document, endpoint, typings) {
         return root;
     } catch (error) { await fs.rm(root, {recursive: true, force: true}); throw error; }
 }
-module.exports = {imageIds, readProject, createProject, writeConnection, updateProjectTypings, validateConnection, contentHash, isMacroFile, UUID};
+module.exports = {imageIds, readProject, readCompletionResources, createProject, writeConnection, updateProjectTypings, validateConnection, contentHash, isMacroFile, UUID};

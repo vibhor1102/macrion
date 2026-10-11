@@ -1,0 +1,38 @@
+{
+  "detect_image": {
+    "collection": "imageTargets",
+    "key": "id",
+    "parameter": "target",
+    "label": "Image"
+  },
+  "detect_color": {
+    "collection": "colorTargets",
+    "key": "id",
+    "parameter": "target",
+    "label": "Color"
+  },
+  "detect_text": {
+    "collection": "textTargets",
+    "key": "id",
+    "parameter": "target",
+    "label": "Text"
+  },
+  "detect_number": {
+    "collection": "numberTargets",
+    "key": "id",
+    "parameter": "target",
+    "label": "Number"
+  },
+  "gesture": {
+    "collection": "gestures",
+    "key": "id",
+    "parameter": "strokes",
+    "label": "Gesture"
+  },
+  "setting": {
+    "collection": "settings",
+    "key": "key",
+    "parameter": "key",
+    "label": "Setting"
+  }
+}

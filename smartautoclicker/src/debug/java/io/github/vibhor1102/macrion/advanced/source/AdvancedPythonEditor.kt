@@ -23,6 +23,7 @@ import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
+import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.ui.R as UiR
@@ -47,18 +48,27 @@ internal class AdvancedPythonEditorState {
 
 @Composable
 internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String, enabled: Boolean,
-    onChange: (String) -> Unit) {
+    resources: List<PythonResource>, onChange: (String) -> Unit) {
     val state = ui.pythonEditor
     val colors = MaterialTheme.colorScheme
     val latestChange by rememberUpdatedState(onChange)
+    val latestResources by rememberUpdatedState(resources)
     val dark = colors.surface.luminance() < .5f
     val schemeKey = colors.surface.toArgb() to dark
     val context = LocalContext.current
-    val api = remember { context.assets.open("macrion/__init__.pyi").bufferedReader().use { AdvancedPythonApi(it.readText()) } }
+    val api = remember {
+        val stub = context.assets.open("macrion/__init__.pyi").bufferedReader().use { it.readText() }
+        val parameters = context.assets.open("resource-parameters.json").bufferedReader().use { it.readText() }
+        AdvancedPythonApi(stub, parameters)
+    }
     var signature by remember { mutableStateOf<String?>(null) }
+    var documentation by remember { mutableStateOf<String?>(null) }
+    var showDocumentation by remember(documentation) { mutableStateOf(false) }
     LaunchedEffect(source, ui.pythonValue.selection) {
         val offset = ui.pythonValue.selection.start
-        signature = withContext(Dispatchers.Default) { api.cursor(source, offset).call?.signature }
+        val member = withContext(Dispatchers.Default) { api.cursor(source, offset).call }
+        signature = member?.signature
+        documentation = member?.documentation?.takeIf { it.isNotEmpty() }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -83,9 +93,19 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
             }
         }
         signature?.let { hint ->
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp)) {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(vertical = 4.dp))
+                if (documentation != null) IconButton(onClick = { showDocumentation = !showDocumentation }) {
+                    Icon(painterResource(UiR.drawable.ic_help), stringResource(R.string.advanced_code_api_help))
+                }
+            }
+        }
+        // Keep explanations on demand so small screens retain their code viewport.
+        if (showDocumentation) documentation?.let { description ->
+            Text(description, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
         }
         if (state.search) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             OutlinedTextField(state.query, { query ->
@@ -118,7 +138,8 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                     "return", "break", "continue", "pass", "try", "except", "finally", "with", "as", "import", "from",
                     "lambda", "and", "or", "not", "in", "is", "True", "False", "None"))
                 props.autoCompletionOnComposing = true
-                setEditorLanguage(AdvancedPythonLanguage(language, api))
+                setEditorLanguage(AdvancedPythonLanguage(language, api) { latestResources })
+                replaceComponent(EditorAutoCompletion::class.java, AdvancedPythonAutoCompletion(this, api))
                 colorScheme = TextMateColorScheme.create(io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry.getInstance())
                 state.view = this
                 subscribeEvent(ContentChangeEvent::class.java) { event, _ ->

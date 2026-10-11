@@ -10,13 +10,31 @@ import io.github.rosemoe.sora.text.CharPosition
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.text.ContentReference
 import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
 import kotlinx.serialization.json.*
 
 /** Keep Sora's Python analysis, indentation and bracket handling; add our implicit API. */
-internal class AdvancedPythonLanguage(private val python: Language, private val api: AdvancedPythonApi) : Language by python {
+internal class AdvancedPythonLanguage(private val python: Language, private val api: AdvancedPythonApi,
+    private val resources: () -> List<PythonResource> = { emptyList() }) : Language by python {
     override fun requireAutoComplete(content: ContentReference, position: CharPosition,
         publisher: CompletionPublisher, extraArguments: Bundle) {
         val cursor = api.cursor(content, position.index)
+        cursor.resource?.let { argument ->
+            resources().filter { it.kind == argument.kind.collection && it.matches(argument.prefix) }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).forEach { resource ->
+                    publisher.addItem(object : SimpleCompletionItem(resource.name,
+                        "${argument.kind.label} · ${resource.key}", argument.prefix.length, resource.key) {
+                        override fun performCompletion(editor: CodeEditor, text: Content, line: Int, column: Int) {
+                            val start = text.indexer.getCharPosition(argument.start)
+                            val end = text.indexer.getCharPosition(argument.end)
+                            val replacement = resource.key + argument.quote
+                            text.replace(start.line, start.column, end.line, end.column, replacement)
+                            editor.setSelection(start.line, start.column + replacement.length)
+                        }
+                    }.kind(CompletionItemKind.Value))
+                }
+            return
+        }
         if (!cursor.inCode) return
         val prefix = cursor.prefix
         if (prefix == null) {
@@ -24,7 +42,8 @@ internal class AdvancedPythonLanguage(private val python: Language, private val 
             return
         }
         api.members.filter { it.name.startsWith(prefix) }.forEach { member ->
-            publisher.addItem(object : SimpleCompletionItem(member.name, member.signature, prefix.length, member.name) {
+            publisher.addItem(object : SimpleCompletionItem(member.name,
+                member.signature + if (member.documentation.isEmpty()) "" else "\n${member.documentation}", prefix.length, member.name) {
                 override fun performCompletion(editor: CodeEditor, text: Content, line: Int, column: Int) {
                     val edit = member.completion(text.getLineString(line), column, prefix.length)
                     text.replace(line, edit.start, line, edit.end, edit.text)
@@ -33,6 +52,13 @@ internal class AdvancedPythonLanguage(private val python: Language, private val 
             }.kind(if (member.callable) CompletionItemKind.Method else CompletionItemKind.Class))
         }
     }
+}
+
+/** TextMate normally suppresses string completion. Admit only known resource arguments. */
+internal class AdvancedPythonAutoCompletion(private val codeEditor: CodeEditor, private val api: AdvancedPythonApi) :
+    EditorAutoCompletion(codeEditor) {
+    override fun checkNoCompletion(): Boolean =
+        api.cursor(codeEditor.text, codeEditor.cursor.left().index).resource == null && super.checkNoCompletion()
 }
 
 /** Extend expression rules so strings/comments retain the original Python scopes. */

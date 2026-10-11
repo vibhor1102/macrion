@@ -5,10 +5,12 @@ import io.github.vibhor1102.macrion.resources.ResourceTestUtils
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import kotlinx.serialization.json.*
 
 class AdvancedPythonApiTest {
-    private val api = AdvancedPythonApi(File(ResourceTestUtils.findRepositoryRoot(),
-        "tools/vscode-macrion/typings/macrion/__init__.pyi").readText())
+    private val root = ResourceTestUtils.findRepositoryRoot()
+    private val api = AdvancedPythonApi(File(root, "tools/vscode-macrion/typings/macrion/__init__.pyi").readText(),
+        File(root, "tools/vscode-macrion/typings/resource-parameters.json").readText())
 
     private fun at(source: String) = api.cursor(source, source.length)
 
@@ -63,5 +65,35 @@ class AdvancedPythonApiTest {
         assertEquals(PythonApiCompletionEdit(6, 8, "tap", 9), tap.completion("macro.ta (100, 200)", 8, 2))
         val cancelled = api.members.single { it.name == "GroupCancelled" }
         assertEquals("GroupCancelled", cancelled.completion("macro.G", 7, 1).text)
+    }
+
+    @Test fun `phone and desktop share resource argument fixtures including nested calls and string exclusions`() {
+        val fixtures = Json.parseToJsonElement(File(root, "tools/vscode-macrion/test/fixtures/resource-context.json").readText()).jsonArray
+        for (item in fixtures) {
+            val fixture = item.jsonObject
+            val marked = fixture.getValue("source").jsonPrimitive.content
+            val offset = marked.indexOf("<cursor>")
+            val source = marked.replace("<cursor>", "")
+            val resource = api.cursor(source, offset).resource
+            if ("kind" !in fixture) assertNull(marked, resource)
+            else {
+                assertNotNull(marked, resource)
+                resource!!
+                assertEquals(marked, fixture.getValue("kind").jsonPrimitive.content, resource.kind.collection)
+                assertEquals(marked, fixture.getValue("prefix").jsonPrimitive.content, resource.prefix)
+                assertEquals(marked, fixture.getValue("replacement").jsonPrimitive.content, source.substring(resource.start, resource.end))
+            }
+        }
+    }
+
+    @Test fun `all API methods carry help and resource matching accepts names or stable keys`() {
+        assertTrue(api.members.filter { it.callable }.all { it.documentation.isNotBlank() })
+        assertTrue(api.members.single { it.name == "wait_for" }.documentation.contains("seconds"))
+        assertTrue(api.members.single { it.name == "setting" }.documentation.contains("latest"))
+        val resource = PythonResource("imageTargets", "image_123", "Start battle")
+        assertTrue(resource.matches("START"))
+        assertTrue(resource.matches("image_"))
+        assertFalse(resource.matches("reward"))
+        assertNull(at("object . macro . det").prefix)
     }
 }

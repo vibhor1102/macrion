@@ -6,6 +6,7 @@
     <string name="advanced_code_search">Find</string>
     <string name="advanced_code_next">Next</string>
     <string name="advanced_code_tools">Code tools</string>
+    <string name="advanced_code_api_help">Function help</string>
     <string name="advanced_code_wrap">Wrap lines</string>
     <string name="advanced_code_no_wrap">Scroll long lines</string>
     <string name="advanced_code_focus">Focus mode</string>

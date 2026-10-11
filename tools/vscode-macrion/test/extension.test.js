@@ -17,11 +17,14 @@ async function harness(t) {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'macrion-sidebar-'));
     t.after(() => fs.rm(home, {recursive: true, force: true}));
     const state = new Map(), secrets = new Map(), commands = new Map(), calls = [], messages = [], intervals = new Map();
-    let receiver, provider, view, remote = structuredClone(initial), editorOpen = false, uploads = 0, reachable = true;
+    let receiver, provider, completionProvider, view, remote = structuredClone(initial), editorOpen = false, uploads = 0, reachable = true;
     const vscode = {
         EventEmitter: class { constructor() { this.event = () => disposable(); } fire() {} dispose() {} },
         TreeItem: class { constructor(label) { this.label = label; } }, TreeItemCollapsibleState: {None: 0},
         ThemeIcon: class {}, RelativePattern: class {}, Uri: {file},
+        languages: {registerCompletionItemProvider: (_selector, value) => { completionProvider = value; return disposable(); }},
+        CompletionItem: class {constructor(label) {this.label = label;}}, CompletionItemKind: {Value: 12},
+        Range: class {constructor(start, end) {this.start = start; this.end = end;}},
         commands: {registerCommand(name, fn) { commands.set(name, fn); return disposable(); },
             async executeCommand(name, ...args) { calls.push({command: name, args}); return commands.get(name)?.(...args); }},
         window: {
@@ -72,7 +75,8 @@ async function harness(t) {
     t.after(() => context.subscriptions.forEach(item => item.dispose()));
     await settle();
     return {home, state, calls, messages, commands, vscode, intervals,
-        get provider() { return provider; }, get view() { return view; }, get uploads() { return uploads; }, get remote() { return remote; },
+        get provider() { return provider; }, get completionProvider() { return completionProvider; },
+        get view() { return view; }, get uploads() { return uploads; }, get remote() { return remote; },
         updatePhone(source) { remote = {...remote, source, revision: remote.revision + 1}; },
         editorOpen(value) { editorOpen = value; },
         async pair() { await receiver.connected(endpoint, 'test-token'); await settle(); },
@@ -96,6 +100,27 @@ test('pairing reveals sidebar/catalog without downloading; selection opens manag
     assert.ok(open.args[0].fsPath.startsWith(path.join(h.home, '.Macrion') + path.sep));
     assert.deepEqual(open.args[1], {forceReuseWindow: true});
     assert.equal((await readProject(open.args[0].fsPath)).payload.source, initial.source);
+    assert.equal(h.uploads, 0);
+});
+test('resource completion uses local unsaved declarations offline without syncing or touching Python', async t => {
+    const h = await harness(t); await h.pair();
+    await h.commands.get('macrion.openMacro')(h.provider.getChildren()[0]);
+    const root = h.calls.find(call => call.command === 'vscode.openFolder').args[0].fsPath;
+    h.vscode.workspace.workspaceFolders = [{uri: file(root)}];
+    let resourceDraft = JSON.stringify({imageTargets: [{id: 'img1', name: 'Start battle'}]});
+    h.vscode.workspace.textDocuments = [{uri: file(path.join(root, 'resources.json')), isDirty: true, getText: () => resourceDraft}];
+    await h.restartOffline();
+    const source = "macro.detect_image('Sta')";
+    const document = {uri: file(path.join(root, 'program.py')), getText: () => source,
+        offsetAt: value => value.character, positionAt: character => ({line: 0, character})};
+    const token = {isCancellationRequested: false}, position = {character: source.indexOf("')")};
+    const [item] = await h.completionProvider.provideCompletionItems(document, position, token);
+    assert.equal(item.label.label, 'Start battle');
+    assert.equal(item.insertText, "img1'");
+    resourceDraft = '{ unfinished';
+    assert.equal(await h.completionProvider.provideCompletionItems(document, position, token), undefined);
+    assert.equal((await readProject(root)).payload.source, initial.source);
+    assert.deepEqual((await readProject(root)).payload.resources, initial.resources);
     assert.equal(h.uploads, 0);
 });
 test('activation upgrades an existing open macro offline without changing local work or uploading', async t => {

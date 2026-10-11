@@ -25,6 +25,8 @@ Managed folders live beneath `~/.Macrion/<phone identity>/<macro name and identi
 
 Only opened macro folders are synchronized; listing other macros does not download them. Git and unrelated files do not trigger transfers. Saving an unrelated file does not require saving macro drafts. A downloaded phone change is not echoed back as another upload. Chosen live input values stay on the phone. The sidebar reports connection, synchronization and conflict states; **Sync Saved Files to Phone** is available through its menu or the Command Palette.
 
+Macrion's shared Python definitions supply API signatures and documentation without an import. In a quoted first argument (or its named equivalent), `macro.detect_image`, `detect_color`, `detect_text`, `detect_number`, `gesture` and `setting` suggest this macro's matching resources. Suggestions display their friendly names and insert stable keys, so renaming a resource does not break a reference. Filter by name or key; use **Ctrl+Space** to request suggestions again. They work offline using local resources, including an open valid `resources.json` draft. Comments, ordinary strings, dynamic expressions and unrelated Python projects receive no Macrion resource suggestions. The phone editor uses the same resource-argument definitions and provides compact, expandable function help.
+
 ## Pairing and reconnecting
 
 Pairing remembers trust; connecting means the two services can currently reach each other. They are separate.

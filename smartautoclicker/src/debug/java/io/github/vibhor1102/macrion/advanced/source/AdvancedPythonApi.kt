@@ -2,10 +2,18 @@
 package io.github.vibhor1102.macrion.advanced.source
 
 /** Small editor catalog read from the same .pyi contract shipped to Pylance. */
-internal class AdvancedPythonApi(stub: String) {
+internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}") {
+    val resourceKinds = kotlinx.serialization.json.Json.parseToJsonElement(resourceParameters).let { json ->
+        (json as kotlinx.serialization.json.JsonObject).mapValues { (_, value) ->
+            val spec = value as kotlinx.serialization.json.JsonObject
+            fun field(key: String) = (spec.getValue(key) as kotlinx.serialization.json.JsonPrimitive).content
+            PythonResourceKind(field("collection"), field("key"), field("parameter"), field("label"))
+        }
+    }
     val members: List<PythonApiMember> = buildList {
         var inMacro = false
-        for (line in stub.lineSequence()) {
+        val lines = stub.lines()
+        for ((index, line) in lines.withIndex()) {
             if (line.startsWith("class ")) inMacro = line.startsWith("class _Macro:")
             if (!inMacro) continue
             METHOD.matchEntire(line)?.let { match ->
@@ -15,7 +23,9 @@ internal class AdvancedPythonApi(stub: String) {
                         val declaration = parameter.substringBefore('=').substringBefore(':').trim()
                         if ('=' in parameter) "$declaration=${parameter.substringAfter('=').trim()}" else declaration
                     }
-                add(PythonApiMember(name, "$name($parameters) → ${match.groupValues[3]}", true))
+                val documentation = lines.getOrNull(index + 1)?.trim()?.takeIf { it.startsWith("\"\"\"") }
+                    ?.removeSurrounding("\"\"\"").orEmpty()
+                add(PythonApiMember(name, "$name($parameters) → ${match.groupValues[3]}", true, documentation))
             }
             ATTRIBUTE.matchEntire(line)?.let { match ->
                 add(PythonApiMember(match.groupValues[1], match.groupValues[2], false))
@@ -29,7 +39,8 @@ internal class AdvancedPythonApi(stub: String) {
         var quote: Char? = null
         var triple = false
         var comment = false
-        val brackets = mutableListOf<Pair<Char, String?>>()
+        var resource: PythonResourceCursor? = null
+        val brackets = mutableListOf<CallFrame>()
         while (index < end) {
             val char = source[index]
             when {
@@ -40,28 +51,55 @@ internal class AdvancedPythonApi(stub: String) {
                         char == quote && (!triple || index + 2 < end && source[index + 1] == quote && source[index + 2] == quote) -> {
                             if (triple) index += 2
                             quote = null
+                            resource = null
                         }
-                        char == '\n' && !triple -> quote = null
+                        char == '\n' && !triple -> { quote = null; resource = null }
                     }
                 }
                 char == '#' -> comment = true
                 char == '\'' || char == '"' -> {
                     quote = char
-                    triple = index + 2 < end && source[index + 1] == char && source[index + 2] == char
+                    triple = index + 2 < source.length && source[index + 1] == char && source[index + 2] == char
+                    val frame = brackets.lastOrNull()
+                    val kind = resourceKinds[frame?.name]
+                    if (!triple && frame != null && kind != null) {
+                        val argument = slice(source, frame.argumentStart, index)
+                            .replace(Regex("(?m)#.*$"), "").replace("\\\n", "").trim()
+                        val named = Regex("${kind.parameter}\\s*=\\s*[rRuU]?").matches(argument)
+                        if (named || frame.argumentIndex == 0 && argument.matches(Regex("[rRuU]?"))) {
+                            resource = PythonResourceCursor(kind, "", index + 1, index + 1, char)
+                        }
+                    }
                     if (triple) index += 2
                 }
-                char == '(' || char == '[' || char == '{' -> brackets.add(char to if (char == '(') memberBefore(source, index) else null)
+                char == '(' || char == '[' || char == '{' -> brackets.add(CallFrame(char,
+                    if (char == '(') memberBefore(source, index) else null, index + 1))
+                char == ',' -> brackets.lastOrNull()?.let { it.argumentStart = index + 1; it.argumentIndex++ }
                 char in ")]}" -> {
                     val expected = when (char) { ')' -> '('; ']' -> '['; else -> '{' }
-                    if (brackets.lastOrNull()?.first == expected) brackets.removeAt(brackets.lastIndex)
+                    if (brackets.lastOrNull()?.bracket == expected) brackets.removeAt(brackets.lastIndex)
                 }
             }
             index++
         }
-        val call = brackets.asReversed().firstNotNullOfOrNull { (_, name) -> members.firstOrNull { it.name == name } }
-        if (quote != null || comment) return PythonApiCursor(null, call, false)
+        val call = brackets.asReversed().firstNotNullOfOrNull { frame -> members.firstOrNull { it.name == frame.name } }
+        if (resource != null && quote != null) {
+            val prefix = slice(source, resource.start, end)
+            if (prefix.any { it == '\\' || it == '\n' || it == '\r' }) resource = null
+            else {
+                var finish = end
+                while (finish < source.length && source[finish] != quote && source[finish] !in "\n\r\\") finish++
+                if (finish < source.length && source[finish] == '\\') resource = null
+                else resource = resource.copy(prefix = prefix, end = finish + if (finish < source.length && source[finish] == quote) 1 else 0)
+            }
+        }
+        if (quote != null || comment) return PythonApiCursor(null, call, false, if (comment) null else resource)
         val lineStart = (end - 1 downTo 0).firstOrNull { source[it] == '\n' }?.plus(1) ?: 0
-        val memberPrefix = MEMBER_PREFIX.find(source.subSequence(lineStart, end))?.groupValues?.get(1)
+        val line = slice(source, lineStart, end)
+        val match = MEMBER_PREFIX.find(line)
+        var preceding = (match?.range?.first ?: 0) - 1
+        while (preceding >= 0 && line[preceding].isWhitespace()) preceding--
+        val memberPrefix = match?.takeUnless { preceding >= 0 && line[preceding] == '.' }?.groupValues?.get(1)
         return PythonApiCursor(memberPrefix, call, true)
     }
 
@@ -71,20 +109,26 @@ internal class AdvancedPythonApi(stub: String) {
         skipSpace()
         val nameEnd = index + 1
         while (index >= 0 && identifierPart(source[index])) index--
-        val name = source.subSequence(index + 1, nameEnd).toString()
+        val name = slice(source, index + 1, nameEnd)
         if (name.isEmpty()) return null
         skipSpace()
         if (index < 0 || source[index--] != '.') return null
         skipSpace()
         val receiverEnd = index + 1
         while (index >= 0 && identifierPart(source[index])) index--
-        if (source.subSequence(index + 1, receiverEnd).toString() != "macro") return null
-        if (index >= 0 && (identifierPart(source[index]) || source[index] == '.')) return null
+        if (slice(source, index + 1, receiverEnd) != "macro") return null
+        skipSpace()
+        if (index >= 0 && source[index] == '.') return null
         return name
     }
 
     companion object {
-        private val METHOD = Regex("""    def ([A-Za-z_]\w*)\((.*)\) -> (.*): \.\.\.""")
+        // Sora's TextReference rejects subSequence's exclusive end at length,
+        // including empty final slices. Read characters to retain its validator.
+        private fun slice(source: CharSequence, start: Int, end: Int) = buildString {
+            for (index in start until end) append(source[index])
+        }
+        private val METHOD = Regex("""    def ([A-Za-z_]\w*)\((.*)\) -> (.*):(?: \.\.\.)?""")
         private val ATTRIBUTE = Regex("""    ([A-Za-z_]\w*): (.+)""")
         private val MEMBER_PREFIX = Regex("""(?<![\w.])macro[ \t]*\.[ \t]*([A-Za-z_]\w*|)$""")
         fun identifierPart(char: Char) = char == '_' || char.isLetterOrDigit()
@@ -103,9 +147,10 @@ internal class AdvancedPythonApi(stub: String) {
             return result
         }
     }
+    private data class CallFrame(val bracket: Char, val name: String?, var argumentStart: Int, var argumentIndex: Int = 0)
 }
 
-internal data class PythonApiMember(val name: String, val signature: String, val callable: Boolean) {
+internal data class PythonApiMember(val name: String, val signature: String, val callable: Boolean, val documentation: String = "") {
     fun completion(line: String, column: Int, prefixLength: Int): PythonApiCompletionEdit {
         val start = column - prefixLength
         var end = column
@@ -117,4 +162,18 @@ internal data class PythonApiMember(val name: String, val signature: String, val
     }
 }
 internal data class PythonApiCompletionEdit(val start: Int, val end: Int, val text: String, val cursor: Int)
-internal data class PythonApiCursor(val prefix: String?, val call: PythonApiMember?, val inCode: Boolean)
+internal data class PythonApiCursor(val prefix: String?, val call: PythonApiMember?, val inCode: Boolean, val resource: PythonResourceCursor? = null)
+internal data class PythonResourceKind(val collection: String, val key: String, val parameter: String, val label: String)
+internal data class PythonResourceCursor(val kind: PythonResourceKind, val prefix: String, val start: Int, val end: Int, val quote: Char)
+internal data class PythonResource(val kind: String, val key: String, val name: String) {
+    fun matches(prefix: String) = key.startsWith(prefix, ignoreCase = true) || name.startsWith(prefix, ignoreCase = true)
+}
+
+internal fun pythonResources(draft: io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft) = buildList {
+    draft.imageTargets.forEach { add(PythonResource("imageTargets", it.id, it.name)) }
+    draft.colorTargets.forEach { add(PythonResource("colorTargets", it.id, it.name)) }
+    draft.textTargets.forEach { add(PythonResource("textTargets", it.id, it.name)) }
+    draft.numberTargets.forEach { add(PythonResource("numberTargets", it.id, it.name)) }
+    draft.gestures.forEach { add(PythonResource("gestures", it.id, it.name)) }
+    draft.settings.forEach { add(PythonResource("settings", it.key, it.name)) }
+}

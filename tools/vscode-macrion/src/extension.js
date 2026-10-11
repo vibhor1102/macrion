@@ -7,7 +7,8 @@ const os = require('node:os');
 const {Bonjour} = require('bonjour-service');
 const {request} = require('./client');
 const {identity, startReceiver} = require('./receiver');
-const {readProject, writeConnection, updateProjectTypings, contentHash, isMacroFile, UUID} = require('./project');
+const {readProject, readCompletionResources, writeConnection, updateProjectTypings, contentHash, isMacroFile, UUID} = require('./project');
+const {registerResourceCompletion} = require('./resource-completion');
 const {openManagedProject, findProject, refreshProject} = require('./managed-projects');
 const {MacroCatalog} = require('./catalog');
 
@@ -125,6 +126,15 @@ function activate(context) {
         }
         throw Error('Open a downloaded Macrion macro folder first.');
     }
+    context.subscriptions.push(registerResourceCompletion(vscode, projectRoot, async root => {
+        const saved = await readCompletionResources(root);
+        const draft = vscode.workspace.textDocuments.find(document => document.uri.scheme === 'file' &&
+            document.uri.fsPath === path.join(root, 'resources.json'));
+        if (!draft) return saved;
+        const text = draft.getText();
+        if (Buffer.byteLength(text) > 2 * 1024 * 1024) return undefined;
+        return JSON.parse(text);
+    }));
     function dirty(root) {
         return vscode.workspace.textDocuments.some(document => document.isDirty &&
             document.uri.scheme === 'file' && isMacroFile(root, document.uri.fsPath));

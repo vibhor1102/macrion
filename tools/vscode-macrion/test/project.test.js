@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const {imageIds, createProject, readProject, writeConnection, updateProjectTypings} = require('../src/project');
+const {imageIds, createProject, readProject, readCompletionResources, writeConnection, updateProjectTypings} = require('../src/project');
 const endpoint = {fingerprint: '1'.repeat(64)};
 const document = {protocol: 1, id: '00000000-0000-4000-8000-000000000000', revision: 1, source: '# café 🌿\r\nfrom macrion import macro\r\n', resources: {name: 'Test', imageTargets: [{id: 'ready'}], gestures: [{id: 'reward', name: 'Reward', strokes: []}]}, images: {ready: Buffer.from([1, 2, 3]).toString('base64')}};
 async function temp(t) { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'macrion-extension-')); t.after(() => fs.rm(root, {force: true, recursive: true})); return root; }
@@ -58,6 +58,17 @@ test('symlinked resource cannot read files outside macro ownership', async t => 
     const outside = path.join(parent, 'private'); await fs.writeFile(outside, 'not a resource');
     await fs.unlink(path.join(root, 'images/ready.bin')); await fs.symlink(outside, path.join(root, 'images/ready.bin'));
     await assert.rejects(readProject(root), /inside this macro/);
+});
+test('completion reads owned metadata without loading image files and rejects redirected resources', async t => {
+    const parent = await temp(t);
+    const root = await createProject(parent, document, endpoint, '');
+    await fs.unlink(path.join(root, 'images/ready.bin'));
+    assert.deepEqual(await readCompletionResources(root), document.resources);
+    const outside = path.join(parent, 'private.json');
+    await fs.writeFile(outside, JSON.stringify(document.resources));
+    await fs.unlink(path.join(root, 'resources.json'));
+    await fs.symlink(outside, path.join(root, 'resources.json'));
+    await assert.rejects(readCompletionResources(root), /inside this macro/);
 });
 test('revision update changes connection state without modifying source', async t => {
     const root = await createProject(await temp(t), document, endpoint, '');

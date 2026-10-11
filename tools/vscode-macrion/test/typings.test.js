@@ -15,7 +15,7 @@ test('Pyright recognizes implicit macro, validates calls and preserves standard 
     const sdk = await fs.readFile(path.join(__dirname, '../typings/macrion/__init__.pyi'), 'utf8');
     const root = await createProject(parent, {
         protocol: 1, id: '00000000-0000-4000-8000-000000000000', revision: 1,
-        source: 'macro.sleep(float(len([1, 2])) / 10)\nmacro.tap(100, 200)\nmacro.gesture("reward")\n',
+        source: 'macro.sleep(float(len([1, 2])) / 10)\nmacro.tap(100, 200)\nmacro.gesture("reward")\nmacro.detect_image("ready", region={"left": 0, "top": 0, "right": 100, "bottom": 100})\n',
         resources: {name: 'Typing check', imageTargets: []}, images: {},
     }, {fingerprint: '1'.repeat(64)}, sdk);
     await fs.writeFile(path.join(root, 'explicit.py'), 'from macrion import macro\nmacro.detect_number("coins")\n');
@@ -31,9 +31,10 @@ test('Pyright recognizes implicit macro, validates calls and preserves standard 
     }
     const valid = await analyze();
     assert.equal(valid.summary.errorCount, 0, JSON.stringify(valid.generalDiagnostics));
-    await fs.writeFile(path.join(root, 'program.py'), 'macro.sleep("slow")\nmacro.not_a_real_action()\n');
+    await fs.writeFile(path.join(root, 'program.py'), 'macro.sleep("slow")\nmacro.not_a_real_action()\nmacro.detect_image("ready", region=[0, 0, 100, 100])\n');
     const invalid = await analyze();
     assert.ok(invalid.generalDiagnostics.some(item => item.rule === 'reportArgumentType'));
     assert.ok(invalid.generalDiagnostics.some(item => item.rule === 'reportAttributeAccessIssue'));
     assert.ok(!invalid.generalDiagnostics.some(item => item.rule === 'reportUndefinedVariable'));
+    assert.ok(invalid.generalDiagnostics.some(item => item.rule === 'reportArgumentType' && item.range.start.line === 2));
 });
