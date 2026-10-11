@@ -7,8 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
+import android.util.Log
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.nsd.NsdManager
@@ -26,21 +25,19 @@ import kotlinx.coroutines.sync.Semaphore
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
-import java.math.BigInteger
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.Socket
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Date
 import java.util.Collections
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLException
 import javax.net.ssl.HttpsURLConnection
-import javax.security.auth.x500.X500Principal
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -96,20 +93,12 @@ internal class DesktopConnectionService : Service() {
             var ownedSocket: SSLServerSocket? = null
             try {
                 val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                if (!keys.containsAlias(KEY_ALIAS)) {
-                    KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore").apply {
-                        initialize(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_DECRYPT)
-                            .setKeySize(2048).setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
-                            .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)
-                            .setCertificateSubject(X500Principal("CN=Macrion desktop connection"))
-                            .setCertificateSerialNumber(BigInteger.ONE)
-                            .setCertificateNotBefore(Date(0))
-                            .setCertificateNotAfter(Date(4_102_444_800_000L)).build())
-                        generateKeyPair()
-                    }
+                if (DesktopTlsIdentity.ensure(keys)) {
+                    // A repaired identity invalidates credentials pinned to the old certificate.
+                    preferences.edit().remove("token").remove("computerName").apply()
+                    Log.i(TAG, "Created TLS identity with prehashed RSA authorization")
                 }
-                val fingerprint = MessageDigest.getInstance("SHA-256").digest(keys.getCertificate(KEY_ALIAS).encoded).joinToString("") { "%02x".format(it) }
+                val fingerprint = MessageDigest.getInstance("SHA-256").digest(keys.getCertificate(DesktopTlsIdentity.ALIAS).encoded).joinToString("") { "%02x".format(it) }
                 val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, null) }
                 val tls = SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, SecureRandom()) }
                 val socket = tls.serverSocketFactory.createServerSocket(0, 4) as SSLServerSocket
@@ -117,6 +106,7 @@ internal class DesktopConnectionService : Service() {
                 synchronized(lifecycleLock) {
                     scope.ensureActive()
                     server = socket
+                    Log.i(TAG, "Desktop listener ready on port ${socket.localPort}")
                     socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
                     synchronized(pairingLock) {
                         token = preferences.getString("token", "").orEmpty()
@@ -143,12 +133,14 @@ internal class DesktopConnectionService : Service() {
                     clients.add(client)
                     launch {
                         try { client.use { serve(it) } }
+                        catch (failure: SSLException) { Log.w(TAG, "Desktop TLS handshake or transfer failed", failure) }
                         catch (failure: IOException) { /* Disconnects and sleeping clients are expected. */ }
                         finally { clients.remove(client); permits.release() }
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
+                Log.e(TAG, "Cannot start desktop listener", failure)
                 if (scope.isActive) DesktopConnection.state.value = DesktopConnectionState(error = failure.message ?: "Cannot start desktop connection")
                 stopSelf()
             } finally { runCatching { ownedSocket?.close() } }
@@ -158,6 +150,7 @@ internal class DesktopConnectionService : Service() {
 
     private fun serve(client: Socket) {
         client.soTimeout = 15_000
+        (client as SSLSocket).startHandshake()
         val input = BufferedInputStream(client.getInputStream())
         try {
             var headerBytes = 0
@@ -218,6 +211,7 @@ internal class DesktopConnectionService : Service() {
                 }
                 if (credential == null) respond(client, 403, JSONObject().put("error", "Connection request expired. Select this computer on the phone again."))
                 else {
+                    Log.i(TAG, "Desktop connection approved and authenticated")
                     DesktopConnection.state.update { it.copy(paired = true, computerName = selectedComputer?.name) }
                     respond(client, 200, JSONObject().put("protocol", 1).put("token", credential))
                 }
@@ -283,6 +277,7 @@ internal class DesktopConnectionService : Service() {
             selectedComputer = computer
         }
         DesktopConnection.state.update { it.copy(connecting = computer.id, error = null) }
+        Log.i(TAG, "Requesting desktop approval at ${computer.host}:${computer.port}")
         scope.launch {
             var connection: HttpsURLConnection? = null
             try {
@@ -291,9 +286,11 @@ internal class DesktopConnectionService : Service() {
                 synchronized(lifecycleLock) { scope.ensureActive(); invitation = opened }
                 sendDesktopInvitation(opened, JSONObject().put("protocol", 1).put("code", invitationCode)
                     .put("phone", JSONObject().put("name", Build.MODEL.take(80)).put("port", state.port).put("fingerprint", state.fingerprint)))
+                Log.i(TAG, "Desktop invitation completed")
                 if (scope.isActive) DesktopConnection.state.update { it.copy(computerName = computer.name, error = null) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
+                Log.w(TAG, "Desktop invitation failed", failure)
                 if (scope.isActive) DesktopConnection.state.update { it.copy(error = failure.message ?: "Cannot connect. Check VS Code and try again.") }
             } finally {
                 grant.revoke(invitationCode)
@@ -325,7 +322,7 @@ internal class DesktopConnectionService : Service() {
         const val STOP_SEARCH = "io.github.vibhor1102.macrion.desktop.STOP_SEARCH"
         const val CONNECT = "io.github.vibhor1102.macrion.desktop.CONNECT"
         const val COMPUTER_ID = "computerId"
-        private const val KEY_ALIAS = "macrion-desktop-tls"
+        private const val TAG = "MacrionDesktop"
         private fun equal(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
         private fun addresses(): List<String> = runCatching {
             NetworkInterface.getNetworkInterfaces().toList().filter { !it.isLoopback && it.isUp }
