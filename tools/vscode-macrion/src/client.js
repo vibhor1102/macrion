@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const https = require('node:https');
+const {ClientRequest} = require('node:http');
 const tls = require('node:tls');
 const crypto = require('node:crypto');
 const MAX_BYTES = 24 * 1024 * 1024;
@@ -28,7 +29,11 @@ function request(endpoint, token, method, path, payload, timeout = 15000) {
         const headers = {'Accept': 'application/json'};
         if (token) headers.Authorization = `Bearer ${token}`;
         if (body) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = body.length; }
-        const req = https.request({host: endpoint.host, port: endpoint.port, method, path, headers, agent}, response => {
+        // VS Code's https.request wrapper can replace an explicit Agent for LAN hosts,
+        // dropping our pin gate and falling back to public-CA validation. Construct the
+        // request directly with our HTTPS Agent; no HTTP bytes leave before verification.
+        // This affects only Macrion's direct device connection, not VS Code proxy settings.
+        const req = new ClientRequest({protocol: 'https:', host: endpoint.host, port: endpoint.port, method, path, headers, agent}, response => {
             const chunks = []; let size = 0;
             response.on('data', chunk => { size += chunk.length; if (size > MAX_BYTES) response.destroy(Error('Phone response is too large.')); else chunks.push(chunk); });
             response.on('error', reject);

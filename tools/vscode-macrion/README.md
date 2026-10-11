@@ -18,6 +18,12 @@ Discovery uses DNS-SD/mDNS (Android NSD and Bonjour) with a distinct `_macrion-c
 
 A foreground notification keeps the editing service eligible to run in the background. This cannot guarantee connectivity during Android Doze or device-specific power management. Pending network failures retry while VS Code remains open. Wake the phone or reopen its connection screen if necessary; discovery can locate the remembered phone’s new port. The status bar checks connectivity periodically and also shows sync/conflict states. Clicking it opens occasional connection commands; you do not need to click it to connect. Client isolation/firewalls can prevent mDNS discovery or LAN access; use **Search again** after fixing network access. There is no cloud relay, battery-exemption prompt, or permanent wake lock.
 
+No root certificate installation or global TLS/proxy-setting changes are required. The
+desktop client constructs its direct HTTPS request with its own certificate-pinning
+Agent, so VS Code's request/proxy wrapper cannot replace that verification. The TLS
+socket is released to the request only after its fingerprint matches the selected or
+remembered phone; a mismatch sends no invitation, credential, or macro content.
+
 Build and verify through the repository’s deployment helper:
 
 ```

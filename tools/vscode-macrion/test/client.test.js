@@ -32,6 +32,37 @@ test('wrong certificate sends no HTTP request or pairing secret', async t => {
     await assert.rejects(request({...endpoint, fingerprint: '0'.repeat(64)}, 'secret-token', 'POST', '/v1/pair', {code: '123456'}), /certificate changed/);
     assert.equal(requests, 0);
 });
+test('VS Code request-agent replacement cannot bypass the pin gate or require a root CA', async t => {
+    let requests = 0, received;
+    const endpoint = await fixture(t, (req, res) => {
+        requests++;
+        const bytes = [];
+        req.on('data', chunk => bytes.push(chunk));
+        req.on('end', () => {
+            received = {authorization: req.headers.authorization, body: JSON.parse(Buffer.concat(bytes))};
+            res.end(JSON.stringify({protocol: 1, accepted: true}));
+        });
+    });
+    const original = https.request;
+    const replacement = new https.Agent({keepAlive: false});
+    // Reproduce the relevant VS Code proxy-wrapper behavior for a non-localhost LAN
+    // endpoint: replace the supplied Agent, even when the route ultimately is DIRECT.
+    https.request = (options, handler) => original({...options, agent: replacement}, handler);
+    try {
+        // Prove this wrapper causes the reported failure with a self-signed server.
+        await assert.rejects(new Promise((resolve, reject) => {
+            const req = https.request({...endpoint, method: 'GET'}, resolve);
+            req.on('error', reject); req.end();
+        }), /self.signed certificate/i);
+        assert.equal(requests, 0);
+
+        assert.equal((await request(endpoint, 'test-token', 'POST', '/v1/pair', {code: 'test-grant'})).accepted, true);
+        assert.deepEqual(received, {authorization: 'Bearer test-token', body: {code: 'test-grant'}});
+        await assert.rejects(request({...endpoint, fingerprint: '0'.repeat(64)}, 'must-not-send',
+            'POST', '/v1/pair', {code: 'must-not-send'}), /certificate changed/);
+        assert.equal(requests, 1);
+    } finally { https.request = original; replacement.destroy(); }
+});
 test('revision conflicts retain actionable status rather than pretending sync succeeded', async t => {
     const endpoint = await fixture(t, (_req, res) => { res.statusCode = 409; res.end(JSON.stringify({error: 'Newer revision'})); });
     await assert.rejects(request(endpoint, 'token', 'PUT', '/v1/macros/one', {}), error => error.status === 409 && error.message === 'Newer revision');
