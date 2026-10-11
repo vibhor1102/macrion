@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal data class AdvancedMacroEditorState(
     val document: AdvancedMacroDocument? = null,
@@ -143,7 +145,7 @@ internal class AdvancedMacroEditorSession(
                     } else store.save(document.id, snapshot, document.revision)
                 }
                 if (closed) return@launch
-                mutableState.value = mutableState.value.copy(document = saved,
+                mutableState.value = mutableState.value.copy(document = saved, saving = false,
                     message = "Saved. Changes apply on the next Play.")
                 this@AdvancedMacroEditorSession.onSaved(saved)
                 onSaved()
@@ -225,8 +227,24 @@ private fun AdvancedMacroDraft.detached(): AdvancedMacroDraft = copy(
 /** ByteArray identity must not mark independently loaded or copied assets as edited. */
 private fun AdvancedMacroDraft.sameContentAs(other: AdvancedMacroDraft): Boolean =
     name == other.name && source == other.source && showInputs == other.showInputs && settings == other.settings &&
-        colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets && gestures == other.gestures &&
+        colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets &&
+        gestures.size == other.gestures.size && gestures.zip(other.gestures).all { (left, right) ->
+            left.id == right.id && left.name == right.name &&
+                (left.strokes == right.strokes || sameGestureJson(JSONArray(left.strokes), JSONArray(right.strokes)))
+        } &&
         imageTargets.size == other.imageTargets.size && imageTargets.zip(other.imageTargets).all { (left, right) ->
             left.id == right.id && left.name == right.name && left.threshold == right.threshold &&
                 left.geometry == right.geometry && left.encodedImage.contentEquals(right.encodedImage)
         }
+
+/** Storage rewrites JSON whitespace, key order and numeric spelling without changing geometry. */
+private fun sameGestureJson(left: Any, right: Any): Boolean = when {
+    left is JSONObject && right is JSONObject -> {
+        val keys = left.keys().asSequence().toSet()
+        keys == right.keys().asSequence().toSet() && keys.all { sameGestureJson(left.get(it), right.get(it)) }
+    }
+    left is JSONArray && right is JSONArray -> left.length() == right.length() &&
+        (0 until left.length()).all { sameGestureJson(left.get(it), right.get(it)) }
+    left is Number && right is Number -> left.toDouble() == right.toDouble()
+    else -> left == right
+}

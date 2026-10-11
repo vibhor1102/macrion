@@ -8,6 +8,7 @@ import android.app.Application
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
@@ -46,6 +47,73 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class)
 class AdvancedMacroEditorSessionTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
+
+    private val recordedStrokes = """[
+        {"start": 0.0, "duration": 0.08, "path": {"nodes": [{"position": {"y": 20.0, "x": 10.0}}]}}
+    ]"""
+
+    @Test
+    fun `save completion is clean and idle despite gesture JSON serialization`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val original = store.create(draft())
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(), this,
+            StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            val gesture = AdvancedGestureResource("reward", "Reward", recordedStrokes)
+            assertTrue(session.updateDraft(session.state.value.generation) {
+                it.copy(gestures = listOf(gesture), source = "macro.gesture('reward')\n")
+            })
+            var closed = false
+            session.save {
+                assertFalse(session.state.value.busy)
+                assertFalse(session.dirty)
+                closed = true // Same clean-state gate used by the root Save and Close buttons.
+            }
+            runCurrent()
+            assertTrue(closed)
+            assertFalse(session.dirty)
+            assertEquals("macro.gesture('reward')\n", store.load(original.id).draft.source)
+            // Reordered keys and integer/decimal spelling are also the same gesture.
+            val reordered = """[{"duration":0.08,"path":{"nodes":[{"position":{"x":10,"y":20}}]},"start":0}]"""
+            assertTrue(session.updateDraft(session.state.value.generation) {
+                it.copy(gestures = listOf(gesture.copy(strokes = reordered)))
+            })
+            assertFalse(session.dirty)
+            assertTrue(session.updateDraft(session.state.value.generation) {
+                it.copy(gestures = listOf(gesture.copy(strokes = reordered.replace("\"x\":10", "\"x\":30"))))
+            })
+            assertTrue(session.dirty)
+        } finally { session.closeAndDrain() }
+    }
+
+    @Test
+    fun `saving inline gesture extracts a resource and leaves both editors clean`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val original = store.create(draft())
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(recordedStrokes), this,
+            StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            session.state.value.editor!!.setSource("macro.gesture($recordedStrokes)\n")
+            runCurrent()
+            var closed = false
+            session.save {
+                assertFalse(session.dirty)
+                assertFalse(session.state.value.busy)
+                assertEquals("macro.gesture(\"gesture_1\")\n", session.state.value.editor!!.state.value.source)
+                closed = true
+            }
+            runCurrent()
+            assertTrue(closed)
+            assertEquals(1, store.load(original.id).draft.gestures.size)
+            assertFalse(session.dirty)
+            val revision = store.load(original.id).revision
+            session.save()
+            runCurrent()
+            assertEquals(revision, store.load(original.id).revision)
+        } finally { session.closeAndDrain() }
+    }
 
     @Test
     fun `parent cancellation releases desktop editing lease after child drain`() = runTest {
@@ -359,12 +427,17 @@ class AdvancedMacroEditorSessionTest {
         settings = listOf(AdvancedSettingDeclaration("count", "Count", AdvancedSettingValue.IntegerValue(3))),
     )
 
-    private class AnalysisService : PythonSourceAnalysisService {
+    private class AnalysisService(private val inlineGesture: String? = null) : PythonSourceAnalysisService {
         val firstAnalysis = CompletableDeferred<Unit>()
         override suspend fun analyze(source: String): PythonSourceAnalysis {
             firstAnalysis.complete(Unit)
+            val statements = if (inlineGesture != null && source == "macro.gesture($inlineGesture)\n") {
+                val span = PythonSourceSpan(0, source.length - 1)
+                listOf(PythonSourceStatement("root/0", "action", "Gesture", span, emptyList(), emptyList(),
+                    gesture = PythonSourceGesture(inlineGesture, span)))
+            } else emptyList()
             return PythonSourceAnalysis(source = source, revision = "revision:$source",
-                valid = "unfinished(" !in source, diagnostics = emptyList(), statements = emptyList())
+                valid = "unfinished(" !in source, diagnostics = emptyList(), statements = statements)
         }
         override suspend fun applyPatch(source: String, patch: PythonSourcePatch): PythonSourcePatchResult =
             error("Not used by these draft-lifecycle tests")

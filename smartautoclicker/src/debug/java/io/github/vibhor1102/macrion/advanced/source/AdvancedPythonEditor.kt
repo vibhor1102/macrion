@@ -47,14 +47,13 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
     val state = ui.pythonEditor
     val colors = MaterialTheme.colorScheme
     val latestChange by rememberUpdatedState(onChange)
-    val latestSource by rememberUpdatedState(source)
     val dark = colors.surface.luminance() < .5f
     val schemeKey = colors.surface.toArgb() to dark
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Tool(R.drawable.ic_code_undo, stringResource(R.string.advanced_code_undo), enabled) { state.view?.undo() }
             Tool(R.drawable.ic_code_redo, stringResource(R.string.advanced_code_redo), enabled) { state.view?.redo() }
-            Tool(R.drawable.ic_code_format_indent_increase, stringResource(R.string.advanced_code_indent), enabled) { state.view?.indentSelection() }
+            Tool(R.drawable.ic_code_format_indent_increase, stringResource(R.string.advanced_code_indent), enabled) { state.view?.indentLines(false) }
             Tool(R.drawable.ic_code_format_indent_decrease, stringResource(R.string.advanced_code_unindent), enabled) { state.view?.unindentSelection() }
             IconButton(onClick = { state.search = !state.search; if (!state.search) state.view?.searcher?.stopSearch() }) {
                 Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.advanced_code_search))
@@ -101,11 +100,13 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 setEditorLanguage(language)
                 colorScheme = TextMateColorScheme.create(io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry.getInstance())
                 state.view = this
-                subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
+                subscribeEvent(ContentChangeEvent::class.java) { event, _ ->
                     val changed = text.toString()
                     state.content = text
                     ui.pythonValue = TextFieldValue(changed, TextRange(cursor.left, cursor.right))
-                    if (changed != latestSource) latestChange(changed)
+                    // Setting the saved/GUI source is an inbound synchronization, not a user
+                    // edit. Publish every real edit, including an undo before recomposition.
+                    if (event.action != ContentChangeEvent.ACTION_SET_NEW_TEXT) latestChange(changed)
                 }
                 subscribeEvent(SelectionChangeEvent::class.java) { _, _ ->
                     ui.pythonValue = TextFieldValue(text.toString(), TextRange(cursor.left, cursor.right))

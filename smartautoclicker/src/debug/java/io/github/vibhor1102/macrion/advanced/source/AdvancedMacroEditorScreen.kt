@@ -2,6 +2,7 @@
 package io.github.vibhor1102.macrion.advanced.source
 
 import android.view.View
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,6 +71,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -131,7 +134,8 @@ internal sealed interface AdvancedNativeChild {
 }
 
 /** Sparse outline and focused child menus share one exact-source working draft. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun AdvancedMacroEditorScreen(
     session: AdvancedMacroEditorSession,
@@ -151,6 +155,8 @@ internal fun AdvancedMacroEditorScreen(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val busy = current.busy || sourceState?.isApplying == true
+    val hideBottomNavigation = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT &&
+        WindowInsets.isImeVisible
     val canEdit = !busy && sourceState?.canEditStructure == true
     val unsavedMessage = stringResource(R.string.advanced_native_save_changed)
     val invalidMessage = stringResource(R.string.advanced_native_fix_python)
@@ -300,7 +306,8 @@ internal fun AdvancedMacroEditorScreen(
                     onSave = { session.save { if (!session.dirty) onClose() } },
                 )
             },
-            bottomBar = { if (!rail && !(ui.destination == AdvancedNativeDestination.PYTHON && ui.pythonEditor.focus)) EditorNavigation(ui, false, !busy) },
+            bottomBar = { if (!rail && !hideBottomNavigation &&
+                !(ui.destination == AdvancedNativeDestination.PYTHON && ui.pythonEditor.focus)) EditorNavigation(ui, false, !busy) },
             snackbarHost = { SnackbarHost(snackbar) },
             floatingActionButton = {
                 if (ui.destination == AdvancedNativeDestination.EDITOR && canEdit &&
