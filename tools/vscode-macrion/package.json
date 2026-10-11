@@ -129,6 +129,7 @@
     "selfsigned": "5.5.0"
   },
   "devDependencies": {
-    "@vscode/vsce": "4.0.0"
+    "@vscode/vsce": "4.0.0",
+    "pyright": "1.1.414"
   }
 }

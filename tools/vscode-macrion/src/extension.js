@@ -7,7 +7,7 @@ const os = require('node:os');
 const {Bonjour} = require('bonjour-service');
 const {request} = require('./client');
 const {identity, startReceiver} = require('./receiver');
-const {readProject, writeConnection, contentHash, isMacroFile, UUID} = require('./project');
+const {readProject, writeConnection, updateProjectTypings, contentHash, isMacroFile, UUID} = require('./project');
 const {openManagedProject, findProject, refreshProject} = require('./managed-projects');
 const {MacroCatalog} = require('./catalog');
 
@@ -194,6 +194,11 @@ function activate(context) {
         for (const event of ['onDidChange', 'onDidCreate', 'onDidDelete']) context.subscriptions.push(watcher[event](() => schedule(root)));
         watchers.set(root, watcher); context.subscriptions.push(watcher);
     }
+    async function updateTypings(root) {
+        await readProject(root); // Only upgrade a valid Macrion project, including offline.
+        const typings = await fs.readFile(path.join(context.extensionPath, 'typings/macrion/__init__.pyi'), 'utf8');
+        await updateProjectTypings(root, typings);
+    }
     async function open() {
         await vscode.commands.executeCommand('workbench.view.extension.macrion');
         await refreshCatalog();
@@ -210,6 +215,7 @@ function activate(context) {
             if (!online) {
                 const root = await findProject(os.homedir(), macro.fingerprint, macro.id);
                 if (!root) throw Error('Reconnect the phone to download this macro for the first time.');
+                await enqueue(root, () => updateTypings(root));
                 result = {root};
             } else {
                 const typings = await fs.readFile(path.join(context.extensionPath, 'typings/macrion/__init__.pyi'), 'utf8');
@@ -313,7 +319,12 @@ function activate(context) {
         }
     }).catch(error => { if (!disposed) { setStatus('Unavailable', error.message); output.appendLine(`Discovery: ${error.message}`); } });
     for (const folder of vscode.workspace.workspaceFolders || []) if (folder.uri.scheme === 'file') {
-        void fs.stat(path.join(folder.uri.fsPath, '.macrion/connection.json')).then(() => watch(folder.uri.fsPath)).catch(() => {});
+        void fs.stat(path.join(folder.uri.fsPath, '.macrion/connection.json')).then(async () => {
+            watch(folder.uri.fsPath);
+            await enqueue(folder.uri.fsPath, () => updateTypings(folder.uri.fsPath));
+        }).catch(error => {
+            if (error.code !== 'ENOENT') output.appendLine(`Type definitions: ${error.message}`);
+        });
         if (context.globalState.get('openProject') === folder.uri.fsPath) {
             void context.globalState.update('openProject', undefined).then(async () => {
                 await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(folder.uri.fsPath, 'program.py'))));

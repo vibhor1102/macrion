@@ -29,6 +29,18 @@ test('selection uses managed home folder and reopening or renaming does not dupl
     assert.equal(state.downloads, 1);
     assert.equal(await findProject(state.home, '2'.repeat(64), document.id), undefined);
 });
+test('same-revision reopening upgrades old SDK metadata without downloading or touching a local draft', async t => {
+    const state = await setup(t);
+    await fs.unlink(path.join(state.root, '.macrion/typings/__builtins__.pyi'));
+    await fs.writeFile(path.join(state.root, 'program.py'), 'macro.sleep(1)\n');
+    const before = await readProject(state.root);
+    const result = await openManagedProject({...state.args, typings: '# updated SDK', dirty: () => true});
+    assert.equal(result.root, state.root);
+    assert.equal(state.downloads, 1);
+    assert.deepEqual(await readProject(state.root), before);
+    assert.equal(await fs.readFile(path.join(state.root, '.macrion/typings/macrion/__init__.pyi'), 'utf8'), '# updated SDK');
+    assert.match(await fs.readFile(path.join(state.root, '.macrion/typings/__builtins__.pyi'), 'utf8'), /macro: _MacrionMacro/);
+});
 test('new phone version updates owned files while preserving Git, IDE settings and extra image files', async t => {
     const state = await setup(t);
     const preserved = {'.git/config': '[user]\nname = Local\n', '.gitignore': 'my ignores', '.vscode/settings.json': '{"editor.fontSize":18}', 'notes.txt': 'personal notes', 'images/reference.txt': 'not transferred'};

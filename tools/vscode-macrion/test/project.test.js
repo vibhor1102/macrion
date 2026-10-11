@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const {imageIds, createProject, readProject, writeConnection} = require('../src/project');
+const {imageIds, createProject, readProject, writeConnection, updateProjectTypings} = require('../src/project');
 const endpoint = {fingerprint: '1'.repeat(64)};
 const document = {protocol: 1, id: '00000000-0000-4000-8000-000000000000', revision: 1, source: '# café 🌿\r\nfrom macrion import macro\r\n', resources: {name: 'Test', imageTargets: [{id: 'ready'}], gestures: [{id: 'reward', name: 'Reward', strokes: []}]}, images: {ready: Buffer.from([1, 2, 3]).toString('base64')}};
 async function temp(t) { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'macrion-extension-')); t.after(() => fs.rm(root, {force: true, recursive: true})); return root; }
@@ -15,6 +15,30 @@ test('desktop roundtrip preserves exact Unicode source and original image bytes'
     assert.deepEqual(JSON.parse(JSON.stringify(result.payload)), document);
     assert.equal(result.config.fingerprint, endpoint.fingerprint);
     assert.equal(await fs.readFile(path.join(root, '.macrion/typings/macrion/__init__.pyi'), 'utf8'), '# SDK');
+    assert.equal(await fs.readFile(path.join(root, '.macrion/typings/__builtins__.pyi'), 'utf8'),
+        await fs.readFile(path.join(__dirname, '../typings/__builtins__.pyi'), 'utf8'));
+});
+test('metadata upgrade preserves authored content and repeated upgrades do not rewrite files', async t => {
+    const root = await createProject(await temp(t), document, endpoint, '# old SDK');
+    const before = await readProject(root);
+    await fs.unlink(path.join(root, '.macrion/typings/__builtins__.pyi')); // Older downloaded project.
+    await updateProjectTypings(root, '# new SDK');
+    const stub = path.join(root, '.macrion/typings/__builtins__.pyi');
+    const sdk = path.join(root, '.macrion/typings/macrion/__init__.pyi');
+    const timestamps = [(await fs.stat(stub)).mtimeMs, (await fs.stat(sdk)).mtimeMs];
+    await updateProjectTypings(root, '# new SDK');
+    assert.deepEqual([(await fs.stat(stub)).mtimeMs, (await fs.stat(sdk)).mtimeMs], timestamps);
+    assert.equal(await fs.readFile(sdk, 'utf8'), '# new SDK');
+    assert.deepEqual(await readProject(root), before);
+});
+test('metadata upgrades cannot follow a typings symlink outside the macro', async t => {
+    const parent = await temp(t);
+    const root = await createProject(parent, document, endpoint, '# SDK');
+    const outside = path.join(parent, 'outside'); await fs.mkdir(outside);
+    await fs.rm(path.join(root, '.macrion/typings'), {recursive: true});
+    await fs.symlink(outside, path.join(root, '.macrion/typings'));
+    await assert.rejects(updateProjectTypings(root, '# changed'), /inside this macro/);
+    assert.deepEqual(await fs.readdir(outside), []);
 });
 test('repeated download creates independent folders and never replaces local edits', async t => {
     const parent = await temp(t);

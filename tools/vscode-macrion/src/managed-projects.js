@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {createProject, readProject, writeConnection, validateConnection, contentHash, imageIds, UUID} = require('./project');
+const {createProject, readProject, writeConnection, updateProjectTypings, validateConnection, contentHash, imageIds, UUID} = require('./project');
 
 function phoneDirectory(home, fingerprint) {
     if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw Error('Invalid phone identity.');
@@ -85,6 +85,9 @@ async function refreshProject({root, macro, endpoint, fetchDocument, typings, di
     try { local = await readProject(root); }
     catch { return {root, warning: 'Local files need attention. They were kept unchanged.'}; }
     if (local.config.id !== macro.id || local.config.fingerprint !== endpoint.fingerprint) throw Error('Macro identity changed.');
+    // Refresh SDK metadata even without a phone change or with local drafts.
+    // It is independent of the transferred content and never triggers a sync.
+    await updateProjectTypings(root, typings);
     if (macro.revision <= local.config.revision) return {root};
     if (dirty(root) || !local.config.syncedHash || contentHash(local.payload) !== local.config.syncedHash) {
         return {root, warning: 'The phone has a newer version and this folder has local changes. Both were kept; compare the versions before syncing.'};

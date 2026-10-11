@@ -17,7 +17,7 @@ async function harness(t) {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'macrion-sidebar-'));
     t.after(() => fs.rm(home, {recursive: true, force: true}));
     const state = new Map(), secrets = new Map(), commands = new Map(), calls = [], messages = [], intervals = new Map();
-    let receiver, provider, view, remote = structuredClone(initial), editorOpen = false, uploads = 0;
+    let receiver, provider, view, remote = structuredClone(initial), editorOpen = false, uploads = 0, reachable = true;
     const vscode = {
         EventEmitter: class { constructor() { this.event = () => disposable(); } fire() {} dispose() {} },
         TreeItem: class { constructor(label) { this.label = label; } }, TreeItemCollapsibleState: {None: 0},
@@ -44,6 +44,7 @@ async function harness(t) {
     };
     const request = async (_endpoint, _token, method, route, body) => {
         calls.push({method, route});
+        if (!reachable) throw Object.assign(Error('Phone unavailable'), {status: 503});
         if (route === '/v1/macros') return {protocol: 1, macros: [{id: remote.id, name: remote.resources.name, revision: remote.revision}]};
         assert.equal(route, `/v1/macros/${initial.id}`);
         if (method === 'GET') return structuredClone(remote);
@@ -52,19 +53,22 @@ async function harness(t) {
         if (body.revision !== remote.revision) throw Object.assign(Error('Saved version changed'), {status: 409});
         uploads++; remote = {...body, revision: remote.revision + 1}; return {revision: remote.revision};
     };
-    const loader = Module._load, interval = global.setInterval;
-    Module._load = function(name, parent, ...rest) {
-        if (parent?.filename.endsWith('/src/extension.js')) {
-            if (name === 'vscode') return vscode;
-            if (name === 'node:os') return {...os, homedir: () => home};
-            if (name === './client') return {request};
-            if (name === './receiver') return {identity: async () => ({}), startReceiver: async options => { receiver = options; return {port: 1234, ...disposable()}; }};
-        }
-        return loader.call(this, name, parent, ...rest);
-    };
-    global.setInterval = (fn, ms) => { intervals.set(ms, fn); return interval(fn, ms); };
-    try { delete require.cache[require.resolve('../src/extension')]; require('../src/extension').activate(context); }
-    finally { Module._load = loader; global.setInterval = interval; }
+    function start() {
+        const loader = Module._load, interval = global.setInterval;
+        Module._load = function(name, parent, ...rest) {
+            if (parent?.filename.endsWith('/src/extension.js')) {
+                if (name === 'vscode') return vscode;
+                if (name === 'node:os') return {...os, homedir: () => home};
+                if (name === './client') return {request};
+                if (name === './receiver') return {identity: async () => ({}), startReceiver: async options => { receiver = options; return {port: 1234, ...disposable()}; }};
+            }
+            return loader.call(this, name, parent, ...rest);
+        };
+        global.setInterval = (fn, ms) => { intervals.set(ms, fn); return interval(fn, ms); };
+        try { delete require.cache[require.resolve('../src/extension')]; require('../src/extension').activate(context); }
+        finally { Module._load = loader; global.setInterval = interval; }
+    }
+    start();
     t.after(() => context.subscriptions.forEach(item => item.dispose()));
     await settle();
     return {home, state, calls, messages, commands, vscode, intervals,
@@ -72,6 +76,11 @@ async function harness(t) {
         updatePhone(source) { remote = {...remote, source, revision: remote.revision + 1}; },
         editorOpen(value) { editorOpen = value; },
         async pair() { await receiver.connected(endpoint, 'test-token'); await settle(); },
+        async restartOffline() {
+            context.subscriptions.forEach(item => item.dispose());
+            context.subscriptions = []; intervals.clear(); reachable = false;
+            start(); await settle();
+        },
     };
 }
 
@@ -87,6 +96,23 @@ test('pairing reveals sidebar/catalog without downloading; selection opens manag
     assert.ok(open.args[0].fsPath.startsWith(path.join(h.home, '.Macrion') + path.sep));
     assert.deepEqual(open.args[1], {forceReuseWindow: true});
     assert.equal((await readProject(open.args[0].fsPath)).payload.source, initial.source);
+    assert.equal(h.uploads, 0);
+});
+test('activation upgrades an existing open macro offline without changing local work or uploading', async t => {
+    const h = await harness(t); await h.pair();
+    await h.commands.get('macrion.openMacro')(h.provider.getChildren()[0]);
+    const root = h.calls.find(call => call.command === 'vscode.openFolder').args[0].fsPath;
+    await fs.unlink(path.join(root, '.macrion/typings/__builtins__.pyi'));
+    await fs.writeFile(path.join(root, '.macrion/typings/macrion/__init__.pyi'), '# outdated');
+    await fs.writeFile(path.join(root, 'program.py'), 'macro.sleep(2)\n');
+    const before = await readProject(root);
+    h.vscode.workspace.workspaceFolders = [{uri: file(root)}];
+    h.vscode.workspace.textDocuments = [{uri: file(path.join(root, 'program.py')), isDirty: true}];
+    await h.restartOffline();
+    assert.match(await fs.readFile(path.join(root, '.macrion/typings/__builtins__.pyi'), 'utf8'), /macro: _MacrionMacro/);
+    assert.equal(await fs.readFile(path.join(root, '.macrion/typings/macrion/__init__.pyi'), 'utf8'),
+        await fs.readFile(path.join(__dirname, '../typings/macrion/__init__.pyi'), 'utf8'));
+    assert.deepEqual(await readProject(root), before);
     assert.equal(h.uploads, 0);
 });
 test('live pull protects drafts, applies phone saves, avoids upload echo and retries editor lock', async t => {

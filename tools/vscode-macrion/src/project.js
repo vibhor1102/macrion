@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {createHash, randomUUID} = require('node:crypto');
 const {MAX_BYTES} = require('./client');
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
 function utf8(bytes) { return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes); }
@@ -54,6 +54,32 @@ async function writeConnection(root, config) {
     await fs.writeFile(temp, JSON.stringify(config, null, 2) + '\n', {mode: 0o600});
     await fs.rename(temp, target);
 }
+/** Editor metadata is extension-owned and does not change macro content/revision. */
+async function updateProjectTypings(root, typings) {
+    const realRoot = await fs.realpath(root);
+    const directory = path.join(root, '.macrion/typings');
+    // Validate each parent before creating children or writing any files. A user
+    // symlink must not redirect generated metadata outside the managed folder.
+    for (const relative of ['.macrion', '.macrion/typings', '.macrion/typings/macrion']) {
+        const parent = path.join(root, relative);
+        try { await fs.mkdir(parent); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+        if (!(await fs.realpath(parent)).startsWith(realRoot + path.sep)) throw Error('Type definitions must stay inside this macro folder.');
+    }
+    const builtins = await fs.readFile(path.join(__dirname, '../typings/__builtins__.pyi'), 'utf8');
+    for (const [relative, content] of [['macrion/__init__.pyi', typings], ['__builtins__.pyi', builtins]]) {
+        const target = path.join(directory, relative);
+        try {
+            const stat = await fs.lstat(target);
+            if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Type definitions must be regular files.');
+            if (await fs.readFile(target, 'utf8') === content) continue;
+        } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        const temp = target + '.' + randomUUID() + '.tmp';
+        try {
+            await fs.writeFile(temp, content, {flag: 'wx'});
+            await fs.rename(temp, target);
+        } finally { await fs.rm(temp, {force: true}); }
+    }
+}
 async function createProject(parent, document, endpoint, typings) {
     if (document.protocol !== 1) throw Error('Unsupported macro document.');
     const config = validateConnection({id: document.id, revision: document.revision, fingerprint: endpoint.fingerprint, syncedHash: contentHash(document)});
@@ -67,7 +93,6 @@ async function createProject(parent, document, endpoint, typings) {
         try { await fs.mkdir(root); break; } catch (error) { if (error.code !== 'EEXIST') throw error; }
     }
     try {
-        await fs.mkdir(path.join(root, '.macrion/typings/macrion'), {recursive: true});
         await fs.mkdir(path.join(root, 'images'));
         await fs.writeFile(path.join(root, 'program.py'), document.source);
         await fs.writeFile(path.join(root, 'resources.json'), JSON.stringify(document.resources, null, 2) + '\n');
@@ -77,7 +102,7 @@ async function createProject(parent, document, endpoint, typings) {
             if (bytes.length > 4 * 1024 * 1024) throw Error('Image resource is too large.');
             await fs.writeFile(path.join(root, `images/${id}.bin`), bytes);
         }
-        await fs.writeFile(path.join(root, '.macrion/typings/macrion/__init__.pyi'), typings);
+        await updateProjectTypings(root, typings);
         await fs.writeFile(path.join(root, 'pyrightconfig.json'), JSON.stringify({stubPath: '.macrion/typings', pythonVersion: '3.14'}, null, 2) + '\n');
         await fs.writeFile(path.join(root, '.gitignore'), '.macrion/connection.json\n.macrion/connection.json.tmp\n__pycache__/\n');
         await fs.mkdir(path.join(root, '.vscode'));
@@ -88,4 +113,4 @@ async function createProject(parent, document, endpoint, typings) {
         return root;
     } catch (error) { await fs.rm(root, {recursive: true, force: true}); throw error; }
 }
-module.exports = {imageIds, readProject, createProject, writeConnection, validateConnection, contentHash, isMacroFile, UUID};
+module.exports = {imageIds, readProject, createProject, writeConnection, updateProjectTypings, validateConnection, contentHash, isMacroFile, UUID};
