@@ -32,4 +32,5 @@
     <string name="advanced_native_move_down">Move down</string>
     <string name="advanced_native_focus">Focus branch</string>
     <string name="advanced_add_else">Add Else</string>
+    <string name="advanced_startup_description">Runs once when macro starts</string>
 </resources>

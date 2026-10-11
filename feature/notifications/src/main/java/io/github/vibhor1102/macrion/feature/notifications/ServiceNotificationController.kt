@@ -43,6 +43,7 @@ class ServiceNotificationController(
     private val settingsRepository: SettingsRepository,
     private val appComponentsProvider: AppComponentsProvider,
     listener: ServiceNotificationListener,
+    private val notificationId: Int = NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID,
 ) {
 
     private val notificationManager: NotificationManagerCompat =
@@ -124,13 +125,14 @@ class ServiceNotificationController(
         Log.i(TAG, "Updating notification: $state")
 
         builder.updateState(context, state)
-        notificationManager.notify(NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID, builder.build())
+        notificationManager.notify(notificationId, builder.build())
     }
 
     fun destroyNotification() {
         nightModeReceiver.unregister()
         notificationActionReceiver.unregister()
         notificationBuilder = null
+        notificationState = null
 
         Log.i(TAG, "Notification destroyed")
     }

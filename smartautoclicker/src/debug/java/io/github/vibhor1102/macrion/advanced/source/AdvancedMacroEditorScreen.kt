@@ -299,7 +299,8 @@ internal fun AdvancedMacroEditorScreen(
             bottomBar = { if (!rail) EditorNavigation(ui, false, !busy) },
             snackbarHost = { SnackbarHost(snackbar) },
             floatingActionButton = {
-                if (ui.destination == AdvancedNativeDestination.EDITOR && canEdit) {
+                if (ui.destination == AdvancedNativeDestination.EDITOR && canEdit &&
+                    (ui.outline.units.any { it.functionName != null } || ui.outline.rows.any { it is AdvancedEditorOutlineRow.Step })) {
                     androidx.compose.material3.FloatingActionButton(onClick = {
                         (ui.outline.focusPath.lastOrNull()?.block ?: ui.outline.selectedUnit?.block)?.let { insertStep(it) }
                     }) { Icon(painterResource(UiR.drawable.ic_add), stringResource(R.string.advanced_native_add)) }
@@ -322,10 +323,13 @@ internal fun AdvancedMacroEditorScreen(
                                 ListItem(
                                     headlineContent = { Text(ui.outline.selectedUnit?.title.orEmpty(), maxLines = 1,
                                         overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = if (ui.outline.selectedUnit?.functionName == null) ({
+                                        Text(stringResource(R.string.advanced_startup_description))
+                                    }) else null,
                                     leadingContent = { Icon(painterResource(if (ui.outline.selectedUnit?.functionName == null)
                                         R.drawable.ic_advanced_code else R.drawable.ic_advanced_function), null) },
                                     trailingContent = { Row {
-                                        IconButton(enabled = canEdit, onClick = {
+                                        if (ui.outline.selectedUnit?.statement != null) IconButton(enabled = canEdit, onClick = {
                                             val unit = ui.outline.selectedUnit
                                             if (unit?.statement != null) analysis.rootBlock?.let { editStep(unit.statement, it) }
                                             else ui.destination = AdvancedNativeDestination.SETTINGS
@@ -342,6 +346,15 @@ internal fun AdvancedMacroEditorScreen(
                                         Icon(painterResource(UiR.drawable.ic_back), null, Modifier.size(20.dp))
                                         Text(ui.outline.focusPath.last().title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                }
+                                if (ui.outline.units.none { it.functionName != null } &&
+                                    ui.outline.rows.none { it is AdvancedEditorOutlineRow.Step }) {
+                                    TextButton(enabled = canEdit, onClick = {
+                                        ui.flowName = ""; ui.flowStartup = true; ui.flowCreation = true
+                                    }, modifier = Modifier.padding(16.dp)) {
+                                        Icon(painterResource(UiR.drawable.ic_add), null)
+                                        Text(stringResource(R.string.advanced_add_flow), Modifier.padding(start = 8.dp))
                                     }
                                 }
                                 val listKey = ui.outline.selectedUnit?.key.orEmpty() + "/" +
@@ -580,6 +593,9 @@ private fun EditorUnitPicker(ui: AdvancedMacroEditorUiState, onDismiss: () -> Un
                 }
                 items(ui.outline.units.sortedBy { it.functionName == null }, key = { it.key }) { unit ->
                     ListItem(headlineContent = { Text(unit.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = if (unit.functionName == null) ({
+                            Text(stringResource(R.string.advanced_startup_description))
+                        }) else null,
                         leadingContent = { Icon(painterResource(if (unit.functionName == null)
                             R.drawable.ic_advanced_code else R.drawable.ic_advanced_function), null) },
                         trailingContent = { if (unit.key == ui.outline.selectedUnit?.key)

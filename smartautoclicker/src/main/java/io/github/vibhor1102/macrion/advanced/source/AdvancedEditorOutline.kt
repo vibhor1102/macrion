@@ -87,6 +87,7 @@ class AdvancedEditorOutlineController {
     private var blockKeys: Map<String, String> = emptyMap()
     private var nextKey = 0L
     private var selectedKey: String? = null
+    private var unitExplicitlySelected = false
     private var focusedKey: String? = null
     private var collapsed = emptySet<String>()
     private var units = emptyList<AdvancedEditorUnit>()
@@ -154,7 +155,8 @@ class AdvancedEditorOutlineController {
         identityAnalysis = analysis.copy(rootBlock = root)
         collapsed = collapsed.intersect(usedKeys)
         units = buildUnits(root)
-        if (units.none { it.key == selectedKey }) {
+        if (units.none { it.key == selectedKey } ||
+            (selectedKey == PROGRAM_KEY && !unitExplicitlySelected && units.any { it.routineLabels.isNotEmpty() || it.statement?.flowLabel != null })) {
             selectedKey = units.firstOrNull { it.routineLabels.isNotEmpty() }?.key
                 ?: units.firstOrNull { it.functionName != null }?.key ?: PROGRAM_KEY
             focusedKey = null
@@ -163,6 +165,9 @@ class AdvancedEditorOutlineController {
     }
 
     fun selectUnit(key: String): AdvancedEditorOutlineState {
+        if (units.any { it.key == key }) {
+            unitExplicitlySelected = true
+        }
         if (units.any { it.key == key } && selectedKey != key) {
             selectedKey = key
             focusedKey = null
@@ -247,7 +252,7 @@ class AdvancedEditorOutlineController {
                 as? PythonSourceValue.TextLiteral ?: return@mapNotNull null
             name.name to label.value
         }.groupBy({ it.first }, { it.second })
-        return listOf(AdvancedEditorUnit(PROGRAM_KEY, "Setup", null, emptyList(), null, root)) +
+        return listOf(AdvancedEditorUnit(PROGRAM_KEY, "Startup", null, emptyList(), null, root)) +
             root.statements.mapNotNull { statement ->
                 if (statement.kind !in functionKinds) return@mapNotNull null
                 val name = functionHeader.find(statement.title)?.groupValues?.get(1)

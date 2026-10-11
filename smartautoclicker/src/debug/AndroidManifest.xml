@@ -2,9 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <application>
-        <activity
-            android:name="io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity"
-            android:exported="false" />
         <service
             android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofHostService"
             android:exported="false"

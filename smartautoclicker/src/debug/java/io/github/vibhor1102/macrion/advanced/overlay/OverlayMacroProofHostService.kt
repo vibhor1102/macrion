@@ -16,9 +16,6 @@ import android.util.Log
 import androidx.annotation.MainThread
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
-import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationAction
-import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationController
-import io.github.vibhor1102.macrion.advanced.notifications.AdvancedMacroNotificationIntents
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofController
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofState
 import io.github.vibhor1102.macrion.advanced.proof.PythonWorkerProofStatus
@@ -67,28 +64,51 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.Pos
 import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
+import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
+import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
+import io.github.vibhor1102.macrion.feature.notifications.ServiceNotificationController
+import io.github.vibhor1102.macrion.feature.notifications.ServiceNotificationListener
+import io.github.vibhor1102.macrion.localservice.NotificationDismissAction
+import io.github.vibhor1102.macrion.localservice.determineNotificationDismissAction
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import javax.inject.Inject
 
 /** Internal alpha: capture/overlay stay loaded while every Play owns a fresh, disposable worker. */
 @AndroidEntryPoint
-internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncherHost {
+internal class OverlayMacroProofHostService : Service() {
     @Inject lateinit var recorder: DisplayRecorder
     @Inject lateinit var actions: AndroidActionExecutor
     @Inject lateinit var displayConfig: DisplayConfigManager
     @Inject lateinit var accessibilityConnection: LocalAccessibilityServiceConnection
     @Inject lateinit var overlays: OverlayManager
     @Inject lateinit var ocrModelsRepository: OCRModelsRepository
+    @Inject lateinit var settingsRepository: SettingsRepository
+    @Inject lateinit var appComponentsProvider: AppComponentsProvider
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val nativeDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "Macrion-overlay-proof").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val mutableState = MutableStateFlow(OverlayMacroProofState())
-    override val state: StateFlow<OverlayMacroProofState> = mutableState.asStateFlow()
+    val state: StateFlow<OverlayMacroProofState> = mutableState.asStateFlow()
     private val localBinder = LocalBinder()
     private var active: LoadedSession? = null
     private var destroyed = false
-    private val notifications by lazy { AdvancedMacroNotificationController(this) }
+    private val notifications by lazy {
+        ServiceNotificationController(this, settingsRepository, appComponentsProvider,
+            object : ServiceNotificationListener {
+                override fun onPlay() = play()
+                // Advanced currently resumes by starting a fresh run, like the existing Smart engine.
+                override fun onPause() = stopRun()
+                override fun onShow() = showMenu()
+                override fun onHide() = hideMenu()
+                override fun onStop() = close()
+                override fun onSwitch() = openScenarioSwitcherAfterStop()
+                override fun onDismiss() = onNotificationDismissed()
+            }, notificationId = NotificationIds.ADVANCED_FOREGROUND_SERVICE_NOTIFICATION_ID)
+    }
 
     inner class LocalBinder : Binder() {
         val service: OverlayMacroProofHostService get() = this@OverlayMacroProofHostService
@@ -102,12 +122,6 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val session = active
         if (session == null) stopSelf(startId)
-        else when (AdvancedMacroNotificationIntents.readAuthorizedAction(intent, state.value, session.token)) {
-            AdvancedMacroNotificationAction.PLAY -> play()
-            AdvancedMacroNotificationAction.STOP_RUN -> stopRun()
-            AdvancedMacroNotificationAction.CLOSE_OVERLAY -> close()
-            null -> Unit
-        }
         return START_NOT_STICKY
     }
 
@@ -129,7 +143,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
 
     /** An Advanced alpha macro is owned by the service and can follow the user into another app. */
     @MainThread
-    override fun loadGeneral(
+    fun loadGeneral(
         resultCode: Int,
         data: Intent,
         displaySize: Point,
@@ -215,11 +229,17 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         try {
             ContextCompat.startForegroundService(this, Intent(this, OverlayMacroProofHostService::class.java))
             startForegroundMediaProjectionServiceCompat(
-                AdvancedMacroNotificationController.NOTIFICATION_ID, notifications.create(state.value, session.token),
+                NotificationIds.ADVANCED_FOREGROUND_SERVICE_NOTIFICATION_ID,
+                notifications.createNotification(this, state.value.macroName, state.value.isRunning, !overlays.isOverlayStackHidden()),
             )
             session.notificationObservation = scope.launch {
-                state.collect { current ->
-                    if (active === session) notifications.update(current, session.token)
+                combine(state, overlays.isStackHidden) { current, hidden ->
+                    Triple(current.macroName, current.isRunning, !hidden)
+                }.distinctUntilChanged().collect { (name, running, visible) ->
+                    if (active === session) {
+                        notifications.updateScenarioName(this@OverlayMacroProofHostService, name)
+                        notifications.updateNotification(this@OverlayMacroProofHostService, running, visible)
+                    }
                 }
             }
             displayConfig.startMonitoring(this)
@@ -314,9 +334,43 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         active?.takeIf { !it.closing }?.coordinator?.stop()
     }
 
+    private fun showMenu() {
+        if (active?.closing != false) return
+        overlays.restoreVisibility()
+    }
+
+    private fun hideMenu() {
+        if (active?.closing != false) return
+        overlays.hideAll()
+    }
+
+    private fun onNotificationDismissed() {
+        if (active?.closing != false) return
+        when (determineNotificationDismissAction(overlays.isOverlayStackHidden(),
+            state.value.isRunning, overlays.hasOverlayAboveRoot())) {
+            NotificationDismissAction.DO_NOTHING -> Unit
+            NotificationDismissAction.RESTORE_OVERLAY -> showMenu()
+            NotificationDismissAction.STOP_SCENARIO -> close()
+        }
+    }
+
+    private fun openScenarioSwitcherAfterStop() {
+        val session = active?.takeIf { !it.closing && it.generalOverlay } ?: return
+        if (session.notificationSwitch?.isActive == true) return
+        session.notificationSwitch = scope.launch {
+            stopRun()
+            val stopped = withTimeoutOrNull(5_000) { state.first { !it.isRunning } }
+            if (stopped != null && active === session && !session.closing) {
+                showMenu()
+                openScenarioSwitcher()
+            }
+        }
+    }
+
     private fun openScenarioSwitcher() {
         val session = active ?: return
         if (!session.generalOverlay || !state.value.canEditMacro || session.closing) return
+        if (overlays.getBackStackTop() is ScreenScenarioSwitchDialog) return
         overlays.navigateTo(checkNotNull(session.overlayContext), ScreenScenarioSwitchDialog("advanced:${session.macroId}") { choice ->
             if (choice is ScreenScenarioChoice.Smart)
                 return@ScreenScenarioSwitchDialog switchToSmart(choice.scenario)
@@ -725,7 +779,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
     }
 
     @MainThread
-    override fun close() {
+    fun close() {
         Log.d(TAG, "Close requested: phase=${state.value.phase}, run=${state.value.run.status}")
         active?.let { session ->
             if (!session.closing) finish(session, null)
@@ -826,7 +880,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                     displayConfig.stopMonitoring()
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                notifications.destroy()
+                notifications.destroyNotification()
                 stopSelf()
             }
         }
@@ -875,10 +929,11 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
                     if (!session.preserveCapture) displayConfig.stopMonitoring()
                     session.ready?.recycle()
                     session.done?.recycle()
+                    session.notificationSwitch?.cancel()
                     session.notificationObservation?.cancelAndJoin()
                     if (!session.preserveCapture) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
-                        notifications.destroy()
+                        notifications.destroyNotification()
                     }
                     if (!session.preserveCapture) ScreenProofReservation.release(session.owner)
                     if (active === session) {
@@ -960,6 +1015,7 @@ internal class OverlayMacroProofHostService : Service(), AdvancedOverlayLauncher
         var observation: Job? = null
         var accessibilityObservation: Job? = null
         var notificationObservation: Job? = null
+        var notificationSwitch: Job? = null
         var preserveCapture = false
         var cleanup: Job? = null
         var settingsUpdate: Job? = null

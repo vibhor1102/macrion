@@ -11,6 +11,9 @@ class NotificationIds @Inject constructor() {
         /** The identifier for the foreground notification of the Macrion accessibility service. */
         const val FOREGROUND_SERVICE_NOTIFICATION_ID = 1
 
+        /** Separate foreground owner during a capture handoff; both use the shared notification UI. */
+        const val ADVANCED_FOREGROUND_SERVICE_NOTIFICATION_ID = 3
+
         /** The start of the range for the notifications for an action. New ids goes incrementally one by one */
         private const val USER_NOTIFICATION_IDS_START = 100
         /** The start of the range for the notifications group summary. New ids are decremental one by one */

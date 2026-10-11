@@ -16,10 +16,10 @@ object AdvancedAlphaNavigation {
     const val MAX_NAME_LENGTH = 60
 
     fun isAvailable(context: Context): Boolean = BuildConfig.LOCAL_DIAGNOSTICS &&
-        Intent().setComponent(ComponentName(context.packageName, OVERLAY_ACTIVITY)).resolveActivity(context.packageManager) != null
+        context.packageManager.resolveService(Intent().setComponent(ComponentName(context.packageName, OVERLAY_SERVICE)), 0) != null
 
 
 }
 
-private const val OVERLAY_ACTIVITY =
-    "io.github.vibhor1102.macrion.advanced.overlay.GeneralMacroOverlayActivity"
+private const val OVERLAY_SERVICE =
+    "io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofHostService"
