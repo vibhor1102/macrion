@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -57,14 +58,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceCard
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
 import io.github.vibhor1102.macrion.core.ui.compose.NumericField
-import androidx.compose.material3.HorizontalDivider
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -680,8 +682,14 @@ internal fun AdvancedStepEditorScreen(
                     })
                 }
                 if (category == null) {
+                    val quickSteps = listOf(NewStepKind.Tap, NewStepKind.Swipe, NewStepKind.MultiTouch,
+                        NewStepKind.IfImage, NewStepKind.Sleep, NewStepKind.ExecutionGroup)
+                    val hasRecording = tools != null && screenDraft != null
+                    val quickCount = quickSteps.size + if (hasRecording) 1 else 0
+                    item { AdvancedStepMenuHeading(stringResource(R.string.advanced_step_quick_actions)) }
                     if (tools != null && screenDraft != null) item {
-                        AdvancedStepMenuRow(stringResource(R.string.advanced_record), UiR.drawable.ic_gesture_record, ready) {
+                        AdvancedStepMenuRow(stringResource(R.string.advanced_record), UiR.drawable.ic_gesture_record, ready,
+                            groupPosition = EditorChoiceGroupPosition.First) {
                             val currentBlock = state.analysis?.findStepBlock(block.id)
                             if (currentBlock != null) tools(AdvancedScreenTool.Branch("Record gesture", screenDraft.copy(source = state.source), currentBlock,
                                 record = true, onConfirm = { updated ->
@@ -689,13 +697,14 @@ internal fun AdvancedStepEditorScreen(
                                 }))
                         }
                     }
-                    items(listOf(NewStepKind.Tap, NewStepKind.Swipe, NewStepKind.MultiTouch,
-                        NewStepKind.IfImage, NewStepKind.Sleep, NewStepKind.ExecutionGroup)) { kind ->
-                        AdvancedStepMenuRow(stringResource(kind.title), kind.icon, ready) { choose(kind) }
+                    itemsIndexed(quickSteps) { index, kind ->
+                        AdvancedStepMenuRow(stringResource(kind.title), kind.icon, ready,
+                            groupPosition = EditorChoiceGroupPosition.of(index + if (hasRecording) 1 else 0, quickCount)) { choose(kind) }
                     }
-                    item { HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                    items(StepCategory.entries) { section ->
-                        AdvancedStepMenuRow(stringResource(section.title), section.icon, ready) { category = section }
+                    item { AdvancedStepMenuHeading(stringResource(R.string.advanced_step_categories), separate = true) }
+                    itemsIndexed(StepCategory.entries) { index, section ->
+                        AdvancedStepMenuRow(stringResource(section.title), section.icon, ready,
+                            groupPosition = EditorChoiceGroupPosition.of(index, StepCategory.entries.size)) { category = section }
                     }
                 } else {
                     items(NewStepKind.entries.filter { it.category == category && it.allowedIn(block) &&
@@ -1232,8 +1241,16 @@ internal fun AdvancedStepValueRow(label: String, summary: String, enabled: Boole
 }
 
 @Composable
-private fun AdvancedStepMenuRow(label: String, @DrawableRes icon: Int, enabled: Boolean, onClick: () -> Unit) {
-    EditorChoiceCard(title = label, icon = icon, enabled = enabled, onClick = onClick)
+private fun AdvancedStepMenuHeading(label: String, separate: Boolean = false) {
+    Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 16.dp,
+            top = if (separate) 24.dp else 8.dp, bottom = 8.dp).semantics { heading() })
+}
+
+@Composable
+private fun AdvancedStepMenuRow(label: String, @DrawableRes icon: Int, enabled: Boolean,
+    groupPosition: EditorChoiceGroupPosition? = null, onClick: () -> Unit) {
+    EditorChoiceCard(title = label, icon = icon, enabled = enabled, groupPosition = groupPosition, onClick = onClick)
 }
 
 @Composable

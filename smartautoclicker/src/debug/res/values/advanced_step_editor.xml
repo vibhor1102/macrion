@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="advanced_step_add">Add step</string>
+    <string name="advanced_step_quick_actions">Quick actions</string>
+    <string name="advanced_step_categories">Categories</string>
     <string name="advanced_step_edit">Edit step</string>
     <string name="advanced_step_apply">Apply</string>
     <string name="advanced_step_back">Back</string>
