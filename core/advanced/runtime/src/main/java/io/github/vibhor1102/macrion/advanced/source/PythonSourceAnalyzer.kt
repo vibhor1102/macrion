@@ -227,6 +227,7 @@ data class PythonSourceArgument(val value: PythonSourceValue, val name: String? 
 
 /** Values for bundled templates, never arbitrary generated source or evaluated expressions. */
 sealed interface PythonSourceTemplate {
+    data class DeviceAction(val method: String, val arguments: List<PythonSourceArgument>) : PythonSourceTemplate
     data class Gesture(val strokes: String) : PythonSourceTemplate
     data class Report(val text: String) : PythonSourceTemplate
     data class ReportValue(val value: PythonSourceValue) : PythonSourceTemplate
@@ -762,6 +763,8 @@ private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
             }
         is PythonSourceTemplate.Call -> put("kind", "call").put("name", template.name)
             .apply { if (template.arguments.isNotEmpty()) put("arguments", PythonSourceValueSerializer(63).arguments(template.arguments, 2)) }
+        is PythonSourceTemplate.DeviceAction -> put("kind", "device_action").put("method", template.method)
+            .put("arguments", PythonSourceValueSerializer(62).arguments(template.arguments, 2))
         is PythonSourceTemplate.MethodCall -> {
             val expression = PythonSourceValue.MethodCall(template.receiver, template.method, template.arguments)
             val serialized = PythonSourceValueSerializer().serialize(expression)

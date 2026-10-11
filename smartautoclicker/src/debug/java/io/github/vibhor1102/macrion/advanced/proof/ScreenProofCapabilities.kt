@@ -55,6 +55,7 @@ internal class ScreenProofCapabilities(
     private val targetGeometry = ownedImageTargets?.associate { it.id to it.geometry } ?: emptyMap()
     private val colorTargets = ownedColorTargets.map { it.copy(area = it.area.copy()) }.associateBy { it.id }
     private val textTargets = ownedTextTargets.map { it.copy(area = it.area?.copy()) }.associateBy { it.id }
+    private val deviceActions = AdvancedDeviceActions(actions)
     private val nativeMutex = Mutex()
     private val gestureMutex = Mutex()
     private var detector: ImageDetector? = null
@@ -139,6 +140,10 @@ internal class ScreenProofCapabilities(
             "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(arguments, gestureArea))
             "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
             "read_setting" -> readSetting(arguments.getString("key"))
+            in AdvancedDeviceActions.operations -> deviceActions.execute(operation, arguments) {
+                ensureSessionUsable()
+                check(!closed) { "The macro session has ended." }
+            }
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
         }
     }

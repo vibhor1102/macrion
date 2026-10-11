@@ -104,7 +104,7 @@ class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigThe
                     items(ui.sounds, key = { it.uri }) { sound ->
                         val isSelected = sound.uri == ui.selectedUri
                         val isPlaying = sound.uri == ui.playingPreviewUri
-                        SoundItemRow(
+                        NotificationSoundChoiceRow(
                             sound = sound,
                             isSelected = isSelected,
                             isPlaying = isPlaying,
@@ -144,44 +144,6 @@ class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigThe
         }
     }
 
-    @Composable
-    private fun SoundItemRow(
-        sound: NotificationSoundItem,
-        isSelected: Boolean,
-        isPlaying: Boolean,
-        onSelect: () -> Unit,
-        onTogglePreview: () -> Unit,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onSelect)
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(
-                selected = isSelected,
-                onClick = onSelect,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = sound.title,
-                style = if (isSelected) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onTogglePreview) {
-                Icon(
-                    painter = painterResource(
-                        if (isPlaying) R.drawable.ic_stop else R.drawable.ic_play_arrow
-                    ),
-                    contentDescription = null,
-                    tint = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-
     private fun finishSelection() {
         viewModel.stopPreview()
         super.back()
@@ -190,5 +152,43 @@ class NotificationSoundSelectionDialog : OverlayDialog(R.style.ScenarioConfigThe
     override fun back() {
         viewModel.stopPreview()
         super.back()
+    }
+}
+
+@Composable
+fun NotificationSoundChoiceRow(
+    sound: NotificationSoundItem,
+    isSelected: Boolean,
+    isPlaying: Boolean,
+    onSelect: () -> Unit,
+    onTogglePreview: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = isSelected,
+            onClick = onSelect,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = sound.title,
+            style = if (isSelected) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onTogglePreview) {
+            Icon(
+                painter = painterResource(
+                    if (isPlaying) R.drawable.ic_stop else R.drawable.ic_play_arrow
+                ),
+                contentDescription = null,
+                tint = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

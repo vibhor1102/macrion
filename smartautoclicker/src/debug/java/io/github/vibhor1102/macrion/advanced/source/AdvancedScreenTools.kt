@@ -24,6 +24,7 @@ import org.json.JSONObject
 
 /** Requests keep the owning editor alive; result callbacks belong to its current child draft. */
 internal sealed interface AdvancedScreenTool {
+    data class ExternalAction(val onConfirm: (String) -> Unit) : AdvancedScreenTool
     data class Position(val description: ItemBriefDescription, val onConfirm: (ItemBriefDescription) -> Unit) : AdvancedScreenTool
     data class Capture(val color: Boolean, val onConfirm: (Rect, Bitmap, Int, Int) -> Unit) : AdvancedScreenTool
     data class Branch(val title: String, val draft: AdvancedMacroDraft, val block: PythonSourceBlock,

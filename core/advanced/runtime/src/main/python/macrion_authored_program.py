@@ -137,6 +137,32 @@ class _Macro:
     def gesture(self, strokes):
         return self._runtime.action("Recorded gesture", fn=lambda: self._capabilities.gesture(strokes))
 
+    def _device_action(self, operation, **options):
+        return self._runtime.action(operation, fn=lambda: self._capabilities.device_action(operation, **options))
+
+    def write_text(self, text, validate=False):
+        return self._device_action("write_text", text=text, validate=validate)
+
+    def system_action(self, action):
+        return self._device_action("system_action", action=action)
+
+    def external_action(self, name):
+        return self._device_action("external_action", name=name)
+
+    def notify(self, title, message, importance=3):
+        return self._device_action("notify", title=title, message=message, importance=importance)
+
+    def play_sound(self, uri):
+        return self._device_action("play_sound", uri=uri)
+
+    def capture_screenshot(self, folder_uri=None, folder_name=None):
+        return self._device_action("capture_screenshot", folder_uri=folder_uri, folder_name=folder_name)
+
+    def send_intent(self, action, broadcast=False, component=None, data=None, flags=0, extras=None):
+        return self._device_action("send_intent", action=action, broadcast=broadcast,
+                                   component=component, data=data, flags=flags,
+                                   extras={} if extras is None else extras)
+
     def stop_macro(self):
         return self._runtime.stop_macro()
 

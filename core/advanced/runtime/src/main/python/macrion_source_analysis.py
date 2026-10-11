@@ -826,7 +826,9 @@ def _validate_entry_results(value, entries):
 
 def _action_arguments(call, entry_results):
     """Offer exact inputs of known actions, named calls and fully recognized bounded methods."""
-    known = {"report", "sleep", "tap", "swipe", "start_routine", "parallel"}
+    known = {"report", "sleep", "tap", "swipe", "start_routine", "parallel",
+             "write_text", "system_action", "external_action", "notify", "play_sound",
+             "capture_screenshot", "send_intent"}
     named_or_macro = isinstance(call.func, ast.Name) or any(_macro_call(call, method) for method in known)
     if any(isinstance(argument, ast.Starred) for argument in call.args) or \
             any(option.arg is None for option in call.keywords) or \
@@ -1718,6 +1720,14 @@ def _template_source(template, tree, block):
         return ", duration=" + _value_source(template["duration"], budget) if "duration" in template else ""
 
     kind = template.get("kind")
+    if kind == "device_action":
+        require_keys({"method", "arguments"})
+        if template["method"] not in {"write_text", "system_action", "external_action", "notify", "play_sound",
+                                      "capture_screenshot", "send_intent"}:
+            raise ValueError("Choose a supported Android action")
+        rendered = _value_source({"kind": "method_call", "receiver": {"kind": "reference", "name": "macro"},
+                                  "method": template["method"], "arguments": template["arguments"]})
+        return "macro." + rendered.removeprefix("(macro).")
     if kind == "report":
         require_keys({"text"})
         return "macro.report(" + repr(text("text")) + ")"

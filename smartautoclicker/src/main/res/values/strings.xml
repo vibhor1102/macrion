@@ -263,7 +263,7 @@
     <string name="advanced_add_flow">Add flow</string>
     <string name="advanced_flow_startup">Run when macro starts</string>
     <string name="advanced_screen_edit">Edit on screen</string>
-    <string name="advanced_record">Record</string>
+    <string name="advanced_record">Record gesture</string>
     <string name="advanced_swipe">Swipe</string>
     <string name="advanced_screen_position">Screen position</string>
     <string name="advanced_capture_image">Capture image</string>
@@ -277,7 +277,7 @@
     <string name="advanced_gesture_start">Start delay (seconds)</string>
     <string name="advanced_gesture_invalid_timing">Each touch needs a positive duration and must end within 60 seconds.</string>
     <string name="advanced_step_options">Edit options</string>
-    <string name="advanced_if_image">If image detected</string>
+    <string name="advanced_if_image">Detect image</string>
     <string name="advanced_branch_actions">Actions</string>
     <string name="advanced_native_discard_title">Discard changes?</string>
     <string name="advanced_native_discard_message">Your unsaved changes will be lost.</string>

@@ -92,7 +92,10 @@ internal fun AdvancedValueEditorScreen(
     val originalValue by retained.state("originalValue", tracksEdits = false) { initialValue }
     val originalDraft by retained.state("originalDraft", tracksEdits = false) { originalValue.toAdvancedValueDraft() }
     var draft by retained.state("draft") { originalDraft }
-    var page by retained.state<ValuePage?>("page", tracksEdits = false) { null }
+    var page by retained.state<ValuePage?>("page", tracksEdits = false) {
+        if (originalDraft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR) && originalDraft.text.isBlank())
+            ValuePage.RESOURCE else null
+    }
     var argumentIndex by retained.state<Int?>("argumentIndex", tracksEdits = false) { null }
     var editTimeout by retained.state("editTimeout", tracksEdits = false) { false }
     var editScreenConditions by retained.state("editScreenConditions", tracksEdits = false) { false }
@@ -507,11 +510,9 @@ private fun ValueRow(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    ListItem(headlineContent = { Text(title) }, supportingContent = summary?.let { {
-        Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    } }, leadingContent = { Icon(painterResource(icon), null) }, trailingContent = {
-        Icon(painterResource(R.drawable.ic_chevron_right), null)
-    }, modifier = Modifier.clickable(enabled = enabled, onClick = onClick))
+    io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceCard(
+        title = title, description = summary, icon = icon, enabled = enabled, onClick = onClick)
+
 }
 
 @Composable

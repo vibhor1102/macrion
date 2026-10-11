@@ -18,6 +18,7 @@ data class AdvancedEditorUnit(
 
 enum class AdvancedEditorSymbol {
     IF, REPEAT, WHILE, FOR_EACH, FUNCTION, GROUP, TAP, SWIPE, WAIT, REPORT,
+    TEXT, SYSTEM, EXTERNAL, SOUND, SCREENSHOT, INTENT,
     START_ROUTINE, PARALLEL, STOP, ASSIGN, CALL, RETURN, BREAK, CONTINUE, IMPORT, CODE,
 }
 
@@ -334,8 +335,15 @@ class AdvancedEditorOutlineController {
                             result.binding == tap.binding && result.alias == tap.alias
                         }?.targetId
                     }
-                    AdvancedEditorSymbol.TAP to summary("Tap", target ?: short(value("argument/0")))
+                    AdvancedEditorSymbol.TAP to summary("Click", target ?: short(value("argument/0")))
                 }
+                "write_text" -> AdvancedEditorSymbol.TEXT to summary("Write text", short(value("keyword/text") ?: value("argument/0")))
+                "system_action" -> AdvancedEditorSymbol.SYSTEM to summary("System action", short(value("keyword/action") ?: value("argument/0")))
+                "external_action" -> AdvancedEditorSymbol.EXTERNAL to summary("External action", short(value("keyword/name") ?: value("argument/0")))
+                "notify" -> AdvancedEditorSymbol.REPORT to summary("Notification", short(value("keyword/title") ?: value("argument/0")))
+                "play_sound" -> AdvancedEditorSymbol.SOUND to "Play sound"
+                "capture_screenshot" -> AdvancedEditorSymbol.SCREENSHOT to "Capture screenshot"
+                "send_intent" -> AdvancedEditorSymbol.INTENT to summary("Intent", short(value("keyword/action") ?: value("argument/0")))
                 "swipe" -> AdvancedEditorSymbol.SWIPE to "Swipe"
                 "gesture" -> AdvancedEditorSymbol.SWIPE to "Recorded gesture"
                 "sleep", "wait_for" -> AdvancedEditorSymbol.WAIT to "Wait"

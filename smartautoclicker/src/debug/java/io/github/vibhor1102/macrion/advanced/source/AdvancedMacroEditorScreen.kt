@@ -786,6 +786,12 @@ private fun AdvancedEditorSymbol.drawable(): Int = when (this) {
     AdvancedEditorSymbol.GROUP -> UiR.drawable.ic_folder
     AdvancedEditorSymbol.TAP -> UiR.drawable.ic_click
     AdvancedEditorSymbol.SWIPE -> UiR.drawable.ic_swipe
+    AdvancedEditorSymbol.TEXT -> UiR.drawable.ic_action_set_text
+    AdvancedEditorSymbol.SYSTEM -> UiR.drawable.ic_action_system
+    AdvancedEditorSymbol.EXTERNAL -> UiR.drawable.ic_external_action
+    AdvancedEditorSymbol.SOUND -> UiR.drawable.ic_action_play_sound
+    AdvancedEditorSymbol.SCREENSHOT -> UiR.drawable.ic_action_screenshot
+    AdvancedEditorSymbol.INTENT -> UiR.drawable.ic_intent
     AdvancedEditorSymbol.WAIT -> UiR.drawable.ic_wait
     AdvancedEditorSymbol.REPORT -> UiR.drawable.ic_action_notification
     AdvancedEditorSymbol.START_ROUTINE -> UiR.drawable.ic_play_arrow

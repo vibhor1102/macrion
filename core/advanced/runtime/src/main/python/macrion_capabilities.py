@@ -208,6 +208,51 @@ class Capabilities:
         # exact half-millisecond ties round up rather than Python's even rule.
         return math.floor(seconds * 1000 + 0.5)
 
+    def device_action(self, operation, **options):
+        """Validate device inputs before dispatching to Smart's shared Android executor."""
+        schemas = {
+            "write_text": {"text", "validate"},
+            "system_action": {"action"},
+            "external_action": {"name"},
+            "notify": {"title", "message", "importance"},
+            "play_sound": {"uri"},
+            "capture_screenshot": {"folder_uri", "folder_name"},
+            "send_intent": {"action", "broadcast", "component", "data", "flags", "extras"},
+        }
+        if operation not in schemas or set(options) != schemas[operation]:
+            raise ValueError("Invalid device action fields")
+        for key, value in options.items():
+            if key in ("validate", "broadcast"):
+                if type(value) is not bool:
+                    raise TypeError(f"{key} must be a boolean")
+            elif key in ("importance", "flags"):
+                if type(value) is not int or not 0 <= value <= 2_147_483_647:
+                    raise ValueError(f"{key} must be a nonnegative Android integer")
+            elif key == "extras":
+                if not isinstance(value, dict) or len(value) > 64 or any(
+                    not isinstance(k, str) or not k or type(v) not in (bool, int, float, str)
+                    or type(v) is float and not math.isfinite(v)
+                    or type(v) is int and not -(2 ** 63) <= v < 2 ** 63
+                    for k, v in value.items()
+                ):
+                    raise ValueError("Intent extras must be named finite primitive values")
+            elif value is None and key in ("folder_uri", "folder_name", "component", "data"):
+                continue
+            elif not isinstance(value, str) or len(value) > 64_000:
+                raise ValueError(f"{key} must be bounded text")
+        if operation == "system_action" and options["action"] not in ("back", "home", "recent_apps"):
+            raise ValueError("Choose back, home or recent_apps")
+        if operation == "notify" and options["importance"] not in (2, 3, 4):
+            raise ValueError("Notification importance must be 2, 3 or 4")
+        if operation in ("external_action", "play_sound", "send_intent"):
+            key = {"external_action": "name", "play_sound": "uri", "send_intent": "action"}[operation]
+            if not options[key].strip():
+                raise ValueError(f"{key} must not be empty")
+        result = self._request(operation, options)
+        if not isinstance(result, dict) or type(result.get("completed")) is not bool:
+            raise CapabilityError("Host device action did not return a completion outcome")
+        return result["completed"]
+
     def read_setting(self, key):
         if not isinstance(key, str) or not key:
             raise ValueError("A setting key must be a nonempty string")

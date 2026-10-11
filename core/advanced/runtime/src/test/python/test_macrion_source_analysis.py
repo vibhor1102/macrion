@@ -1343,6 +1343,32 @@ class SourceAnalysisTests(unittest.TestCase):
         self.assert_structure_applied("", normalized)
         self.assertEqual("macro.tap(K['x'], K['y'])\n", normalized["analysis"]["source"])
 
+    def test_device_templates_roundtrip_as_focused_action_inputs_without_execution(self):
+        specs = {
+            "write_text": ("text", {"kind": "text", "value": "User's text\nsecond line"}),
+            "system_action": ("action", {"kind": "text", "value": "home"}),
+            "external_action": ("name", {"kind": "setting", "key": "event_name"}),
+            "notify": ("title", {"kind": "text", "value": "Done"}),
+            "play_sound": ("uri", {"kind": "text", "value": "content://sounds/1"}),
+            "capture_screenshot": ("folder_uri", {"kind": "none"}),
+            "send_intent": ("action", {"kind": "text", "value": "example.ACTION"}),
+        }
+        for method, (field, value) in specs.items():
+            with self.subTest(method=method):
+                result = self.insert("", template={"kind": "device_action", "method": method,
+                    "arguments": [{"name": field, "value": value}]})
+                self.assert_structure_applied("", result)
+                source = result["analysis"]["source"]
+                self.assertTrue(source.startswith("macro." + method + "("))
+                step = result["analysis"]["statements"][0]
+                self.assertEqual(1, len(step["expressions"]))
+                self.assertTrue(step["expressions"][0]["id"].endswith("/keyword/" + field))
+
+    def test_device_template_rejects_non_action_methods(self):
+        result = self.insert("", template={"kind": "device_action", "method": "stop_macro", "arguments": []})
+        self.assertFalse(result["applied"])
+        self.assertEqual("", result["analysis"]["source"])
+
     def test_gesture_values_generate_ordinary_calls_and_leave_runtime_type_validation_to_execution(self):
         cases = (
             ({"kind": "tap", "x": {"kind": "int", "value": 24}, "y": {"kind": "decimal", "value": 80.5}},

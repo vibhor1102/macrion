@@ -1578,6 +1578,54 @@ macro.start_routine("Observe", observe)
         result = run_source(textwrap.dedent(source), json.dumps(snapshot), output, bridge)
         return result, output, bridge
 
+    def test_device_actions_share_worker_dispatch_and_preserve_screenshot_outcome(self):
+        bridge = Bridge(lambda operation, payload: {"completed": operation != "capture_screenshot"})
+        result, output, bridge = self.run_program("""
+            def work():
+                with macro.execution_group("Device actions"):
+                    macro.write_text("Hello", validate=True)
+                    macro.system_action("back")
+                    macro.external_action("Collect")
+                    macro.notify("Finished", "Round complete", importance=4)
+                    macro.play_sound("content://settings/system/notification_sound")
+                    macro.report(macro.capture_screenshot())
+                    macro.send_intent("example.ACTION", broadcast=True, extras={"round": 3, "ready": True})
+            macro.start_routine("Work", work)
+        """, bridge)
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["False"], output.messages)
+        self.assertEqual(["write_text", "system_action", "external_action", "notify", "play_sound",
+                          "capture_screenshot", "send_intent"], [op for op, _ in bridge.requests])
+        self.assertEqual({"text": "Hello", "validate": True}, bridge.requests[0][1])
+        self.assertEqual({"round": 3, "ready": True}, bridge.requests[-1][1]["extras"])
+        self.assertIsNone(bridge.requests[5][1]["folder_uri"])
+        self.assertEqual({}, bridge.pending)
+
+    def test_invalid_device_configuration_never_reaches_android(self):
+        calls = ("macro.system_action('restart')", "macro.write_text('hello', validate=1)",
+                 "macro.notify('title', 'body', importance=5)", "macro.play_sound('')",
+                 "macro.external_action('')", "macro.send_intent('event', extras={'items': []})",
+                 "macro.send_intent('event', extras={'large': 2 ** 80})")
+        for call in calls:
+            with self.subTest(call=call):
+                result, output, bridge = self.run_program(
+                    "def work():\n    with macro.execution_group('Work'):\n        " + call +
+                    "\nmacro.start_routine('Work', work)\n")
+                self.assertEqual("error", result["status"])
+                self.assertTrue(output.errors)
+                self.assertEqual([], bridge.requests)
+
+    def test_malformed_device_reply_is_an_error_instead_of_success(self):
+        result, output, _ = self.run_program("""
+            def work():
+                with macro.execution_group("Work"):
+                    macro.system_action("home")
+            macro.start_routine("Work", work)
+        """, Bridge(lambda operation, payload: {"completed": "true"}))
+        self.assertEqual("error", result["status"])
+        self.assertTrue(output.errors)
+
     def test_real_python_functions_classes_collections_and_lambdas(self):
         result, output, _ = self.run_program('''
             # The source is executed as ordinary Python, including imports.

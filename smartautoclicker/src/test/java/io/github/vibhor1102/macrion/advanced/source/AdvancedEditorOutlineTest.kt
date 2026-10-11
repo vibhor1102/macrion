@@ -298,11 +298,11 @@ class AdvancedEditorOutlineTest {
         val condition = statement(source, "statement/0", "If", source.trimEnd(), blocks = listOf(body))
         val state = AdvancedEditorOutlineController().update(analysis(source, condition))
         val tapRow = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().last()
-        assertEquals("Tap reward_button", tapRow.summary)
+        assertEquals("Click reward_button", tapRow.summary)
         assertEquals(AdvancedEditorSymbol.TAP, tapRow.symbol)
 
         val outsideScope = AdvancedEditorOutlineController().update(analysis(source, tap))
-        assertEquals("Tap", outsideScope.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+        assertEquals("Click", outsideScope.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
     }
 
     @Test
@@ -313,7 +313,7 @@ class AdvancedEditorOutlineTest {
             PythonSourceExpression("statement/0/expression/argument/0", PythonSourceSpan(start, start + 3),
                 "100", PythonSourceValue.IntegerLiteral(100))))
         val state = AdvancedEditorOutlineController().update(analysis(source, tap))
-        assertEquals("Tap 100", state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
+        assertEquals("Click 100", state.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().single().summary)
     }
 
     @Test

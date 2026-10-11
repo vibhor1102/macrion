@@ -113,12 +113,8 @@ fun ColumnScope.ClickFields(
 ) {
     io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField(name, onNameChanged,
         stringResource(R.string.generic_name), modifier = modifier, isError = nameError, maxLength = maxNameLength)
-    OutlinedTextField(duration, { onDurationChanged(it.filter(Char::isDigit)) }, Modifier.fillMaxWidth(),
-        label = { Text(stringResource(R.string.input_field_label_click_press_duration)) },
-        isError = durationError, singleLine = true,
-        keyboardOptions = io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions(
-            androidx.compose.ui.text.input.KeyboardType.Number),
-        keyboardActions = io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardActions())
+    io.github.vibhor1102.macrion.core.ui.compose.NumericField(
+        duration, stringResource(R.string.input_field_label_click_press_duration), durationError, onDurationChanged)
     positionState?.let { ClickPositionEditor(it, onTypeSelected, onPositionSelected,
         onConditionSelected, onOffsetSelected, typeModifier = typeModifier,
         selectorAnchorModifier = selectorAnchorModifier) }

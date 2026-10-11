@@ -431,6 +431,8 @@ internal class OverlayMacroProofHostService : Service() {
         if (active !== session || session.closing || session.editor == null) return
         val context = checkNotNull(session.overlayContext)
         when (tool) {
+            is AdvancedScreenTool.ExternalAction -> overlays.navigateTo(context,
+                io.github.vibhor1102.macrion.feature.smart.config.ui.action.external.ExternalActionSelectionDialog(tool.onConfirm))
             is AdvancedScreenTool.Position -> overlays.navigateTo(context,
                 PositionSelectorMenu(itemBriefDescription = tool.description, onConfirm = tool.onConfirm,
                     useRecordedSwipeDuration = true), hideCurrent = true)
