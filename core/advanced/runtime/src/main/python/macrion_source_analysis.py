@@ -1737,9 +1737,9 @@ def _template_source(template, tree, block):
         if template["method"] not in {"write_text", "system_action", "external_action", "notify", "play_sound",
                                       "capture_screenshot", "send_intent"}:
             raise ValueError("Choose a supported Android action")
-        rendered = _value_source({"kind": "method_call", "receiver": {"kind": "reference", "name": "macro"},
-                                  "method": template["method"], "arguments": template["arguments"]})
-        return "macro." + rendered.removeprefix("(macro).")
+        # This trusted action uses the runtime directly. It must not pass macro
+        # through the user-variable validator, which correctly reserves its name.
+        return "macro." + template["method"] + "(" + _arguments_source(template["arguments"]) + ")"
     if kind == "report":
         require_keys({"text"})
         return "macro.report(" + repr(text("text")) + ")"

@@ -655,7 +655,10 @@ class CapabilityTests(unittest.TestCase):
 
     def test_mixed_screen_batch_validates_every_specification_before_capture(self):
         runtime = self.runtime()
-        bridge = Bridge()
+        def unexpected_request(*_):
+            self.fail("Invalid screen specifications must not submit host work")
+
+        bridge = Bridge(unexpected_request)
         capabilities = Capabilities(runtime, bridge, targets=("ready", "alert", "title"))
         invalid_batches = (
             None, [], "ready", {},
@@ -672,7 +675,7 @@ class CapabilityTests(unittest.TestCase):
             {"kind": "color", "target": "foreign"}, {"kind": "color", "target": None},
             {"kind": "color", "target": "alert", "extra": True},
         ]
-        invalid_specs.extend({"kind": kind, "target": "alert"} for kind in (None, [], {}, True, 1, "number", "Color", ""))
+        invalid_specs.extend({"kind": kind, "target": "alert"} for kind in (None, [], {}, True, 1, "unknown", "Color", ""))
         invalid_specs.extend({"kind": "color", "target": "alert", "threshold": threshold}
                              for threshold in (None, 0, 21, True, False, 8.0, "8", float("nan"), float("inf")))
         invalid_specs.extend({"kind": "color", "target": "alert", "region": region} for region in self.invalid_regions())
