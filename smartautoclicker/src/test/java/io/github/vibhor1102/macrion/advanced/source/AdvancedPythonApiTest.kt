@@ -1,0 +1,67 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.source
+
+import io.github.vibhor1102.macrion.resources.ResourceTestUtils
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class AdvancedPythonApiTest {
+    private val api = AdvancedPythonApi(File(ResourceTestUtils.findRepositoryRoot(),
+        "tools/vscode-macrion/typings/macrion/__init__.pyi").readText())
+
+    private fun at(source: String) = api.cursor(source, source.length)
+
+    @Test fun `shared stub exposes public operations and simplifies nested parameter annotations`() {
+        assertTrue(api.members.map { it.name }.containsAll(listOf("tap", "gesture", "detect_image", "detect_text",
+            "detect_color", "detect_number", "start_routine", "wait_for", "GroupCancelled")))
+        assertEquals("tap(x, y, duration=None) → bool", api.members.single { it.name == "tap" }.signature)
+        assertEquals("check_images(images, predicate) → dict[str, Any] | None",
+            api.members.single { it.name == "check_images" }.signature)
+        assertFalse(api.members.single { it.name == "GroupCancelled" }.callable)
+        assertFalse(api.members.any { it.name == "_Macro" })
+    }
+
+    @Test fun `member completion matches only the implicit macro receiver`() {
+        assertEquals("", at("macro.").prefix)
+        assertEquals("det", at("    if macro.det").prefix)
+        assertEquals("tap", at("macro . tap").prefix)
+        listOf("another_macro.ta", "object.macro.ta", "macro.tap(1, 2)", "macro\n.ta").forEach {
+            assertNull(it, at(it).prefix)
+        }
+    }
+
+    @Test fun `comments and quoted text do not suggest API members`() {
+        listOf("# macro.ta", "'macro.ta", "\"macro.ta", "'''doc\nmacro.ta", "\"\"\"doc\nmacro.ta").forEach {
+            assertNull(it, at(it).prefix)
+            assertFalse(it, at(it).inCode)
+            assertNull(it, at(it).call)
+        }
+        assertEquals("ta", at("'quoted\\\'macro.ta'\nmacro.ta").prefix)
+        assertEquals("ta", at("\"\"\"doc\nmacro.ta\n\"\"\"\nmacro.ta").prefix)
+        assertEquals("ta", at("# comment\nmacro.ta").prefix)
+    }
+
+    @Test fun `signature hints follow nested and multiline calls and remain during string arguments`() {
+        assertEquals("tap", at("macro.tap(sum([1, 2]), ").call?.name)
+        assertEquals("detect_image", at("macro.wait_for(lambda: macro.detect_image(").call?.name)
+        assertEquals("wait_for", at("macro.wait_for(lambda: macro.detect_image('ready'), ").call?.name)
+        val string = at("macro.detect_image(\"ready")
+        assertEquals("detect_image", string.call?.name)
+        assertNull(string.prefix)
+        assertFalse(string.inCode)
+        assertEquals("tap", at("macro.tap(\n    100,\n    ").call?.name)
+        assertNull(at("macro.tap(100, 200)").call)
+        assertNull(at("'macro.tap('").call)
+        assertNull(at("other.macro.tap(").call)
+    }
+
+    @Test fun `completion inserts an editable call and preserves existing parentheses and identifier suffixes`() {
+        val tap = api.members.single { it.name == "tap" }
+        assertEquals(PythonApiCompletionEdit(6, 8, "tap()", 10), tap.completion("macro.ta", 8, 2))
+        assertEquals(PythonApiCompletionEdit(6, 9, "tap", 9), tap.completion("macro.tap(100, 200)", 8, 2))
+        assertEquals(PythonApiCompletionEdit(6, 8, "tap", 9), tap.completion("macro.ta (100, 200)", 8, 2))
+        val cancelled = api.members.single { it.name == "GroupCancelled" }
+        assertEquals("GroupCancelled", cancelled.completion("macro.G", 7, 1).text)
+    }
+}

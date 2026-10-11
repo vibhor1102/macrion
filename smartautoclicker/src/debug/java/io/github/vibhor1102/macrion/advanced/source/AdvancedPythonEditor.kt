@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
@@ -13,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
@@ -28,6 +30,8 @@ import org.eclipse.tm4e.core.registry.IGrammarSource
 import org.eclipse.tm4e.core.registry.IThemeSource
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Content owns undo history; retaining it avoids discarding history when switching tabs. */
 internal class AdvancedPythonEditorState {
@@ -49,6 +53,13 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
     val latestChange by rememberUpdatedState(onChange)
     val dark = colors.surface.luminance() < .5f
     val schemeKey = colors.surface.toArgb() to dark
+    val context = LocalContext.current
+    val api = remember { context.assets.open("macrion/__init__.pyi").bufferedReader().use { AdvancedPythonApi(it.readText()) } }
+    var signature by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(source, ui.pythonValue.selection) {
+        val offset = ui.pythonValue.selection.start
+        signature = withContext(Dispatchers.Default) { api.cursor(source, offset).call?.signature }
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Tool(R.drawable.ic_code_undo, stringResource(R.string.advanced_code_undo), enabled) { state.view?.undo() }
@@ -71,6 +82,11 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 }
             }
         }
+        signature?.let { hint ->
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
+        }
         if (state.search) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             OutlinedTextField(state.query, { query ->
                 state.query = query
@@ -91,13 +107,18 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 setText(state.content?.takeIf { it.toString() == source } ?: Content(source))
                 val theme = pythonTheme(dark)
                 @Suppress("DEPRECATION")
-                val language = context.assets.open("python-editor/python.json").use { grammar ->
-                    TextMateLanguage.create(IGrammarSource.fromInputStream(grammar, "python.json", null),
+                val language = context.assets.open("python-editor/python.json").bufferedReader().use { grammar ->
+                    val enhanced = macrionPythonGrammar(grammar.readText(), api)
+                    TextMateLanguage.create(IGrammarSource.fromInputStream(enhanced.byteInputStream(), "python.json", null),
                         PYTHON_CONFIG.reader(), IThemeSource.fromInputStream(theme.byteInputStream(), "macrion.json", null))
                 }
                 language.useTab(false)
                 language.setTabSize(4)
-                setEditorLanguage(language)
+                language.setCompleterKeywords(arrayOf("macro", "def", "class", "if", "elif", "else", "for", "while",
+                    "return", "break", "continue", "pass", "try", "except", "finally", "with", "as", "import", "from",
+                    "lambda", "and", "or", "not", "in", "is", "True", "False", "None"))
+                props.autoCompletionOnComposing = true
+                setEditorLanguage(AdvancedPythonLanguage(language, api))
                 colorScheme = TextMateColorScheme.create(io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry.getInstance())
                 state.view = this
                 subscribeEvent(ContentChangeEvent::class.java) { event, _ ->
@@ -137,6 +158,11 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                     setColor(EditorColorScheme.TEXT_NORMAL, colors.onSurface.toArgb())
                     setColor(EditorColorScheme.SELECTION_INSERT, colors.primary.toArgb())
                     setColor(EditorColorScheme.SELECTION_HANDLE, colors.primary.toArgb())
+                    setColor(EditorColorScheme.COMPLETION_WND_BACKGROUND, colors.surfaceContainerHigh.toArgb())
+                    setColor(EditorColorScheme.COMPLETION_WND_TEXT_PRIMARY, colors.onSurface.toArgb())
+                    setColor(EditorColorScheme.COMPLETION_WND_TEXT_SECONDARY, colors.onSurfaceVariant.toArgb())
+                    setColor(EditorColorScheme.COMPLETION_WND_TEXT_MATCHED, colors.primary.toArgb())
+                    setColor(EditorColorScheme.COMPLETION_WND_ITEM_CURRENT, colors.secondaryContainer.toArgb())
                 }
                 editor.tag = schemeKey
             }
@@ -169,7 +195,8 @@ private fun pythonTheme(dark: Boolean): String {
     val palette = if (dark) listOf("#c4a7ff", "#a8dca5", "#f3c88b", "#8dcfea", "#9ca8b6")
         else listOf("#7139a8", "#286331", "#8b4c06", "#075a85", "#586675")
     val settings = JSONArray().put(JSONObject().put("settings", JSONObject().put("foreground", if (dark) "#e5e9ee" else "#17212b").put("background", if (dark) "#101418" else "#fafafa")))
-    listOf("keyword,storage", "string", "constant.numeric,constant.language", "entity.name.function,entity.name.class", "comment").forEachIndexed { i, scope ->
+    listOf("keyword,storage,variable.language.macrion", "string", "constant.numeric,constant.language",
+        "entity.name.function,entity.name.class,support.function,support.type,meta.function-call.generic", "comment").forEachIndexed { i, scope ->
         settings.put(JSONObject().put("scope", scope).put("settings", JSONObject().put("foreground", palette[i])))
     }
     return JSONObject().put("name", "Macrion Python").put("settings", settings).toString()

@@ -71,6 +71,9 @@ obfuscationConfig {
 android {
     namespace = "io.github.vibhor1102.macrion"
 
+    // The phone editor and Pylance consume the same public API definitions.
+    sourceSets.getByName("debug").assets.srcDir(rootProject.file("tools/vscode-macrion/typings"))
+
     lint {
         // Local debug APKs intentionally target the connected ARM64 device; release APKs include x86_64.
         disable += "ChromeOsAbiSupport"
