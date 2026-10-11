@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <application>
+        <service android:name="io.github.vibhor1102.macrion.advanced.desktop.DesktopConnectionService"
+            android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <activity android:name="io.github.vibhor1102.macrion.advanced.desktop.DesktopConnectionPermissionActivity"
+            android:exported="false" android:theme="@style/AppTheme.TranslucentActivity" />
         <service
             android:name="io.github.vibhor1102.macrion.advanced.overlay.OverlayMacroProofHostService"
             android:exported="false"

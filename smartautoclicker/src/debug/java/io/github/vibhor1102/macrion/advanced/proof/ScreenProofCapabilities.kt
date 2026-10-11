@@ -45,6 +45,7 @@ internal class ScreenProofCapabilities(
     ownedColorTargets: List<AdvancedColorTarget> = emptyList(),
     ownedTextTargets: List<AdvancedTextTarget> = emptyList(),
     ownedNumberTargets: List<AdvancedNumberTarget> = emptyList(),
+    ownedGestures: List<io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource> = emptyList(),
     private val ocrModelsProvider: (suspend (Set<OCRAlphabet>) -> ScreenProofOcrModels)? = null,
     private val ensureSessionUsable: () -> Unit,
 ) : PythonWorkerCapabilityExecutor {
@@ -59,6 +60,7 @@ internal class ScreenProofCapabilities(
     private val colorTargets = ownedColorTargets.map { it.copy(area = it.area.copy()) }.associateBy { it.id }
     private val textTargets = ownedTextTargets.map { it.copy(area = it.area?.copy()) }.associateBy { it.id }
     private val numberTargets = ownedNumberTargets.map { it.copy(area = it.area.copy()) }.associateBy { it.id }
+    private val gestures = ownedGestures.associateBy { it.id }
     private val deviceActions = AdvancedDeviceActions(actions)
     private val nativeMutex = Mutex()
     private val gestureMutex = Mutex()
@@ -144,7 +146,18 @@ internal class ScreenProofCapabilities(
             "detect_text" -> detectText(arguments)
             "detect_number" -> detectNumber(arguments)
             "detect_screen" -> detectScreen(arguments)
-            "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(arguments, gestureArea))
+            "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(if (arguments.has("resource")) {
+                val resource = gestures[arguments.getString("resource")] ?: error("Unknown gesture resource")
+                val strokes = org.json.JSONArray(resource.strokes)
+                JSONObject().put("strokes", org.json.JSONArray().also { converted ->
+                    for (index in 0 until strokes.length()) {
+                        val stroke = strokes.getJSONObject(index)
+                        converted.put(JSONObject().put("path", stroke.getJSONObject("path"))
+                            .put("durationMs", kotlin.math.round(stroke.getDouble("duration") * 1000).toLong())
+                            .put("startMs", kotlin.math.round(stroke.getDouble("start") * 1000).toLong()))
+                    }
+                })
+            } else arguments, gestureArea))
             "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
             "read_setting" -> readSetting(arguments.getString("key"))
             in AdvancedDeviceActions.operations -> deviceActions.execute(operation, arguments) {

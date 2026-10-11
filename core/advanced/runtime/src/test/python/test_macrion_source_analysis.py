@@ -44,6 +44,15 @@ def source_at(source, span):
 
 
 class SourceAnalysisTests(unittest.TestCase):
+    def test_named_gesture_is_editable_without_inline_geometry(self):
+        result = self.insert("", template={"kind": "gesture_resource", "id": "collect_reward"})
+        self.assertTrue(result["applied"], result)
+        self.assertIn("macro.gesture('collect_reward')", result["analysis"]["source"])
+        statement = next(item for item in statements_in(result["analysis"]["statements"]) if item["gesture"])
+        self.assertEqual("collect_reward", statement["gesture"]["resourceId"])
+        self.assertEqual("", statement["gesture"]["strokes"])
+
+
     def test_number_forms_and_combined_conditions_roundtrip_without_running_source(self):
         check = {"kind": "number_check", "target_id": "balance"}
         wait = {"kind": "number_wait", "target_id": "balance", "timeout_seconds": 5}

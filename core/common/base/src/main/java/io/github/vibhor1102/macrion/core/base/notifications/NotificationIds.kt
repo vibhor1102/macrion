@@ -14,6 +14,9 @@ class NotificationIds @Inject constructor() {
         /** Separate foreground owner during a capture handoff; both use the shared notification UI. */
         const val ADVANCED_FOREGROUND_SERVICE_NOTIFICATION_ID = 3
 
+        /** User-enabled computer editing has an independent foreground owner. */
+        const val DESKTOP_CONNECTION_NOTIFICATION_ID = 4
+
         /** The start of the range for the notifications for an action. New ids goes incrementally one by one */
         private const val USER_NOTIFICATION_IDS_START = 100
         /** The start of the range for the notifications group summary. New ids are decremental one by one */

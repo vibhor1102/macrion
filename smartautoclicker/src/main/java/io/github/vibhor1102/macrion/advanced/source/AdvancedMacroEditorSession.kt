@@ -54,7 +54,12 @@ internal class AdvancedMacroEditorSession(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onSaved: (AdvancedMacroDocument) -> Unit = {},
 ) {
-    private val ownedJob = SupervisorJob(scope.coroutineContext[Job])
+    private val editingLease = store.acquireEditor(macroId)
+    private val ownedJob = SupervisorJob(scope.coroutineContext[Job]).also { job ->
+        // Also release after an owning Activity/service is cancelled unexpectedly. Completion
+        // waits for children, including a non-cancellable save, before admitting remote writes.
+        job.invokeOnCompletion { editingLease.close() }
+    }
     private val ownedScope = CoroutineScope(scope.coroutineContext + ownedJob)
     private val mutableState = MutableStateFlow(AdvancedMacroEditorState())
     val state: StateFlow<AdvancedMacroEditorState> = mutableState.asStateFlow()
@@ -123,8 +128,9 @@ internal class AdvancedMacroEditorSession(
         val draft = current.draft ?: return
         if (closed || current.busy || current.editor?.state?.value?.isApplying == true) return
         // Capture before I/O. Later source or metadata edits remain in the same working draft.
-        val snapshot = draft.detached()
-        mutableState.value = current.copy(saving = true, message = null, error = null, revisionConflict = false)
+        val snapshot = draft.extractGestureResources(current.sourceState?.analysis).detached()
+        if (snapshot.source != draft.source) current.editor?.setSource(snapshot.source)
+        mutableState.value = mutableState.value.copy(draft = snapshot, saving = true, message = null, error = null, revisionConflict = false)
         operation = ownedScope.launch {
             try {
                 val saved = withContext(NonCancellable + ioDispatcher) {
@@ -200,8 +206,8 @@ internal class AdvancedMacroEditorSession(
         mutableState.value = mutableState.value.copy(closed = true)
         mutableState.value.editor?.close()
         withContext(NonCancellable) {
-            operation?.join()
-            ownedJob.cancelAndJoin()
+            try { operation?.join(); ownedJob.cancelAndJoin() }
+            finally { editingLease.close() }
         }
         mutableState.value = mutableState.value.copy(loading = false, saving = false)
     }
@@ -213,12 +219,13 @@ private fun AdvancedMacroDraft.detached(): AdvancedMacroDraft = copy(
     colorTargets = colorTargets.toList(),
     textTargets = textTargets.toList(),
     numberTargets = numberTargets.toList(),
+    gestures = gestures.toList(),
 )
 
 /** ByteArray identity must not mark independently loaded or copied assets as edited. */
 private fun AdvancedMacroDraft.sameContentAs(other: AdvancedMacroDraft): Boolean =
     name == other.name && source == other.source && showInputs == other.showInputs && settings == other.settings &&
-        colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets &&
+        colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets && gestures == other.gestures &&
         imageTargets.size == other.imageTargets.size && imageTargets.zip(other.imageTargets).all { (left, right) ->
             left.id == right.id && left.name == right.name && left.threshold == right.threshold &&
                 left.geometry == right.geometry && left.encodedImage.contentEquals(right.encodedImage)

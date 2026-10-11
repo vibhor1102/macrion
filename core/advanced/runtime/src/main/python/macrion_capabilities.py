@@ -171,6 +171,10 @@ class Capabilities:
 
     def gesture(self, strokes):
         """One faithful recorded gesture; strokes share the existing gesture lane."""
+        if isinstance(strokes, str):
+            if not 1 <= len(strokes) <= 64 or any(not c.isascii() or not (c.isalnum() or c in "_-") for c in strokes):
+                raise ValueError("Invalid gesture resource key")
+            return self._gesture_completed(self._request("gesture", {"resource": strokes}))
         detached = validate_recorded_strokes(strokes)
         payload = []
         for stroke in detached:

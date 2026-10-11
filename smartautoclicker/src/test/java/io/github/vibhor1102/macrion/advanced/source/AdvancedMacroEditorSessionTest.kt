@@ -48,6 +48,25 @@ class AdvancedMacroEditorSessionTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun `parent cancellation releases desktop editing lease after child drain`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val original = store.create(draft())
+        val owner = kotlinx.coroutines.SupervisorJob()
+        val scope = kotlinx.coroutines.CoroutineScope(StandardTestDispatcher(testScheduler) + owner)
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(), scope,
+            StandardTestDispatcher(testScheduler))
+        runCurrent()
+        org.junit.Assert.assertThrows(io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroEditorOpenException::class.java) {
+            store.saveFromComputer(original.id, original.draft, original.revision)
+        }
+        owner.cancel()
+        runCurrent()
+        owner.join()
+        assertEquals(2L, store.saveFromComputer(original.id, original.draft, original.revision).revision)
+        session.closeAndDrain()
+    }
+
+    @Test
     fun `child apply changes only the shared working draft and explicit discard restores all metadata`() = runTest {
         val store = AdvancedMacroStore(temporaryFolder.newFolder())
         val original = store.create(draft())

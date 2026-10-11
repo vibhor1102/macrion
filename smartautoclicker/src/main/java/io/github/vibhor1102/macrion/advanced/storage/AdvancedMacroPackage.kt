@@ -106,6 +106,7 @@ internal object AdvancedMacroPackage {
             colorTargets = colors,
             textTargets = texts,
             numberTargets = numbers,
+            gestures = AdvancedMacroFormat.decodeGestures(manifest),
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
         )
         AdvancedMacroFormat.validateDraft(draft)

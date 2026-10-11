@@ -1,0 +1,4 @@
+test/**
+dist/**
+package-lock.json
+.gitignore

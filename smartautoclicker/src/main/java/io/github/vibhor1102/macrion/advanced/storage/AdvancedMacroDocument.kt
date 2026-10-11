@@ -16,6 +16,7 @@ data class AdvancedMacroDraft(
     val textTargets: List<AdvancedTextTarget> = emptyList(),
     val showInputs: Boolean = false,
     val numberTargets: List<AdvancedNumberTarget> = emptyList(),
+    val gestures: List<AdvancedGestureResource> = emptyList(),
 )
 
 /** Image bytes belong to this macro, rather than a shared or externally referenced file. */
@@ -192,3 +193,5 @@ class AdvancedMacroStorageException(message: String, cause: Throwable? = null) :
 
 class AdvancedMacroRevisionConflictException(val expected: Long, val actual: Long) :
     Exception("The macro changed since it was loaded (expected revision $expected, found $actual)")
+
+class AdvancedMacroEditorOpenException : Exception("Close this macro's phone editor before synchronizing")

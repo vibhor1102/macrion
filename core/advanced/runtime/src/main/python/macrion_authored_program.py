@@ -226,6 +226,8 @@ def run_source(source, snapshot_json, output, bridge):
     missing = object()
     previous_module = sys.modules.get(module_name, missing)
     module = None
+    sdk = None
+    previous_sdk = sys.modules.get("macrion", missing)
     try:
         if not isinstance(source, str) or len(source) > _MAX_SOURCE_LENGTH:
             raise ValueError("Missing or oversized saved Python source")
@@ -237,6 +239,10 @@ def run_source(source, snapshot_json, output, bridge):
         module = types.ModuleType(module_name)
         module.__file__ = filename
         module.macro = macro
+        sdk = types.ModuleType("macrion")
+        sdk.macro = macro
+        sdk.__all__ = ["macro"]
+        sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.
         sys.modules[module_name] = module
@@ -258,6 +264,11 @@ def run_source(source, snapshot_json, output, bridge):
             failure(result["error"])
         return result
     finally:
+        if sdk is not None and sys.modules.get("macrion") is sdk:
+            if previous_sdk is missing:
+                del sys.modules["macrion"]
+            else:
+                sys.modules["macrion"] = previous_sdk
         if module is not None and sys.modules.get(module_name) is module:
             if previous_module is missing:
                 del sys.modules[module_name]

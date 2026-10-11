@@ -130,3 +130,11 @@ ART compilation trades device compilation time and disk space for reduced
 interpreter/JIT warm-up work; it is not native C++ compilation or release-mode
 optimization. Android may later change compiled artifacts through its own
 maintenance. No global Android compilation settings are modified.
+
+### Desktop Python authoring
+
+`--desktop-extension` installs locked Node dependencies, runs the LAN client/project tests, and packages a local VSIX. `--python-runtime-tests` runs the trusted Python source, runtime, capability, and authored-program contracts. Both can be combined with normal APK deployment or `--test-only`; neither publishes anything. Example:
+
+```sh
+python3 scripts/deploy-debug.py --test-only --desktop-extension --python-runtime-tests
+```

@@ -1134,7 +1134,10 @@ def _recorded_gesture(node, positions, tokens):
     try:
         if sum(1 for _ in ast.walk(call.args[0])) > 12000:
             return None
-        value = validate_recorded_strokes(ast.literal_eval(call.args[0]))
+        literal = ast.literal_eval(call.args[0])
+        if isinstance(literal, str) and 1 <= len(literal) <= 64 and all(c.isascii() and (c.isalnum() or c in "_-") for c in literal):
+            return {"strokes": "", "resourceId": literal, "span": positions.span(call)}
+        value = validate_recorded_strokes(literal)
         if not isinstance(value, list) or not 1 <= len(value) <= 10:
             return None
         encoded = json.dumps(value, allow_nan=False)
@@ -1775,6 +1778,12 @@ def _template_source(template, tree, block):
             raise ValueError("Choose whether this condition has an Else branch.")
         return "if " + _value_source(template["value"]) + ":\n    pass" + \
             ("\nelse:\n    pass" if template["include_else"] else "")
+    if kind == "gesture_resource":
+        require_keys({"id"})
+        resource_id = text("id")
+        if not 1 <= len(resource_id) <= 64 or any(not c.isascii() or not (c.isalnum() or c in "_-") for c in resource_id):
+            raise ValueError("Invalid gesture resource key")
+        return "macro.gesture(" + repr(resource_id) + ")"
     if kind == "gesture":
         require_keys({"strokes"})
         strokes = validate_recorded_strokes(json.loads(text("strokes")))

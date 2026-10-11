@@ -99,6 +99,10 @@ android {
         }
     }
 
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true
+    }
+
     buildFeatures {
         buildConfig = true
         compose = true
@@ -179,6 +183,7 @@ if (project.isBuildForVariant(MacrionFlavour.F_DROID)) {
 apply(plugin = libs.plugins.buzbuz.androidSigning.get().pluginId)
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(libs.acra.core) {
         // AutoService is an annotation processor accidentally exposed by ACRA at runtime.
         // It is not needed on Android and makes R8 look for unavailable javax.annotation APIs.
@@ -191,6 +196,8 @@ dependencies {
     implementation(composeBom)
     debugImplementation(libs.androidx.compose.runtime.tracing)
     debugImplementation(libs.kotlinx.serialization.json)
+    debugImplementation("io.github.rosemoe:editor:0.24.4")
+    debugImplementation("io.github.rosemoe:language-textmate:0.24.4")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)

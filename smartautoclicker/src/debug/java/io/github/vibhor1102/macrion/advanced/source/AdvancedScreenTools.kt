@@ -71,8 +71,11 @@ internal fun recordedGestureDescription(json: String): ItemBriefDescription = JS
     if (descriptions.size == 1) descriptions.single() else SplitDescription(descriptions)
 }
 
-internal fun PythonSourceStatement.screenGesture(): ItemBriefDescription? = runCatching {
-    gesture?.let { return@runCatching recordedGestureDescription(it.strokes) }
+internal fun PythonSourceStatement.screenGesture(draft: AdvancedMacroDraft? = null): ItemBriefDescription? = runCatching {
+    gesture?.let { gesture ->
+        val json = gesture.resourceId?.let { id -> draft?.gestures?.find { it.id == id }?.strokes } ?: gesture.strokes
+        return@runCatching recordedGestureDescription(json)
+    }
     fun number(index: Int, keyword: String): Double? {
         val value = expressions.firstOrNull { it.id.endsWith("/argument/$index") || it.id.endsWith("/keyword/$keyword") }?.value
         return when (value) {
@@ -173,4 +176,11 @@ internal fun movedScreenGestureSource(source: String, statement: PythonSourceSta
     var result = source
     patches.sortedByDescending { it.first.start }.forEach { (span, value) -> result = result.replaceRange(span.start, span.end, value) }
     return result
+}
+
+/** Resolve resources for existing step controls without changing the parsed source or its spans. */
+internal fun PythonSourceStatement.withGestureResource(draft: AdvancedMacroDraft?): PythonSourceStatement {
+    val reference = gesture?.resourceId ?: return this
+    val resource = draft?.gestures?.find { it.id == reference }
+    return copy(gesture = resource?.let { gesture?.copy(strokes = it.strokes) })
 }

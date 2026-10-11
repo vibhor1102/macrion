@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.click.ClickPo
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.click.ClickPositionUiState
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
+import io.github.vibhor1102.macrion.advanced.storage.withRecordedGesture
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -96,6 +97,7 @@ internal class AdvancedStepEditorUiState {
     var source: String? = null
     var sourcePatch: PythonSourceTextPatch? = null
     var structureRequest: PythonSourceStructureRequest? = null
+    var originalAssets: AdvancedMacroDraft? = null
     var assetDraft by mutableStateOf<AdvancedMacroDraft?>(null)
     val fields = AdvancedFormDraftState()
 }
@@ -108,6 +110,7 @@ internal fun AdvancedTransactionalStepEditor(
     onDismiss: () -> Unit, onOpenPython: (PythonSourceSpan) -> Unit,
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
 ) {
+    if (uiState.originalAssets == null) uiState.originalAssets = draft
     val assets = uiState.assetDraft ?: draft.also { uiState.assetDraft = it }
     AdvancedDraftScreenTools(draft = { uiState.assetDraft ?: draft },
         update = { uiState.assetDraft = it; true }) {
@@ -194,7 +197,7 @@ internal fun AdvancedStepEditorScreen(
     val recordLabel = stringResource(R.string.advanced_record)
     val editRequest = request as? AdvancedStepRequest.Edit
     val statement = if (deletionPrepared) null
-        else editRequest?.let { state.analysis?.statements?.findStep(it.statement.id) }
+        else editRequest?.let { state.analysis?.statements?.findStep(it.statement.id)?.withGestureResource(screenDraft) }
     val parentBlock = when (request) {
         is AdvancedStepRequest.Edit -> state.analysis?.findStepBlock(request.parentBlock.id)
         is AdvancedStepRequest.Insert -> state.analysis?.findStepBlock(request.block.id)
@@ -225,7 +228,8 @@ internal fun AdvancedStepEditorScreen(
     fun openPython() {
         if (controller.state.value.source != initialSource || draft != null || inlineValues.isNotEmpty() ||
             fields.hasChildEdits("value") || fields.hasChildEdits("argument") ||
-            fields.hasChildEdits("parameters")
+            fields.hasChildEdits("parameters") || retained.assetDraft != retained.originalAssets ||
+            stepName.trim() != editRequest?.statement?.name.orEmpty()
         ) pythonConfirmation = true else navigateToPython()
     }
 
@@ -482,6 +486,11 @@ internal fun AdvancedStepEditorScreen(
         val live = current.analysis?.statements?.findStep(editRequest?.statement?.id.orEmpty())
         val gesture = live?.gesture ?: return
         val span = gesture.span
+        gesture.resourceId?.let { id ->
+            val currentDraft = retained.assetDraft ?: screenDraft
+            if (currentDraft != null) onScreenDraft(currentDraft.copy(gestures = currentDraft.gestures.map { if (it.id == id) it.copy(strokes = json) else it }))
+            return
+        }
         val literal = recordedGesturePythonLiteral(json)
         val replacement = "macro.gesture($literal)"
         if (json == gesture.strokes) return
@@ -665,11 +674,17 @@ internal fun AdvancedStepEditorScreen(
             {
                 if (insertionPrepared) publishCurrent()
                 else {
-                    val template = draft?.toTemplate()
+                    var template = draft?.toTemplate()
+                    if (template is PythonSourceTemplate.Gesture && screenDraft != null) {
+                        val (updatedAssets, resource) = (retained.assetDraft ?: screenDraft).withRecordedGesture(
+                            (template as PythonSourceTemplate.Gesture).strokes, stepName.trim().ifEmpty { "Gesture" })
+                        onScreenDraft(updatedAssets)
+                        template = PythonSourceTemplate.GestureResource(resource.id)
+                    }
                     val block = state.analysis?.findStepBlock((request as AdvancedStepRequest.Insert).block.id)
                     if (template == null || block == null) error = failedMessage
                     else mutate("Inserted a step", {
-                        controller.insertStatement(block, template, request.beforeId)
+                        controller.insertStatement(block, requireNotNull(template), request.beforeId)
                     }) {
                         insertionPrepared = true
                         val liveBlock = controller.state.value.analysis?.findStepBlock(request.block.id)
@@ -884,7 +899,7 @@ internal fun AdvancedStepEditorScreen(
                     }
                 }
             } else if (statement != null) {
-                val click = (statement.screenGesture() as? ClickDescription)?.let { original ->
+                val click = (statement.screenGesture(screenDraft) as? ClickDescription)?.let { original ->
                     fun coordinate(index: Int, keyword: String): Float? = statement.expressions.firstOrNull {
                         it.id.endsWith("/argument/$index") || it.id.endsWith("/keyword/$keyword")
                     }?.let { field -> (inlineValues[field.id] ?: field.value).literalNumber()?.toFloat() }
@@ -913,9 +928,9 @@ internal fun AdvancedStepEditorScreen(
                     }, onConditionSelected = { selectingFreshMatch = true }, onOffsetSelected = {},
                         modifier = Modifier.padding(16.dp))
                 }
-                if (tools != null && click == null && matchedTap == null && statement.screenGesture() != null) item {
+                if (tools != null && click == null && matchedTap == null && statement.screenGesture(screenDraft) != null) item {
                     AdvancedStepMenuRow(stringResource(R.string.advanced_screen_position), UiR.drawable.ic_click, editable) {
-                        val description = statement.screenGesture()
+                        val description = statement.screenGesture(screenDraft)
                         if (description != null && description !is SplitDescription) tools(AdvancedScreenTool.Position(description) { result ->
                             val json = recordedGestureJson(result)
                             if (statement.gesture != null) {

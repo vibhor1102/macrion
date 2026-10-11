@@ -1,0 +1,73 @@
+// Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {MAX_BYTES} = require('./client');
+const KEY = /^[A-Za-z0-9_-]{1,64}$/;
+function utf8(bytes) { return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes); }
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function imageIds(resources) {
+    if (!resources || !Array.isArray(resources.imageTargets) || resources.imageTargets.length > 64) throw Error('Invalid image target list.');
+    const ids = resources.imageTargets.map(target => target.id);
+    if (ids.some(id => typeof id !== 'string' || !KEY.test(id)) || new Set(ids).size !== ids.length) throw Error('Invalid or duplicate image resource ID.');
+    return ids;
+}
+function validateConnection(config) {
+    if (!UUID.test(config.id) || !Number.isSafeInteger(config.revision) || config.revision < 1 || !/^[a-f0-9]{64}$/.test(config.fingerprint)) throw Error('Invalid project connection file.');
+    return config;
+}
+async function insideFile(root, relative, max) {
+    const name = path.join(root, relative);
+    const realRoot = await fs.realpath(root), realName = await fs.realpath(name);
+    if (!realName.startsWith(realRoot + path.sep)) throw Error('Project files must stay inside this macro folder.');
+    const stat = await fs.stat(realName);
+    if (!stat.isFile() || stat.size > max) throw Error(`Invalid or oversized ${relative}.`);
+    return fs.readFile(realName);
+}
+async function readProject(root) {
+    const config = validateConnection(JSON.parse(utf8(await insideFile(root, '.macrion/connection.json', 4096))));
+    const source = utf8(await insideFile(root, 'program.py', 512 * 1024));
+    const resources = JSON.parse(utf8(await insideFile(root, 'resources.json', 2 * 1024 * 1024)));
+    const images = Object.create(null);
+    for (const id of imageIds(resources)) images[id] = (await insideFile(root, `images/${id}.bin`, 4 * 1024 * 1024)).toString('base64');
+    const payload = {protocol: 1, id: config.id, revision: config.revision, source, resources, images};
+    if (Buffer.byteLength(JSON.stringify(payload)) > MAX_BYTES) throw Error('Macro exceeds the transfer size limit.');
+    return {config, payload};
+}
+async function writeConnection(root, config) {
+    const target = path.join(root, '.macrion/connection.json');
+    const temp = target + '.tmp';
+    await fs.writeFile(temp, JSON.stringify(config, null, 2) + '\n', {mode: 0o600});
+    await fs.rename(temp, target);
+}
+async function createProject(parent, document, endpoint, typings) {
+    if (document.protocol !== 1) throw Error('Unsupported macro document.');
+    const config = validateConnection({id: document.id, revision: document.revision, fingerprint: endpoint.fingerprint});
+    const ids = imageIds(document.resources);
+    if (typeof document.source !== 'string' || !document.images || Object.keys(document.images).sort().join() !== [...ids].sort().join()) throw Error('Invalid macro document.');
+    const stem = (document.resources.name || 'Macro').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'Macro';
+    // mkdir without recursive creates an independent folder and never overwrites existing work.
+    let root;
+    for (let number = 0; ; number++) {
+        root = path.join(parent, `${stem}-${document.id.slice(0, 8)}${number ? '-' + number : ''}`);
+        try { await fs.mkdir(root); break; } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+    try {
+        await fs.mkdir(path.join(root, '.macrion/typings/macrion'), {recursive: true});
+        await fs.mkdir(path.join(root, 'images'));
+        await fs.writeFile(path.join(root, 'program.py'), document.source);
+        await fs.writeFile(path.join(root, 'resources.json'), JSON.stringify(document.resources, null, 2) + '\n');
+        for (const id of ids) {
+            if (typeof document.images[id] !== 'string') throw Error('Invalid image data.');
+            const bytes = Buffer.from(document.images[id], 'base64');
+            if (bytes.length > 4 * 1024 * 1024) throw Error('Image resource is too large.');
+            await fs.writeFile(path.join(root, `images/${id}.bin`), bytes);
+        }
+        await fs.writeFile(path.join(root, '.macrion/typings/macrion/__init__.pyi'), typings);
+        await fs.writeFile(path.join(root, 'pyrightconfig.json'), JSON.stringify({stubPath: '.macrion/typings', pythonVersion: '3.14'}, null, 2) + '\n');
+        await fs.writeFile(path.join(root, '.gitignore'), '.macrion/connection.json\n.macrion/connection.json.tmp\n__pycache__/\n');
+        await writeConnection(root, config);
+        return root;
+    } catch (error) { await fs.rm(root, {recursive: true, force: true}); throw error; }
+}
+module.exports = {imageIds, readProject, createProject, writeConnection, validateConnection};

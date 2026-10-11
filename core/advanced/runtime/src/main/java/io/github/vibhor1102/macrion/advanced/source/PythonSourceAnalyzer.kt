@@ -110,7 +110,7 @@ data class PythonSourceStatement(
     val canRename: Boolean = false,
 )
 
-data class PythonSourceGesture(val strokes: String, val span: PythonSourceSpan)
+data class PythonSourceGesture(val strokes: String, val span: PythonSourceSpan, val resourceId: String? = null)
 
 /** The complete source remains authoritative, including invalid drafts. */
 data class PythonSourceAnalysis(
@@ -232,6 +232,7 @@ data class PythonSourceArgument(val value: PythonSourceValue, val name: String? 
 sealed interface PythonSourceTemplate {
     data class DeviceAction(val method: String, val arguments: List<PythonSourceArgument>) : PythonSourceTemplate
     data class Gesture(val strokes: String) : PythonSourceTemplate
+    data class GestureResource(val id: String) : PythonSourceTemplate
     data class Report(val text: String) : PythonSourceTemplate
     data class ReportValue(val value: PythonSourceValue) : PythonSourceTemplate
     data class Assign(val name: String, val value: PythonSourceValue) : PythonSourceTemplate
@@ -629,7 +630,7 @@ private fun JSONObject.toStatement(): PythonSourceStatement = PythonSourceStatem
     flowLabel = nullableString("flow_label"),
     name = nullableString("name"),
     canRename = optBoolean("can_rename", false),
-    gesture = optJSONObject("gesture")?.let { PythonSourceGesture(it.getString("strokes"), it.getJSONObject("span").toSpan()) },
+    gesture = optJSONObject("gesture")?.let { PythonSourceGesture(it.getString("strokes"), it.getJSONObject("span").toSpan(), it.optString("resourceId").takeIf(String::isNotEmpty)) },
     matchedTap = optJSONObject("matched_tap")?.let { tap ->
         PythonSourceMatchedTap(tap.getString("binding"), tap.nullableString("alias"),
             tap.getJSONObject("span").toSpan(), tap.getString("source_text"))
@@ -658,6 +659,7 @@ private fun JSONObject.toEntryResults(): List<PythonSourceEntryResult> = optJSON
 
 private fun PythonSourceTemplate.toJson(): JSONObject = JSONObject().apply {
     when (val template = this@toJson) {
+        is PythonSourceTemplate.GestureResource -> put("kind", "gesture_resource").put("id", template.id)
         is PythonSourceTemplate.Gesture -> put("kind", "gesture").put("strokes", template.strokes)
         is PythonSourceTemplate.Report -> put("kind", "report").put("text", template.text)
         is PythonSourceTemplate.ReportValue -> put("kind", "report_value").put("value", template.value.toJson())

@@ -11,6 +11,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -87,6 +88,7 @@ internal sealed interface AdvancedResourceRequest {
     data class Number(val target: AdvancedNumberTarget?) : AdvancedResourceRequest
     data class Text(val target: AdvancedTextTarget?) : AdvancedResourceRequest
     data class Setting(val declaration: AdvancedSettingDeclaration?) : AdvancedResourceRequest
+    data class Gesture(val resource: io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource) : AdvancedResourceRequest
     data object MacroName : AdvancedResourceRequest
 }
 
@@ -123,6 +125,10 @@ internal class AdvancedResourceEditorUiState {
     var editTop by mutableStateOf("0")
     var editRight by mutableStateOf("0")
     var editBottom by mutableStateOf("0")
+    val gestureFields = AdvancedFormDraftState()
+    var gestureName by mutableStateOf<String?>(null)
+    var gestureStrokes by mutableStateOf<String?>(null)
+    var gestureOptions by mutableStateOf(false)
     val mainScroll = ScrollState(0)
     val matchingScroll = ScrollState(0)
     val areaScroll = ScrollState(0)
@@ -196,6 +202,12 @@ internal fun AdvancedResourcesList(
     listState: LazyListState = rememberLazyListState(),
 ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
+        itemsIndexed(draft.gestures, key = { _, resource -> "gesture:${resource.id}" }) { index, resource ->
+            ResourceRow(resource.name, UiR.drawable.ic_swipe,
+                groupPosition = EditorChoiceGroupPosition.of(index, draft.gestures.size)) {
+                onEdit(AdvancedResourceRequest.Gesture(resource))
+            }
+        }
         itemsIndexed(draft.imageTargets, key = { _, target -> "image:${target.id}" }) { index, target ->
             ResourceRow(target.name, UiR.drawable.ic_image_condition,
                 groupPosition = EditorChoiceGroupPosition.of(index, draft.imageTargets.size)) {
@@ -292,6 +304,10 @@ internal fun AdvancedResourceEditorScreen(
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
     uiState: AdvancedResourceEditorUiState? = null,
 ) {
+    if (request is AdvancedResourceRequest.Gesture) {
+        AdvancedGestureResourceEditor(request.resource, uiState, generation, onApply, onDismiss, registerBackHandler)
+        return
+    }
     val context = LocalContext.current
     val ui = uiState ?: remember(request) { AdvancedResourceEditorUiState() }
     ui.initialize(request, draft, context)
@@ -361,6 +377,7 @@ internal fun AdvancedResourceEditorScreen(
                         val editedArea = if (fullFrame) null
                             else parseArea(left, top, right, bottom, dimensions, invalidArea)
                         val transform: (AdvancedMacroDraft) -> AdvancedMacroDraft = when (request) {
+                            is AdvancedResourceRequest.Gesture -> error("Gesture editor owns this transaction")
                             AdvancedResourceRequest.MacroName -> { current ->
                                 current.copy(name = editedName)
                             }
@@ -523,6 +540,7 @@ internal fun AdvancedResourceEditorScreen(
                                         decimal = type == AdvancedSettingType.DECIMAL)
                                 }
                             }
+                            is AdvancedResourceRequest.Gesture -> Unit
                             AdvancedResourceRequest.MacroName -> Unit
                         }
                     }
@@ -646,6 +664,7 @@ private fun ResourceField(
 private enum class ResourcePage { MAIN, MATCH, AREA, TYPE, ALPHABET, NUMBER_OPTIONS;
     fun title(request: AdvancedResourceRequest): Int = when (this) {
         MAIN -> when (request) {
+            is AdvancedResourceRequest.Gesture -> R.string.advanced_resource_gesture
             is AdvancedResourceRequest.Image -> R.string.advanced_resource_image
             is AdvancedResourceRequest.Color -> R.string.advanced_resource_color
             is AdvancedResourceRequest.Text -> R.string.advanced_resource_text
@@ -711,4 +730,41 @@ private fun referenceDimensions(draft: AdvancedMacroDraft, context: Context): Po
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) manager.maximumWindowMetrics.bounds.let {
         Point(it.width(), it.height())
     } else Point().also(manager.defaultDisplay::getRealSize)
+}
+
+@Composable
+private fun AdvancedGestureResourceEditor(resource: io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource,
+    retained: AdvancedResourceEditorUiState?, generation: Long,
+    onApply: (Long, (AdvancedMacroDraft) -> AdvancedMacroDraft) -> Boolean,
+    onDismiss: () -> Unit, registerBackHandler: ((() -> Unit)?) -> Unit) {
+    val ui = retained ?: remember { AdvancedResourceEditorUiState() }
+    if (ui.gestureName == null) ui.gestureName = resource.name
+    if (ui.gestureStrokes == null) ui.gestureStrokes = resource.strokes
+    val name = ui.gestureName.orEmpty()
+    val strokes = ui.gestureStrokes.orEmpty()
+    val fields = ui.gestureFields
+    val tools = LocalAdvancedScreenTools.current
+    if (ui.gestureOptions) {
+        AdvancedRecordedGestureOptions(strokes, fields, { ui.gestureStrokes = it; ui.gestureOptions = false },
+            { ui.gestureOptions = false }, registerBackHandler)
+        return
+    }
+    AdvancedStepScaffold(stringResource(R.string.advanced_resource_gesture), false, ui.error,
+        onBack = onDismiss, onApply = {
+            try {
+                val replacement = resource.copy(name = name.trim(), strokes = strokes)
+                io.github.vibhor1102.macrion.advanced.storage.validateAdvancedGesture(replacement)
+                if (onApply(generation) { current -> current.copy(gestures = current.gestures.map { if (it.id == resource.id) replacement else it }) }) onDismiss()
+            } catch (failure: IllegalArgumentException) { ui.error = failure.message }
+        }, applyEnabled = name.isNotBlank(), registerBackHandler = registerBackHandler) {
+        LazyColumn(contentPadding = PaddingValues(16.dp)) {
+            item { OutlinedTextField(name, { ui.gestureName = it }, singleLine = true, label = { Text(stringResource(R.string.advanced_step_name)) }, modifier = Modifier.fillMaxWidth()) }
+            item { ResourceRow(stringResource(R.string.advanced_resource_gesture), UiR.drawable.ic_swipe,
+                groupPosition = EditorChoiceGroupPosition.First, value = resource.id) {
+                tools?.invoke(AdvancedScreenTool.Position(recordedGestureDescription(strokes)) { ui.gestureStrokes = recordedGestureJson(it) })
+            } }
+            item { ResourceRow(stringResource(R.string.advanced_step_duration), UiR.drawable.ic_wait,
+                groupPosition = EditorChoiceGroupPosition.Last) { ui.gestureOptions = true } }
+        }
+    }
 }

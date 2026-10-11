@@ -129,6 +129,22 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_real_import_works_in_peers_and_sdk_module_is_restored_after_drain(self):
+        previous = object()
+        with patch.dict(sys.modules, {"macrion": previous}):
+            result, output, _ = self.run_program("""
+                from macrion import macro
+                def worker():
+                    from macrion import macro as imported
+                    assert imported is macro
+                    macro.report("Imported SDK")
+                macro.start_routine("Main", worker)
+            """)
+            self.assertEqual("completed", result["status"])
+            self.assertIn("Imported SDK", output.messages)
+            self.assertIs(previous, sys.modules["macrion"])
+
+
     def test_number_facade_wait_and_execution_entry_preserve_zero_and_plain_numeric_values(self):
         observation = {"x": 20, "y": 30, "frameWidth": 100, "frameHeight": 200, "number": 0.0, "confidence": 90.0}
         def reply(operation, payload):

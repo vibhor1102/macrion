@@ -363,6 +363,8 @@ def options():
                         help="Run focused unit tests only; skip compilation, phone checks, and installation")
     parser.add_argument("--test", nargs=2, action="append", default=[],
                         metavar=("TASK", "FILTER"), help="Focused unit-test task and class/method filter; repeatable")
+    parser.add_argument("--desktop-extension", action="store_true", help="Install locked VS Code dependencies, run its tests and package a local VSIX")
+    parser.add_argument("--python-runtime-tests", action="store_true", help="Run the trusted Python runtime/source/capability tests")
     parser.add_argument("--source-info", action="store_true", help="Include Compose source metadata for diagnostics")
     parser.add_argument("--skip-precompile", action="store_true", help="Skip device ART compilation for diagnostics")
     parser.add_argument("--ocr-probe", action="store_true",
@@ -379,8 +381,8 @@ def options():
     is_test_only = args.test_only or args.mode == "test-only"
     if is_test_only and args.ocr_probe:
         parser.error("--ocr-probe requires APK deployment and cannot be combined with test-only mode")
-    if is_test_only and not args.test:
-        parser.error("Test-only mode requires at least one --test TASK FILTER")
+    if is_test_only and not (args.test or args.desktop_extension or args.python_runtime_tests):
+        parser.error("Test-only mode requires --test, --desktop-extension, or --python-runtime-tests")
     for task, pattern in args.test:
         if not re.fullmatch(r":[A-Za-z0-9_:-]+:test[A-Za-z0-9]*DebugUnitTest", task):
             parser.error("--test requires a fully qualified debug unit-test task")
@@ -420,6 +422,25 @@ def deploy(args):
         logs = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=log_root))
         runner = Runner(ROOT, logs, args.verbose)
         started = time.monotonic()
+
+        if args.desktop_extension:
+            if not shutil.which("npm"):
+                raise Failure("Install Node.js and npm to build the VS Code extension")
+            desktop = ROOT / "tools/vscode-macrion"
+            desktop_runner = Runner(desktop, logs, args.verbose)
+            print("Verifying and packaging the VS Code extension…", flush=True)
+            desktop_runner.run("extension-dependencies", ["npm", "ci", "--ignore-scripts"], timeout=180)
+            desktop_runner.run("extension-tests", ["npm", "test"], timeout=60)
+            (desktop / "dist").mkdir(exist_ok=True)
+            desktop_runner.run("extension-package", ["npm", "run", "package"], timeout=120)
+            print(f"VSIX: {desktop / 'dist/macrion-0.1.0.vsix'}", flush=True)
+        if args.python_runtime_tests:
+            print("Verifying Python authoring/runtime contracts…", flush=True)
+            runner.run("python-runtime-tests", [sys.executable, "-m", "unittest", "discover", "-s",
+                "core/advanced/runtime/src/test/python", "-p", "test_macrion_*.py"], timeout=120)
+        if is_test_only and not args.test:
+            print(f"Done in {time.monotonic() - started:.0f}s. Requested checks passed.\nLogs: {logs}", flush=True)
+            return
 
         effective_mode = "debug" if is_test_only else args.mode
         base = [str(ROOT / "gradlew"), "--daemon", "--console=plain",

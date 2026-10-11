@@ -100,6 +100,17 @@ class FastProofRuntime(Runtime):
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_named_gesture_sends_only_owned_key_to_host(self):
+        runtime = self.runtime()
+        bridge = Bridge(lambda *_: envelope({"completed": True}))
+        capabilities = Capabilities(runtime, bridge)
+        runtime.start_routine("touch", lambda: capabilities.gesture("collect_reward"))
+        self.finish(runtime)
+        self.assertEqual("gesture", bridge.requests[0][1])
+        self.assertEqual({"resource": "collect_reward"}, bridge.requests[0][2])
+        with self.assertRaises(ValueError): capabilities.gesture("../outside")
+
+
     def runtime(self, on_event=None):
         runtime = Runtime(on_event=on_event)
         self.addCleanup(self.stop_and_join, runtime)

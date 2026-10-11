@@ -1,0 +1,175 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.source
+
+import android.graphics.Typeface
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.event.SelectionChangeEvent
+import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
+import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
+import io.github.rosemoe.sora.text.Content
+import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.EditorSearcher
+import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.core.ui.R as UiR
+import org.eclipse.tm4e.core.registry.IGrammarSource
+import org.eclipse.tm4e.core.registry.IThemeSource
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Content owns undo history; retaining it avoids discarding history when switching tabs. */
+internal class AdvancedPythonEditorState {
+    var content: Content? = null
+    var view by mutableStateOf<CodeEditor?>(null)
+    var wrap by mutableStateOf(false)
+    var focus by mutableStateOf(false)
+    var search by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var scrollX = 0
+    var scrollY = 0
+}
+
+@Composable
+internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String, enabled: Boolean,
+    onChange: (String) -> Unit) {
+    val state = ui.pythonEditor
+    val colors = MaterialTheme.colorScheme
+    val latestChange by rememberUpdatedState(onChange)
+    val latestSource by rememberUpdatedState(source)
+    val dark = colors.surface.luminance() < .5f
+    val schemeKey = colors.surface.toArgb() to dark
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Tool(R.drawable.ic_code_undo, stringResource(R.string.advanced_code_undo), enabled) { state.view?.undo() }
+            Tool(R.drawable.ic_code_redo, stringResource(R.string.advanced_code_redo), enabled) { state.view?.redo() }
+            Tool(R.drawable.ic_code_format_indent_increase, stringResource(R.string.advanced_code_indent), enabled) { state.view?.indentSelection() }
+            Tool(R.drawable.ic_code_format_indent_decrease, stringResource(R.string.advanced_code_unindent), enabled) { state.view?.unindentSelection() }
+            IconButton(onClick = { state.search = !state.search; if (!state.search) state.view?.searcher?.stopSearch() }) {
+                Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.advanced_code_search))
+            }
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) { Icon(painterResource(UiR.drawable.ic_more), stringResource(R.string.advanced_code_tools)) }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.advanced_desktop_title)) },
+                        onClick = { ui.desktopConnection = true; menu = false })
+                    DropdownMenuItem(text = { Text(stringResource(if (state.wrap) R.string.advanced_code_no_wrap else R.string.advanced_code_wrap)) },
+                        onClick = { state.wrap = !state.wrap; menu = false })
+                    DropdownMenuItem(text = { Text(stringResource(if (state.focus) R.string.advanced_code_exit_focus else R.string.advanced_code_focus)) },
+                        onClick = { state.focus = !state.focus; menu = false })
+                }
+            }
+        }
+        if (state.search) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            OutlinedTextField(state.query, { query ->
+                state.query = query
+                state.view?.searcher?.let { searcher ->
+                    if (query.isEmpty()) searcher.stopSearch() else searcher.search(query, EditorSearcher.SearchOptions(true, false))
+                }
+            }, singleLine = true, label = { Text(stringResource(R.string.advanced_code_search)) }, modifier = Modifier.weight(1f))
+            TextButton(onClick = { if (state.query.isNotEmpty()) state.view?.searcher?.gotoNext() }) { Text(stringResource(R.string.advanced_code_next)) }
+        }
+        AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
+            CodeEditor(context).apply {
+                typefaceText = Typeface.MONOSPACE
+                setTextSize(14f)
+                setLineNumberEnabled(true)
+                setPinLineNumber(true)
+                setTabWidth(4)
+                setHighlightBracketPair(true)
+                setText(state.content?.takeIf { it.toString() == source } ?: Content(source))
+                val theme = pythonTheme(dark)
+                @Suppress("DEPRECATION")
+                val language = context.assets.open("python-editor/python.json").use { grammar ->
+                    TextMateLanguage.create(IGrammarSource.fromInputStream(grammar, "python.json", null),
+                        PYTHON_CONFIG.reader(), IThemeSource.fromInputStream(theme.byteInputStream(), "macrion.json", null))
+                }
+                language.useTab(false)
+                language.setTabSize(4)
+                setEditorLanguage(language)
+                colorScheme = TextMateColorScheme.create(io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry.getInstance())
+                state.view = this
+                subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
+                    val changed = text.toString()
+                    state.content = text
+                    ui.pythonValue = TextFieldValue(changed, TextRange(cursor.left, cursor.right))
+                    if (changed != latestSource) latestChange(changed)
+                }
+                subscribeEvent(SelectionChangeEvent::class.java) { _, _ ->
+                    ui.pythonValue = TextFieldValue(text.toString(), TextRange(cursor.left, cursor.right))
+                }
+                val restoreScroll = ui.pythonJumpOffset == null
+                val left = text.indexer.getCharPosition(ui.pythonValue.selection.min.coerceIn(0, text.length))
+                val right = text.indexer.getCharPosition(ui.pythonValue.selection.max.coerceIn(0, text.length))
+                setSelectionRegion(left.line, left.column, right.line, right.column)
+                if (restoreScroll) post { scroller.startScroll(offsetX, offsetY, state.scrollX - offsetX, state.scrollY - offsetY, 0); invalidate() }
+            }
+        }, update = { editor ->
+            editor.isEditable = enabled
+            if (editor.text.toString() != source) {
+                val selection = ui.pythonValue.selection
+                editor.setText(source)
+                val left = editor.text.indexer.getCharPosition(selection.min.coerceIn(0, source.length))
+                val right = editor.text.indexer.getCharPosition(selection.max.coerceIn(0, source.length))
+                editor.setSelectionRegion(left.line, left.column, right.line, right.column)
+            }
+            if (editor.isWordwrap != state.wrap) editor.setWordwrap(state.wrap)
+            if (editor.tag != schemeKey) {
+                @Suppress("DEPRECATION")
+                editor.colorScheme = TextMateColorScheme.create(IThemeSource.fromInputStream(pythonTheme(dark).byteInputStream(), "macrion.json", null))
+                editor.colorScheme.apply {
+                    setColor(EditorColorScheme.WHOLE_BACKGROUND, colors.surfaceContainerLowest.toArgb())
+                    setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, colors.surfaceContainerLowest.toArgb())
+                    setColor(EditorColorScheme.LINE_NUMBER, colors.onSurfaceVariant.toArgb())
+                    setColor(EditorColorScheme.TEXT_NORMAL, colors.onSurface.toArgb())
+                    setColor(EditorColorScheme.SELECTION_INSERT, colors.primary.toArgb())
+                    setColor(EditorColorScheme.SELECTION_HANDLE, colors.primary.toArgb())
+                }
+                editor.tag = schemeKey
+            }
+            ui.pythonJumpOffset?.let { offset ->
+                ui.pythonJumpOffset = null
+                val point = editor.text.indexer.getCharPosition(offset.coerceIn(0, source.length))
+                editor.setSelection(point.line, point.column)
+                editor.ensurePositionVisible(point.line, point.column)
+            }
+        }, onRelease = { editor ->
+            state.content = editor.text
+            state.scrollX = editor.offsetX
+            state.scrollY = editor.offsetY
+            state.view = null
+            editor.release()
+        })
+    }
+}
+
+@Composable
+private fun Tool(@androidx.annotation.DrawableRes symbol: Int, description: String, enabled: Boolean, action: () -> Unit) {
+    IconButton(onClick = action, enabled = enabled, modifier = Modifier.size(48.dp)) {
+        Icon(painterResource(symbol), description)
+    }
+}
+
+private const val PYTHON_CONFIG = """{"brackets":[["(",")"],["[","]"],["{","}"]],"autoClosingPairs":[["(",")"],["[","]"],["{","}"],["\"","\""],["'","'"]],"indentationRules":{"increaseIndentPattern":"^.*:\\s*(#.*)?$","decreaseIndentPattern":"^\\s*(elif|else|except|finally)\\b.*:"}}"""
+
+private fun pythonTheme(dark: Boolean): String {
+    val palette = if (dark) listOf("#c4a7ff", "#a8dca5", "#f3c88b", "#8dcfea", "#9ca8b6")
+        else listOf("#7139a8", "#286331", "#8b4c06", "#075a85", "#586675")
+    val settings = JSONArray().put(JSONObject().put("settings", JSONObject().put("foreground", if (dark) "#e5e9ee" else "#17212b").put("background", if (dark) "#101418" else "#fafafa")))
+    listOf("keyword,storage", "string", "constant.numeric,constant.language", "entity.name.function,entity.name.class", "comment").forEachIndexed { i, scope ->
+        settings.put(JSONObject().put("scope", scope).put("settings", JSONObject().put("foreground", palette[i])))
+    }
+    return JSONObject().put("name", "Macrion Python").put("settings", settings).toString()
+}

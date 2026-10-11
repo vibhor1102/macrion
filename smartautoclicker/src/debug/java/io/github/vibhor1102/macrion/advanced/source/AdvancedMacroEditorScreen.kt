@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
@@ -69,7 +68,6 @@ import io.github.vibhor1102.macrion.core.ui.compose.EditorGroupedItem
 import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -78,7 +76,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -98,7 +95,7 @@ internal class AdvancedMacroEditorUiState {
     var outlineAnalysis by mutableStateOf<PythonSourceAnalysis?>(null, referentialEqualityPolicy())
     var destination by mutableStateOf(AdvancedNativeDestination.EDITOR)
     var pythonValue by mutableStateOf(TextFieldValue())
-    val pythonScroll = ScrollState(0)
+    val pythonEditor = AdvancedPythonEditorState()
     var pythonJumpOffset by mutableStateOf<Int?>(null)
     val listStates = mutableMapOf<String, LazyListState>()
     var child by mutableStateOf<AdvancedNativeChild?>(null)
@@ -111,6 +108,7 @@ internal class AdvancedMacroEditorUiState {
     var flowError by mutableStateOf<String?>(null)
     var closeConfirmation by mutableStateOf(false)
     var captureConfirmation by mutableStateOf(false)
+    var desktopConnection by mutableStateOf(false)
     var contextKey by mutableStateOf<String?>(null)
 }
 
@@ -238,10 +236,16 @@ internal fun AdvancedMacroEditorScreen(
             ui.closeConfirmation -> ui.closeConfirmation = false
             ui.captureConfirmation -> ui.captureConfirmation = false
             ui.unitPicker -> ui.unitPicker = false
+            ui.destination == AdvancedNativeDestination.PYTHON && ui.pythonEditor.focus -> ui.pythonEditor.focus = false
             ui.child != null -> ui.child = null
             ui.outline.focusPath.isNotEmpty() -> ui.outline = ui.outlineController.clearFocus()
             else -> requestClose()
         }
+    }
+    if (ui.desktopConnection) {
+        io.github.vibhor1102.macrion.advanced.desktop.DesktopConnectionScreen(
+            onBack = { ui.desktopConnection = false }, registerBackHandler = registerBackHandler)
+        return
     }
     val child = ui.child
     if (child == null) {
@@ -288,7 +292,7 @@ internal fun AdvancedMacroEditorScreen(
             contentWindowInsets = if (presentation == AdvancedEditorPresentation.OVERLAY)
                 WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
             topBar = {
-                EditorTopBar(
+                if (!(ui.destination == AdvancedNativeDestination.PYTHON && ui.pythonEditor.focus)) EditorTopBar(
                     title = draft?.name ?: stringResource(R.string.advanced_native_macro),
                     closeEnabled = !busy,
                     saveEnabled = draft != null && !busy,
@@ -296,7 +300,7 @@ internal fun AdvancedMacroEditorScreen(
                     onSave = { session.save { if (!session.dirty) onClose() } },
                 )
             },
-            bottomBar = { if (!rail) EditorNavigation(ui, false, !busy) },
+            bottomBar = { if (!rail && !(ui.destination == AdvancedNativeDestination.PYTHON && ui.pythonEditor.focus)) EditorNavigation(ui, false, !busy) },
             snackbarHost = { SnackbarHost(snackbar) },
             floatingActionButton = {
                 if (ui.destination == AdvancedNativeDestination.EDITOR && canEdit &&
@@ -308,7 +312,7 @@ internal fun AdvancedMacroEditorScreen(
             },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
-                if (rail) EditorNavigation(ui, true, !busy)
+                if (rail && !(ui.destination == AdvancedNativeDestination.PYTHON && ui.pythonEditor.focus)) EditorNavigation(ui, true, !busy)
                 Column(Modifier.weight(1f).fillMaxSize()) {
                     if (current.loading || current.saving || sourceState?.isAnalyzing == true || sourceState?.isApplying == true)
                         LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -428,21 +432,9 @@ internal fun AdvancedMacroEditorScreen(
                             }
                         }
                         ui.destination == AdvancedNativeDestination.PYTHON -> {
-                            BasicTextField(value = ui.pythonValue, onValueChange = { value ->
-                                ui.pythonValue = value
-                                if (value.text != sourceState?.source) current.editor?.setSource(value.text)
-                            }, enabled = !busy,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurface),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                onTextLayout = { layout ->
-                                    ui.pythonJumpOffset?.let { offset ->
-                                        ui.pythonJumpOffset = null
-                                        val line = layout.getLineForOffset(offset.coerceIn(0, layout.layoutInput.text.length))
-                                        scope.launch { ui.pythonScroll.scrollTo(layout.getLineTop(line).toInt()) }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize().verticalScroll(ui.pythonScroll).padding(16.dp))
+                            AdvancedPythonEditor(ui, sourceState?.source.orEmpty(), !busy) { source ->
+                                current.editor?.setSource(source)
+                            }
                         }
                         ui.destination == AdvancedNativeDestination.RESOURCES -> AdvancedResourcesList(draft,
                             onEdit = { request -> if (!busy) ui.child = AdvancedNativeChild.Resource(request, draft, current.generation) },

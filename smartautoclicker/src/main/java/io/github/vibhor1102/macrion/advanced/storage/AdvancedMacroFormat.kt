@@ -34,6 +34,10 @@ internal object AdvancedMacroFormat {
                         })
                 }
             })
+            .put("gestures", JSONArray().also { resources ->
+                draft.gestures.forEach { resource -> resources.put(JSONObject().put("id", resource.id)
+                    .put("name", resource.name).put("strokes", JSONArray(resource.strokes))) }
+            })
             .put("settings", encodeSettings(draft.settings))
             .put("colorTargets", JSONArray().also { colors ->
                 draft.colorTargets.forEach { target ->
@@ -62,6 +66,19 @@ internal object AdvancedMacroFormat {
                         .put("minConfidence", target.minConfidence))
                 }
             })
+
+    fun decodeGestures(metadata: JSONObject): List<AdvancedGestureResource> {
+        if (!metadata.has("gestures")) return emptyList()
+        val resources = metadata.getJSONArray("gestures")
+        require(resources.length() <= 128) { "Too many gesture resources" }
+        return (0 until resources.length()).map { index ->
+            val resource = resources.getJSONObject(index)
+            AdvancedGestureResource(string(resource, "id"), string(resource, "name"), resource.getJSONArray("strokes").toString())
+        }.also { resourcesList ->
+            require(resourcesList.map { it.id }.distinct().size == resourcesList.size) { "Duplicate gesture IDs" }
+            resourcesList.forEach(::validateAdvancedGesture)
+        }
+    }
 
     fun decodeNumberTargets(metadata: JSONObject): List<AdvancedNumberTarget> {
         if (!metadata.has("numberTargets")) return emptyList()
@@ -286,6 +303,8 @@ internal object AdvancedMacroFormat {
         validateColorTargets(draft.colorTargets)
         validateTextTargets(draft.textTargets)
         validateNumberTargets(draft.numberTargets)
+        require(draft.gestures.size <= 128 && draft.gestures.map { it.id }.distinct().size == draft.gestures.size) { "Invalid gesture resources" }
+        draft.gestures.forEach(::validateAdvancedGesture)
         val ids = draft.imageTargets.map { it.id } + draft.colorTargets.map { it.id } + draft.textTargets.map { it.id } + draft.numberTargets.map { it.id }
         require(ids.size <= MAX_SCREEN_TARGETS) { "A macro supports at most $MAX_SCREEN_TARGETS screen targets" }
         require(ids.distinct().size == ids.size) { "Duplicate screen target IDs" }

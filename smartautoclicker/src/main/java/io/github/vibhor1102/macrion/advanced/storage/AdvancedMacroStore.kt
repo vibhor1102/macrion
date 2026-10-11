@@ -91,6 +91,26 @@ class AdvancedMacroStore internal constructor(
         readDocument(id).also { catalogChanged() }
     }
 
+    /** A remote writer never replaces the saved base underneath an open phone transaction. */
+    fun saveFromComputer(id: String, draft: AdvancedMacroDraft, expectedRevision: Long): AdvancedMacroDocument = operation {
+        if (sharedState.editors.getOrDefault(id, 0) > 0) throw AdvancedMacroEditorOpenException()
+        save(id, draft, expectedRevision)
+    }
+
+    internal fun acquireEditor(id: String): AutoCloseable = synchronized(lock) {
+        sharedState.editors[id] = sharedState.editors.getOrDefault(id, 0) + 1
+        var released = false
+        AutoCloseable {
+            synchronized(lock) {
+                if (!released) {
+                    released = true
+                    val remaining = sharedState.editors.getOrDefault(id, 1) - 1
+                    if (remaining == 0) sharedState.editors.remove(id) else sharedState.editors[id] = remaining
+                }
+            }
+        }
+    }
+
     /**
      * Updates supplied keys, retaining the other chosen values and the authored revision.
      * A loaded overlay may retain an older declaration list until its next Play. Its live inputs
@@ -251,6 +271,7 @@ class AdvancedMacroStore internal constructor(
             colorTargets = colors,
             textTargets = texts,
             numberTargets = numbers,
+            gestures = AdvancedMacroFormat.decodeGestures(manifest),
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
         )
         validateDraft(draft)
@@ -328,6 +349,7 @@ class AdvancedMacroStore internal constructor(
         colorTargets = draft.colorTargets.toList(),
         textTargets = draft.textTargets.toList(),
         numberTargets = draft.numberTargets.toList(),
+        gestures = draft.gestures.toList(),
     )
 
     private fun macroDirectory(id: String): File {
@@ -383,6 +405,8 @@ class AdvancedMacroStore internal constructor(
         block()
     } catch (failure: AdvancedMacroRevisionConflictException) {
         throw failure
+    } catch (failure: AdvancedMacroEditorOpenException) {
+        throw failure
     } catch (failure: AdvancedMacroStorageException) {
         throw failure
     } catch (failure: Exception) {
@@ -400,6 +424,7 @@ class AdvancedMacroStore internal constructor(
     private data class Usage(val lastStartTimestamp: Long, val startCount: Long)
 
     private class CatalogState {
+        val editors = mutableMapOf<String, Int>()
         val lock = Any()
         val changes = MutableStateFlow(0L)
     }
