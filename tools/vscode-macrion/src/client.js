@@ -5,16 +5,6 @@ const tls = require('node:tls');
 const crypto = require('node:crypto');
 const MAX_BYTES = 24 * 1024 * 1024;
 
-function parsePairing(text) {
-    const url = new URL(text.trim());
-    if (url.protocol !== 'macrion:' || url.username || url.password || url.hash || (url.pathname && url.pathname !== '/')) throw Error('Use the pairing link shown on the phone.');
-    const fingerprint = url.searchParams.get('fingerprint') || '';
-    const code = url.searchParams.get('code');
-    const port = Number(url.port);
-    if (!url.hostname || !Number.isInteger(port) || port < 1 || port > 65535 || !/^[a-f0-9]{64}$/.test(fingerprint) || (code !== null && !/^\d{6}$/.test(code))) throw Error('Invalid Macrion pairing link.');
-    return {host: url.hostname, port, fingerprint, code};
-}
-
 /** Pin the certificate before giving HTTPS a connected socket: no code/token crosses an untrusted connection. */
 function request(endpoint, token, method, path, payload, timeout = 15000) {
     return new Promise((resolve, reject) => {
@@ -57,4 +47,4 @@ function request(endpoint, token, method, path, payload, timeout = 15000) {
         req.end(body);
     });
 }
-module.exports = {parsePairing, request, MAX_BYTES};
+module.exports = {request, MAX_BYTES};

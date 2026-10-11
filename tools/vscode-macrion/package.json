@@ -1,22 +1,75 @@
 {
-  "name": "macrion", "displayName": "Macrion", "publisher": "vibhor1102", "version": "0.1.0",
+  "name": "macrion",
+  "displayName": "Macrion",
+  "publisher": "vibhor1102",
+  "version": "0.1.0",
   "description": "Edit Macrion Python macros locally and sync with a paired Android phone.",
-  "license": "GPL-3.0-or-later", "engines": {"vscode": "^1.95.0"},
-  "repository": {"type": "git", "url": "https://github.com/vibhor1102/Macrion.git"},
-  "categories": ["Other"], "main": "./src/extension.js", "extensionKind": ["ui"],
-  "activationEvents": ["workspaceContains:.macrion/connection.json"],
-  "capabilities": {"untrustedWorkspaces": {"supported": false}, "virtualWorkspaces": {"supported": false}},
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vibhor1102/Macrion.git"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./src/extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "workspaceContains:.macrion/connection.json"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
   "contributes": {
     "commands": [
-      {"command": "macrion.pair", "title": "Macrion: Pair or Reconnect Phone"},
-      {"command": "macrion.open", "title": "Macrion: Download Macro"},
-      {"command": "macrion.sync", "title": "Macrion: Sync Saved Files to Phone"},
-      {"command": "macrion.forget", "title": "Macrion: Forget Phone"}
+      {
+        "command": "macrion.connection",
+        "title": "Macrion: Connection Status"
+      },
+      {
+        "command": "macrion.open",
+        "title": "Macrion: Download Macro"
+      },
+      {
+        "command": "macrion.sync",
+        "title": "Macrion: Sync Saved Files to Phone"
+      },
+      {
+        "command": "macrion.forget",
+        "title": "Macrion: Forget Phone"
+      }
     ],
-    "configuration": {"title": "Macrion", "properties": {
-      "macrion.syncOnSave": {"type": "boolean", "default": true, "description": "Sync a macro after saving its Python, resources, or images. Does not start or change an active run."}
-    }}
+    "configuration": {
+      "title": "Macrion",
+      "properties": {
+        "macrion.syncOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Sync a macro after saving its Python, resources, or images. Does not start or change an active run."
+        }
+      }
+    }
   },
-  "scripts": {"test": "node --test test/*.test.js", "package": "vsce package --out dist/macrion-0.1.0.vsix"},
-  "dependencies": {"bonjour-service": "1.4.4"}, "devDependencies": {"@vscode/vsce": "4.0.0"}
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "vsce package --out dist/macrion-0.1.0.vsix"
+  },
+  "dependencies": {
+    "bonjour-service": "1.4.4",
+    "selfsigned": "5.5.0"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.0.0"
+  }
 }

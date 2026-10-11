@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const https = require('node:https');
 const {X509Certificate, createHash} = require('node:crypto');
-const {parsePairing, request} = require('../src/client');
+const {request} = require('../src/client');
 const cert = fs.readFileSync(path.join(__dirname, 'localhost.crt'));
 const key = fs.readFileSync(path.join(__dirname, 'localhost.key'));
 const fingerprint = createHash('sha256').update(new X509Certificate(cert).raw).digest('hex');
@@ -18,10 +18,6 @@ async function fixture(t, handler) {
     t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
     return {host: '127.0.0.1', port: server.address().port, fingerprint};
 }
-test('pairing link retains explicit certificate identity and validates credentials', () => {
-    assert.deepEqual(parsePairing(`macrion://192.168.1.1:54321?fingerprint=${fingerprint}&code=123456`), {host: '192.168.1.1', port: 54321, fingerprint, code: '123456'});
-    for (const value of ['http://phone', `macrion://phone:12?fingerprint=${fingerprint}&code=3`, `macrion://user@phone:12?fingerprint=${fingerprint}`]) assert.throws(() => parsePairing(value));
-});
 test('matching certificate sends pairing code and receives versioned reply', async t => {
     let received;
     const endpoint = await fixture(t, (req, res) => {

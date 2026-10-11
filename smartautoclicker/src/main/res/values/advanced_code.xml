@@ -12,14 +12,13 @@
     <string name="advanced_code_exit_focus">Exit focus mode</string>
     <string name="advanced_resource_gesture">Gesture</string>
     <string name="advanced_desktop_title">Connect computer</string>
-    <string name="advanced_desktop_help">Install the Macrion VS Code extension on your computer. Connect both devices to your local network, then paste these pairing details into Macrion: Pair or Reconnect Phone. Pairing expires after five minutes.</string>
-    <string name="advanced_desktop_connect">Enable connection</string>
+    <string name="advanced_desktop_help">Open VS Code with the Macrion extension on the same local network. Select your computer below, then accept the notification in VS Code.</string>
     <string name="advanced_desktop_disconnect">Disconnect</string>
     <string name="advanced_desktop_notification">Macrion computer editing enabled</string>
-    <string name="advanced_desktop_ready">Ready to pair</string>
-    <string name="advanced_desktop_paired">Computer paired</string>
-    <string name="advanced_desktop_no_network">Join a local network to get connection details.</string>
-    <string name="advanced_desktop_copy">Copy details</string>
-    <string name="advanced_desktop_share">Share details</string>
+    <string name="advanced_desktop_paired">Connected to %1$s</string>
+    <string name="advanced_desktop_no_network">Join a local network to find your computer.</string>
+    <string name="advanced_desktop_searching">Searching for computers… If none appear, check VS Code, your firewall and the local network.</string>
+    <string name="advanced_desktop_waiting">Accept the connection in VS Code…</string>
+    <string name="advanced_desktop_refresh">Search again</string>
     <string name="advanced_desktop_close_editor">Close the macro editor before syncing computer edits. Local changes are kept if the phone sleeps or disconnects.</string>
 </resources>

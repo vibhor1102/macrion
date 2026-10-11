@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.net.ConnectivityManager
@@ -40,13 +39,15 @@ import java.util.Collections
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.HttpsURLConnection
 import javax.security.auth.x500.X500Principal
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class DesktopConnectionState(val active: Boolean = false, val starting: Boolean = false,
     val addresses: List<String> = emptyList(), val port: Int = 0, val fingerprint: String = "",
-    val code: String = "", val paired: Boolean = false, val error: String? = null)
+    val computers: List<DesktopComputer> = emptyList(), val connecting: String? = null,
+    val computerName: String? = null, val paired: Boolean = false, val error: String? = null)
 internal object DesktopConnection {
     val state = MutableStateFlow(DesktopConnectionState())
 }
@@ -58,10 +59,11 @@ internal class DesktopConnectionService : Service() {
     private var server: SSLServerSocket? = null
     private val clients = Collections.synchronizedSet(mutableSetOf<Socket>())
     private val pairingLock = Any()
-    private var code = ""
-    private var codeExpiry = 0L
-    private var failedPairings = 0
+    private val grant = DesktopConnectionGrant()
     private var token = ""
+    private var selectedComputer: DesktopComputer? = null
+    private var computerDiscovery: DesktopComputerDiscovery? = null
+    private var invitation: HttpsURLConnection? = null
     private var discovery: NsdManager.RegistrationListener? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val preferences by lazy { getSharedPreferences("desktop-connection", MODE_PRIVATE) }
@@ -70,6 +72,18 @@ internal class DesktopConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == DISCONNECT) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == STOP_SEARCH) {
+            computerDiscovery?.stop()
+            if (server == null && !DesktopConnection.state.value.starting) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == CONNECT) {
+            DesktopConnection.state.value.computers.firstOrNull { it.id == intent.getStringExtra(COMPUTER_ID) }?.let(::connectComputer)
+            return START_NOT_STICKY
+        }
+        if (intent?.action == SEARCH && DesktopConnection.state.value.active) {
+            DesktopConnection.state.update { it.copy(error = null) }; computerDiscovery?.start(); return START_NOT_STICKY
+        }
         if (DesktopConnection.state.value.active || DesktopConnection.state.value.starting) return START_NOT_STICKY
         val disconnect = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(DISCONNECT), PendingIntent.FLAG_IMMUTABLE)
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let { PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE) }
@@ -105,13 +119,14 @@ internal class DesktopConnectionService : Service() {
                     server = socket
                     socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
                     synchronized(pairingLock) {
-                        code = SecureRandom().nextInt(1_000_000).toString().padStart(6, '0')
-                        codeExpiry = SystemClock.elapsedRealtime() + 5 * 60_000
                         token = preferences.getString("token", "").orEmpty()
                     }
                     DesktopConnection.state.value = DesktopConnectionState(active = true, addresses = addresses(), port = socket.localPort,
-                        fingerprint = fingerprint, code = code)
-                    launch { delay(5 * 60_000L); DesktopConnection.state.update { it.copy(code = "") } }
+                        fingerprint = fingerprint, computerName = preferences.getString("computerName", null))
+                    computerDiscovery = DesktopComputerDiscovery(this@DesktopConnectionService,
+                        onComputers = { list -> if (scope.isActive) DesktopConnection.state.update { it.copy(computers = list) } },
+                        onError = { message -> if (scope.isActive) DesktopConnection.state.update { it.copy(error = message) } })
+                    computerDiscovery?.start()
                     registerDiscovery(socket.localPort, fingerprint)
                     val callback = object : ConnectivityManager.NetworkCallback() {
                         override fun onAvailable(network: Network) { DesktopConnection.state.update { it.copy(addresses = addresses()) } }
@@ -193,18 +208,17 @@ internal class DesktopConnectionService : Service() {
             if (pairing) {
                 val supplied = body().optString("code")
                 val credential = synchronized(pairingLock) {
-                    if (SystemClock.elapsedRealtime() > codeExpiry || failedPairings >= 5 || !equal(supplied, code)) {
-                        failedPairings++; null
+                    if (!grant.consume(supplied)) {
+                        null
                     } else {
-                        codeExpiry = 0
                         token = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-                        preferences.edit().putString("token", token).apply()
+                        preferences.edit().putString("token", token).putString("computerName", selectedComputer?.name).apply()
                         token
                     }
                 }
-                if (credential == null) respond(client, 403, JSONObject().put("error", "Pairing expired or code incorrect. Disconnect and reconnect on the phone to pair again."))
+                if (credential == null) respond(client, 403, JSONObject().put("error", "Connection request expired. Select this computer on the phone again."))
                 else {
-                    DesktopConnection.state.update { it.copy(code = "", paired = true) }
+                    DesktopConnection.state.update { it.copy(paired = true, computerName = selectedComputer?.name) }
                     respond(client, 200, JSONObject().put("protocol", 1).put("token", credential))
                 }
                 return
@@ -213,6 +227,7 @@ internal class DesktopConnectionService : Service() {
             if (!authorized) { respond(client, 401, JSONObject().put("error", "Pair this computer with the phone")); return }
             DesktopConnection.state.update { it.copy(paired = true) }
             when {
+                request[0] == "GET" && request[1] == "/v1/status" -> respond(client, 200, JSONObject().put("protocol", 1))
                 request[0] == "GET" && request[1] == "/v1/macros" -> respond(client, 200,
                     JSONObject().put("protocol", 1).put("macros", JSONArray().also { list ->
                         store.list().forEach { list.put(JSONObject().put("id", it.id).put("name", it.name).put("revision", it.revision)) }
@@ -260,12 +275,43 @@ internal class DesktopConnectionService : Service() {
         }, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
+    private fun connectComputer(computer: DesktopComputer) {
+        val state = DesktopConnection.state.value
+        if (!state.active || state.connecting != null) return
+        val invitationCode = grant.issue()
+        synchronized(pairingLock) {
+            selectedComputer = computer
+        }
+        DesktopConnection.state.update { it.copy(connecting = computer.id, error = null) }
+        scope.launch {
+            var connection: HttpsURLConnection? = null
+            try {
+                val opened = desktopInvitationConnection(computer)
+                connection = opened
+                synchronized(lifecycleLock) { scope.ensureActive(); invitation = opened }
+                sendDesktopInvitation(opened, JSONObject().put("protocol", 1).put("code", invitationCode)
+                    .put("phone", JSONObject().put("name", Build.MODEL.take(80)).put("port", state.port).put("fingerprint", state.fingerprint)))
+                if (scope.isActive) DesktopConnection.state.update { it.copy(computerName = computer.name, error = null) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (scope.isActive) DesktopConnection.state.update { it.copy(error = failure.message ?: "Cannot connect. Check VS Code and try again.") }
+            } finally {
+                grant.revoke(invitationCode)
+                connection?.disconnect()
+                synchronized(lifecycleLock) { if (invitation === connection) invitation = null }
+                if (scope.isActive) DesktopConnection.state.update { it.copy(connecting = null) }
+            }
+        }
+    }
+
     override fun onDestroy() {
         scope.cancel()
         synchronized(lifecycleLock) {
+            invitation?.disconnect(); invitation = null
             runCatching { server?.close() }
             synchronized(clients) { clients.forEach { runCatching { it.close() } }; clients.clear() }
             discovery?.let { runCatching { getSystemService(NsdManager::class.java).unregisterService(it) } }
+            computerDiscovery?.stop()
             networkCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
             DesktopConnection.state.update { DesktopConnectionState(error = it.error) }
         }
@@ -275,6 +321,10 @@ internal class DesktopConnectionService : Service() {
 
     companion object {
         const val DISCONNECT = "io.github.vibhor1102.macrion.desktop.DISCONNECT"
+        const val SEARCH = "io.github.vibhor1102.macrion.desktop.SEARCH"
+        const val STOP_SEARCH = "io.github.vibhor1102.macrion.desktop.STOP_SEARCH"
+        const val CONNECT = "io.github.vibhor1102.macrion.desktop.CONNECT"
+        const val COMPUTER_ID = "computerId"
         private const val KEY_ALIAS = "macrion-desktop-tls"
         private fun equal(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
         private fun addresses(): List<String> = runCatching {
