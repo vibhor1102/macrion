@@ -127,7 +127,10 @@ internal class AdvancedBranchScreenMenu(
         if (isGestureCaptureStarted()) { stopGestureCapture(); return }
         val current = controller.state.value
         if (current.isApplying || current.isAnalyzing || previewBusy) return
-        if (request.onConfirm(draft.copy(source = current.source))) super.back()
+        if (request.onConfirm(draft.copy(source = current.source))) {
+            super.back()
+            request.onReturn()
+        }
         else Toast.makeText(context, R.string.advanced_step_stale, Toast.LENGTH_LONG).show()
     }
 
@@ -152,7 +155,8 @@ internal class AdvancedBranchScreenMenu(
                 onEdit = { openStep(statement, block, analysis) }, onBranch = { child ->
                     overlayManager.navigateTo(context, AdvancedBranchScreenMenu(
                         request.copy(title = request.title + " › " + child.label, draft = draft.copy(source = state.source), block = child, record = false,
-                            onConfirm = { updated -> draft = updated; controller.setSource(updated.source); true }), tools, test), hideCurrent = true)
+                            onConfirm = { updated -> draft = updated; controller.setSource(updated.source); true },
+                            onReturn = {}), tools, test), hideCurrent = true)
                 }), hideCurrent = true)
         } else openStep(statement, block, analysis)
     }

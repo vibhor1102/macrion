@@ -28,7 +28,8 @@ internal sealed interface AdvancedScreenTool {
     data class Position(val description: ItemBriefDescription, val onConfirm: (ItemBriefDescription) -> Unit) : AdvancedScreenTool
     data class Capture(val color: Boolean, val onConfirm: (Rect, Bitmap, Int, Int) -> Unit) : AdvancedScreenTool
     data class Branch(val title: String, val draft: AdvancedMacroDraft, val block: PythonSourceBlock,
-        val record: Boolean = false, val onConfirm: (AdvancedMacroDraft) -> Boolean) : AdvancedScreenTool
+        val record: Boolean = false, val onConfirm: (AdvancedMacroDraft) -> Boolean,
+        val onReturn: () -> Unit = {}) : AdvancedScreenTool
 }
 internal val LocalAdvancedScreenTools = staticCompositionLocalOf<((AdvancedScreenTool) -> Unit)?> { null }
 

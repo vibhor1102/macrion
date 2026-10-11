@@ -204,8 +204,8 @@ class MainMenuModel @Inject constructor(
         }
     }
 
-    /** A second button tap may request Play while the previous Pause is still cleaning up. */
-    fun pauseIfRequested(): Boolean {
+    /** A second button tap may request Play while the previous Stop is still cleaning up. */
+    fun stopIfRequested(): Boolean {
         if (!requestedDetectionRunning.value && !paywallPending) return false
         return stopDetection()
     }

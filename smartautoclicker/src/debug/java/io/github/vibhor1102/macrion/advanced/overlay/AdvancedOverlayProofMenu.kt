@@ -20,6 +20,17 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
+import io.github.vibhor1102.macrion.core.common.overlays.menu.mainOverlayMenuButtons
+import io.github.vibhor1102.macrion.core.ui.compose.AnimatedPlayStopIcon
+import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.colorResource
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -92,15 +103,24 @@ internal class AdvancedOverlayProofMenu(
     override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup =
         createOverlayMenuLayout(
             context = context,
-            buttons = listOf(
-                OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow, R.string.overlay_macro_proof_play),
-                OverlayMenuButton(switchButtonId, UiR.drawable.ic_swap_horiz, R.string.advanced_switch_macro),
-                OverlayMenuButton(editorButtonId, UiR.drawable.ic_settings_filled, R.string.advanced_overlay_editor_open),
-                OverlayMenuButton(inputsButtonId, R.drawable.ic_advanced_inputs, R.string.advanced_overlay_inputs),
-                OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_more, R.string.overlay_macro_proof_feedback),
-                OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel, R.string.overlay_macro_proof_close),
-                OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
+            buttons = mainOverlayMenuButtons(
+                run = OverlayMenuButton(runButtonId, UiR.drawable.ic_play_arrow),
+                settings = OverlayMenuButton(editorButtonId, UiR.drawable.ic_settings_filled, R.string.advanced_overlay_editor_open),
+                switcher = OverlayMenuButton(switchButtonId, UiR.drawable.ic_swap_horiz, R.string.advanced_switch_macro),
+                extras = listOf(
+                    OverlayMenuButton(inputsButtonId, R.drawable.ic_advanced_inputs, R.string.advanced_overlay_inputs),
+                    OverlayMenuButton(feedbackButtonId, UiR.drawable.ic_more, R.string.overlay_macro_proof_feedback),
+                ),
+                close = OverlayMenuButton(closeButtonId, UiR.drawable.ic_cancel),
+                move = OverlayMenuButton(OverlaysR.id.btn_move, UiR.drawable.ic_move, R.string.overlay_macro_proof_move),
             ),
+            buttonContent = { button -> MacrionTheme {
+                if (button.id == runButtonId) {
+                    val current by state.collectAsState()
+                    AnimatedPlayStopIcon(current.isRunning)
+                } else Icon(painterResource(button.icon), null, Modifier.size(40.dp),
+                    tint = colorResource(UiR.color.overlayMenuButtons))
+            } },
         ).also {
             menuView = it
             it.addOnAttachStateChangeListener(attachmentListener)
@@ -125,7 +145,7 @@ internal class AdvancedOverlayProofMenu(
         val runButton = menuView.findOverlayView<OverlayMenuButtonView>(runButtonId)
         runButton.setImageResource(if (current.isRunning) UiR.drawable.ic_stop else UiR.drawable.ic_play_arrow)
         runButton.contentDescription = context.getString(
-            if (current.isRunning) R.string.overlay_macro_proof_stop else R.string.overlay_macro_proof_play,
+            if (current.isRunning) UiR.string.content_desc_stop_macro_run else UiR.string.content_desc_start_macro_run,
         )
         setMenuItemViewEnabled(
             runButton,

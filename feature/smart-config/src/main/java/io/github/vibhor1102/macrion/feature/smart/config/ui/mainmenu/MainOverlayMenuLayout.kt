@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.isVisible
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
+import io.github.vibhor1102.macrion.core.common.overlays.menu.mainOverlayMenuButtons
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
@@ -63,7 +64,7 @@ internal class MainMenuViews(val root: ViewGroup) {
 internal fun createMainOverlayMenu(
     context: Context,
     debugContent: @Composable () -> Unit,
-    playPauseContent: @Composable () -> Unit,
+    runContent: @Composable () -> Unit,
 ): MainMenuViews {
     val errorBadgeAnchor = OverlayMenuContentAnchor(context, initiallyVisible = false).apply {
         id = R.id.error_badge
@@ -71,13 +72,13 @@ internal fun createMainOverlayMenu(
 
     val root = createOverlayMenuLayout(
         context = context,
-        buttons = listOf(
-            OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow, R.string.content_desc_play_pause_scenario),
-            OverlayMenuButton(R.id.btn_stop, R.drawable.ic_stop, R.string.content_desc_stop_clicker),
-            OverlayMenuButton(R.id.btn_click_list, R.drawable.ic_settings_filled, R.string.content_desc_open_event_list),
-            OverlayMenuButton(R.id.btn_switch_scenario, R.drawable.ic_swap_horiz, R.string.content_desc_switch_scenario),
-            OverlayMenuButton(R.id.btn_open_home, R.drawable.ic_home, R.string.content_desc_open_home),
-            OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu),
+        buttons = mainOverlayMenuButtons(
+            run = OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow),
+            settings = OverlayMenuButton(R.id.btn_click_list, R.drawable.ic_settings_filled, R.string.content_desc_open_event_list),
+            switcher = OverlayMenuButton(R.id.btn_switch_scenario, R.drawable.ic_swap_horiz, R.string.content_desc_switch_scenario),
+            home = OverlayMenuButton(R.id.btn_open_home, R.drawable.ic_home, R.string.content_desc_open_home),
+            close = OverlayMenuButton(R.id.btn_stop, R.drawable.ic_cancel),
+            move = OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu),
         ),
         content = { MacrionTheme { debugContent() } },
         contentWidthDp = 200,
@@ -101,7 +102,7 @@ internal fun createMainOverlayMenu(
             MacrionTheme {
                 Box(Modifier.fillMaxWidth().fillMaxHeight(), contentAlignment = Alignment.Center) {
                     if (button.id == R.id.btn_play) {
-                        playPauseContent()
+                        runContent()
                         if (errorBadgeAnchor.composeVisibility == View.VISIBLE) {
                             Box(
                                 Modifier

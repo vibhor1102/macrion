@@ -135,6 +135,12 @@
     <string name="content_desc_move_menu">Move the floating menu</string>
     <string name="content_desc_play_pause_scenario">Play or pause the scenario</string>
     <string name="content_desc_stop_clicker">Stop Macrion</string>
+    <string name="content_desc_start_macro_run">Start macro run</string>
+    <string name="content_desc_stop_macro_run">Stop macro run</string>
+    <string name="content_desc_close_loaded_macro">Close loaded macro</string>
+    <string name="dialog_close_macro_title">Close macro?</string>
+    <string name="dialog_close_macro_message">The loaded macro and its overlay will be closed.</string>
+    <string name="dialog_close_macro_confirm">Close</string>
     <string name="content_desc_confirm">Confirm</string>
     <string name="content_desc_go_back">Back to dialog</string>
 

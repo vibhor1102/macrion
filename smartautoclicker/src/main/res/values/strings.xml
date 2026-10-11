@@ -138,8 +138,8 @@
     <string name="field_scenario_switcher_desc">Shows the scenario switcher in the floating toolbar for quick swaps.</string>
     <string name="field_home_button_title">Show Macrion home button</string>
     <string name="field_home_button_desc">Adds a toolbar button that stops the scenario and opens Macrion’s home screen.</string>
-    <string name="field_stop_confirmation_title">Confirm before stopping</string>
-    <string name="field_stop_confirmation_desc">Ask before stopping Macrion from the overlay toolbar.</string>
+    <string name="field_stop_confirmation_title">Confirm before closing</string>
+    <string name="field_stop_confirmation_desc">Ask before closing the loaded macro and its overlay.</string>
     <string name="settings_preview_handle_editing_title">Edit touch positions in preview</string>
     <string name="settings_preview_handle_editing_desc">Drag touch handles in the action preview to reposition them.</string>
 

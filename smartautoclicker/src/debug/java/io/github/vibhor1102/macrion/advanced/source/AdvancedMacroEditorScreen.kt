@@ -139,7 +139,6 @@ internal fun AdvancedMacroEditorScreen(
     session: AdvancedMacroEditorSession,
     analysisService: PythonSourceAnalysisService,
     onClose: () -> Unit,
-    onRun: (String) -> Unit,
     onCapture: (String) -> Unit,
     registerBackHandler: ((() -> Unit)?) -> Unit = {},
     uiState: AdvancedMacroEditorUiState? = null,
@@ -293,10 +292,8 @@ internal fun AdvancedMacroEditorScreen(
                     title = draft?.name ?: stringResource(R.string.advanced_native_macro),
                     closeEnabled = !busy,
                     saveEnabled = draft != null && !busy,
-                    runEnabled = draft != null && canEdit,
                     onClose = ::requestClose,
                     onSave = { session.save { if (!session.dirty) onClose() } },
-                    onRun = { saveThen(onRun, true) },
                 )
             },
             bottomBar = { if (!rail) EditorNavigation(ui, false, !busy) },
@@ -540,16 +537,13 @@ private fun EditorTopBar(
     title: String,
     closeEnabled: Boolean,
     saveEnabled: Boolean,
-    runEnabled: Boolean,
     onClose: () -> Unit,
     onSave: () -> Unit,
-    onRun: () -> Unit,
 ) {
     val context = LocalContext.current
     val bar = remember(context) { TopBarNavigationView(context) }
     val closeLabel = stringResource(R.string.advanced_native_close)
     val saveLabel = stringResource(R.string.advanced_native_save)
-    val playLabel = stringResource(R.string.advanced_native_play)
     SideEffect {
         bar.setTitle(title)
         bar.setButtonVisibility(DialogNavigationButton.SAVE, View.VISIBLE)
@@ -564,11 +558,7 @@ private fun EditorTopBar(
         bar.setButtonModifier(DialogNavigationButton.SAVE) {
             Modifier.semantics { contentDescription = saveLabel }
         }
-        bar.extraAction = {
-            FilledTonalIconButton(onClick = onRun, enabled = runEnabled) {
-                Icon(painterResource(UiR.drawable.ic_play_arrow), playLabel)
-            }
-        }
+        bar.extraAction = null
     }
     bar.Content()
 }

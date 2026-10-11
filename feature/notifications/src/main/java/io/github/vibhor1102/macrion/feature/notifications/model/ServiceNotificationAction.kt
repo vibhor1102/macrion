@@ -38,8 +38,9 @@ internal sealed class ServiceNotificationAction {
     }
 
     data object Pause : ServiceNotificationAction() {
-        override val textRes: Int = R.string.notification_button_pause
-        override val iconRes: Int = R.drawable.ic_notification_pause
+        // Retain the broadcast action for compatibility; this ends the run.
+        override val textRes: Int = R.string.notification_button_stop_run
+        override val iconRes: Int = R.drawable.ic_notification_stop
 
     }
 
@@ -67,7 +68,7 @@ internal sealed class ServiceNotificationAction {
     }
 
     data object Stop : ServiceNotificationAction() {
-        override val textRes: Int = R.string.notification_button_stop
+        override val textRes: Int = R.string.notification_button_close_macro
         override val iconRes: Int = R.drawable.ic_notification_cancel
 
     }

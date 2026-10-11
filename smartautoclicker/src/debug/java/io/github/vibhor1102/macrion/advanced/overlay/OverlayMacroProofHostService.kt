@@ -417,7 +417,6 @@ internal class OverlayMacroProofHostService : Service() {
             session.editor = editor
             overlays.navigateTo(checkNotNull(session.overlayContext), AdvancedOverlayEditorDialog(
                 editor, onRequestDismiss = { returnFromEditor(session, editor) },
-                onRun = { returnFromEditor(session, editor) { play() } },
                 onCapture = { returnFromEditor(session, editor) { captureImageTarget() } },
                 onScreenTool = { tool -> openEditorTool(session, tool) },
             ), hideCurrent = true)

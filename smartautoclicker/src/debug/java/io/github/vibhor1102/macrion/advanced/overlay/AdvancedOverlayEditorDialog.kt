@@ -36,7 +36,6 @@ import io.github.vibhor1102.macrion.core.ui.R as UiR
 internal class AdvancedOverlayEditorDialog(
     private val session: AdvancedMacroEditorSession,
     private val onRequestDismiss: () -> Unit,
-    private val onRun: () -> Unit,
     private val onCapture: () -> Unit,
     private val onScreenTool: (AdvancedScreenTool) -> Unit,
 ) : OverlayDialog(UiR.style.AppTheme) {
@@ -65,7 +64,6 @@ internal class AdvancedOverlayEditorDialog(
                                 update = { updated -> session.updateDraft(session.state.value.generation) { updated } }) {
                             AdvancedMacroEditorScreen(session, analysisService,
                                 onClose = onRequestDismiss,
-                                onRun = { onRun() },
                                 onCapture = { onCapture() },
                                 registerBackHandler = { requestBack = it }, uiState = uiState,
                                 presentation = AdvancedEditorPresentation.OVERLAY)

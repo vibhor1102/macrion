@@ -47,7 +47,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.tex
 import io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu.debugging.LiveDebuggingUiState
 import io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu.debugging.LiveDebuggingViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.ScenarioDialog
-import io.github.vibhor1102.macrion.core.ui.compose.AnimatedPlayPauseIcon
+import io.github.vibhor1102.macrion.core.ui.compose.AnimatedPlayStopIcon
 
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -149,8 +149,8 @@ class MainMenu(
         viewBinding = createMainOverlayMenu(
             context = context,
             debugContent = { MainLiveDebugPanel(liveDebugUiState) },
-            playPauseContent = {
-                AnimatedPlayPauseIcon(isDetecting)
+            runContent = {
+                AnimatedPlayStopIcon(isDetecting)
             },
         )
         val isTutorial = viewModel.isTutorial
@@ -178,9 +178,11 @@ class MainMenu(
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { viewModel.isStartButtonEnabled.collect(::updatePlayPauseButtonEnabledState) }
+                launch { viewModel.isStartButtonEnabled.collect(::updateRunButtonEnabledState) }
                 launch { viewModel.requestedDetectionRunning.collect { requested ->
                     isDetecting = requested
+                    viewBinding.btnPlay.contentDescription = context.getString(
+                        if (requested) R.string.content_desc_stop_macro_run else R.string.content_desc_start_macro_run)
                     resetAutoHideTimer()
                 } }
                 launch { viewModel.isSwitchButtonVisible.collect(::updateSwitchButtonVisibility) }
@@ -275,17 +277,18 @@ class MainMenu(
     override fun onMenuItemClicked(viewId: Int) {
         resetAutoHideTimer()
         when (viewId) {
-            R.id.btn_play -> onPlayPauseClicked()
+            R.id.btn_play -> onPlayStopClicked()
             R.id.btn_click_list -> onConfigureClicked()
             R.id.btn_switch_scenario -> onSwitchScenarioClicked()
             R.id.btn_open_home -> onOpenHomeClicked()
-            R.id.btn_stop -> onStopButtonClicked()
+            R.id.btn_stop -> onCloseButtonClicked()
         }
     }
 
-    override fun shouldDebounceMenuItemClick(viewId: Int): Boolean = viewId != R.id.btn_play
+    override fun shouldDebounceMenuItemClick(viewId: Int): Boolean =
+        viewId != R.id.btn_play && viewId != R.id.btn_stop
 
-    private fun onStopButtonClicked() {
+    private fun onCloseButtonClicked() {
         lifecycleScope.launch {
             if (!shouldConfirmStop()) {
                 onStopClicked()
@@ -293,9 +296,9 @@ class MainMenu(
             }
 
             context.createMacrionMessageDialog(
-                title = R.string.dialog_stop_confirmation_title,
-                message = R.string.dialog_stop_confirmation_message,
-                confirmLabel = R.string.dialog_stop_confirmation_stop,
+                title = R.string.dialog_close_macro_title,
+                message = R.string.dialog_close_macro_message,
+                confirmLabel = R.string.dialog_close_macro_confirm,
                 cancelLabel = android.R.string.cancel,
                 onConfirm = { onStopClicked() },
             ).showAsOverlay()
@@ -321,9 +324,9 @@ class MainMenu(
         }
     }
 
-    private fun onPlayPauseClicked() {
-        // Stop is always valid while detecting; start-only prerequisites must not intercept Pause.
-        if (viewModel.pauseIfRequested()) return
+    private fun onPlayStopClicked() {
+        // Stop is always valid while detecting; start-only prerequisites must not intercept Stop.
+        if (viewModel.stopIfRequested()) return
 
         if (viewModel.shouldDownloadModels()) {
             context.startActivity(AlphabetActivity.getStartIntent(context, AlphabetActivity.MODE_REQUIRED))
@@ -344,7 +347,7 @@ class MainMenu(
     }
 
     /** Refresh the play menu item according to the scenario state. */
-    private fun updatePlayPauseButtonEnabledState(canStartDetection: Boolean) =
+    private fun updateRunButtonEnabledState(canStartDetection: Boolean) =
         setMenuItemViewEnabled(viewBinding.btnPlay, canStartDetection)
 
     private fun updateSwitchButtonVisibility(isVisible: Boolean) {

@@ -69,11 +69,11 @@ class SharedServiceNotificationTest {
         val initial = controller.createNotification(context, "Farm", false, true)
         assertNull(initial.contentView)
         assertEquals(listOf(NotificationR.string.notification_button_play, NotificationR.string.notification_button_hide,
-            NotificationR.string.notification_button_stop).map(context::getString), initial.labels())
+            NotificationR.string.notification_button_close_macro).map(context::getString), initial.labels())
         controller.updateNotification(context, true, false)
         val running = current()
-        assertEquals(listOf(NotificationR.string.notification_button_pause, NotificationR.string.notification_button_show,
-            NotificationR.string.notification_button_stop).map(context::getString), running.labels())
+        assertEquals(listOf(NotificationR.string.notification_button_stop_run, NotificationR.string.notification_button_show,
+            NotificationR.string.notification_button_close_macro).map(context::getString), running.labels())
         running.actions[0].actionIntent.send()
         running.actions[1].actionIntent.send()
         running.actions[2].actionIntent.send()

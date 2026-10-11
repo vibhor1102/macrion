@@ -47,9 +47,10 @@ import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
+import io.github.vibhor1102.macrion.core.common.overlays.menu.mainOverlayMenuButtons
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
-import io.github.vibhor1102.macrion.core.ui.compose.AnimatedPlayPauseIcon
+import io.github.vibhor1102.macrion.core.ui.compose.AnimatedPlayStopIcon
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.brief.DumbScenarioBriefMenu
@@ -100,23 +101,23 @@ class DumbMainMenu(
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.isPlaying.collect(::updateMenuPlayingState) }
-                launch { viewModel.canPlay.collect(::updatePlayPauseButtonEnabledState) }
+                launch { viewModel.canPlay.collect(::updateRunButtonEnabledState) }
             }
         }
     }
 
     override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
-        val buttons = listOf(
-            OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow, R.string.content_desc_play_pause_scenario),
-            OverlayMenuButton(R.id.btn_stop, R.drawable.ic_stop, R.string.content_desc_stop_clicker),
-            OverlayMenuButton(R.id.btn_show_actions, R.drawable.ic_show_path, R.string.content_desc_show_actions),
-            OverlayMenuButton(R.id.btn_action_list, R.drawable.ic_settings_filled, R.string.content_desc_open_action_list),
-            OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu),
+        val buttons = mainOverlayMenuButtons(
+            run = OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow),
+            settings = OverlayMenuButton(R.id.btn_action_list, R.drawable.ic_settings_filled, R.string.content_desc_open_action_list),
+            extras = listOf(OverlayMenuButton(R.id.btn_show_actions, R.drawable.ic_show_path, R.string.content_desc_show_actions)),
+            close = OverlayMenuButton(R.id.btn_stop, R.drawable.ic_cancel),
+            move = OverlayMenuButton(R.id.btn_move, R.drawable.ic_move, R.string.content_desc_move_menu),
         )
         menuView = createOverlayMenuLayout(context, buttons, buttonContent = { button ->
             MacrionTheme {
                 if (button.id == R.id.btn_play) {
-                    AnimatedPlayPauseIcon(isPlaying)
+                    AnimatedPlayStopIcon(isPlaying)
                 } else {
                     Icon(
                         painterResource(button.icon), null, Modifier.size(40.dp),
@@ -159,7 +160,7 @@ class DumbMainMenu(
     }
 
     /** Refresh the play menu item according to the scenario state. */
-    private fun updatePlayPauseButtonEnabledState(canStartDetection: Boolean) {
+    private fun updateRunButtonEnabledState(canStartDetection: Boolean) {
         setMenuItemViewEnabled(playButton, canStartDetection)
     }
 
@@ -169,6 +170,8 @@ class DumbMainMenu(
 
         playButton.tag = isPlaying
         this.isPlaying = isPlaying
+        playButton.contentDescription = context.getString(
+            if (isPlaying) R.string.content_desc_stop_macro_run else R.string.content_desc_start_macro_run)
         if (isPlaying) {
             if (currentState == null) {
                 setMenuItemVisibility(stopButton, false)
@@ -192,16 +195,19 @@ class DumbMainMenu(
         }
     }
 
+    override fun shouldDebounceMenuItemClick(viewId: Int): Boolean =
+        viewId != R.id.btn_play && viewId != R.id.btn_stop
+
     override fun onMenuItemClicked(viewId: Int) {
         when (viewId) {
-            R.id.btn_play -> onPlayPauseClicked()
-            R.id.btn_stop -> onStopButtonClicked()
+            R.id.btn_play -> onPlayStopClicked()
+            R.id.btn_stop -> onCloseButtonClicked()
             R.id.btn_show_actions -> onShowBriefClicked()
             R.id.btn_action_list -> onDumbScenarioConfigClicked()
         }
     }
 
-    private fun onStopButtonClicked() {
+    private fun onCloseButtonClicked() {
         lifecycleScope.launch {
             if (!shouldConfirmStop()) {
                 onStopClicked()
@@ -209,16 +215,17 @@ class DumbMainMenu(
             }
 
             context.createMacrionMessageDialog(
-                title = R.string.dialog_stop_confirmation_title,
-                message = R.string.dialog_stop_confirmation_message,
-                confirmLabel = R.string.dialog_stop_confirmation_stop,
+                title = R.string.dialog_close_macro_title,
+                message = R.string.dialog_close_macro_message,
+                confirmLabel = R.string.dialog_close_macro_confirm,
                 cancelLabel = android.R.string.cancel,
                 onConfirm = { onStopClicked() },
             ).showAsOverlay()
         }
     }
 
-    private fun onPlayPauseClicked() {
+    private fun onPlayStopClicked() {
+        if (viewModel.stopScenarioPlay()) return
         if (viewModel.shouldShowStopVolumeDownTutorialDialog()) {
             showStopVolumeDownTutorialDialog()
             return

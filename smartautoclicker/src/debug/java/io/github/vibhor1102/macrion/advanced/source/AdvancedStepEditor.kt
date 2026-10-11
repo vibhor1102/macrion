@@ -191,6 +191,7 @@ internal fun AdvancedStepEditorScreen(
     val failedMessage = stringResource(R.string.advanced_step_failed)
     val staleMessage = stringResource(R.string.advanced_step_stale)
     val defaultGroupName = stringResource(R.string.advanced_step_default_group_name)
+    val recordLabel = stringResource(R.string.advanced_record)
     val editRequest = request as? AdvancedStepRequest.Edit
     val statement = if (deletionPrepared) null
         else editRequest?.let { state.analysis?.statements?.findStep(it.statement.id) }
@@ -284,7 +285,7 @@ internal fun AdvancedStepEditorScreen(
         } else publishCurrent()
     }
 
-    fun publish() {
+    fun prepareCurrent(onPrepared: () -> Unit) {
         if (!ready) return
         val change = inlineValues.entries.firstOrNull()
         if (change != null) {
@@ -293,9 +294,33 @@ internal fun AdvancedStepEditorScreen(
             if (field == null) { error = staleMessage; return }
             mutate("Updated the selected expression", { controller.replaceExpression(field, change.value) }) {
                 inlineValues = inlineValues - change.key
-                publish()
+                prepareCurrent(onPrepared)
             }
-        } else publishNamed(controller.state.value.analysis?.statements?.findStep(editRequest?.statement?.id.orEmpty()))
+        } else {
+            val selected = controller.state.value.analysis?.statements?.findStep(editRequest?.statement?.id.orEmpty())
+            if (selected != null && selected.canRename && stepName.trim() != selected.name.orEmpty()) {
+                mutate("Updated the step name", { controller.renameStatement(selected, stepName.trim()) }, onPrepared)
+            } else onPrepared()
+        }
+    }
+
+    fun publish() = prepareCurrent(::publishCurrent)
+
+    fun openBranch(blockId: String, title: String, record: Boolean = false) {
+        if (tools == null || screenDraft == null) return
+        // Stage pending parent settings before entering the carousel. Its Back applies the whole
+        // transaction directly to the macro draft, then leaves the step wrapper after popping itself.
+        prepareCurrent {
+            val current = controller.state.value
+            val block = current.analysis?.findStepBlock(blockId) ?: return@prepareCurrent
+            tools(AdvancedScreenTool.Branch(title, screenDraft.copy(source = current.source), block,
+                record = record, onConfirm = { updated ->
+                    onScreenDraft(updated)
+                    val applied = onApplySource(updated.source, null, null)
+                    if (!applied) error = conflictMessage
+                    applied
+                }, onReturn = onDismiss))
+        }
     }
 
     if (choosingImage) {
@@ -695,11 +720,7 @@ internal fun AdvancedStepEditorScreen(
                     if (tools != null && screenDraft != null) item {
                         AdvancedStepMenuRow(stringResource(R.string.advanced_record), UiR.drawable.ic_gesture_record, ready,
                             groupPosition = EditorChoiceGroupPosition.First) {
-                            val currentBlock = state.analysis?.findStepBlock(block.id)
-                            if (currentBlock != null) tools(AdvancedScreenTool.Branch("Record gesture", screenDraft.copy(source = state.source), currentBlock,
-                                record = true, onConfirm = { updated ->
-                                    onScreenDraft(updated); controller.setSource(updated.source); true
-                                }))
+                            openBranch(block.id, recordLabel, record = true)
                         }
                     }
                     itemsIndexed(quickSteps) { index, kind ->
@@ -930,8 +951,7 @@ internal fun AdvancedStepEditorScreen(
                 if (tools != null && screenDraft != null && statement.blocks.isNotEmpty()) {
                     items(statement.screenBranches(), key = { it.id }) { body ->
                         AdvancedStepMenuRow(if (body.label == "Body") stringResource(R.string.advanced_branch_actions) else body.label, UiR.drawable.ic_gesture_record, ready) {
-                            tools(AdvancedScreenTool.Branch(body.label, screenDraft.copy(source = state.source), body,
-                                onConfirm = { updated -> onScreenDraft(updated); controller.setSource(updated.source); true }))
+                            openBranch(body.id, body.label)
                         }
                     }
                 }
