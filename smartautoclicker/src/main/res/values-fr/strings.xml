@@ -42,7 +42,7 @@
 
     <string name="item_scenario_filter_by_name">Nom</string>
     <string name="item_scenario_filter_by_recent">Récent</string>
-    <string name="item_scenario_filter_by_most_used">Utilisations</string>
+    <string name="item_scenario_filter_by_most_used">Utilisation</string>
 
     <string name="item_scenario_last_used_never">Jamais utilisé</string>
     <plurals name="item_scenario_last_used_minutes">
