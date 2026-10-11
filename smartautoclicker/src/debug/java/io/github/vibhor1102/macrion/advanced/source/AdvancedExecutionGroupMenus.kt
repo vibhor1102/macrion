@@ -17,12 +17,15 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroup
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -48,7 +51,7 @@ internal fun AdvancedExecutionPolicyScreen(
         registerBackHandler = registerBackHandler,
         error = error,
     ) {
-        AdvancedExecutionPolicy.entries.forEach { policy ->
+        EditorChoiceGroup(AdvancedExecutionPolicy.entries) { policy ->
             AdvancedExecutionSelectionRow(
                 label = stringResource(policy.label),
                 icon = policy.icon,
@@ -88,7 +91,8 @@ internal fun AdvancedFreshMatchScreen(
         if (results.isEmpty()) {
             Text(stringResource(R.string.advanced_fresh_match_empty), Modifier.padding(16.dp))
         }
-        results.forEachIndexed { index, result ->
+        EditorChoiceGroup(results.indices.toList()) { index ->
+            val result = results[index]
             AdvancedExecutionSelectionRow(
                 label = names[index],
                 supporting = if (names[index] in repeatedNames) result.groupDescription() else null,
@@ -174,6 +178,7 @@ private fun AdvancedExecutionSelectionRow(
     supporting: String? = null,
 ) {
     ListItem(
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         headlineContent = { Text(label) },
         supportingContent = supporting?.let { { Text(it) } },
         leadingContent = { Icon(painterResource(icon), contentDescription = null) },

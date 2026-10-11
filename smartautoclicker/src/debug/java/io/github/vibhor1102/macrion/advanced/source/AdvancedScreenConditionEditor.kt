@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,6 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroup
+import io.github.vibhor1102.macrion.core.ui.compose.EditorGroupedItem
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -183,8 +187,9 @@ private fun AdvancedScreenConditionForm(
             registerBackHandler = registerBackHandler,
         ) {
             Column(Modifier.selectableGroup()) {
-                kinds.forEach { kind ->
+                EditorChoiceGroup(kinds) { kind ->
                     ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         headlineContent = { Text(stringResource(kind.conditionLabel())) },
                         leadingContent = { Icon(painterResource(kind.conditionIcon()), null) },
                         trailingContent = if (condition?.advancedConditionKind() == kind)
@@ -249,16 +254,16 @@ private fun AdvancedScreenConditionForm(
                 onClick = { retained.resetChild("leaf"); editingLeaf = true },
             )
         } else {
-            condition.advancedConditionChildren().forEachIndexed { index, child ->
-                AdvancedScreenConditionRow(
+            val children = condition.advancedConditionChildren()
+            EditorChoiceGroup(children.indices.toList() + if (condition is PythonSourceImageCondition.Not) emptyList() else listOf(children.size)) { index ->
+                val child = children.getOrNull(index)
+                if (child != null) AdvancedScreenConditionRow(
                     label = advancedScreenConditionSummary(child, imageTargets, colorTargets, textTargets),
                     icon = child.advancedConditionKind().conditionIcon(),
                     enabled = !busy,
                     onClick = { retained.resetChild("child"); childIndex = index },
                 )
-            }
-            if (condition !is PythonSourceImageCondition.Not) {
-                AdvancedScreenConditionRow(
+                else AdvancedScreenConditionRow(
                     label = stringResource(R.string.advanced_screen_condition_add),
                     icon = UiR.drawable.ic_add,
                     enabled = !busy,
@@ -343,12 +348,15 @@ private fun AdvancedScreenConditionRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    ListItem(
-        headlineContent = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        leadingContent = { Icon(painterResource(icon), null) },
-        trailingContent = { Icon(painterResource(UiR.drawable.ic_chevron_right), null) },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, onClick = onClick),
-    )
+    EditorGroupedItem {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            headlineContent = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            leadingContent = { Icon(painterResource(icon), null) },
+            trailingContent = { Icon(painterResource(UiR.drawable.ic_chevron_right), null) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, onClick = onClick),
+        )
+    }
 }
 
 private fun PythonSourceImageCondition.withAdvancedChild(

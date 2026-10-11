@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -38,6 +40,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroup
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
+import io.github.vibhor1102.macrion.core.ui.compose.EditorGroupedItem
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -190,23 +196,27 @@ internal fun AdvancedResourcesList(
     listState: LazyListState = rememberLazyListState(),
 ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
-        items(draft.imageTargets, key = { "image:${it.id}" }) { target ->
-            ResourceRow(target.name, UiR.drawable.ic_image_condition) {
+        itemsIndexed(draft.imageTargets, key = { _, target -> "image:${target.id}" }) { index, target ->
+            ResourceRow(target.name, UiR.drawable.ic_image_condition,
+                groupPosition = EditorChoiceGroupPosition.of(index, draft.imageTargets.size)) {
                 onEdit(AdvancedResourceRequest.Image(target))
             }
         }
-        items(draft.colorTargets, key = { "color:${it.id}" }) { target ->
-            ResourceRow(target.name, UiR.drawable.ic_color_condition) {
+        itemsIndexed(draft.colorTargets, key = { _, target -> "color:${target.id}" }) { index, target ->
+            ResourceRow(target.name, UiR.drawable.ic_color_condition,
+                groupPosition = EditorChoiceGroupPosition.of(index, draft.colorTargets.size)) {
                 onEdit(AdvancedResourceRequest.Color(target))
             }
         }
-        items(draft.textTargets, key = { "text:${it.id}" }) { target ->
-            ResourceRow(target.name, UiR.drawable.ic_text_condition) {
+        itemsIndexed(draft.textTargets, key = { _, target -> "text:${target.id}" }) { index, target ->
+            ResourceRow(target.name, UiR.drawable.ic_text_condition,
+                groupPosition = EditorChoiceGroupPosition.of(index, draft.textTargets.size)) {
                 onEdit(AdvancedResourceRequest.Text(target))
             }
         }
-        items(draft.numberTargets, key = { "number:${it.id}" }) { target ->
-            ResourceRow(target.name, UiR.drawable.ic_numbers) { onEdit(AdvancedResourceRequest.Number(target)) }
+        itemsIndexed(draft.numberTargets, key = { _, target -> "number:${target.id}" }) { index, target ->
+            ResourceRow(target.name, UiR.drawable.ic_numbers,
+                groupPosition = EditorChoiceGroupPosition.of(index, draft.numberTargets.size)) { onEdit(AdvancedResourceRequest.Number(target)) }
         }
         if (draft.imageTargets.isEmpty() && draft.colorTargets.isEmpty() && draft.textTargets.isEmpty() && draft.numberTargets.isEmpty()) {
             item("empty") {
@@ -216,18 +226,21 @@ internal fun AdvancedResourcesList(
         }
         item("capture") {
             ResourceRow(stringResource(R.string.advanced_resource_capture), UiR.drawable.ic_capture,
-                onClick = { onCapture(false) })
+                groupPosition = EditorChoiceGroupPosition.First, onClick = { onCapture(false) })
         }
         item("capture_color") {
-            ResourceRow(stringResource(R.string.advanced_capture_color), UiR.drawable.ic_color_condition) { onCapture(true) }
+            ResourceRow(stringResource(R.string.advanced_capture_color), UiR.drawable.ic_color_condition,
+                groupPosition = EditorChoiceGroupPosition.Middle) { onCapture(true) }
         }
         item("add_number") {
-            ResourceRow(stringResource(R.string.advanced_resource_add_number), UiR.drawable.ic_add) {
+            ResourceRow(stringResource(R.string.advanced_resource_add_number), UiR.drawable.ic_add,
+                groupPosition = EditorChoiceGroupPosition.Middle) {
                 onEdit(AdvancedResourceRequest.Number(null))
             }
         }
         item("add_text") {
-            ResourceRow(stringResource(R.string.advanced_resource_add_text), UiR.drawable.ic_add) {
+            ResourceRow(stringResource(R.string.advanced_resource_add_text), UiR.drawable.ic_add,
+                groupPosition = EditorChoiceGroupPosition.Last) {
                 onEdit(AdvancedResourceRequest.Text(null))
             }
         }
@@ -243,20 +256,25 @@ internal fun AdvancedSettingsList(
 ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
         item("inputs_toolbar") {
-            ListItem(headlineContent = { Text(stringResource(R.string.advanced_inputs_setting)) },
-                trailingContent = { Switch(draft.showInputs, onShowInputs) })
+            EditorGroupedItem(EditorChoiceGroupPosition.First) {
+                ListItem(headlineContent = { Text(stringResource(R.string.advanced_inputs_setting)) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    trailingContent = { Switch(draft.showInputs, onShowInputs) })
+            }
         }
         item("macro_name") {
             ResourceRow(stringResource(R.string.advanced_resource_macro_name), UiR.drawable.ic_edit,
-                value = draft.name) { onEdit(AdvancedResourceRequest.MacroName) }
+                value = draft.name, groupPosition = EditorChoiceGroupPosition.Last) { onEdit(AdvancedResourceRequest.MacroName) }
         }
-        items(draft.settings, key = { "setting:${it.key}" }) { declaration ->
-            ResourceRow(declaration.name, advancedSettingType(declaration.defaultValue).symbol()) {
+        itemsIndexed(draft.settings, key = { _, declaration -> "setting:${declaration.key}" }) { index, declaration ->
+            ResourceRow(declaration.name, advancedSettingType(declaration.defaultValue).symbol(),
+                groupPosition = EditorChoiceGroupPosition.of(index, draft.settings.size + 1)) {
                 onEdit(AdvancedResourceRequest.Setting(declaration))
             }
         }
         item("add_setting") {
-            ResourceRow(stringResource(R.string.advanced_resource_add_setting), UiR.drawable.ic_add) {
+            ResourceRow(stringResource(R.string.advanced_resource_add_setting), UiR.drawable.ic_add,
+                groupPosition = if (draft.settings.isEmpty()) EditorChoiceGroupPosition.Single else EditorChoiceGroupPosition.Last) {
                 onEdit(AdvancedResourceRequest.Setting(null))
             }
         }
@@ -468,64 +486,58 @@ internal fun AdvancedResourceEditorScreen(
                                 preview?.let { Image(it, contentDescription = null,
                                     modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp).padding(horizontal = 16.dp),
                                     contentScale = ContentScale.Fit) }
-                                ResourceRow(stringResource(R.string.advanced_resource_matching), UiR.drawable.ic_detection_quality,
-                                    onClick = openMatch)
-                                if (image?.geometry != null) ResourceRow(stringResource(R.string.advanced_resource_area),
-                                    UiR.drawable.ic_detect_in_area, onClick = openArea)
+                                ResourceDetectionNavigation(openMatch, openArea.takeIf { image?.geometry != null })
                             }
                             is AdvancedResourceRequest.Color -> {
                                 ResourceField(primary, { primary = it; error = null }, R.string.advanced_resource_rgb)
-                                ResourceRow(stringResource(R.string.advanced_resource_matching), UiR.drawable.ic_detection_quality,
-                                    onClick = openMatch)
-                                ResourceRow(stringResource(R.string.advanced_resource_area), UiR.drawable.ic_detect_in_area,
-                                    onClick = openArea)
+                                ResourceDetectionNavigation(openMatch, openArea)
                             }
                             is AdvancedResourceRequest.Text -> {
                                 ResourceField(primary, { primary = it; error = null }, R.string.advanced_resource_expected_text,
                                     error != null && (primary.isBlank() || primary.length > AdvancedTextTarget.MAX_TEXT_LENGTH),
                                     multiline = true)
-                                ResourceRow(stringResource(R.string.advanced_resource_matching), UiR.drawable.ic_detection_quality,
-                                    onClick = openMatch)
-                                ResourceRow(stringResource(R.string.advanced_resource_area), UiR.drawable.ic_detect_in_area,
-                                    onClick = openArea)
+                                ResourceDetectionNavigation(openMatch, openArea)
                             }
                             is AdvancedResourceRequest.Number -> {
-                                NumberComparisonField(ComparisonOperation.valueOf(comparisonName),
-                                    { comparisonName = it.name; error = null }, Modifier.padding(horizontal = 16.dp))
-                                ResourceField(primary, { primary = it; error = null }, R.string.advanced_number_value,
-                                    isError = error != null && primary.toDoubleOrNull()?.isFinite() != true, decimal = true)
-                                ResourceRow(stringResource(R.string.advanced_resource_area), UiR.drawable.ic_detect_in_area,
-                                    onClick = openArea)
-                                ResourceRow(stringResource(R.string.advanced_resource_matching), UiR.drawable.ic_detection_quality) {
-                                    editThreshold = threshold; editNumberFormat = numberFormatName; error = null; page = ResourcePage.NUMBER_OPTIONS.name
+                                EditorChoiceGroup(listOf(false, true)) { reference ->
+                                    if (reference) ResourceField(primary, { primary = it; error = null }, R.string.advanced_number_value,
+                                        isError = error != null && primary.toDoubleOrNull()?.isFinite() != true, decimal = true)
+                                    else NumberComparisonField(ComparisonOperation.valueOf(comparisonName),
+                                        { comparisonName = it.name; error = null }, Modifier.padding(16.dp))
                                 }
+                                ResourceDetectionNavigation(openMatch = {
+                                    editThreshold = threshold; editNumberFormat = numberFormatName; error = null; page = ResourcePage.NUMBER_OPTIONS.name
+                                }, openArea = openArea)
                             }
                             is AdvancedResourceRequest.Setting -> {
-                                ResourceRow(stringResource(R.string.advanced_resource_type), type.symbol(),
-                                    value = stringResource(type.title())) { error = null; page = ResourcePage.TYPE.name }
-                                if (type == AdvancedSettingType.BOOLEAN) {
-                                    ListItem(headlineContent = { Text(stringResource(R.string.advanced_resource_default)) },
-                                        trailingContent = { Switch(defaultText == "true", { defaultText = it.toString(); error = null }) })
-                                } else ResourceField(defaultText, { defaultText = it; error = null },
-                                    R.string.advanced_resource_default, numeric = type != AdvancedSettingType.TEXT,
-                                    multiline = type == AdvancedSettingType.TEXT,
-                                    decimal = type == AdvancedSettingType.DECIMAL)
+                                EditorChoiceGroup(listOf(false, true)) { default ->
+                                    if (!default) ResourceRow(stringResource(R.string.advanced_resource_type), type.symbol(),
+                                        value = stringResource(type.title())) { error = null; page = ResourcePage.TYPE.name }
+                                    else if (type == AdvancedSettingType.BOOLEAN) {
+                                        ListItem(headlineContent = { Text(stringResource(R.string.advanced_resource_default)) },
+                                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                            trailingContent = { Switch(defaultText == "true", { defaultText = it.toString(); error = null }) })
+                                    } else ResourceField(defaultText, { defaultText = it; error = null },
+                                        R.string.advanced_resource_default, numeric = type != AdvancedSettingType.TEXT,
+                                        multiline = type == AdvancedSettingType.TEXT,
+                                        decimal = type == AdvancedSettingType.DECIMAL)
+                                }
                             }
                             AdvancedResourceRequest.MacroName -> Unit
                         }
                     }
-                    ResourcePage.NUMBER_OPTIONS -> {
-                        NumberFormatField(NumberFormatType.valueOf(editNumberFormat).let {
+                    ResourcePage.NUMBER_OPTIONS -> EditorChoiceGroup(listOf(false, true)) { confidence ->
+                        if (!confidence) NumberFormatField(NumberFormatType.valueOf(editNumberFormat).let {
                             io.github.vibhor1102.macrion.core.domain.model.condition.NumberFormatType.valueOf(it.name)
-                        }, { editNumberFormat = it.name }, Modifier.padding(horizontal = 16.dp))
-                        ResourceField(editThreshold, { editThreshold = it; error = null },
+                        }, { editNumberFormat = it.name }, Modifier.padding(16.dp))
+                        else ResourceField(editThreshold, { editThreshold = it; error = null },
                             R.string.advanced_number_confidence, numeric = true)
                     }
-                    ResourcePage.MATCH -> {
-                        ResourceField(editThreshold, { editThreshold = it; error = null },
+                    ResourcePage.MATCH -> EditorChoiceGroup(if (request is AdvancedResourceRequest.Text) listOf(false, true) else listOf(false)) { alphabet ->
+                        if (!alphabet) ResourceField(editThreshold, { editThreshold = it; error = null },
                             if (request is AdvancedResourceRequest.Text) R.string.advanced_resource_similarity
                             else R.string.advanced_resource_threshold, numeric = true)
-                        if (request is AdvancedResourceRequest.Text) ResourceRow(
+                        else ResourceRow(
                             stringResource(R.string.advanced_resource_alphabet), UiR.drawable.ic_text_condition,
                             value = stringResource(OCRAlphabet.valueOf(editAlphabet).title())) {
                             error = null; page = ResourcePage.ALPHABET.name
@@ -543,16 +555,19 @@ internal fun AdvancedResourceEditorScreen(
                                 })
                             }
                         }
-                        ListItem(headlineContent = { Text(stringResource(R.string.advanced_resource_whole_screen)) },
-                            trailingContent = { Switch(editFullFrame, { editFullFrame = it; error = null }) })
-                        if (!editFullFrame) {
-                            ResourceField(editLeft, { editLeft = it; error = null }, R.string.advanced_resource_left, numeric = true)
-                            ResourceField(editTop, { editTop = it; error = null }, R.string.advanced_resource_top, numeric = true)
-                            ResourceField(editRight, { editRight = it; error = null }, R.string.advanced_resource_right, numeric = true)
-                            ResourceField(editBottom, { editBottom = it; error = null }, R.string.advanced_resource_bottom, numeric = true)
+                        EditorChoiceGroup(if (editFullFrame) listOf(0) else (0..4).toList()) { field ->
+                            when (field) {
+                                0 -> ListItem(headlineContent = { Text(stringResource(R.string.advanced_resource_whole_screen)) },
+                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                    trailingContent = { Switch(editFullFrame, { editFullFrame = it; error = null }) })
+                                1 -> ResourceField(editLeft, { editLeft = it; error = null }, R.string.advanced_resource_left, numeric = true)
+                                2 -> ResourceField(editTop, { editTop = it; error = null }, R.string.advanced_resource_top, numeric = true)
+                                3 -> ResourceField(editRight, { editRight = it; error = null }, R.string.advanced_resource_right, numeric = true)
+                                4 -> ResourceField(editBottom, { editBottom = it; error = null }, R.string.advanced_resource_bottom, numeric = true)
+                            }
                         }
                     }
-                    ResourcePage.TYPE -> AdvancedSettingType.entries.forEach { candidate ->
+                    ResourcePage.TYPE -> EditorChoiceGroup(AdvancedSettingType.entries) { candidate ->
                         ResourceRow(stringResource(candidate.title()), candidate.symbol(), selected = type == candidate) {
                             if (type != candidate) {
                                 typeName = candidate.name
@@ -561,7 +576,7 @@ internal fun AdvancedResourceEditorScreen(
                             page = ResourcePage.MAIN.name
                         }
                     }
-                    ResourcePage.ALPHABET -> OCRAlphabet.entries.forEach { candidate ->
+                    ResourcePage.ALPHABET -> EditorChoiceGroup(OCRAlphabet.entries) { candidate ->
                         ResourceRow(stringResource(candidate.title()), UiR.drawable.ic_text_condition,
                             selected = editAlphabet == candidate.name) {
                             editAlphabet = candidate.name; page = ResourcePage.MATCH.name
@@ -579,19 +594,32 @@ private fun ResourceRow(
     @DrawableRes symbol: Int,
     value: String? = null,
     selected: Boolean? = null,
+    groupPosition: EditorChoiceGroupPosition = EditorChoiceGroupPosition.Single,
     onClick: () -> Unit,
 ) {
-    ListItem(
-        modifier = if (selected == null) Modifier.clickable(role = Role.Button, onClick = onClick)
-            else Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
-        headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = value?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        leadingContent = { Icon(painterResource(symbol), contentDescription = null, modifier = Modifier.size(24.dp)) },
-        trailingContent = if (selected == false) null else {
-            { Icon(painterResource(if (selected == true) UiR.drawable.ic_check else UiR.drawable.ic_chevron_right),
-                contentDescription = null, modifier = Modifier.size(24.dp)) }
-        },
-    )
+    EditorGroupedItem(groupPosition) {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = if (selected == null) Modifier.clickable(role = Role.Button, onClick = onClick)
+                else Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+            headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = value?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            leadingContent = { Icon(painterResource(symbol), contentDescription = null, modifier = Modifier.size(24.dp)) },
+            trailingContent = if (selected == false) null else {
+                { Icon(painterResource(if (selected == true) UiR.drawable.ic_check else UiR.drawable.ic_chevron_right),
+                    contentDescription = null, modifier = Modifier.size(24.dp)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ResourceDetectionNavigation(openMatch: () -> Unit, openArea: (() -> Unit)?) {
+    EditorChoiceGroup(if (openArea == null) listOf(false) else listOf(false, true)) { area ->
+        ResourceRow(stringResource(if (area) R.string.advanced_resource_area else R.string.advanced_resource_matching),
+            if (area) UiR.drawable.ic_detect_in_area else UiR.drawable.ic_detection_quality,
+            onClick = if (area) requireNotNull(openArea) else openMatch)
+    }
 }
 
 @Composable
@@ -605,7 +633,7 @@ private fun ResourceField(
     decimal: Boolean = false,
     multiline: Boolean = false,
 ) {
-    OutlinedTextField(value, onChange, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    OutlinedTextField(value, onChange, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         label = { Text(stringResource(label)) }, enabled = enabled, isError = isError,
         singleLine = !multiline, minLines = if (multiline) 2 else 1,
         keyboardOptions = KeyboardOptions(keyboardType = when {

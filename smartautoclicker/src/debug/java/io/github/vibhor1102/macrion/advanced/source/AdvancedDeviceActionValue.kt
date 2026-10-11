@@ -69,6 +69,6 @@ internal fun AdvancedDeviceActionValue(
                 Icon(painterResource(R.drawable.ic_advanced_code), stringResource(R.string.advanced_value_source))
             }
         }
-        else -> AdvancedStepValueRow(label, advancedValueSummary(value), enabled, onExpression)
+        else -> AdvancedStepValueRow(label, advancedValueSummary(value), enabled, onClick = onExpression)
     }
 }

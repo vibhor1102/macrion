@@ -66,6 +66,8 @@ import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceCard
 import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
+import io.github.vibhor1102.macrion.core.ui.compose.EditorGroupedItem
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroup
 import io.github.vibhor1102.macrion.core.ui.compose.NumericField
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 import kotlinx.coroutines.flow.first
@@ -312,8 +314,9 @@ internal fun AdvancedStepEditorScreen(
                         captureTarget(false, ::choose)
                     }
                 }
-                items(imageTargets, key = { it.first }) { target ->
-                    AdvancedStepMenuRow(target.second, UiR.drawable.ic_image_condition, ready) { choose(target.first) }
+                itemsIndexed(imageTargets, key = { _, target -> target.first }) { index, target ->
+                    AdvancedStepMenuRow(target.second, UiR.drawable.ic_image_condition, ready,
+                        groupPosition = EditorChoiceGroupPosition.of(index, imageTargets.size)) { choose(target.first) }
                 }
             }
         }
@@ -489,9 +492,11 @@ internal fun AdvancedStepEditorScreen(
             onBack = { choosingFlow = false }, applyEnabled = false, onApply = {}, showApply = false,
             registerBackHandler = registerChildBack) {
             LazyColumn {
-                items(state.analysis?.statements.orEmpty().filter { it.kind == "FunctionDef" && it.functionParameters != null }) { flow ->
+                val flows = state.analysis?.statements.orEmpty().filter { it.kind == "FunctionDef" && it.functionParameters != null }
+                itemsIndexed(flows) { index, flow ->
                     val name = Regex("def\\s+([\\p{L}_][\\p{L}\\p{N}_]*)").find(flow.title)?.groupValues?.get(1)
-                    if (name != null) AdvancedStepMenuRow(flow.name ?: flow.flowLabel ?: name, R.drawable.ic_advanced_function, editable) {
+                    if (name != null) AdvancedStepMenuRow(flow.name ?: flow.flowLabel ?: name, R.drawable.ic_advanced_function, editable,
+                        groupPosition = EditorChoiceGroupPosition.of(index, flows.size)) {
                         draft = draft?.copy(name = name, label = flow.name ?: flow.flowLabel ?: name); choosingFlow = false
                     }
                 }
@@ -707,20 +712,24 @@ internal fun AdvancedStepEditorScreen(
                             groupPosition = EditorChoiceGroupPosition.of(index, StepCategory.entries.size)) { category = section }
                     }
                 } else {
-                    items(NewStepKind.entries.filter { it.category == category && it.allowedIn(block) &&
-                        it != NewStepKind.TapMatch && it != NewStepKind.Function }) { kind ->
-                        AdvancedStepMenuRow(stringResource(kind.title), kind.icon, ready) { choose(kind) }
+                    val choices = NewStepKind.entries.filter { it.category == category && it.allowedIn(block) &&
+                        it != NewStepKind.TapMatch && it != NewStepKind.Function }
+                    itemsIndexed(choices) { index, kind ->
+                        AdvancedStepMenuRow(stringResource(kind.title), kind.icon, ready,
+                            groupPosition = EditorChoiceGroupPosition.of(index, choices.size)) { choose(kind) }
                     }
                 }
             } else if (draft != null) {
                 val current = draft!!
                 if (current.kind == NewStepKind.MultiTouch) item {
-                    AdvancedStepMenuRow(stringResource(R.string.advanced_step_multi_touch), UiR.drawable.ic_simultaneous_touch, editable) {
+                    AdvancedStepMenuRow(stringResource(R.string.advanced_step_multi_touch), UiR.drawable.ic_simultaneous_touch, editable,
+                        groupPosition = if (current.gesture != null) EditorChoiceGroupPosition.First else EditorChoiceGroupPosition.Single) {
                         fields.resetChild("multiTouch"); editingMultiTouch = true
                     }
                 }
                 if (current.kind == NewStepKind.Swipe) item {
-                    AdvancedStepMenuRow(stringResource(R.string.advanced_screen_position), UiR.drawable.ic_swipe, editable && tools != null) {
+                    AdvancedStepMenuRow(stringResource(R.string.advanced_screen_position), UiR.drawable.ic_swipe, editable && tools != null,
+                        groupPosition = if (current.gesture != null) EditorChoiceGroupPosition.First else EditorChoiceGroupPosition.Single) {
                         tools?.invoke(AdvancedScreenTool.Position(current.gesture?.let(::recordedGestureDescription) ?: SwipeDescription()) { result ->
                             draft = current.copy(gesture = recordedGestureJson(result))
                         })
@@ -728,7 +737,8 @@ internal fun AdvancedStepEditorScreen(
                 }
                 if (current.gesture != null) item {
                     AdvancedStepValueRow(stringResource(R.string.advanced_step_duration),
-                        stringResource(R.string.advanced_gesture_touches, org.json.JSONArray(current.gesture).length()), editable) {
+                        stringResource(R.string.advanced_gesture_touches, org.json.JSONArray(current.gesture).length()), editable,
+                        groupPosition = EditorChoiceGroupPosition.Last) {
                         fields.resetChild("gestureOptions"); editingGestureOptions = true
                     }
                 }
@@ -782,40 +792,45 @@ internal fun AdvancedStepEditorScreen(
                     }) }, onConditionSelected = { selectingFreshMatch = true }, onOffsetSelected = {},
                         modifier = Modifier.padding(16.dp))
                 }
-                items(current.kind.fields.filterNot { current.kind == NewStepKind.Tap && tools != null && it.key in setOf("x", "y") }, key = { it.key }) { field ->
-                    val value = current.values.getValue(field.key)
-                    if (current.kind == NewStepKind.Tap && field.key == "duration" &&
-                        (value.literalNumber() != null || value == PythonSourceValue.NoneLiteral)) {
-                        var milliseconds by fields.state("clickMilliseconds") { ((value.literalNumber() ?: .08) * 1000).toLong().toString() }
-                        NumericField(milliseconds, stringResource(R.string.advanced_step_press_duration),
-                            milliseconds.toLongOrNull()?.let { it !in 1..59_999 } != false,
-                            { raw ->
-                                milliseconds = raw
-                                val seconds = raw.toLongOrNull()?.takeIf { it in 1..59_999 }?.let { PythonSourceValue.DecimalLiteral(it / 1000.0) }
-                                    ?: PythonSourceValue.NoneLiteral
-                                draft = current.copy(values = current.values + ("duration" to seconds))
-                            }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), enabled = editable)
-                    } else if (current.kind.deviceMethod() != null) AdvancedDeviceActionValue(
-                        key = if (current.kind == NewStepKind.SystemAction) "action" else field.key.takeUnless { it == "action" } ?: "intent_action",
-                        label = stringResource(field.label), value = value, enabled = editable,
-                        onChange = { draft = current.copy(values = current.values + (field.key to it)) },
-                        onExpression = { fields.resetChild("value"); selectedValue = StepValueSelection.Draft(field.key, field.label) },
-                        onPick = when {
-                            current.kind == NewStepKind.PlaySound && field.key == "uri" -> ({ fields.resetChild("sound"); selectedSound = StepValueSelection.Draft(field.key, field.label) })
-                            current.kind == NewStepKind.ExternalAction && field.key == "name" && tools != null -> ({
-                                tools(AdvancedScreenTool.ExternalAction { name -> draft = current.copy(values = current.values + ("name" to PythonSourceValue.TextLiteral(name))) })
-                            })
-                            else -> null
-                        },
-                    ) else AdvancedStepValueRow(
-                        label = stringResource(field.label),
-                        summary = if (current.kind == NewStepKind.ExecutionGroup && field.key == "condition" &&
-                            value == PythonSourceValue.NoneLiteral) stringResource(R.string.advanced_step_no_entry_check)
-                            else if (current.kind == NewStepKind.WaitFor && field.key == "condition" &&
-                                value == PythonSourceValue.NoneLiteral) stringResource(R.string.advanced_value_choose)
-                            else advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings),
-                        enabled = editable,
-                    ) { fields.resetChild("value"); selectedValue = StepValueSelection.Draft(field.key, field.label) }
+                val actionFields = current.kind.fields.filterNot {
+                    current.kind == NewStepKind.Tap && tools != null && it.key in setOf("x", "y")
+                }
+                itemsIndexed(actionFields, key = { _, field -> field.key }) { index, field ->
+                    EditorGroupedItem(EditorChoiceGroupPosition.of(index, actionFields.size)) {
+                        val value = current.values.getValue(field.key)
+                        if (current.kind == NewStepKind.Tap && field.key == "duration" &&
+                            (value.literalNumber() != null || value == PythonSourceValue.NoneLiteral)) {
+                            var milliseconds by fields.state("clickMilliseconds") { ((value.literalNumber() ?: .08) * 1000).toLong().toString() }
+                            NumericField(milliseconds, stringResource(R.string.advanced_step_press_duration),
+                                milliseconds.toLongOrNull()?.let { it !in 1..59_999 } != false,
+                                { raw ->
+                                    milliseconds = raw
+                                    val seconds = raw.toLongOrNull()?.takeIf { it in 1..59_999 }?.let { PythonSourceValue.DecimalLiteral(it / 1000.0) }
+                                        ?: PythonSourceValue.NoneLiteral
+                                    draft = current.copy(values = current.values + ("duration" to seconds))
+                                }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), enabled = editable)
+                        } else if (current.kind.deviceMethod() != null) AdvancedDeviceActionValue(
+                            key = if (current.kind == NewStepKind.SystemAction) "action" else field.key.takeUnless { it == "action" } ?: "intent_action",
+                            label = stringResource(field.label), value = value, enabled = editable,
+                            onChange = { draft = current.copy(values = current.values + (field.key to it)) },
+                            onExpression = { fields.resetChild("value"); selectedValue = StepValueSelection.Draft(field.key, field.label) },
+                            onPick = when {
+                                current.kind == NewStepKind.PlaySound && field.key == "uri" -> ({ fields.resetChild("sound"); selectedSound = StepValueSelection.Draft(field.key, field.label) })
+                                current.kind == NewStepKind.ExternalAction && field.key == "name" && tools != null -> ({
+                                    tools(AdvancedScreenTool.ExternalAction { name -> draft = current.copy(values = current.values + ("name" to PythonSourceValue.TextLiteral(name))) })
+                                })
+                                else -> null
+                            },
+                        ) else AdvancedStepValueRow(
+                            label = stringResource(field.label),
+                            summary = if (current.kind == NewStepKind.ExecutionGroup && field.key == "condition" &&
+                                value == PythonSourceValue.NoneLiteral) stringResource(R.string.advanced_step_no_entry_check)
+                                else if (current.kind == NewStepKind.WaitFor && field.key == "condition" &&
+                                    value == PythonSourceValue.NoneLiteral) stringResource(R.string.advanced_value_choose)
+                                else advancedValueSummary(value, imageTargets, colorTargets, textTargets, settings),
+                            enabled = editable,
+                        ) { fields.resetChild("value"); selectedValue = StepValueSelection.Draft(field.key, field.label) }
+                    }
                 }
                 if (current.kind == NewStepKind.WaitFor && current.values["timeout"]?.validLiteralTimeout() == false) item {
                     Text(stringResource(R.string.advanced_value_invalid_timeout), color = MaterialTheme.colorScheme.error,
@@ -837,10 +852,12 @@ internal fun AdvancedStepEditorScreen(
                             summary = advancedValueSummary(current.arguments[index].value,
                                 imageTargets, colorTargets, textTargets, settings),
                             enabled = editable,
+                            groupPosition = EditorChoiceGroupPosition.of(index, current.arguments.size + 1),
                         ) { fields.resetChild("argument"); selectedArgument = index }
                     }
                     item {
-                        AdvancedStepMenuRow(stringResource(R.string.advanced_step_add_argument), UiR.drawable.ic_add, editable) {
+                        AdvancedStepMenuRow(stringResource(R.string.advanced_step_add_argument), UiR.drawable.ic_add, editable,
+                            groupPosition = if (current.arguments.isEmpty()) EditorChoiceGroupPosition.Single else EditorChoiceGroupPosition.Last) {
                             fields.resetChild("argument"); selectedArgument = current.arguments.size
                         }
                     }
@@ -925,63 +942,64 @@ internal fun AdvancedStepEditorScreen(
                         }) {}
                     }
                 } }
-                statement.executionGroup?.let { group ->
-                    if (statement.screenBranches().firstOrNull()?.id == statement.blocks.firstOrNull()?.id) item {
-                        AdvancedStepValueRow(stringResource(R.string.advanced_step_group_name), group.name, editable) {
+                statement.executionGroup?.let { group -> item {
+                    val showName = statement.screenBranches().firstOrNull()?.id == statement.blocks.firstOrNull()?.id
+                    EditorChoiceGroup(if (showName) listOf(false, true) else listOf(true)) { policy ->
+                        if (!policy) AdvancedStepValueRow(stringResource(R.string.advanced_step_group_name), group.name, editable) {
                             fields.resetChild("value"); selectedValue = StepValueSelection.GroupName
                         }
-                    }
-                    item {
-                        AdvancedStepValueRow(stringResource(R.string.advanced_step_execution_policy),
+                        else AdvancedStepValueRow(stringResource(R.string.advanced_step_execution_policy),
                             advancedExecutionPolicyLabel(group.policy), editable) { editingGroupPolicy = true }
                     }
-                }
+                } }
                 matchedTap?.takeIf { tools == null }?.let { match -> item {
                     AdvancedStepValueRow(stringResource(R.string.advanced_step_fresh_match),
                         advancedFreshMatchSummary(match, imageTargets, colorTargets, textTargets), editable) {
                         selectingFreshMatch = true
                     }
                 } }
-                items(statement.expressions.filterNot { field ->
+                val actionExpressions = statement.expressions.filterNot { field ->
                     (matchedTap != null || click != null && tools != null) && field.id.substringAfter("/expression/") in
                         setOf("argument/0", "argument/1", "keyword/x", "keyword/y") ||
                     field.id.endsWith("/expression/wait") && statement.expressions.any { expression ->
                         expression.id.endsWith("/expression/predicate") || expression.id.endsWith("/expression/callback")
                     }
-                },
-                    key = { it.id }) { field ->
-                    val kind = statement.deviceKind()
-                    val path = field.id.substringAfter("/expression/")
-                    val deviceField = if (path.startsWith("keyword/")) kind?.fields?.firstOrNull { it.key == path.substringAfter("keyword/") }
-                        else path.substringAfter("argument/", "").toIntOrNull()?.let { kind?.fields?.getOrNull(it) }
-                    if (statement.title.startsWith("macro.tap(") &&
-                        (path == "keyword/duration" || path == "argument/2") && field.value.literalNumber() != null) {
-                        var milliseconds by fields.state("clickMilliseconds") { (field.value.literalNumber()!! * 1000).toLong().toString() }
-                        NumericField(milliseconds, stringResource(R.string.advanced_step_press_duration),
-                            milliseconds.toLongOrNull()?.let { it !in 1..59_999 } != false,
-                            { raw ->
-                                milliseconds = raw
-                                inlineValues = inlineValues + (field.id to (raw.toLongOrNull()?.takeIf { it in 1..59_999 }
-                                    ?.let { PythonSourceValue.DecimalLiteral(it / 1000.0) } ?: PythonSourceValue.NoneLiteral))
-                            }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), enabled = editable)
-                    } else if (deviceField != null) AdvancedDeviceActionValue(
-                        // An Intent action is free text, rather than the system Back/Home selector.
-                        key = if (kind == NewStepKind.SystemAction) "action" else deviceField.key.takeUnless { it == "action" } ?: "intent_action",
-                        label = stringResource(deviceField.label), value = inlineValues[field.id] ?: field.value, enabled = editable,
-                        onChange = { inlineValues = inlineValues + (field.id to it) },
-                        onExpression = { fields.resetChild("value"); selectedValue = StepValueSelection.Expression(field.id, deviceField.label) },
-                        onPick = when {
-                            kind == NewStepKind.PlaySound && deviceField.key == "uri" -> ({ fields.resetChild("sound"); selectedSound = StepValueSelection.Expression(field.id, deviceField.label) })
-                            kind == NewStepKind.ExternalAction && deviceField.key == "name" && tools != null -> ({
-                                tools(AdvancedScreenTool.ExternalAction { name -> inlineValues = inlineValues + (field.id to PythonSourceValue.TextLiteral(name)) })
-                            })
-                            else -> null
-                        },
-                    ) else AdvancedStepValueRow(
-                        label = field.stepFieldLabel(statement),
-                        summary = advancedValueSummary(field.value, imageTargets, colorTargets, textTargets, settings),
-                        enabled = ready,
-                    ) { fields.resetChild("value"); selectedValue = StepValueSelection.Expression(field.id, field.stepFieldLabelResource(statement)) }
+                }
+                itemsIndexed(actionExpressions, key = { _, field -> field.id }) { index, field ->
+                    EditorGroupedItem(EditorChoiceGroupPosition.of(index, actionExpressions.size)) {
+                        val kind = statement.deviceKind()
+                        val path = field.id.substringAfter("/expression/")
+                        val deviceField = if (path.startsWith("keyword/")) kind?.fields?.firstOrNull { it.key == path.substringAfter("keyword/") }
+                            else path.substringAfter("argument/", "").toIntOrNull()?.let { kind?.fields?.getOrNull(it) }
+                        if (statement.title.startsWith("macro.tap(") &&
+                            (path == "keyword/duration" || path == "argument/2") && field.value.literalNumber() != null) {
+                            var milliseconds by fields.state("clickMilliseconds") { (field.value.literalNumber()!! * 1000).toLong().toString() }
+                            NumericField(milliseconds, stringResource(R.string.advanced_step_press_duration),
+                                milliseconds.toLongOrNull()?.let { it !in 1..59_999 } != false,
+                                { raw ->
+                                    milliseconds = raw
+                                    inlineValues = inlineValues + (field.id to (raw.toLongOrNull()?.takeIf { it in 1..59_999 }
+                                        ?.let { PythonSourceValue.DecimalLiteral(it / 1000.0) } ?: PythonSourceValue.NoneLiteral))
+                                }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), enabled = editable)
+                        } else if (deviceField != null) AdvancedDeviceActionValue(
+                            // An Intent action is free text, rather than the system Back/Home selector.
+                            key = if (kind == NewStepKind.SystemAction) "action" else deviceField.key.takeUnless { it == "action" } ?: "intent_action",
+                            label = stringResource(deviceField.label), value = inlineValues[field.id] ?: field.value, enabled = editable,
+                            onChange = { inlineValues = inlineValues + (field.id to it) },
+                            onExpression = { fields.resetChild("value"); selectedValue = StepValueSelection.Expression(field.id, deviceField.label) },
+                            onPick = when {
+                                kind == NewStepKind.PlaySound && deviceField.key == "uri" -> ({ fields.resetChild("sound"); selectedSound = StepValueSelection.Expression(field.id, deviceField.label) })
+                                kind == NewStepKind.ExternalAction && deviceField.key == "name" && tools != null -> ({
+                                    tools(AdvancedScreenTool.ExternalAction { name -> inlineValues = inlineValues + (field.id to PythonSourceValue.TextLiteral(name)) })
+                                })
+                                else -> null
+                            },
+                        ) else AdvancedStepValueRow(
+                            label = field.stepFieldLabel(statement),
+                            summary = advancedValueSummary(field.value, imageTargets, colorTargets, textTargets, settings),
+                            enabled = ready,
+                        ) { fields.resetChild("value"); selectedValue = StepValueSelection.Expression(field.id, field.stepFieldLabelResource(statement)) }
+                    }
                 }
                 statement.functionParameters?.let { parameters -> item {
                     AdvancedStepValueRow(
@@ -1236,8 +1254,10 @@ private data class NewStepDraft(
 }
 
 @Composable
-internal fun AdvancedStepValueRow(label: String, summary: String, enabled: Boolean, onClick: () -> Unit) {
-    EditorChoiceCard(title = label, description = summary, enabled = enabled, onClick = onClick)
+internal fun AdvancedStepValueRow(label: String, summary: String, enabled: Boolean,
+    groupPosition: EditorChoiceGroupPosition = EditorChoiceGroupPosition.Single, onClick: () -> Unit) {
+    EditorChoiceCard(title = label, description = summary, enabled = enabled,
+        groupPosition = groupPosition, onClick = onClick)
 }
 
 @Composable
@@ -1249,7 +1269,7 @@ private fun AdvancedStepMenuHeading(label: String, separate: Boolean = false) {
 
 @Composable
 private fun AdvancedStepMenuRow(label: String, @DrawableRes icon: Int, enabled: Boolean,
-    groupPosition: EditorChoiceGroupPosition? = null, onClick: () -> Unit) {
+    groupPosition: EditorChoiceGroupPosition? = EditorChoiceGroupPosition.Single, onClick: () -> Unit) {
     EditorChoiceCard(title = label, icon = icon, enabled = enabled, groupPosition = groupPosition, onClick = onClick)
 }
 

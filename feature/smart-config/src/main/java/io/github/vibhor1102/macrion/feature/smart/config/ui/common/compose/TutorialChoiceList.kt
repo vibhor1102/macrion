@@ -3,11 +3,12 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose
 
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceCard
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,13 +37,14 @@ fun <T : DialogChoice> TutorialChoiceList(
                 Text(stringResource(title), Modifier.weight(1f).padding(8.dp), style = MaterialTheme.typography.titleLarge)
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 12.dp)) {
-                items(choices, key = { it::class.qualifiedName.orEmpty() }) { choice ->
+                itemsIndexed(choices, key = { _, choice -> choice::class.qualifiedName.orEmpty() }) { index, choice ->
                     val type = monitoredType?.invoke(choice)
                     EditorChoiceCard(
                         title = stringResource(choice.title),
                         description = choice.description?.let { stringResource(it) },
                         icon = choice.iconId,
                         enabled = choice.enabled,
+                        groupPosition = EditorChoiceGroupPosition.of(index, choices.size),
                         trailingIcon = if (choice.enabled) R.drawable.ic_chevron_right else choice.disabledIconId,
                         onClick = { onChoiceSelected(choice) },
                         modifier = if (type != null) Modifier.tutorialAnchor(

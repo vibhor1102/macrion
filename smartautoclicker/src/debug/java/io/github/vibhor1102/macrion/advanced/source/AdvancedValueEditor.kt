@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -36,6 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroup
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -159,7 +163,7 @@ internal fun AdvancedValueEditorScreen(
         ValuePage.SOURCE -> {
             ValuePageScaffold(stringResource(R.string.advanced_value_source), { page = null },
                 busy = busy, registerBackHandler = registerBackHandler) {
-                ValueKind.entries.filter { it.allowedFor(purpose) }.forEach { kind ->
+                EditorChoiceGroup(ValueKind.entries.filter { it.allowedFor(purpose) }) { kind ->
                     ValueRow(stringResource(kind.label), icon = kind.icon, enabled = !busy) {
                         if (kind != draft.kind) draft = kind.defaultDraft()
                         page = null
@@ -184,7 +188,7 @@ internal fun AdvancedValueEditorScreen(
                     }
                 }
                 if (resources.isEmpty()) Text(stringResource(R.string.advanced_value_empty_resources), Modifier.padding(16.dp))
-                resources.forEach { (id, label) ->
+                EditorChoiceGroup(resources) { (id, label) ->
                     ValueRow(label, icon = draft.kind.icon, enabled = !busy) { draft = draft.copy(text = id); page = null }
                 }
             }
@@ -254,17 +258,21 @@ internal fun AdvancedValueEditorScreen(
                     draft.arguments.forEachIndexed { index, argument ->
                         ValueRow(argument.name ?: stringResource(R.string.advanced_value_argument, index + 1),
                             advancedValueSummary(argument.value, imageTargets, colorTargets, textTargets, settings),
-                            R.drawable.ic_write, enabled = !busy) {
+                            R.drawable.ic_write, enabled = !busy,
+                            groupPosition = EditorChoiceGroupPosition.of(index, draft.arguments.size + 1)) {
                             retained.resetChild("argument"); argumentIndex = index
                         }
                     }
                     ValueRow(stringResource(R.string.advanced_value_add_argument), icon = R.drawable.ic_add,
-                        enabled = !busy) { retained.resetChild("argument"); argumentIndex = draft.arguments.size }
+                        enabled = !busy,
+                        groupPosition = if (draft.arguments.isEmpty()) EditorChoiceGroupPosition.Single else EditorChoiceGroupPosition.Last) {
+                        retained.resetChild("argument"); argumentIndex = draft.arguments.size
+                    }
                 }
             }
-            ValueKind.BOOLEAN -> Column(Modifier.selectableGroup()) { listOf(true, false).forEach { option ->
+            ValueKind.BOOLEAN -> Column(Modifier.selectableGroup()) { EditorChoiceGroup(listOf(true, false)) { option ->
                 val label = stringResource(if (option) R.string.advanced_value_true else R.string.advanced_value_false)
-                ListItem(headlineContent = { Text(label) }, leadingContent = {
+                ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent), headlineContent = { Text(label) }, leadingContent = {
                     RadioButton(draft.boolean == option, null, enabled = !busy)
                 }, modifier = Modifier.selectable(selected = draft.boolean == option, enabled = !busy,
                     role = Role.RadioButton, onClick = { draft = draft.copy(boolean = option) }))
@@ -274,20 +282,25 @@ internal fun AdvancedValueEditorScreen(
                     stringResource(R.string.advanced_value_choose)
                 }, R.drawable.ic_settings, enabled = !busy) { page = ValuePage.RESOURCE }
             ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR -> {
+                val hasOptions = draft.kind != ValueKind.NUMERIC_OCR ||
+                    resources.any { it.first == draft.text } && LocalAdvancedResourceDraft.current != null
                 ValueRow(stringResource(R.string.advanced_value_target),
                     resources.firstOrNull { it.first == draft.text }?.second ?: draft.text.ifBlank {
                         stringResource(R.string.advanced_value_choose)
-                    }, draft.kind.icon, enabled = !busy) { page = ValuePage.RESOURCE }
+                    }, draft.kind.icon, enabled = !busy,
+                    groupPosition = if (hasOptions) EditorChoiceGroupPosition.First else EditorChoiceGroupPosition.Single) { page = ValuePage.RESOURCE }
                 if (draft.kind == ValueKind.NUMERIC_OCR && resources.any { it.first == draft.text } &&
                     LocalAdvancedResourceDraft.current != null) {
-                    ValueRow(stringResource(R.string.advanced_value_options), icon = R.drawable.ic_settings, enabled = !busy) {
+                    ValueRow(stringResource(R.string.advanced_value_options), icon = R.drawable.ic_settings, enabled = !busy,
+                        groupPosition = EditorChoiceGroupPosition.Last) {
                         editingNumberTargetId = draft.text
                         retained.resetChild("numberTarget"); page = ValuePage.NUMBER_TARGET
                     }
                 }
                 if (draft.kind != ValueKind.NUMERIC_OCR) ValueRow(stringResource(R.string.advanced_value_options), stringResource(
                     if (draft.threshold == null && draft.region == null) R.string.advanced_value_defaults
-                    else R.string.advanced_value_overrides), R.drawable.ic_settings, enabled = !busy) {
+                    else R.string.advanced_value_overrides), R.drawable.ic_settings, enabled = !busy,
+                    groupPosition = EditorChoiceGroupPosition.Last) {
                     retained.resetChild("options"); page = ValuePage.OPTIONS
                 }
             }
@@ -308,8 +321,8 @@ internal fun AdvancedValueEditorScreen(
         }
         if (draft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR, ValueKind.SCREEN, ValueKind.FUNCTION)) {
             if (purpose == AdvancedValueEditorPurpose.VALUE || draft.wait) Column(Modifier.selectableGroup()) {
-                listOf(false, true).forEach { wait ->
-                    ListItem(headlineContent = { Text(stringResource(if (wait) R.string.advanced_value_wait
+                EditorChoiceGroup(listOf(false, true)) { wait ->
+                    ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent), headlineContent = { Text(stringResource(if (wait) R.string.advanced_value_wait
                         else R.string.advanced_value_check_now)) }, leadingContent = {
                         RadioButton(draft.wait == wait, null, enabled = !busy)
                     }, modifier = Modifier.selectable(selected = draft.wait == wait, enabled = !busy,
@@ -548,10 +561,12 @@ private fun ValueRow(
     summary: String? = null,
     @DrawableRes icon: Int,
     enabled: Boolean = true,
+    groupPosition: EditorChoiceGroupPosition = EditorChoiceGroupPosition.Single,
     onClick: () -> Unit,
 ) {
     io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceCard(
-        title = title, description = summary, icon = icon, enabled = enabled, onClick = onClick)
+        title = title, description = summary, icon = icon, enabled = enabled,
+        groupPosition = groupPosition, onClick = onClick)
 
 }
 
@@ -633,8 +648,8 @@ private fun DetectionOptionsPage(
             singleLine = true, enabled = !busy, isError = threshold.isNotBlank() && thresholdValue == null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth().padding(16.dp))
-        Column(Modifier.selectableGroup()) { listOf(false, true).forEach { regionSelected ->
-            ListItem(headlineContent = { Text(stringResource(if (regionSelected) R.string.advanced_value_region
+        Column(Modifier.selectableGroup()) { EditorChoiceGroup(listOf(false, true)) { regionSelected ->
+            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent), headlineContent = { Text(stringResource(if (regionSelected) R.string.advanced_value_region
                 else R.string.advanced_value_use_target_region)) }, leadingContent = {
                 RadioButton(useRegion == regionSelected, null, enabled = !busy)
             }, modifier = Modifier.selectable(selected = useRegion == regionSelected, enabled = !busy, role = Role.RadioButton,

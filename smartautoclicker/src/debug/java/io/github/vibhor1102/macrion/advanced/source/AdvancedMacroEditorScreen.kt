@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -64,6 +65,8 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import io.github.vibhor1102.macrion.core.ui.compose.EditorGroupedItem
+import io.github.vibhor1102.macrion.core.ui.compose.EditorChoiceGroupPosition
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
@@ -360,49 +363,63 @@ internal fun AdvancedMacroEditorScreen(
                                 val listKey = ui.outline.selectedUnit?.key.orEmpty() + "/" +
                                     ui.outline.focusPath.lastOrNull()?.blockKey.orEmpty()
                                 val listState = ui.listStates.getOrPut(listKey) { LazyListState() }
+                                val visibleRows = ui.outline.rows.filterNot {
+                                    it is AdvancedEditorOutlineRow.Add || (it is AdvancedEditorOutlineRow.Branch &&
+                                        it.block.label == "Else" && it.block.statements.all { statement -> statement.kind == "Pass" })
+                                }
                                 LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
-                                    items(ui.outline.rows.filterNot {
-                                        it is AdvancedEditorOutlineRow.Add || (it is AdvancedEditorOutlineRow.Branch &&
-                                            it.block.label == "Else" && it.block.statements.all { statement -> statement.kind == "Pass" })
-                                    }, key = { it.key }) { row ->
-                                        OutlineRow(row, displaySummary(row, draft), canEdit, ui.contextKey == row.key,
-                                            onEdit = { when (row) {
-                                                is AdvancedEditorOutlineRow.Step -> editStep(row.statement, row.parentBlock)
-                                                is AdvancedEditorOutlineRow.Branch -> {
-                                                    analysis.statements.parentOf(row.owner.id, analysis.rootBlock)?.let { editStep(row.owner, it) }
-                                                }
-                                                is AdvancedEditorOutlineRow.Add -> insertStep(row.block)
-                                            } },
-                                            onAddBody = when (row) {
-                                                is AdvancedEditorOutlineRow.Step -> row.statement.screenBranches().firstOrNull()?.let { body -> ({ insertStep(body) }) }
-                                                is AdvancedEditorOutlineRow.Branch -> ({ insertStep(row.block) })
-                                                else -> null
-                                            },
-                                            onToggle = { ui.outline = ui.outlineController.toggleCollapsed(row.key) },
-                                            onMenu = { ui.contextKey = row.key },
-                                            onDismissMenu = { ui.contextKey = null },
-                                            onInsert = { before ->
-                                                if (row is AdvancedEditorOutlineRow.Step) insertStep(row.parentBlock, before)
-                                                ui.contextKey = null
-                                            },
-                                            onMove = { direction ->
-                                                if (row is AdvancedEditorOutlineRow.Step) current.editor?.moveStatement(row.statement, direction)
-                                                ui.contextKey = null
-                                            },
-                                            onFocus = {
-                                                if (row is AdvancedEditorOutlineRow.Step) {
-                                                    if (!row.expanded) ui.outline = ui.outlineController.toggleCollapsed(row.key)
-                                                    val body = row.statement.blocks.firstOrNull()
-                                                    val blockKey = ui.outline.rows.firstNotNullOfOrNull { nested -> when (nested) {
-                                                        is AdvancedEditorOutlineRow.Add -> nested.blockKey.takeIf { nested.block.id == body?.id }
-                                                        is AdvancedEditorOutlineRow.Branch -> nested.blockKey.takeIf { nested.block.id == body?.id }
-                                                        is AdvancedEditorOutlineRow.Step -> nested.blockKey.takeIf { nested.parentBlock.id == body?.id }
-                                                    } }
-                                                    if (blockKey != null) ui.outline = ui.outlineController.focusBlock(blockKey)
-                                                }
-                                                ui.contextKey = null
-                                            },
-                                            onPython = { if (row is AdvancedEditorOutlineRow.Step) openPython(row.statement.span) })
+                                    itemsIndexed(visibleRows, key = { _, row -> row.key }) { index, row ->
+                                        // Outer statements own their visible descendants. Deeper nesting
+                                        // keeps body guides inside this surface instead of stacking cards.
+                                        val first = index == 0 || row.depth == 0
+                                        val last = index == visibleRows.lastIndex || visibleRows[index + 1].depth == 0
+                                        val position = when {
+                                            first && last -> EditorChoiceGroupPosition.Single
+                                            first -> EditorChoiceGroupPosition.First
+                                            last -> EditorChoiceGroupPosition.Last
+                                            else -> EditorChoiceGroupPosition.Middle
+                                        }
+                                        EditorGroupedItem(position, Modifier.padding(top = if (first) 6.dp else 0.dp,
+                                            bottom = if (last) 6.dp else 0.dp)) {
+                                            OutlineRow(row, displaySummary(row, draft), canEdit, ui.contextKey == row.key,
+                                                onEdit = { when (row) {
+                                                    is AdvancedEditorOutlineRow.Step -> editStep(row.statement, row.parentBlock)
+                                                    is AdvancedEditorOutlineRow.Branch -> {
+                                                        analysis.statements.parentOf(row.owner.id, analysis.rootBlock)?.let { editStep(row.owner, it) }
+                                                    }
+                                                    is AdvancedEditorOutlineRow.Add -> insertStep(row.block)
+                                                } },
+                                                onAddBody = when (row) {
+                                                    is AdvancedEditorOutlineRow.Step -> row.statement.screenBranches().firstOrNull()?.let { body -> ({ insertStep(body) }) }
+                                                    is AdvancedEditorOutlineRow.Branch -> ({ insertStep(row.block) })
+                                                    else -> null
+                                                },
+                                                onToggle = { ui.outline = ui.outlineController.toggleCollapsed(row.key) },
+                                                onMenu = { ui.contextKey = row.key },
+                                                onDismissMenu = { ui.contextKey = null },
+                                                onInsert = { before ->
+                                                    if (row is AdvancedEditorOutlineRow.Step) insertStep(row.parentBlock, before)
+                                                    ui.contextKey = null
+                                                },
+                                                onMove = { direction ->
+                                                    if (row is AdvancedEditorOutlineRow.Step) current.editor?.moveStatement(row.statement, direction)
+                                                    ui.contextKey = null
+                                                },
+                                                onFocus = {
+                                                    if (row is AdvancedEditorOutlineRow.Step) {
+                                                        if (!row.expanded) ui.outline = ui.outlineController.toggleCollapsed(row.key)
+                                                        val body = row.statement.blocks.firstOrNull()
+                                                        val blockKey = ui.outline.rows.firstNotNullOfOrNull { nested -> when (nested) {
+                                                            is AdvancedEditorOutlineRow.Add -> nested.blockKey.takeIf { nested.block.id == body?.id }
+                                                            is AdvancedEditorOutlineRow.Branch -> nested.blockKey.takeIf { nested.block.id == body?.id }
+                                                            is AdvancedEditorOutlineRow.Step -> nested.blockKey.takeIf { nested.parentBlock.id == body?.id }
+                                                        } }
+                                                        if (blockKey != null) ui.outline = ui.outlineController.focusBlock(blockKey)
+                                                    }
+                                                    ui.contextKey = null
+                                                },
+                                                onPython = { if (row is AdvancedEditorOutlineRow.Step) openPython(row.statement.span) })
+                                        }
                                     }
                                 }
                             } else if (analysis?.valid != true && sourceState?.isAnalyzing != true && sourceState?.isApplying != true) {
