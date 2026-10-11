@@ -30,6 +30,7 @@ internal fun AdvancedMacroDraft.withCapturedColorTarget(
 
 /** Check the current saved namespace again: another editor may have changed it during capture. */
 internal fun AdvancedMacroDraft.requireCapturedTargetKeyAvailable(id: String, colorCapture: Boolean) {
+    require(numberTargets.none { it.id == id }) { "This key already belongs to a number target." }
     require(textTargets.none { it.id == id }) { "This key already belongs to a text target." }
     if (colorCapture) {
         require(imageTargets.none { it.id == id }) { "This key already belongs to an image target." }

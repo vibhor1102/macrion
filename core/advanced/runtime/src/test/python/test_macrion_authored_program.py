@@ -129,6 +129,26 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_number_facade_wait_and_execution_entry_preserve_zero_and_plain_numeric_values(self):
+        observation = {"x": 20, "y": 30, "frameWidth": 100, "frameHeight": 200, "number": 0.0, "confidence": 90.0}
+        def reply(operation, payload):
+            self.assertEqual("detect_number", operation)
+            return {"match": None if payload["target"] == "absent" else dict(observation)}
+        result, output, bridge = self.run_program("""
+            def observe():
+                detected = macro.wait_for(lambda: macro.detect_number("balance"), timeout=0)
+                assert detected and detected["number"] == 0.0
+                assert macro.wait_for(lambda: macro.detect_number("absent"), timeout=0) is None
+                with macro.execution_group("Number", entry_check=lambda: macro.detect_number("balance")) as turn:
+                    assert turn.allowed and turn.entry_result["number"] == 0.0
+                macro.report("Numeric zero retained")
+            macro.start_routine("Observe", observe)
+        """, Bridge(reply), {"id": "numbers", "revision": 1, "name": "Numbers", "targets": ["balance", "absent"], "settings": {}})
+        self.assertEqual("completed", result["status"])
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Numeric zero retained"], output.messages)
+        self.assertEqual(3, len(bridge.requests))
+
     def test_prepared_condition_helpers_composes_fresh_screen_recovery_progress_and_owned_cancellation(self):
         output = Output()
         events = []

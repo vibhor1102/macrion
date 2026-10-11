@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Point
 import android.graphics.Rect
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedNumberTarget
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
@@ -50,6 +52,51 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ScreenProofTextChecksTest {
+    @Test
+    fun `number only targets load Latin OCR and preserve zero observations`() = runTest {
+        val zero = AdvancedNumberTarget("balance", "Balance", 100, 100, AdvancedScreenRect(10, 20, 80, 90),
+            ComparisonOperation.EQUALS, 0.0, NumberFormatType.COMMA_DECIMAL, 85)
+        val fixture = fixture(texts = emptyList(), numbers = listOf(zero))
+        try {
+            assertEquals(listOf(setOf(OCRAlphabet.LATIN)), fixture.requestedAlphabets)
+            fixture.detector.numberResult = { DetectionResult(true, 90.0, Point(it.centerX(), it.centerY()), numberDetected = 0.0) }
+            val match = JSONObject(fixture.capabilities.execute("detect_number", "{\"target\":\"balance\"}")).getJSONObject("match")
+            assertEquals(0.0, match.getDouble("number"), 0.0)
+            assertEquals(90.0, match.getDouble("confidence"), 0.0)
+            assertEquals(listOf(NumberFormatType.COMMA_DECIMAL), fixture.detector.numberFormats)
+            assertEquals(listOf(85), fixture.detector.minimums)
+            fixture.detector.numberResult = { DetectionResult(true, 90.0, Point(it.centerX(), it.centerY()), numberDetected = 1.0) }
+            assertTrue(JSONObject(fixture.capabilities.execute("detect_number", "{\"target\":\"balance\"}")).isNull("match"))
+            fixture.detector.numberResult = { DetectionResult(false) }
+            assertTrue(JSONObject(fixture.capabilities.execute("detect_number", "{\"target\":\"balance\"}")).isNull("match"))
+            assertEquals(3, fixture.detector.releaseCount)
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun `mixed numeric conditions use one pinned frame and reject wrong target types before capture`() = runTest {
+        val target = AdvancedNumberTarget("balance", "Balance", 100, 100, AdvancedScreenRect(10, 20, 80, 90))
+        val fixture = fixture(numbers = listOf(target))
+        try {
+            val matches = JSONObject(fixture.capabilities.execute("detect_screen", request("image" to spec("image", "image"),
+                "text" to spec("text", "label"), "balance" to spec("number", "balance")).toString())).getJSONObject("matches")
+            assertEquals(12.0, matches.getJSONObject("balance").getDouble("number"), 0.0)
+            assertEquals(listOf("image", "text", "number"), fixture.detector.kinds)
+            assertEquals(1, fixture.captureCount)
+            assertEquals(1, fixture.detector.releaseCount)
+            for (bad in listOf(spec("number", "label"), spec("number", "balance").put("threshold", 5),
+                spec("number", "balance").put("region", Rect(0, 0, 1, 1).json()))) {
+                assertInvalid { fixture.capabilities.execute("detect_screen", request("image" to spec("image", "image"), "bad" to bad).toString()) }
+                assertEquals(1, fixture.captureCount)
+            }
+            for (value in listOf(Double.NaN, Double.POSITIVE_INFINITY)) {
+                fixture.detector.numberResult = { DetectionResult(true, 90.0, Point(it.centerX(), it.centerY()), numberDetected = value) }
+                assertStateError { fixture.capabilities.execute("detect_number", "{\"target\":\"balance\"}") }
+            }
+            assertEquals(3, fixture.detector.releaseCount)
+        } finally { fixture.close() }
+    }
+
     @Test
     fun `image color and text checks observe one pinned frame with separate native options`() = runTest {
         val fixture = fixture()
@@ -377,6 +424,7 @@ class ScreenProofTextChecksTest {
     private suspend fun TestScope.fixture(
         initialize: Boolean = true,
         texts: List<AdvancedTextTarget> = listOf(text()),
+        numbers: List<AdvancedNumberTarget> = emptyList(),
         providerAvailable: Boolean = true,
     ): Fixture {
         val frame = bitmap(100, 100, Color.RED)
@@ -398,7 +446,7 @@ class ScreenProofTextChecksTest {
                     AdvancedImageGeometry(100, 100, AdvancedScreenRect(0, 0, 2, 3)))),
                 detectorFactory = { fixture.detector }, allowDisplayGestures = true,
                 ownedColorTargets = listOf(AdvancedColorTarget("color", "Color", Color.RED and 0xFFFFFF, 100, 100,
-                    AdvancedScreenRect(10, 20, 30, 40), 9)), ownedTextTargets = texts,
+                    AdvancedScreenRect(10, 20, 30, 40), 9)), ownedTextTargets = texts, ownedNumberTargets = numbers,
                 ocrModelsProvider = provider, ensureSessionUsable = { check(fixture.usable) { "Session ended" } })
             if (initialize) fixture.capabilities.initialize()
             return fixture
@@ -441,6 +489,8 @@ class ScreenProofTextChecksTest {
         var onLoad: () -> Unit = {}
         var onSet: () -> Unit = {}
         var onDetect: (Int) -> Unit = {}
+        val numberFormats = mutableListOf<NumberFormatType>()
+        var numberResult: (Rect) -> DetectionResult = { DetectionResult(true, 90.0, Point(it.centerX(), it.centerY()), numberDetected = 12.0) }
         var textResult: (Rect) -> DetectionResult = { DetectionResult(true, 98.25, Point(it.centerX(), it.centerY())) }
         override fun init() { initCount += 1; lifecycle += "init" }
         override fun close() { closeCount += 1 }
@@ -472,7 +522,11 @@ class ScreenProofTextChecksTest {
             observe("text", detectionArea, threshold)
             return textResult(detectionArea)
         }
-        override fun detectNumber(detectionArea: Rect, threshold: Int, numberFormatType: NumberFormatType): DetectionResult = error("unused")
+        override fun detectNumber(detectionArea: Rect, threshold: Int, numberFormatType: NumberFormatType): DetectionResult {
+            observe("number", detectionArea, threshold)
+            numberFormats += numberFormatType
+            return numberResult(detectionArea)
+        }
     }
 
     private fun text(id: String = "label", area: AdvancedScreenRect? = AdvancedScreenRect(20, 30, 80, 90),

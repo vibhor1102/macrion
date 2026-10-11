@@ -363,10 +363,14 @@ def _batch_image_results(detection):
         text = False
         if screen:
             kind = fields["kind"]
-            if not isinstance(kind, ast.Constant) or kind.value not in ("image", "color", "text"):
+            if not isinstance(kind, ast.Constant) or kind.value not in ("image", "color", "text", "number"):
                 return None
             text = kind.value == "text"
-        if not _literal_detection_options({key: value for key, value in fields.items() if key not in required}, text):
+        overrides = {key: value for key, value in fields.items() if key not in required}
+        if screen and kind.value == "number":
+            if overrides:
+                return None
+        elif not _literal_detection_options(overrides, text):
             return None
         target = fields["target"]
         if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
@@ -428,11 +432,12 @@ def _image_group_results(node):
             return None
     else:
         text = _macro_call(detection, "detect_text")
-        if not (text or _macro_call(detection, "detect_image") or _macro_call(detection, "detect_color")) or \
+        number = _macro_call(detection, "detect_number")
+        if not (number or text or _macro_call(detection, "detect_image") or _macro_call(detection, "detect_color")) or \
                 len(detection.args) != 1 or len(detection.keywords) > 2:
             return None
         arguments = {argument.arg: argument.value for argument in detection.keywords}
-        if len(arguments) != len(detection.keywords) or not _literal_detection_options(arguments, text):
+        if len(arguments) != len(detection.keywords) or (bool(arguments) if number else not _literal_detection_options(arguments, text)):
             return None
         target = detection.args[0]
         if not isinstance(target, ast.Constant) or not isinstance(target.value, str) or not target.value:
@@ -642,13 +647,16 @@ def _project_screen_condition(node):
         if not required <= set(fields):
             raise ValueError("Missing screen target fields")
         kind = fields.get("kind")
-        if screen and (not isinstance(kind, ast.Constant) or kind.value not in ("image", "color", "text")):
+        if screen and (not isinstance(kind, ast.Constant) or kind.value not in ("image", "color", "text", "number")):
             raise ValueError("Unsupported screen target kind")
         kind = kind.value if screen else "image"
         target = fields["target"]
         if not isinstance(target, ast.Constant) or type(target.value) is not str or not target.value:
             raise ValueError("Unsupported target identifier")
-        options = _project_detection_options({name: value for name, value in fields.items() if name not in required}, kind == "text")
+        overrides = {name: value for name, value in fields.items() if name not in required}
+        if kind == "number" and overrides:
+            raise ValueError("Number checks use their owned target's configuration")
+        options = {} if kind == "number" else _project_detection_options(overrides, kind == "text")
         bindings[key.value] = {"kind": kind, "alias": key.value, "target_id": target.value, **options}
     used = set()
     remaining = [64]
@@ -761,6 +769,9 @@ def _project_value(node, budget=None, depth=1):
     if _macro_call(node, "setting") and len(node.args) == 1 and not keywords and \
             isinstance(node.args[0], ast.Constant) and type(node.args[0].value) is str and node.args[0].value:
         return {"kind": "setting", "key": node.args[0].value}
+    if _macro_call(node, "detect_number") and len(node.args) == 1 and not keywords and \
+            isinstance(node.args[0], ast.Constant) and type(node.args[0].value) is str and node.args[0].value:
+        return {"kind": "number_check", "target_id": node.args[0].value}
     for method, kind in (("detect_image", "image_check"), ("detect_color", "color_check"), ("detect_text", "text_check")):
         if _macro_call(node, method) and len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and \
                 type(node.args[0].value) is str and node.args[0].value:
@@ -851,8 +862,8 @@ def _action_arguments(call, entry_results):
         [("keyword/" + option.arg, option.value) for option in call.keywords]
 
 
-_WAIT_PREDICATE_KINDS = ("image_check", "color_check", "text_check", "images_check", "function_call")
-_WAIT_VALUE_KINDS = ("helper_wait", "wait_value", "image_wait", "color_wait", "text_wait", "images_wait")
+_WAIT_PREDICATE_KINDS = ("image_check", "color_check", "text_check", "number_check", "images_check", "function_call")
+_WAIT_VALUE_KINDS = ("helper_wait", "wait_value", "image_wait", "color_wait", "text_wait", "number_wait", "images_wait")
 
 
 def _wait_fields(call, entry_results):
@@ -1269,7 +1280,7 @@ def _replace_expression_tree(tree, positions, span, replacement):
 
 def _same_expression_value(left, right):
     if isinstance(left, dict) and isinstance(right, dict) and set(left) == set(right):
-        if left.get("kind") in ("image_wait", "color_wait", "text_wait", "images_wait") and \
+        if left.get("kind") in ("image_wait", "color_wait", "text_wait", "number_wait", "images_wait") and \
                 left.get("kind") == right.get("kind"):
             a, b = left["timeout_seconds"], right["timeout_seconds"]
             # Legacy waits have one numeric timeout field, rather than an int or
@@ -1465,10 +1476,10 @@ def _screen_source(condition):
         if not isinstance(node, dict):
             raise ValueError("Choose a supported screen condition.")
         kind = node.get("kind")
-        if kind in ("image", "color", "text"):
+        if kind in ("image", "color", "text", "number"):
             option = "min_similarity" if kind == "text" else "threshold"
             if not {"kind", "alias", "target_id"} <= set(node) or \
-                    set(node) - {"kind", "alias", "target_id", option, "region"}:
+                    set(node) - ({"kind", "alias", "target_id"} if kind == "number" else {"kind", "alias", "target_id", option, "region"}):
                 raise ValueError("The screen condition fields are invalid.")
             alias, target = node["alias"], node["target_id"]
             if not isinstance(alias, str) or not alias or alias in targets or not isinstance(target, str) or not target:
@@ -1565,6 +1576,7 @@ def _value_source(value, budget=None, depth=1):
         "image_wait": {"target_id", "timeout_seconds"}, "images_check": {"condition"},
         "color_check": {"target_id"}, "color_wait": {"target_id", "timeout_seconds"},
         "text_check": {"target_id"}, "text_wait": {"target_id", "timeout_seconds"},
+        "number_check": {"target_id"}, "number_wait": {"target_id", "timeout_seconds"},
         "images_wait": {"condition", "timeout_seconds"},
         "function_call": {"name"},
         "method_call": {"receiver", "method"},
@@ -1674,9 +1686,9 @@ def _value_source(value, budget=None, depth=1):
         if kind == "setting":
             return "macro.setting(" + repr(text) + ")"
         is_text = kind in ("text_check", "text_wait")
-        method = "detect_text" if is_text else "detect_color" if kind in ("color_check", "color_wait") else "detect_image"
+        method = "detect_number" if kind in ("number_check", "number_wait") else "detect_text" if is_text else "detect_color" if kind in ("color_check", "color_wait") else "detect_image"
         detection = "macro." + method + "(" + repr(text) + _detection_keywords(value, is_text) + ")"
-    if kind in ("image_check", "color_check", "text_check", "images_check"):
+    if kind in ("image_check", "color_check", "text_check", "number_check", "images_check"):
         return detection
     timeout = value["timeout_seconds"]
     if timeout == "-0.0":

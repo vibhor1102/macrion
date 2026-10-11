@@ -746,6 +746,7 @@ private fun displaySummary(row: AdvancedEditorOutlineRow, draft: AdvancedMacroDr
             val summary = when (predicate) {
                 is PythonSourceValue.ImageCheck -> draft.imageTargets.firstOrNull { it.id == predicate.targetId }?.name ?: predicate.targetId
                 is PythonSourceValue.ColorCheck -> draft.colorTargets.firstOrNull { it.id == predicate.targetId }?.name ?: predicate.targetId
+                is PythonSourceValue.NumberCheck -> draft.numberTargets.firstOrNull { it.id == predicate.targetId }?.name ?: predicate.targetId
                 is PythonSourceValue.TextCheck -> draft.textTargets.firstOrNull { it.id == predicate.targetId }?.name ?: predicate.targetId
                 else -> advancedValueSummary(predicate, draft.imageTargets.map { it.id to it.name },
                     draft.colorTargets.map { it.id to it.name }, draft.textTargets.map { it.id to it.name })
@@ -766,6 +767,8 @@ private fun displaySummary(row: AdvancedEditorOutlineRow, draft: AdvancedMacroDr
             is PythonSourceValue.ImageWait -> draft.imageTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
             is PythonSourceValue.ColorCheck -> draft.colorTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
             is PythonSourceValue.ColorWait -> draft.colorTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.NumberCheck -> draft.numberTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
+            is PythonSourceValue.NumberWait -> draft.numberTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
             is PythonSourceValue.TextCheck -> draft.textTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
             is PythonSourceValue.TextWait -> draft.textTargets.find { it.id == value.targetId }?.let { value.targetId to it.name }
             is PythonSourceValue.Setting -> draft.settings.find { it.key == value.key }?.let { value.key to it.name }

@@ -52,7 +52,8 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showDeleteConditionsWithAssociatedActionsDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.allNumberFormatDropdownItems
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toNumberFormatType
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.OnConditionConfigCompleteListener
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.areaselector.ConditionAreaSelectorMenu
@@ -249,27 +250,9 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun DetectionCard(ui: NumberConditionUiState) {
-        var formatExpanded by remember { mutableStateOf(false) }
-        androidx.compose.runtime.LaunchedEffect(formatExpanded) {
-            io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.record(
-                if (formatExpanded) io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_OPENED
-                else io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_CLOSED,
-                "io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.number.NumberConditionDialog",
-            )
-        }
         ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(vertical = 8.dp)) {
-            ExposedDropdownMenuBox(formatExpanded, { formatExpanded = it }, Modifier.padding(horizontal = 16.dp)) {
-                OutlinedTextField(stringResource(ui.numberFormatDropdownItem.title), {}, readOnly = true,
-                    label = { Text(context.getString(R.string.field_number_condition_number_format_label)) },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(formatExpanded) },
-                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
-                ExposedDropdownMenu(formatExpanded, { formatExpanded = false }) {
-                    allNumberFormatDropdownItems().forEach { item -> DropdownMenuItem(text = {
-                        Column { Text(stringResource(item.title)); item.helperText?.let { Text(stringResource(it),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                    }, onClick = { viewModel.setNumberFormat(item); formatExpanded = false }) }
-                }
-            }
+            NumberFormatField(ui.numberFormatDropdownItem.toNumberFormatType(),
+                { viewModel.setNumberFormat(it.toDropdownItem()) }, Modifier.padding(horizontal = 16.dp))
             HorizontalDivider(Modifier.padding(top = 8.dp))
             Row(
                 Modifier

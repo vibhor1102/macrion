@@ -39,6 +39,10 @@ class Capabilities:
     def detect_text(self, target, *, min_similarity=None, region=None):
         return self._detect_target("text", target, min_similarity=min_similarity, region=region)
 
+    def detect_number(self, target):
+        """Return a matching numeric observation, or None (zero itself is a valid value)."""
+        return self._detect_target("number", target)
+
     def _detect_target(self, kind, target, *, threshold=None, min_similarity=None, region=None):
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned {kind} target: {target}")
@@ -86,7 +90,7 @@ class Capabilities:
         return self._batch_matches(result, validated, "image")
 
     def detect_screen(self, checks):
-        """Observe aliased image/color/text checks against one screen capture."""
+        """Observe aliased image/color/text/number checks against one screen capture."""
         if not isinstance(checks, dict) or not checks:
             raise ValueError("A screen condition requires a nonempty check alias dictionary")
         if len(checks) > _MAX_IMAGE_BATCH_SIZE:
@@ -98,13 +102,17 @@ class Capabilities:
             if not isinstance(spec, dict):
                 raise ValueError("A screen check requires kind and target and only optional threshold and region overrides")
             kind = spec.get("kind")
-            allowed = {"kind", "target", "min_similarity", "region"} if kind == "text" else {"kind", "target", "threshold", "region"}
+            allowed = {"kind", "target"}
+            if kind != "number":
+                allowed |= {"min_similarity", "region"} if kind == "text" else {"threshold", "region"}
             if not {"kind", "target"} <= spec.keys() <= allowed:
+                if kind == "number":
+                    raise ValueError("A number screen check requires only kind and target; configure its owned target")
                 if kind == "text":
                     raise ValueError("A text screen check requires kind and target and only optional min_similarity and region overrides")
                 raise ValueError("A screen check requires kind and target and only optional threshold and region overrides")
-            if not isinstance(kind, str) or kind not in ("image", "color", "text"):
-                raise ValueError("A screen check kind must be image, color or text")
+            if not isinstance(kind, str) or kind not in ("image", "color", "text", "number"):
+                raise ValueError("A screen check kind must be image, color, text or number")
             target = spec["target"]
             if not isinstance(target, str) or target not in self._targets:
                 raise ValueError(f"Unknown owned {kind} target: {target}")
@@ -293,6 +301,14 @@ class Capabilities:
                 raise CapabilityError("Host text detection returned an invalid similarity") from error
             if not minimum <= similarity <= 100:
                 raise CapabilityError("Host text detection returned a similarity below its minimum or above 100")
+        if kind == "number":
+            try:
+                self._number(match["number"])
+                confidence = self._number(match["confidence"])
+            except (KeyError, TypeError, ValueError, OverflowError) as error:
+                raise CapabilityError("Host number detection returned an invalid numeric observation") from error
+            if not 0 <= confidence <= 100:
+                raise CapabilityError("Host number detection returned invalid confidence")
         # Each observation remains an independent ordinary Python value.
         return dict(match)
 

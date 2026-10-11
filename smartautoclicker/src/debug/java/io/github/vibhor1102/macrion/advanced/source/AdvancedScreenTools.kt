@@ -90,6 +90,8 @@ internal fun PythonSourceStatement.screenGesture(): ItemBriefDescription? = runC
     }
 }.getOrNull()
 
+internal data class AdvancedResourceDraftAccess(val read: () -> AdvancedMacroDraft, val update: (AdvancedMacroDraft) -> Boolean)
+internal val LocalAdvancedResourceDraft = staticCompositionLocalOf<AdvancedResourceDraftAccess?> { null }
 internal val LocalAdvancedTargetCapture = staticCompositionLocalOf<((Boolean, (String) -> Unit) -> Unit)?> { null }
 
 /** Captured targets belong to this transaction until its owner applies it. */
@@ -121,7 +123,8 @@ internal fun AdvancedDraftScreenTools(
             } finally { bitmap.recycle() }
         })
     } }
-    CompositionLocalProvider(LocalAdvancedTargetCapture provides capture, content = content)
+    CompositionLocalProvider(LocalAdvancedTargetCapture provides capture,
+        LocalAdvancedResourceDraft provides AdvancedResourceDraftAccess(draft, update), content = content)
 }
 
 internal fun PythonSourceStatement.screenBranches(): List<PythonSourceBlock> {

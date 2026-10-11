@@ -115,6 +115,40 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(expected, result["status"], result)
         return result
 
+    def test_number_zero_and_mixed_observations_preserve_numeric_values(self):
+        runtime = self.runtime()
+        numeric = dict(match(), number=0.0, confidence=90.0)
+        bridge = Bridge(lambda operation, payload: envelope(
+            {"matches": {"balance": numeric, "ready": match()}} if operation == "detect_screen" else {"match": numeric}))
+        capabilities = Capabilities(runtime, bridge, targets=("balance", "ready"))
+        observed = []
+        def routine():
+            observed.append(capabilities.detect_number("balance"))
+            observed.append(capabilities.detect_screen({"balance": {"kind": "number", "target": "balance"},
+                                                       "ready": {"kind": "image", "target": "ready"}}))
+        runtime.start_routine("Observe", routine)
+        self.finish(runtime)
+        self.assertEqual(0.0, observed[0]["number"])
+        self.assertTrue(observed[0])
+        self.assertEqual(0.0, observed[1]["balance"]["number"])
+
+    def test_number_observation_rejects_nonfinite_values_and_invalid_confidence(self):
+        for invalid in ({"number": True, "confidence": 90}, {"number": "0", "confidence": 90},
+                        {"number": float("inf"), "confidence": 90}, {"number": 0, "confidence": 101},
+                        {"number": 0}, {"confidence": 90}):
+            runtime = self.runtime()
+            bridge = Bridge(lambda *_: envelope({"match": dict(match(), **invalid)}))
+            capabilities = Capabilities(runtime, bridge, targets=("balance",))
+            errors = []
+            def routine():
+                try:
+                    capabilities.detect_number("balance")
+                except CapabilityError as error:
+                    errors.append(str(error))
+            runtime.start_routine("Observe", routine)
+            self.finish(runtime)
+            self.assertEqual(1, len(errors))
+
     def test_recorded_gesture_preserves_strokes_and_converts_timing_before_host_submission(self):
         runtime = self.runtime()
         bridge = Bridge(lambda *_: envelope({"completed": True}))

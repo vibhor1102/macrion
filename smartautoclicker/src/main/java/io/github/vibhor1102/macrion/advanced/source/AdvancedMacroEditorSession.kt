@@ -212,12 +212,13 @@ private fun AdvancedMacroDraft.detached(): AdvancedMacroDraft = copy(
     settings = settings.toList(),
     colorTargets = colorTargets.toList(),
     textTargets = textTargets.toList(),
+    numberTargets = numberTargets.toList(),
 )
 
 /** ByteArray identity must not mark independently loaded or copied assets as edited. */
 private fun AdvancedMacroDraft.sameContentAs(other: AdvancedMacroDraft): Boolean =
     name == other.name && source == other.source && showInputs == other.showInputs && settings == other.settings &&
-        colorTargets == other.colorTargets && textTargets == other.textTargets &&
+        colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets &&
         imageTargets.size == other.imageTargets.size && imageTargets.zip(other.imageTargets).all { (left, right) ->
             left.id == right.id && left.name == right.name && left.threshold == right.threshold &&
                 left.geometry == right.geometry && left.encodedImage.contentEquals(right.encodedImage)

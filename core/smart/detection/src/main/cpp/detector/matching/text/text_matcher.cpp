@@ -31,7 +31,9 @@ using namespace smartautoclicker;
 
 bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels) {
     if (!recognitionModels.empty()) {
-        defaultRecognitionModelId = recognitionModels.begin()->first;
+        // Numeric OCR should not change alphabet when additional text models are loaded.
+        auto latin = recognitionModels.find("LATIN");
+        defaultRecognitionModelId = latin != recognitionModels.end() ? latin->first : recognitionModels.begin()->first;
     }
     return textLocator->init(detectionModelPath) && textRecognizer->init(recognitionModels);
 }

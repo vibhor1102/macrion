@@ -151,6 +151,7 @@ sealed interface PythonSourceImageCondition {
         val minSimilarity: Int? = null,
         val region: PythonSourceRegion? = null,
     ) : PythonSourceImageCondition
+    data class Number(val alias: String, val targetId: String) : PythonSourceImageCondition
     data class All(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Any(val children: List<PythonSourceImageCondition>) : PythonSourceImageCondition
     data class Not(val child: PythonSourceImageCondition) : PythonSourceImageCondition
@@ -198,6 +199,8 @@ sealed interface PythonSourceValue {
         val minSimilarity: Int? = null,
         val region: PythonSourceRegion? = null,
     ) : PythonSourceValue
+    data class NumberCheck(val targetId: String) : PythonSourceValue
+    data class NumberWait(val targetId: String, val timeoutSeconds: Double) : PythonSourceValue
     data class ImagesCheck(val condition: PythonSourceImageCondition) : PythonSourceValue
     data class ImagesWait(val condition: PythonSourceImageCondition, val timeoutSeconds: Double) : PythonSourceValue
     data class FunctionCall(val name: String, val arguments: List<PythonSourceArgument> = emptyList()) : PythonSourceValue
@@ -821,6 +824,8 @@ private class PythonSourceValueParser(private var remainingNodes: Int = 64) {
             "image_wait" -> PythonSourceValue.ImageWait(value.getString("target_id"), value.getDouble("timeout_seconds"), threshold, region)
             "color_check" -> PythonSourceValue.ColorCheck(value.getString("target_id"), threshold, region)
             "color_wait" -> PythonSourceValue.ColorWait(value.getString("target_id"), value.getDouble("timeout_seconds"), threshold, region)
+            "number_check" -> PythonSourceValue.NumberCheck(value.getString("target_id"))
+            "number_wait" -> PythonSourceValue.NumberWait(value.getString("target_id"), value.getDouble("timeout_seconds"))
             "text_check" -> PythonSourceValue.TextCheck(value.getString("target_id"), similarity, region)
             "text_wait" -> PythonSourceValue.TextWait(value.getString("target_id"), value.getDouble("timeout_seconds"), similarity, region)
             "images_check" -> PythonSourceValue.ImagesCheck(value.getJSONObject("condition").toImageCondition())
@@ -868,6 +873,7 @@ private fun JSONObject.toImageCondition(): PythonSourceImageCondition {
         return when (value.getString("kind")) {
             "image" -> PythonSourceImageCondition.Image(value.getString("alias"), value.getString("target_id"), value.nullableInt("threshold"), region)
             "color" -> PythonSourceImageCondition.Color(value.getString("alias"), value.getString("target_id"), value.nullableInt("threshold"), region)
+            "number" -> PythonSourceImageCondition.Number(value.getString("alias"), value.getString("target_id"))
             "text" -> PythonSourceImageCondition.Text(value.getString("alias"), value.getString("target_id"), value.nullableInt("min_similarity"), region)
             "all" -> PythonSourceImageCondition.All(value.getJSONArray("children").mapObjects { visit(it, depth + 1) })
             "any" -> PythonSourceImageCondition.Any(value.getJSONArray("children").mapObjects { visit(it, depth + 1) })
@@ -918,6 +924,8 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
                 .put("timeout_seconds", value.timeoutSeconds.timeoutJsonValue())
                 .apply { value.threshold?.let { put("threshold", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
+            is PythonSourceValue.NumberCheck -> put("kind", "number_check").put("target_id", value.targetId)
+            is PythonSourceValue.NumberWait -> put("kind", "number_wait").put("target_id", value.targetId).put("timeout_seconds", value.timeoutSeconds.timeoutJsonValue())
             is PythonSourceValue.TextCheck -> put("kind", "text_check").put("target_id", value.targetId)
                 .apply { value.minSimilarity?.let { put("min_similarity", it) } }
                 .apply { value.region?.let { put("region", it.toJson()) } }
@@ -965,7 +973,7 @@ private class PythonSourceValueSerializer(private var remainingNodes: Int = 64) 
 }
 
 private fun PythonSourceValue.isWaitPredicate(): Boolean = this is PythonSourceValue.ImageCheck ||
-    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck || this is PythonSourceValue.ImagesCheck ||
+    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck || this is PythonSourceValue.NumberCheck || this is PythonSourceValue.ImagesCheck ||
     this is PythonSourceValue.FunctionCall
 
 private fun PythonSourceImageCondition.toJson(): JSONObject {
@@ -996,6 +1004,12 @@ private fun PythonSourceImageCondition.toJson(): JSONObject {
                         put("threshold", it)
                     }
                     condition.region?.let { put("region", it.toJson()) }
+                }
+                is PythonSourceImageCondition.Number -> {
+                    require(condition.alias.isNotEmpty() && condition.targetId.isNotEmpty() && aliases.add(condition.alias)) {
+                        "Each screen condition needs a unique name and an owned target."
+                    }
+                    put("kind", "number").put("alias", condition.alias).put("target_id", condition.targetId)
                 }
                 is PythonSourceImageCondition.Text -> {
                     require(condition.alias.isNotEmpty() && condition.targetId.isNotEmpty() && aliases.add(condition.alias)) {

@@ -292,11 +292,13 @@ internal fun advancedScreenConditionSummary(
             is PythonSourceImageCondition.Image -> condition.targetId
             is PythonSourceImageCondition.Color -> condition.targetId
             is PythonSourceImageCondition.Text -> condition.targetId
+            is PythonSourceImageCondition.Number -> condition.targetId
             else -> error("Expected a screen condition leaf")
         }
         val targets = when (condition) {
             is PythonSourceImageCondition.Image -> imageTargets
             is PythonSourceImageCondition.Color -> colorTargets
+            is PythonSourceImageCondition.Number -> LocalAdvancedResourceDraft.current?.read()?.numberTargets.orEmpty().map { it.id to it.name }
             else -> textTargets
         }
         val target = targets.firstOrNull { it.first == targetId }?.second
@@ -393,6 +395,7 @@ private fun PythonSourceImageCondition?.toAdvancedKind(
     return when (kind) {
         AdvancedScreenConditionKind.IMAGE -> PythonSourceImageCondition.Image(alias, "", threshold, region)
         AdvancedScreenConditionKind.COLOR -> PythonSourceImageCondition.Color(alias, "", threshold, region)
+        AdvancedScreenConditionKind.NUMBER -> PythonSourceImageCondition.Number(alias, "")
         AdvancedScreenConditionKind.TEXT -> PythonSourceImageCondition.Text(alias, "",
             (this as? PythonSourceImageCondition.Text)?.minSimilarity, region)
         AdvancedScreenConditionKind.ALL -> PythonSourceImageCondition.All(children)
@@ -406,6 +409,7 @@ private fun AdvancedScreenConditionKind.conditionLabel(): Int = when (this) {
     AdvancedScreenConditionKind.IMAGE -> R.string.advanced_screen_condition_image
     AdvancedScreenConditionKind.COLOR -> R.string.advanced_screen_condition_color
     AdvancedScreenConditionKind.TEXT -> R.string.advanced_screen_condition_text
+    AdvancedScreenConditionKind.NUMBER -> R.string.advanced_value_numeric_ocr
     AdvancedScreenConditionKind.ALL -> R.string.advanced_screen_condition_all
     AdvancedScreenConditionKind.ANY -> R.string.advanced_screen_condition_any
     AdvancedScreenConditionKind.NOT -> R.string.advanced_screen_condition_not
@@ -416,6 +420,7 @@ private fun AdvancedScreenConditionKind.conditionIcon(): Int = when (this) {
     AdvancedScreenConditionKind.IMAGE -> UiR.drawable.ic_image_condition
     AdvancedScreenConditionKind.COLOR -> UiR.drawable.ic_color_condition
     AdvancedScreenConditionKind.TEXT -> UiR.drawable.ic_text_condition
+    AdvancedScreenConditionKind.NUMBER -> UiR.drawable.ic_numbers
     AdvancedScreenConditionKind.ALL, AdvancedScreenConditionKind.ANY -> UiR.drawable.ic_condition
     AdvancedScreenConditionKind.NOT -> UiR.drawable.ic_cancel
 }

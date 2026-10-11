@@ -79,7 +79,8 @@ internal object AdvancedMacroPackage {
         val imageMetadata = manifest.getJSONArray("imageTargets")
         val colors = AdvancedMacroFormat.decodeColorTargets(manifest)
         val texts = AdvancedMacroFormat.decodeTextTargets(manifest)
-        require(imageMetadata.length() + colors.size + texts.size <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) {
+        val numbers = AdvancedMacroFormat.decodeNumberTargets(manifest)
+        require(imageMetadata.length() + colors.size + texts.size + numbers.size <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) {
             "Too many screen targets"
         }
         val images = (0 until imageMetadata.length()).map { index ->
@@ -104,6 +105,7 @@ internal object AdvancedMacroPackage {
             settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
             colorTargets = colors,
             textTargets = texts,
+            numberTargets = numbers,
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
         )
         AdvancedMacroFormat.validateDraft(draft)

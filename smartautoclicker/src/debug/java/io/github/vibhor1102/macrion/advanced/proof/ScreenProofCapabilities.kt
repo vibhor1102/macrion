@@ -10,6 +10,8 @@ import android.graphics.Rect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedNumberTarget
+import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedNumberTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedTextTarget
 import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
@@ -42,6 +44,7 @@ internal class ScreenProofCapabilities(
     private val allowDisplayGestures: Boolean = false,
     ownedColorTargets: List<AdvancedColorTarget> = emptyList(),
     ownedTextTargets: List<AdvancedTextTarget> = emptyList(),
+    ownedNumberTargets: List<AdvancedNumberTarget> = emptyList(),
     private val ocrModelsProvider: (suspend (Set<OCRAlphabet>) -> ScreenProofOcrModels)? = null,
     private val ensureSessionUsable: () -> Unit,
 ) : PythonWorkerCapabilityExecutor {
@@ -55,6 +58,7 @@ internal class ScreenProofCapabilities(
     private val targetGeometry = ownedImageTargets?.associate { it.id to it.geometry } ?: emptyMap()
     private val colorTargets = ownedColorTargets.map { it.copy(area = it.area.copy()) }.associateBy { it.id }
     private val textTargets = ownedTextTargets.map { it.copy(area = it.area?.copy()) }.associateBy { it.id }
+    private val numberTargets = ownedNumberTargets.map { it.copy(area = it.area.copy()) }.associateBy { it.id }
     private val deviceActions = AdvancedDeviceActions(actions)
     private val nativeMutex = Mutex()
     private val gestureMutex = Mutex()
@@ -64,7 +68,7 @@ internal class ScreenProofCapabilities(
 
     init {
         val imageIds = ownedImageTargets?.map { it.id } ?: listOf("ready", "done")
-        val allIds = imageIds + ownedColorTargets.map { it.id } + ownedTextTargets.map { it.id }
+        val allIds = imageIds + ownedColorTargets.map { it.id } + ownedTextTargets.map { it.id } + ownedNumberTargets.map { it.id }
         require(allIds.distinct().size == allIds.size) { "The macro has duplicate screen target IDs." }
         require(!allowDisplayGestures || ownedImageTargets != null && ownedImageTargets.all { it.geometry != null }) {
             "Screen macros need captured image targets with recorded display geometry."
@@ -101,9 +105,11 @@ internal class ScreenProofCapabilities(
                 ensureSessionUsable()
                 resolveScreenProofTextSearch(JSONObject(), target, dimensions.x, dimensions.y)
             }
-            val ocrModels = if (textTargets.isEmpty()) null else {
+            numberTargets.values.forEach(::validateNumberTarget)
+            val ocrModels = if (textTargets.isEmpty() && numberTargets.isEmpty()) null else {
                 val provider = checkNotNull(ocrModelsProvider) { "Text detection model preparation is unavailable." }
-                val alphabets = textTargets.values.map { it.alphabet }.toSet()
+                val alphabets = textTargets.values.map { it.alphabet }.toSet() +
+                    if (numberTargets.isEmpty()) emptySet() else setOf(OCRAlphabet.LATIN)
                 val prepared = provider(alphabets)
                 detectionCheckpoint()
                 check(prepared.detectionPath.isNotBlank()) { "The text detection model is unavailable." }
@@ -136,6 +142,7 @@ internal class ScreenProofCapabilities(
             "detect_images" -> detectImages(arguments)
             "detect_color" -> detectColor(arguments)
             "detect_text" -> detectText(arguments)
+            "detect_number" -> detectNumber(arguments)
             "detect_screen" -> detectScreen(arguments)
             "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(arguments, gestureArea))
             "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
@@ -268,6 +275,46 @@ internal class ScreenProofCapabilities(
         }
     }
 
+    private suspend fun detectNumber(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            val target = resolveNumberCheck(arguments)
+            val match = withScreenFrame("advanced:number") { activeDetector, frame ->
+                numberMatch(activeDetector, frame, target)
+            }
+            detectionCheckpoint()
+            JSONObject().put("match", match).toString()
+        }
+    }
+
+    private fun validateNumberTarget(target: AdvancedNumberTarget) {
+        validateAdvancedNumberTarget(target)
+        require(target.frameWidth == dimensions.x && target.frameHeight == dimensions.y) {
+            "The number target uses a different display size; select its region again."
+        }
+    }
+
+    private fun resolveNumberCheck(arguments: JSONObject): AdvancedNumberTarget {
+        require(arguments.keys().asSequence().toSet() == setOf("target")) { "A number check needs only its owned target ID." }
+        val id = arguments.get("target") as? String ?: throw IllegalArgumentException("Invalid number target ID")
+        return (numberTargets[id] ?: throw IllegalArgumentException("Unknown number target: $id"))
+            .also(::validateNumberTarget)
+    }
+
+    private fun numberMatch(detector: ImageDetector, frame: Bitmap, target: AdvancedNumberTarget): Any {
+        val area = target.area.let { Rect(it.left, it.top, it.right, it.bottom) }
+        val result = detector.detectNumber(area, target.minConfidence, target.numberFormat)
+        if (!result.isDetected) return JSONObject.NULL
+        val number = checkNotNull(result.numberDetected) { "Number detection returned no numeric value" }
+        check(number.isFinite() && result.confidenceRate.isFinite() &&
+            result.confidenceRate in target.minConfidence.toDouble()..100.0 &&
+            area.contains(result.position.x, result.position.y)) { "Number detection returned an invalid observation" }
+        if (!target.accepts(number)) return JSONObject.NULL
+        return JSONObject().put("x", result.position.x).put("y", result.position.y)
+            .put("frameWidth", frame.width).put("frameHeight", frame.height)
+            .put("number", number).put("confidence", result.confidenceRate)
+    }
+
     /** Mixed conditions are one observation: every check uses the same acquired and pinned frame. */
     private suspend fun detectScreen(arguments: JSONObject): String = withContext(nativeDispatcher) {
         nativeMutex.withLock {
@@ -288,7 +335,7 @@ internal class ScreenProofCapabilities(
                     it == "kind" || it == "target" || it == "threshold" || it == "min_similarity" || it == "region"
                 }) { "Screen check '$alias' contains an unsupported option." }
                 val kind = definition.opt("kind") as? String
-                    ?: throw IllegalArgumentException("Screen check '$alias' needs an image, color or text kind.")
+                    ?: throw IllegalArgumentException("Screen check '$alias' needs an image, color, text or number kind.")
                 val options = JSONObject().apply {
                     definition.keys().asSequence().filter { it != "kind" }.forEach { put(it, definition.get(it)) }
                 }
@@ -300,6 +347,7 @@ internal class ScreenProofCapabilities(
                     }
                     "color" -> ScreenCheck.Color(resolveColorCheck(options))
                     "text" -> ScreenCheck.Text(resolveTextCheck(options))
+                    "number" -> ScreenCheck.Number(resolveNumberCheck(options))
                     else -> throw IllegalArgumentException("Unknown screen check kind: $kind")
                 }
                 alias to check
@@ -309,6 +357,7 @@ internal class ScreenProofCapabilities(
                     checks.forEach { (alias, check) ->
                         detectionCheckpoint()
                         put(alias, when (check) {
+                            is ScreenCheck.Number -> numberMatch(activeDetector, frame, check.value)
                             is ScreenCheck.Image -> check.value.let { image ->
                                 imageMatch(activeDetector.detectImage(image.target, image.search.templateWidth,
                                     image.search.templateHeight, image.search.area, image.threshold), frame, image)
@@ -394,6 +443,7 @@ internal class ScreenProofCapabilities(
         data class Image(val value: ImageCheck) : ScreenCheck
         data class Color(val value: ScreenProofColorSearch) : ScreenCheck
         data class Text(val value: ScreenProofTextSearch) : ScreenCheck
+        data class Number(val value: AdvancedNumberTarget) : ScreenCheck
     }
 
     private fun colorMatch(result: DetectionResult, frame: Bitmap, color: ScreenProofColorSearch): Any {

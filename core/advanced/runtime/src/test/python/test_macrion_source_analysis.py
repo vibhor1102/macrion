@@ -44,6 +44,28 @@ def source_at(source, span):
 
 
 class SourceAnalysisTests(unittest.TestCase):
+    def test_number_forms_and_combined_conditions_roundtrip_without_running_source(self):
+        check = {"kind": "number_check", "target_id": "balance"}
+        wait = {"kind": "number_wait", "target_id": "balance", "timeout_seconds": 5}
+        for value, expected in ((check, "macro.detect_number('balance')"),
+                                (wait, "macro.wait_for(lambda: macro.detect_number('balance'), timeout=5)")):
+            result = self.insert("", template={"kind": "assign", "name": "seen", "value": value})
+            self.assertTrue(result["applied"], result)
+            source = result["analysis"]["source"]
+            self.assertIn(expected, source)
+            expression = self.expression(self.analyze(source), expected)
+            self.assertEqual(value, expression["value"])
+        condition = {"kind": "all", "children": [{"kind": "number", "alias": "gold", "target_id": "balance"},
+                                                   {"kind": "image", "alias": "ready", "target_id": "ready"}]}
+        result = self.insert("", template={"kind": "assign", "name": "seen", "value": {
+            "kind": "images_check", "condition": condition}})
+        self.assertTrue(result["applied"], result)
+        source = result["analysis"]["source"]
+        expressions = list(expressions_in(self.analyze(source)))
+        self.assertIn({"kind": "images_check", "condition": condition}, [item["value"] for item in expressions])
+        invalid = dict(check, threshold=5)
+        self.assertFalse(self.insert("", template={"kind": "assign", "name": "seen", "value": invalid})["applied"])
+
     def test_recorded_gesture_roundtrip_preserves_curve_timing_and_comments(self):
         strokes = [{"path": {"nodes": [{"position": {"x": 10, "y": 20}, "controlOut": {"x": 20, "y": 30}},
                                        {"position": {"x": 40, "y": 50}, "controlIn": {"x": 30, "y": 40}}]},

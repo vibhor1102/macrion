@@ -303,6 +303,8 @@ class AdvancedEditorOutlineController {
             is PythonSourceValue.ImageWait -> value.targetId
             is PythonSourceValue.ColorCheck -> value.targetId
             is PythonSourceValue.ColorWait -> value.targetId
+            is PythonSourceValue.NumberCheck -> value.targetId
+            is PythonSourceValue.NumberWait -> value.targetId
             is PythonSourceValue.TextCheck -> value.targetId
             is PythonSourceValue.TextWait -> value.targetId
             else -> ""

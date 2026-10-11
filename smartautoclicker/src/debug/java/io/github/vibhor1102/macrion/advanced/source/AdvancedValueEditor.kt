@@ -93,16 +93,18 @@ internal fun AdvancedValueEditorScreen(
     val originalDraft by retained.state("originalDraft", tracksEdits = false) { originalValue.toAdvancedValueDraft() }
     var draft by retained.state("draft") { originalDraft }
     var page by retained.state<ValuePage?>("page", tracksEdits = false) {
-        if (originalDraft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR) && originalDraft.text.isBlank())
+        if (originalDraft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR) && originalDraft.text.isBlank())
             ValuePage.RESOURCE else null
     }
     var argumentIndex by retained.state<Int?>("argumentIndex", tracksEdits = false) { null }
+    var editingNumberTargetId by retained.state<String?>("editingNumberTargetId", tracksEdits = false) { null }
     var editTimeout by retained.state("editTimeout", tracksEdits = false) { false }
     var editScreenConditions by retained.state("editScreenConditions", tracksEdits = false) { false }
     val resources = when (draft.kind) {
         ValueKind.IMAGE -> imageTargets
         ValueKind.COLOR -> colorTargets
         ValueKind.OCR -> textTargets
+        ValueKind.NUMERIC_OCR -> LocalAdvancedResourceDraft.current?.read()?.numberTargets.orEmpty().map { it.id to it.name }
         else -> settings
     }
 
@@ -176,10 +178,31 @@ internal fun AdvancedValueEditorScreen(
                         captureTarget(draft.kind == ValueKind.COLOR) { id -> draft = draft.copy(text = id); page = null }
                     }
                 }
+                if (draft.kind == ValueKind.NUMERIC_OCR && LocalAdvancedResourceDraft.current != null) {
+                    ValueRow(stringResource(R.string.advanced_resource_add_number), icon = UiR.drawable.ic_add, enabled = !busy) {
+                        editingNumberTargetId = null; retained.resetChild("numberTarget"); page = ValuePage.NUMBER_TARGET
+                    }
+                }
                 if (resources.isEmpty()) Text(stringResource(R.string.advanced_value_empty_resources), Modifier.padding(16.dp))
                 resources.forEach { (id, label) ->
                     ValueRow(label, icon = draft.kind.icon, enabled = !busy) { draft = draft.copy(text = id); page = null }
                 }
+            }
+            return
+        }
+        ValuePage.NUMBER_TARGET -> {
+            val access = LocalAdvancedResourceDraft.current
+            if (access != null) {
+                val numberUi by retained.child("numberTarget").state("ui", tracksEdits = false) { AdvancedResourceEditorUiState() }
+                AdvancedResourceEditorScreen(AdvancedResourceRequest.Number(
+                    access.read().numberTargets.firstOrNull { it.id == editingNumberTargetId }), access.read(), 0,
+                    onApply = { _, transform ->
+                        val updated = transform(access.read())
+                        if (access.update(updated)) {
+                            draft = draft.copy(text = editingNumberTargetId ?: updated.numberTargets.last().id)
+                            true
+                        } else false
+                    }, onDismiss = { page = null }, registerBackHandler = registerBackHandler, uiState = numberUi)
             }
             return
         }
@@ -250,12 +273,19 @@ internal fun AdvancedValueEditorScreen(
                 resources.firstOrNull { it.first == draft.text }?.second ?: draft.text.ifBlank {
                     stringResource(R.string.advanced_value_choose)
                 }, R.drawable.ic_settings, enabled = !busy) { page = ValuePage.RESOURCE }
-            ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR -> {
+            ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR -> {
                 ValueRow(stringResource(R.string.advanced_value_target),
                     resources.firstOrNull { it.first == draft.text }?.second ?: draft.text.ifBlank {
                         stringResource(R.string.advanced_value_choose)
                     }, draft.kind.icon, enabled = !busy) { page = ValuePage.RESOURCE }
-                ValueRow(stringResource(R.string.advanced_value_options), stringResource(
+                if (draft.kind == ValueKind.NUMERIC_OCR && resources.any { it.first == draft.text } &&
+                    LocalAdvancedResourceDraft.current != null) {
+                    ValueRow(stringResource(R.string.advanced_value_options), icon = R.drawable.ic_settings, enabled = !busy) {
+                        editingNumberTargetId = draft.text
+                        retained.resetChild("numberTarget"); page = ValuePage.NUMBER_TARGET
+                    }
+                }
+                if (draft.kind != ValueKind.NUMERIC_OCR) ValueRow(stringResource(R.string.advanced_value_options), stringResource(
                     if (draft.threshold == null && draft.region == null) R.string.advanced_value_defaults
                     else R.string.advanced_value_overrides), R.drawable.ic_settings, enabled = !busy) {
                     retained.resetChild("options"); page = ValuePage.OPTIONS
@@ -276,7 +306,7 @@ internal fun AdvancedValueEditorScreen(
             }
             ValueKind.NONE -> Unit
         }
-        if (draft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.SCREEN, ValueKind.FUNCTION)) {
+        if (draft.kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR, ValueKind.SCREEN, ValueKind.FUNCTION)) {
             if (purpose == AdvancedValueEditorPurpose.VALUE || draft.wait) Column(Modifier.selectableGroup()) {
                 listOf(false, true).forEach { wait ->
                     ListItem(headlineContent = { Text(stringResource(if (wait) R.string.advanced_value_wait
@@ -304,22 +334,22 @@ private fun PythonSourceValue.allowedFor(purpose: AdvancedValueEditorPurpose): B
     AdvancedValueEditorPurpose.TEXT -> this is PythonSourceValue.TextLiteral
     AdvancedValueEditorPurpose.HELPER_CALLBACK -> this is PythonSourceValue.Reference
     AdvancedValueEditorPurpose.SCREEN_LEAF -> this is PythonSourceValue.ImageCheck ||
-        this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck
+        this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck || this is PythonSourceValue.NumberCheck
     AdvancedValueEditorPurpose.ENTRY_CONDITION -> isImmediateEntryCondition()
     AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION -> this == PythonSourceValue.NoneLiteral || isImmediateEntryCondition()
 }
 
 internal fun PythonSourceValue.isImmediateEntryCondition(): Boolean = this is PythonSourceValue.ImageCheck ||
-    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck ||
+    this is PythonSourceValue.ColorCheck || this is PythonSourceValue.TextCheck || this is PythonSourceValue.NumberCheck ||
     this is PythonSourceValue.ImagesCheck || this is PythonSourceValue.FunctionCall
 
 private fun ValueKind.allowedFor(purpose: AdvancedValueEditorPurpose): Boolean = when (purpose) {
     AdvancedValueEditorPurpose.VALUE -> this != ValueKind.PRESERVED
     AdvancedValueEditorPurpose.TEXT -> this == ValueKind.TEXT
     AdvancedValueEditorPurpose.HELPER_CALLBACK -> this == ValueKind.VARIABLE
-    AdvancedValueEditorPurpose.SCREEN_LEAF -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR)
-    AdvancedValueEditorPurpose.ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.SCREEN, ValueKind.FUNCTION)
-    AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR,
+    AdvancedValueEditorPurpose.SCREEN_LEAF -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR)
+    AdvancedValueEditorPurpose.ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR, ValueKind.SCREEN, ValueKind.FUNCTION)
+    AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION -> this in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR,
         ValueKind.SCREEN, ValueKind.FUNCTION, ValueKind.NONE)
 }
 
@@ -344,6 +374,10 @@ internal fun advancedValueSummary(
     is PythonSourceValue.ImageWait -> stringResource(R.string.advanced_value_wait_summary, imageTargets.targetLabel(value.targetId))
     is PythonSourceValue.ColorCheck -> stringResource(R.string.advanced_value_detect_summary, colorTargets.targetLabel(value.targetId))
     is PythonSourceValue.ColorWait -> stringResource(R.string.advanced_value_wait_summary, colorTargets.targetLabel(value.targetId))
+    is PythonSourceValue.NumberCheck -> stringResource(R.string.advanced_value_detect_summary,
+        LocalAdvancedResourceDraft.current?.read()?.numberTargets.orEmpty().map { it.id to it.name }.targetLabel(value.targetId))
+    is PythonSourceValue.NumberWait -> stringResource(R.string.advanced_value_wait_summary,
+        LocalAdvancedResourceDraft.current?.read()?.numberTargets.orEmpty().map { it.id to it.name }.targetLabel(value.targetId))
     is PythonSourceValue.TextCheck -> stringResource(R.string.advanced_value_detect_summary, textTargets.targetLabel(value.targetId))
     is PythonSourceValue.TextWait -> stringResource(R.string.advanced_value_wait_summary, textTargets.targetLabel(value.targetId))
     is PythonSourceValue.ImagesCheck -> advancedScreenConditionSummary(value.condition, imageTargets, colorTargets, textTargets)
@@ -357,7 +391,7 @@ internal fun advancedValueSummary(
 
 private fun List<Pair<String, String>>.targetLabel(id: String) = firstOrNull { it.first == id }?.second ?: id
 
-private enum class ValuePage { SOURCE, RESOURCE, OPTIONS }
+private enum class ValuePage { NUMBER_TARGET, SOURCE, RESOURCE, OPTIONS }
 
 private enum class ValueKind(@StringRes val label: Int, @DrawableRes val icon: Int) {
     NUMBER(R.string.advanced_value_number, R.drawable.ic_numbers),
@@ -368,6 +402,7 @@ private enum class ValueKind(@StringRes val label: Int, @DrawableRes val icon: I
     FUNCTION(R.string.advanced_value_function, R.drawable.ic_external_action),
     IMAGE(R.string.advanced_value_image, R.drawable.ic_image_condition),
     COLOR(R.string.advanced_value_color, R.drawable.ic_color_condition),
+    NUMERIC_OCR(R.string.advanced_value_numeric_ocr, UiR.drawable.ic_numbers),
     OCR(R.string.advanced_value_ocr, R.drawable.ic_text_condition),
     SCREEN(R.string.advanced_value_screen_conditions, R.drawable.ic_condition),
     NONE(R.string.advanced_value_none, R.drawable.ic_cancel),
@@ -390,12 +425,13 @@ private data class ValueDraft(
         val detection = when (kind) {
             ValueKind.IMAGE -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.ImageCheck(it, threshold, region) }
             ValueKind.COLOR -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.ColorCheck(it, threshold, region) }
+            ValueKind.NUMERIC_OCR -> text.takeIf(String::isNotBlank)?.let(PythonSourceValue::NumberCheck)
             ValueKind.OCR -> text.takeIf(String::isNotBlank)?.let { PythonSourceValue.TextCheck(it, threshold, region) }
             ValueKind.SCREEN -> screenCondition?.takeIf { it.advancedConditionIssue() == null }?.let(PythonSourceValue::ImagesCheck)
             ValueKind.FUNCTION -> text.takeIf { it.validValueIdentifier() }?.let { PythonSourceValue.FunctionCall(it, arguments) }
             else -> null
         }
-        if (kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.SCREEN, ValueKind.FUNCTION)) {
+        if (kind in setOf(ValueKind.IMAGE, ValueKind.COLOR, ValueKind.OCR, ValueKind.NUMERIC_OCR, ValueKind.SCREEN, ValueKind.FUNCTION)) {
             if (detection == null || (wait && !timeout.validLiteralTimeout())) return null
             if (!wait) return detection
             // A literal wait keeps its familiar shorthand. Variable-valued timeouts remain ordinary wait_for.
@@ -407,6 +443,7 @@ private data class ValueDraft(
             return if (seconds == null) PythonSourceValue.WaitValue(detection, timeout) else when (detection) {
                 is PythonSourceValue.ImageCheck -> PythonSourceValue.ImageWait(text, seconds, threshold, region)
                 is PythonSourceValue.ColorCheck -> PythonSourceValue.ColorWait(text, seconds, threshold, region)
+                is PythonSourceValue.NumberCheck -> PythonSourceValue.NumberWait(text, seconds)
                 is PythonSourceValue.TextCheck -> PythonSourceValue.TextWait(text, seconds, threshold, region)
                 is PythonSourceValue.ImagesCheck -> PythonSourceValue.ImagesWait(detection.condition, seconds)
                 else -> PythonSourceValue.WaitValue(detection, timeout)
@@ -449,6 +486,9 @@ private fun PythonSourceValue.toAdvancedValueDraft(): ValueDraft = when (this) {
     is PythonSourceValue.ColorCheck -> ValueDraft(ValueKind.COLOR, text = targetId, threshold = threshold, region = region)
     is PythonSourceValue.ColorWait -> ValueDraft(ValueKind.COLOR, text = targetId, wait = true,
         timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds), threshold = threshold, region = region)
+    is PythonSourceValue.NumberCheck -> ValueDraft(ValueKind.NUMERIC_OCR, text = targetId)
+    is PythonSourceValue.NumberWait -> ValueDraft(ValueKind.NUMERIC_OCR, text = targetId, wait = true,
+        timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds))
     is PythonSourceValue.TextCheck -> ValueDraft(ValueKind.OCR, text = targetId, threshold = minSimilarity, region = region)
     is PythonSourceValue.TextWait -> ValueDraft(ValueKind.OCR, text = targetId, wait = true,
         timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds), threshold = minSimilarity, region = region)
@@ -456,7 +496,7 @@ private fun PythonSourceValue.toAdvancedValueDraft(): ValueDraft = when (this) {
     is PythonSourceValue.ImagesWait -> ValueDraft(ValueKind.SCREEN, screenCondition = condition, wait = true,
         timeout = PythonSourceValue.DecimalLiteral(timeoutSeconds))
     is PythonSourceValue.WaitValue -> if (detection is PythonSourceValue.ImageCheck || detection is PythonSourceValue.ColorCheck ||
-        detection is PythonSourceValue.TextCheck || detection is PythonSourceValue.ImagesCheck ||
+        detection is PythonSourceValue.TextCheck || detection is PythonSourceValue.NumberCheck || detection is PythonSourceValue.ImagesCheck ||
         detection is PythonSourceValue.FunctionCall) detection.toAdvancedValueDraft().copy(wait = true, timeout = timeout)
         else ValueDraft(ValueKind.PRESERVED, original = this)
     else -> ValueDraft(ValueKind.PRESERVED, original = this)

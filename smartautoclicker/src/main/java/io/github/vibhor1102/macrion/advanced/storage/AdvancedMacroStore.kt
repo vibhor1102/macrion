@@ -223,7 +223,8 @@ class AdvancedMacroStore internal constructor(
         val imageArray = manifest.getJSONArray("imageTargets")
         val colors = AdvancedMacroFormat.decodeColorTargets(manifest)
         val texts = AdvancedMacroFormat.decodeTextTargets(manifest)
-        require(imageArray.length() + colors.size + texts.size <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) {
+        val numbers = AdvancedMacroFormat.decodeNumberTargets(manifest)
+        require(imageArray.length() + colors.size + texts.size + numbers.size <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) {
             "Too many screen targets"
         }
         var totalImageBytes = 0L
@@ -249,6 +250,7 @@ class AdvancedMacroStore internal constructor(
             settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
             colorTargets = colors,
             textTargets = texts,
+            numberTargets = numbers,
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
         )
         validateDraft(draft)
@@ -325,6 +327,7 @@ class AdvancedMacroStore internal constructor(
         settings = draft.settings.toList(),
         colorTargets = draft.colorTargets.toList(),
         textTargets = draft.textTargets.toList(),
+        numberTargets = draft.numberTargets.toList(),
     )
 
     private fun macroDirectory(id: String): File {

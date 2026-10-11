@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_value_numeric_ocr">Number detection</string>
+    <string name="advanced_step_detect_number">Detect number</string>
+    <string name="advanced_resource_add_number">Add number target</string>
+    <string name="advanced_number_value">Comparison value</string>
+    <string name="advanced_number_confidence">Minimum OCR confidence (%)</string>
+    <string name="advanced_number_select_region">Select on screen</string>
+    <string name="advanced_number_default_name">Number %1$d</string>
+</resources>

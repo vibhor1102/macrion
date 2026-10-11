@@ -5,6 +5,8 @@
 package io.github.vibhor1102.macrion.advanced.storage
 
 import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
+import io.github.vibhor1102.macrion.core.detection.NumberFormatType
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import org.json.JSONArray
@@ -51,6 +53,34 @@ internal object AdvancedMacroFormat {
                         })
                 }
             })
+            .put("numberTargets", JSONArray().also { numbers ->
+                draft.numberTargets.forEach { target ->
+                    numbers.put(JSONObject().put("id", target.id).put("name", target.name)
+                        .put("frameWidth", target.frameWidth).put("frameHeight", target.frameHeight)
+                        .put("area", encodeScreenRect(target.area)).put("comparison", target.comparison.name)
+                        .put("value", target.value).put("numberFormat", target.numberFormat.name)
+                        .put("minConfidence", target.minConfidence))
+                }
+            })
+
+    fun decodeNumberTargets(metadata: JSONObject): List<AdvancedNumberTarget> {
+        if (!metadata.has("numberTargets")) return emptyList()
+        val numbers = metadata.get("numberTargets") as? JSONArray ?: throw IllegalArgumentException("Invalid number targets")
+        require(numbers.length() <= MAX_SCREEN_TARGETS) { "Too many macro number targets" }
+        return (0 until numbers.length()).map { index ->
+            val number = numbers.getJSONObject(index)
+            val value = number.get("value")
+            require(value is Number) { "Number comparison value must be numeric" }
+            AdvancedNumberTarget(
+                id = string(number, "id"), name = string(number, "name"),
+                frameWidth = geometryInteger(number, "frameWidth"), frameHeight = geometryInteger(number, "frameHeight"),
+                area = decodeScreenRect(number.get("area"), "number region"),
+                comparison = ComparisonOperation.valueOf(string(number, "comparison")),
+                value = (value as Number).toDouble(), numberFormat = NumberFormatType.valueOf(string(number, "numberFormat")),
+                minConfidence = geometryInteger(number, "minConfidence"),
+            )
+        }.also(::validateNumberTargets)
+    }
 
     /** Text targets are additive format-one metadata; absent fields retain the alpha defaults. */
     fun decodeShowInputs(metadata: JSONObject): Boolean {
@@ -255,7 +285,8 @@ internal object AdvancedMacroFormat {
         validateImageTargets(draft.imageTargets)
         validateColorTargets(draft.colorTargets)
         validateTextTargets(draft.textTargets)
-        val ids = draft.imageTargets.map { it.id } + draft.colorTargets.map { it.id } + draft.textTargets.map { it.id }
+        validateNumberTargets(draft.numberTargets)
+        val ids = draft.imageTargets.map { it.id } + draft.colorTargets.map { it.id } + draft.textTargets.map { it.id } + draft.numberTargets.map { it.id }
         require(ids.size <= MAX_SCREEN_TARGETS) { "A macro supports at most $MAX_SCREEN_TARGETS screen targets" }
         require(ids.distinct().size == ids.size) { "Duplicate screen target IDs" }
         validateSettingDeclarations(draft.settings)
@@ -292,6 +323,12 @@ internal object AdvancedMacroFormat {
         require(targets.size <= MAX_SCREEN_TARGETS) { "Too many macro text targets" }
         require(targets.map { it.id }.distinct().size == targets.size) { "Duplicate text target IDs" }
         targets.forEach(::validateAdvancedTextTarget)
+    }
+
+    fun validateNumberTargets(targets: List<AdvancedNumberTarget>) {
+        require(targets.size <= MAX_SCREEN_TARGETS) { "Too many macro number targets" }
+        require(targets.map { it.id }.distinct().size == targets.size) { "Duplicate number target IDs" }
+        targets.forEach(::validateAdvancedNumberTarget)
     }
 
     /** Declaration forms and storage share the same limits before a draft can be published. */

@@ -612,7 +612,7 @@ internal class OverlayMacroProofHostService : Service() {
                 onCancelled = { cancelTargetCapture(session, operation) },
                 onClose = ::close,
                 conflictingTargetIds = (if (colorCapture) state.value.imageTargetNames else state.value.colorTargetNames).keys +
-                    state.value.textTargetNames.keys,
+                    state.value.textTargetNames.keys + state.value.numberTargetNames.keys,
                 colorCapture = colorCapture,
             ), hideCurrent = true)
             event("${operation.label} capture opened; Play is blocked until capture is saved or cancelled.")
@@ -800,6 +800,7 @@ internal class OverlayMacroProofHostService : Service() {
             ownedImageTargets = document.draft.imageTargets,
             ownedColorTargets = document.draft.colorTargets,
             ownedTextTargets = document.draft.textTargets,
+            ownedNumberTargets = document.draft.numberTargets,
             ocrModelsProvider = { required -> prepareScreenProofOcrModels(ocrModelsRepository, required) },
             settingReader = { key ->
                 session.store.readSetting(document.id, declarations[key] ?: error("Unknown macro setting: $key"))
@@ -970,6 +971,7 @@ internal class OverlayMacroProofHostService : Service() {
             imageTargetNames = document.draft.imageTargets.associate { it.id to it.name },
             colorTargetNames = document.draft.colorTargets.associate { it.id to it.name },
             textTargetNames = document.draft.textTargets.associate { it.id to it.name },
+            numberTargetNames = document.draft.numberTargets.associate { it.id to it.name },
         )
     }
 

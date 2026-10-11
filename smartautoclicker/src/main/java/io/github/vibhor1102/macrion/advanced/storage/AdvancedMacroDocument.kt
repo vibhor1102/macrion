@@ -15,6 +15,7 @@ data class AdvancedMacroDraft(
     val colorTargets: List<AdvancedColorTarget> = emptyList(),
     val textTargets: List<AdvancedTextTarget> = emptyList(),
     val showInputs: Boolean = false,
+    val numberTargets: List<AdvancedNumberTarget> = emptyList(),
 )
 
 /** Image bytes belong to this macro, rather than a shared or externally referenced file. */

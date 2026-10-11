@@ -48,6 +48,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedNumberTarget
+import io.github.vibhor1102.macrion.advanced.storage.putAdvancedNumberTarget
+import io.github.vibhor1102.macrion.core.detection.NumberFormatType
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
+import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.number.NumberFormatField
+import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.number.NumberComparisonField
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
@@ -72,6 +78,7 @@ import java.util.Locale
 internal sealed interface AdvancedResourceRequest {
     data class Image(val target: AdvancedImageTarget) : AdvancedResourceRequest
     data class Color(val target: AdvancedColorTarget) : AdvancedResourceRequest
+    data class Number(val target: AdvancedNumberTarget?) : AdvancedResourceRequest
     data class Text(val target: AdvancedTextTarget?) : AdvancedResourceRequest
     data class Setting(val declaration: AdvancedSettingDeclaration?) : AdvancedResourceRequest
     data object MacroName : AdvancedResourceRequest
@@ -82,11 +89,15 @@ internal class AdvancedResourceEditorUiState {
     private var initialized = false
     var dimensions: Point = Point()
         private set
+    var editDimensions: Point = Point()
+        private set
     var page by mutableStateOf(ResourcePage.MAIN.name)
     var error by mutableStateOf<String?>(null)
     var name by mutableStateOf("")
     var key by mutableStateOf("")
     var primary by mutableStateOf("")
+    var comparisonName by mutableStateOf(ComparisonOperation.GREATER_OR_EQUALS.name)
+    var numberFormatName by mutableStateOf(NumberFormatType.AUTO.name)
     var typeName by mutableStateOf(AdvancedSettingType.BOOLEAN.name)
     var defaultText by mutableStateOf("false")
     var threshold by mutableStateOf(AdvancedTextTarget.DEFAULT_MIN_SIMILARITY.toString())
@@ -97,6 +108,8 @@ internal class AdvancedResourceEditorUiState {
     var right by mutableStateOf("0")
     var bottom by mutableStateOf("0")
     // A submenu has its own transaction; cancelling it leaves the resource draft unchanged.
+    var editNumberFormat by mutableStateOf(NumberFormatType.AUTO.name)
+    var numberAreaSelected by mutableStateOf(false)
     var editThreshold by mutableStateOf("")
     var editAlphabet by mutableStateOf(OCRAlphabet.LATIN.name)
     var editFullFrame by mutableStateOf(true)
@@ -114,27 +127,40 @@ internal class AdvancedResourceEditorUiState {
         if (initialized) return
         val image = (request as? AdvancedResourceRequest.Image)?.target
         val color = (request as? AdvancedResourceRequest.Color)?.target
+        val number = (request as? AdvancedResourceRequest.Number)?.target
         val text = (request as? AdvancedResourceRequest.Text)?.target
         val setting = (request as? AdvancedResourceRequest.Setting)?.declaration
-        dimensions = text?.let { Point(it.frameWidth, it.frameHeight) }
+        dimensions = number?.let { Point(it.frameWidth, it.frameHeight) }
+            ?: text?.let { Point(it.frameWidth, it.frameHeight) }
             ?: color?.let { Point(it.frameWidth, it.frameHeight) }
             ?: image?.geometry?.let { Point(it.frameWidth, it.frameHeight) }
             ?: referenceDimensions(draft, context)
-        name = image?.name ?: color?.name ?: text?.name ?: setting?.name
+        name = image?.name ?: color?.name ?: text?.name ?: number?.name ?: setting?.name
             ?: if (request == AdvancedResourceRequest.MacroName) draft.name else ""
-        key = image?.id ?: color?.id ?: text?.id ?: setting?.key ?: ""
+        key = image?.id ?: color?.id ?: text?.id ?: number?.id ?: setting?.key ?: ""
         primary = text?.text ?: color?.let { String.format(Locale.ROOT, "%06X", it.rgb) } ?: ""
+        if (request is AdvancedResourceRequest.Number) {
+            if (number == null) {
+                name = context.getString(R.string.advanced_number_default_name, draft.numberTargets.size + 1)
+                key = "number_" + java.util.UUID.randomUUID().toString().replace("-", "")
+            }
+            primary = (number?.value ?: 0.0).toString()
+            comparisonName = (number?.comparison ?: ComparisonOperation.GREATER_OR_EQUALS).name
+            numberFormatName = (number?.numberFormat ?: NumberFormatType.AUTO).name
+        }
         typeName = setting?.defaultValue?.let(::advancedSettingType)?.name ?: AdvancedSettingType.BOOLEAN.name
         defaultText = setting?.defaultValue?.let(::advancedSettingInputText) ?: "false"
         threshold = (image?.threshold ?: color?.threshold ?: text?.minSimilarity
-            ?: AdvancedTextTarget.DEFAULT_MIN_SIMILARITY).toString()
+            ?: number?.minConfidence ?: if (request is AdvancedResourceRequest.Number) 80 else AdvancedTextTarget.DEFAULT_MIN_SIMILARITY).toString()
         alphabetName = (text?.alphabet ?: OCRAlphabet.LATIN).name
-        val area = image?.geometry?.searchArea ?: color?.area ?: text?.area
+        val area = image?.geometry?.searchArea ?: color?.area ?: text?.area ?: number?.area
         fullFrame = area == null || area == AdvancedScreenRect(0, 0, dimensions.x, dimensions.y)
         left = (area?.left ?: 0).toString()
         top = (area?.top ?: 0).toString()
         right = (area?.right ?: dimensions.x).toString()
         bottom = (area?.bottom ?: dimensions.y).toString()
+        numberAreaSelected = number != null
+        editDimensions = Point(dimensions)
         editThreshold = threshold
         editAlphabet = alphabetName
         editFullFrame = fullFrame
@@ -144,6 +170,16 @@ internal class AdvancedResourceEditorUiState {
         editBottom = bottom
         initialized = true
     }
+    fun beginAreaEdit() { editDimensions = Point(dimensions) }
+    fun applyNumberDimensions() { dimensions = Point(editDimensions) }
+
+    fun setNumberRegion(region: android.graphics.Rect, width: Int, height: Int) {
+        editDimensions = Point(width, height)
+        editFullFrame = false
+        editLeft = region.left.toString(); editTop = region.top.toString()
+        editRight = region.right.toString(); editBottom = region.bottom.toString()
+    }
+
 }
 
 @Composable
@@ -169,7 +205,10 @@ internal fun AdvancedResourcesList(
                 onEdit(AdvancedResourceRequest.Text(target))
             }
         }
-        if (draft.imageTargets.isEmpty() && draft.colorTargets.isEmpty() && draft.textTargets.isEmpty()) {
+        items(draft.numberTargets, key = { "number:${it.id}" }) { target ->
+            ResourceRow(target.name, UiR.drawable.ic_numbers) { onEdit(AdvancedResourceRequest.Number(target)) }
+        }
+        if (draft.imageTargets.isEmpty() && draft.colorTargets.isEmpty() && draft.textTargets.isEmpty() && draft.numberTargets.isEmpty()) {
             item("empty") {
                 Text(stringResource(R.string.advanced_resource_empty_targets),
                     modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -181,6 +220,11 @@ internal fun AdvancedResourcesList(
         }
         item("capture_color") {
             ResourceRow(stringResource(R.string.advanced_capture_color), UiR.drawable.ic_color_condition) { onCapture(true) }
+        }
+        item("add_number") {
+            ResourceRow(stringResource(R.string.advanced_resource_add_number), UiR.drawable.ic_add) {
+                onEdit(AdvancedResourceRequest.Number(null))
+            }
         }
         item("add_text") {
             ResourceRow(stringResource(R.string.advanced_resource_add_text), UiR.drawable.ic_add) {
@@ -236,6 +280,7 @@ internal fun AdvancedResourceEditorScreen(
     with(ui) {
         val image = (request as? AdvancedResourceRequest.Image)?.target
         val color = (request as? AdvancedResourceRequest.Color)?.target
+        val number = (request as? AdvancedResourceRequest.Number)?.target
         val text = (request as? AdvancedResourceRequest.Text)?.target
         val setting = (request as? AdvancedResourceRequest.Setting)?.declaration
         val invalidMessage = stringResource(R.string.advanced_resource_invalid)
@@ -256,6 +301,7 @@ internal fun AdvancedResourceEditorScreen(
             ResourcePage.AREA -> areaScroll
             ResourcePage.TYPE -> typeScroll
             ResourcePage.ALPHABET -> alphabetScroll
+            ResourcePage.NUMBER_OPTIONS -> matchingScroll
         }
         val back: () -> Unit = {
             error = null
@@ -272,6 +318,7 @@ internal fun AdvancedResourceEditorScreen(
             onDispose { registerBackHandler(null) }
         }
         val openArea: () -> Unit = {
+            ui.beginAreaEdit()
             editFullFrame = fullFrame; editLeft = left; editTop = top; editRight = right; editBottom = bottom
             error = null; page = ResourcePage.AREA.name
         }
@@ -320,7 +367,7 @@ internal fun AdvancedResourceEditorScreen(
                                 }
                                 if (original == null) require(current.textTargets.none { it.id == editedKey }) { duplicateKey }
                                 val id = original?.id ?: editedKey
-                                require(current.imageTargets.none { it.id == id } && current.colorTargets.none { it.id == id }) {
+                                require(current.imageTargets.none { it.id == id } && current.colorTargets.none { it.id == id } && current.numberTargets.none { it.id == id }) {
                                     duplicateKey
                                 }
                                 require(editedPrimary.isNotBlank() && editedPrimary.length <= AdvancedTextTarget.MAX_TEXT_LENGTH &&
@@ -330,6 +377,22 @@ internal fun AdvancedResourceEditorScreen(
                                     area = editedArea, alphabet = editedAlphabet,
                                     minSimilarity = requireNotNull(editedThreshold.trim().toIntOrNull()))
                                 current.copy(textTargets = putAdvancedTextTarget(current.textTargets, replacement))
+                            }
+                            is AdvancedResourceRequest.Number -> { current ->
+                                val original = request.target?.let { target ->
+                                    requireNotNull(current.numberTargets.find { it.id == target.id })
+                                }
+                                val id = original?.id ?: editedKey
+                                if (original == null) require(current.numberTargets.none { it.id == id }) { duplicateKey }
+                                require(current.imageTargets.none { it.id == id } && current.colorTargets.none { it.id == id } &&
+                                    current.textTargets.none { it.id == id }) { duplicateKey }
+                                require(numberAreaSelected) { "Select the number detection region" }
+                                val value = requireNotNull(editedPrimary.trim().toDoubleOrNull()) { invalidDefault }
+                                val replacement = AdvancedNumberTarget(id, editedName, dimensions.x, dimensions.y,
+                                    editedArea ?: AdvancedScreenRect(0, 0, dimensions.x, dimensions.y),
+                                    ComparisonOperation.valueOf(comparisonName), value, NumberFormatType.valueOf(numberFormatName),
+                                    requireNotNull(editedThreshold.trim().toIntOrNull()) { invalidThreshold })
+                                current.copy(numberTargets = putAdvancedNumberTarget(current.numberTargets, replacement))
                             }
                             is AdvancedResourceRequest.Setting -> { current ->
                                 if (request.declaration == null) require(current.settings.none { it.key == editedKey }) { duplicateKey }
@@ -343,6 +406,13 @@ internal fun AdvancedResourceEditorScreen(
                         AdvancedMacroFormat.validateDraft(transform(draft))
                         if (onApply(generation, transform)) onDismiss() else error = changedMessage
                     }
+                    ResourcePage.NUMBER_OPTIONS -> {
+                        val parsed = requireNotNull(editThreshold.trim().toIntOrNull()) { invalidThreshold }
+                        require(parsed in 0..100) { invalidThreshold }
+                        threshold = editThreshold
+                        numberFormatName = editNumberFormat
+                        error = null; page = ResourcePage.MAIN.name
+                    }
                     ResourcePage.MATCH -> {
                         val parsed = requireNotNull(editThreshold.trim().toIntOrNull()) { invalidThreshold }
                         require(parsed in if (request is AdvancedResourceRequest.Text)
@@ -354,8 +424,12 @@ internal fun AdvancedResourceEditorScreen(
                     }
                     ResourcePage.AREA -> {
                         val area = if (editFullFrame) null
-                            else parseArea(editLeft, editTop, editRight, editBottom, dimensions, invalidArea)
+                            else parseArea(editLeft, editTop, editRight, editBottom, editDimensions, invalidArea)
                         image?.geometry?.copy(searchArea = area)?.let(::validateAdvancedImageGeometry)
+                        if (request is AdvancedResourceRequest.Number) {
+                            ui.applyNumberDimensions()
+                            numberAreaSelected = true
+                        }
                         fullFrame = editFullFrame; left = editLeft; top = editTop; right = editRight; bottom = editBottom
                         error = null; page = ResourcePage.MAIN.name
                     }
@@ -381,7 +455,8 @@ internal fun AdvancedResourceEditorScreen(
                         if (request != AdvancedResourceRequest.MacroName) {
                             ResourceField(key, { key = it; error = null }, R.string.advanced_resource_key,
                                 error != null && !key.trim().matches(Regex("[A-Za-z0-9_-]{1,64}")),
-                                enabled = text == null && request is AdvancedResourceRequest.Text ||
+                                enabled = number == null && request is AdvancedResourceRequest.Number ||
+                                    text == null && request is AdvancedResourceRequest.Text ||
                                     setting == null && request is AdvancedResourceRequest.Setting)
                         }
                         when (request) {
@@ -414,6 +489,17 @@ internal fun AdvancedResourceEditorScreen(
                                 ResourceRow(stringResource(R.string.advanced_resource_area), UiR.drawable.ic_detect_in_area,
                                     onClick = openArea)
                             }
+                            is AdvancedResourceRequest.Number -> {
+                                NumberComparisonField(ComparisonOperation.valueOf(comparisonName),
+                                    { comparisonName = it.name; error = null }, Modifier.padding(horizontal = 16.dp))
+                                ResourceField(primary, { primary = it; error = null }, R.string.advanced_number_value,
+                                    isError = error != null && primary.toDoubleOrNull()?.isFinite() != true, decimal = true)
+                                ResourceRow(stringResource(R.string.advanced_resource_area), UiR.drawable.ic_detect_in_area,
+                                    onClick = openArea)
+                                ResourceRow(stringResource(R.string.advanced_resource_matching), UiR.drawable.ic_detection_quality) {
+                                    editThreshold = threshold; editNumberFormat = numberFormatName; error = null; page = ResourcePage.NUMBER_OPTIONS.name
+                                }
+                            }
                             is AdvancedResourceRequest.Setting -> {
                                 ResourceRow(stringResource(R.string.advanced_resource_type), type.symbol(),
                                     value = stringResource(type.title())) { error = null; page = ResourcePage.TYPE.name }
@@ -428,6 +514,13 @@ internal fun AdvancedResourceEditorScreen(
                             AdvancedResourceRequest.MacroName -> Unit
                         }
                     }
+                    ResourcePage.NUMBER_OPTIONS -> {
+                        NumberFormatField(NumberFormatType.valueOf(editNumberFormat).let {
+                            io.github.vibhor1102.macrion.core.domain.model.condition.NumberFormatType.valueOf(it.name)
+                        }, { editNumberFormat = it.name }, Modifier.padding(horizontal = 16.dp))
+                        ResourceField(editThreshold, { editThreshold = it; error = null },
+                            R.string.advanced_number_confidence, numeric = true)
+                    }
                     ResourcePage.MATCH -> {
                         ResourceField(editThreshold, { editThreshold = it; error = null },
                             if (request is AdvancedResourceRequest.Text) R.string.advanced_resource_similarity
@@ -439,6 +532,17 @@ internal fun AdvancedResourceEditorScreen(
                         }
                     }
                     ResourcePage.AREA -> {
+                        val tools = LocalAdvancedScreenTools.current
+                        if (tools != null && request is AdvancedResourceRequest.Number) {
+                            ResourceRow(stringResource(R.string.advanced_number_select_region), UiR.drawable.ic_detect_in_area) {
+                                tools(AdvancedScreenTool.Capture(false) { region, bitmap, width, height ->
+                                    try {
+                                        ui.setNumberRegion(region, width, height)
+                                        error = null
+                                    } finally { bitmap.recycle() }
+                                })
+                            }
+                        }
                         ListItem(headlineContent = { Text(stringResource(R.string.advanced_resource_whole_screen)) },
                             trailingContent = { Switch(editFullFrame, { editFullFrame = it; error = null }) })
                         if (!editFullFrame) {
@@ -511,16 +615,17 @@ private fun ResourceField(
         }))
 }
 
-private enum class ResourcePage { MAIN, MATCH, AREA, TYPE, ALPHABET;
+private enum class ResourcePage { MAIN, MATCH, AREA, TYPE, ALPHABET, NUMBER_OPTIONS;
     fun title(request: AdvancedResourceRequest): Int = when (this) {
         MAIN -> when (request) {
             is AdvancedResourceRequest.Image -> R.string.advanced_resource_image
             is AdvancedResourceRequest.Color -> R.string.advanced_resource_color
             is AdvancedResourceRequest.Text -> R.string.advanced_resource_text
+            is AdvancedResourceRequest.Number -> R.string.advanced_value_numeric_ocr
             is AdvancedResourceRequest.Setting -> R.string.advanced_resource_setting
             AdvancedResourceRequest.MacroName -> R.string.advanced_resource_macro_name
         }
-        MATCH -> R.string.advanced_resource_matching
+        NUMBER_OPTIONS, MATCH -> R.string.advanced_resource_matching
         AREA -> R.string.advanced_resource_area
         TYPE -> R.string.advanced_resource_type
         ALPHABET -> R.string.advanced_resource_alphabet
@@ -572,6 +677,7 @@ private fun parseArea(
 private fun referenceDimensions(draft: AdvancedMacroDraft, context: Context): Point {
     draft.imageTargets.firstNotNullOfOrNull { it.geometry }?.let { return Point(it.frameWidth, it.frameHeight) }
     draft.colorTargets.firstOrNull()?.let { return Point(it.frameWidth, it.frameHeight) }
+    draft.numberTargets.firstOrNull()?.let { return Point(it.frameWidth, it.frameHeight) }
     draft.textTargets.firstOrNull()?.let { return Point(it.frameWidth, it.frameHeight) }
     val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) manager.maximumWindowMetrics.bounds.let {

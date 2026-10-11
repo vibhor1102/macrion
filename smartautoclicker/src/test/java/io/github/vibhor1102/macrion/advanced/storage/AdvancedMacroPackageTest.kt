@@ -5,6 +5,8 @@
 package io.github.vibhor1102.macrion.advanced.storage
 
 import android.app.Application
+import io.github.vibhor1102.macrion.core.detection.NumberFormatType
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -42,6 +44,32 @@ class AdvancedMacroPackageTest {
     fun setUp() {
         root = temporaryFolder.newFolder("advanced-macros")
         store = AdvancedMacroStore(root)
+    }
+
+    @Test
+    fun `number targets roundtrip in independent packages with strict metadata validation`() {
+        val target = AdvancedNumberTarget("balance", "Gold", 100, 200, AdvancedScreenRect(10, 20, 80, 90),
+            ComparisonOperation.GREATER, 1234.5, NumberFormatType.DOT_DECIMAL, 90)
+        val original = store.create(draft().copy(imageTargets = emptyList(), numberTargets = listOf(target)), chosenValues())
+        val bytes = export(original.id)
+        val imported = store.importPackage(ByteArrayInputStream(bytes))
+        assertEquals(listOf(target), imported.draft.numberTargets)
+        assertTrue(imported.id != original.id)
+        val changed = target.copy(name = "Coins", value = 0.0)
+        store.save(imported.id, imported.draft.copy(numberTargets = listOf(changed)), imported.revision)
+        assertEquals(listOf(target), store.load(original.id).draft.numberTargets)
+        val entries = unzip(bytes)
+        val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
+        for ((field, bad) in listOf("value" to true, "value" to "1234.5", "minConfidence" to 101,
+            "numberFormat" to "OTHER", "comparison" to "OTHER", "frameWidth" to 0)) {
+            val invalid = JSONObject(manifest.toString())
+            invalid.getJSONArray("numberTargets").getJSONObject(0).put(field, bad)
+            assertImportRejected("invalid number $field", zip(entries +
+                ("manifest.json" to invalid.toString().toByteArray(Charsets.UTF_8))))
+        }
+        val legacy = JSONObject(manifest.toString()).apply { remove("numberTargets") }
+        assertTrue(store.importPackage(ByteArrayInputStream(zip(entries +
+            ("manifest.json" to legacy.toString().toByteArray(Charsets.UTF_8))))).draft.numberTargets.isEmpty())
     }
 
     @Test

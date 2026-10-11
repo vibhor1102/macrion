@@ -367,7 +367,7 @@ internal fun AdvancedStepEditorScreen(
                         valueSelection is StepValueSelection.Draft && valueSelection.key == "groupName" -> AdvancedValueEditorPurpose.TEXT
                     valueSelection is StepValueSelection.Draft && draft?.kind == NewStepKind.ExecutionGroup &&
                         valueSelection.key == "condition" -> AdvancedValueEditorPurpose.OPTIONAL_ENTRY_CONDITION
-                    valueSelection is StepValueSelection.Draft && draft?.kind in setOf(NewStepKind.IfColor, NewStepKind.IfText) &&
+                    valueSelection is StepValueSelection.Draft && draft?.kind in setOf(NewStepKind.IfColor, NewStepKind.IfText, NewStepKind.IfNumber) &&
                         valueSelection.key == "condition" -> AdvancedValueEditorPurpose.ENTRY_CONDITION
                     valueSelection is StepValueSelection.Draft && draft?.kind == NewStepKind.WaitFor &&
                         valueSelection.key == "condition" -> AdvancedValueEditorPurpose.ENTRY_CONDITION
@@ -668,7 +668,7 @@ internal fun AdvancedStepEditorScreen(
                     if (kind == NewStepKind.IfImage) { choosingImage = true; return }
                     val created = NewStepDraft.create(kind, defaultGroupName)
                     draft = created
-                    if (kind in setOf(NewStepKind.IfColor, NewStepKind.IfText)) {
+                    if (kind in setOf(NewStepKind.IfColor, NewStepKind.IfText, NewStepKind.IfNumber)) {
                         fields.resetChild("value")
                         selectedValue = StepValueSelection.Draft("condition", R.string.advanced_step_condition)
                     }
@@ -1092,6 +1092,9 @@ private enum class NewStepKind(
     IfColor(StepCategory.Actions, R.string.advanced_step_detect_color, UiR.drawable.ic_color_condition, listOf(
         NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.ColorCheck("")),
     )),
+    IfNumber(StepCategory.Actions, R.string.advanced_step_detect_number, UiR.drawable.ic_numbers, listOf(
+        NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.NumberCheck("")),
+    )),
     IfText(StepCategory.Actions, R.string.advanced_step_detect_text, UiR.drawable.ic_text_condition, listOf(
         NewStepField("condition", R.string.advanced_step_condition, PythonSourceValue.TextCheck("")),
     )),
@@ -1186,11 +1189,12 @@ private data class NewStepDraft(
             NewStepKind.Sleep -> PythonSourceTemplate.DelayValue(values.getValue("seconds"))
             NewStepKind.Report -> PythonSourceTemplate.ReportValue(values.getValue("value"))
             NewStepKind.Stop -> PythonSourceTemplate.StopMacro
-            NewStepKind.If, NewStepKind.IfImage, NewStepKind.IfColor, NewStepKind.IfText -> values.getValue("condition").let { condition ->
+            NewStepKind.If, NewStepKind.IfImage, NewStepKind.IfColor, NewStepKind.IfText, NewStepKind.IfNumber -> values.getValue("condition").let { condition ->
                 if (condition is PythonSourceValue.ColorCheck && condition.targetId.isBlank() ||
-                    condition is PythonSourceValue.TextCheck && condition.targetId.isBlank()) return null
+                    condition is PythonSourceValue.TextCheck && condition.targetId.isBlank() ||
+                    condition is PythonSourceValue.NumberCheck && condition.targetId.isBlank()) return null
                 if (condition is PythonSourceValue.ImageCheck || condition is PythonSourceValue.ColorCheck ||
-                    condition is PythonSourceValue.TextCheck || condition is PythonSourceValue.ImagesCheck) PythonSourceTemplate.ValueExecutionGroup("If", "wait", condition)
+                    condition is PythonSourceValue.TextCheck || condition is PythonSourceValue.NumberCheck || condition is PythonSourceValue.ImagesCheck) PythonSourceTemplate.ValueExecutionGroup("If", "wait", condition)
                 else PythonSourceTemplate.ValueIf(condition, includeElse = false)
             }
             NewStepKind.Repeat -> PythonSourceTemplate.RepeatValue(values.getValue("count"))
