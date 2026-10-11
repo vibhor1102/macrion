@@ -2,10 +2,19 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const {createHash} = require('node:crypto');
 const {MAX_BYTES} = require('./client');
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
 function utf8(bytes) { return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes); }
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function contentHash(document) {
+    function canonical(value) {
+        if (Array.isArray(value)) return value.map(canonical);
+        if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+        return value;
+    }
+    return createHash('sha256').update(JSON.stringify(canonical({source: document.source, resources: document.resources, images: document.images}))).digest('hex');
+}
 function imageIds(resources) {
     if (!resources || !Array.isArray(resources.imageTargets) || resources.imageTargets.length > 64) throw Error('Invalid image target list.');
     const ids = resources.imageTargets.map(target => target.id);
@@ -15,6 +24,11 @@ function imageIds(resources) {
 function validateConnection(config) {
     if (!UUID.test(config.id) || !Number.isSafeInteger(config.revision) || config.revision < 1 || !/^[a-f0-9]{64}$/.test(config.fingerprint)) throw Error('Invalid project connection file.');
     return config;
+}
+function isMacroFile(root, file) {
+    const relative = path.relative(root, file);
+    return relative === 'program.py' || relative === 'resources.json' ||
+        relative.startsWith('images' + path.sep);
 }
 async function insideFile(root, relative, max) {
     const name = path.join(root, relative);
@@ -42,7 +56,7 @@ async function writeConnection(root, config) {
 }
 async function createProject(parent, document, endpoint, typings) {
     if (document.protocol !== 1) throw Error('Unsupported macro document.');
-    const config = validateConnection({id: document.id, revision: document.revision, fingerprint: endpoint.fingerprint});
+    const config = validateConnection({id: document.id, revision: document.revision, fingerprint: endpoint.fingerprint, syncedHash: contentHash(document)});
     const ids = imageIds(document.resources);
     if (typeof document.source !== 'string' || !document.images || Object.keys(document.images).sort().join() !== [...ids].sort().join()) throw Error('Invalid macro document.');
     const stem = (document.resources.name || 'Macro').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'Macro';
@@ -66,8 +80,12 @@ async function createProject(parent, document, endpoint, typings) {
         await fs.writeFile(path.join(root, '.macrion/typings/macrion/__init__.pyi'), typings);
         await fs.writeFile(path.join(root, 'pyrightconfig.json'), JSON.stringify({stubPath: '.macrion/typings', pythonVersion: '3.14'}, null, 2) + '\n');
         await fs.writeFile(path.join(root, '.gitignore'), '.macrion/connection.json\n.macrion/connection.json.tmp\n__pycache__/\n');
+        await fs.mkdir(path.join(root, '.vscode'));
+        await fs.writeFile(path.join(root, '.vscode/settings.json'), JSON.stringify({
+            'files.exclude': {'.macrion': true, 'pyrightconfig.json': true},
+        }, null, 2) + '\n');
         await writeConnection(root, config);
         return root;
     } catch (error) { await fs.rm(root, {recursive: true, force: true}); throw error; }
 }
-module.exports = {imageIds, readProject, createProject, writeConnection, validateConnection};
+module.exports = {imageIds, readProject, createProject, writeConnection, validateConnection, contentHash, isMacroFile, UUID};

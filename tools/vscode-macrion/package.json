@@ -39,7 +39,7 @@
       },
       {
         "command": "macrion.open",
-        "title": "Macrion: Download Macro"
+        "title": "Macrion: Show Phone Macros"
       },
       {
         "command": "macrion.sync",
@@ -48,6 +48,15 @@
       {
         "command": "macrion.forget",
         "title": "Macrion: Forget Phone"
+      },
+      {
+        "command": "macrion.openMacro",
+        "title": "Macrion: Open Macro"
+      },
+      {
+        "command": "macrion.refresh",
+        "title": "Macrion: Refresh Phone Macros",
+        "icon": "$(refresh)"
       }
     ],
     "configuration": {
@@ -59,6 +68,56 @@
           "description": "Sync a macro after saving its Python, resources, or images. Does not start or change an active run."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "macrion",
+          "title": "Macrion",
+          "icon": "media/macrion.svg"
+        }
+      ]
+    },
+    "views": {
+      "macrion": [
+        {
+          "id": "macrion.macros",
+          "name": "Macros",
+          "contextualTitle": "Macrion"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "macrion.macros",
+        "contents": "On your phone, open **Python → More → Connect computer**, select this VS Code window, then accept the connection here.",
+        "when": "!macrion.paired"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "macrion.refresh",
+          "when": "view == macrion.macros",
+          "group": "navigation"
+        },
+        {
+          "command": "macrion.sync",
+          "when": "view == macrion.macros",
+          "group": "1_connection"
+        },
+        {
+          "command": "macrion.forget",
+          "when": "view == macrion.macros",
+          "group": "1_connection"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "macrion.openMacro",
+          "when": "false"
+        }
+      ]
     }
   },
   "scripts": {

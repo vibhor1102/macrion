@@ -1,30 +1,49 @@
 # Macrion for VS Code
 
-Edit a Macrion Advanced macro as ordinary local files, using VS Code’s Python ecosystem. This is the internal alpha desktop editing client; it does not execute macros on the computer or remotely press Play.
+Edit an Advanced macro as ordinary local files using VS Code’s Python ecosystem. This internal alpha client does not execute macros on the computer or remotely press Play.
 
-1. Install the supplied `.vsix` using **Extensions → … → Install from VSIX**. Install Microsoft’s **Python** and **Pylance** extensions for Python completion.
-2. Leave VS Code open. The extension advertises this window automatically and shows a small **Macrion** indicator in the bottom status bar. Both devices must be on a reachable LAN; wired Ethernet on the computer also works.
-3. On the phone, open **Python → More → Connect computer**, select the listed VS Code window, and click **Accept** in VS Code’s notification. There is no link or code to copy. **Reject**, closing the notification, or waiting one minute grants no access. Close the phone editor before uploading changes.
-4. Run **Macrion: Download Macro**. Choose a parent folder; the extension creates a new independent project folder and opens `program.py`.
-5. Save your edits. Sync on Save is enabled by default and can be disabled in VS Code settings. **Macrion: Sync Saved Files to Phone** is also available. The status bar reports success, pending changes, or a conflict.
+1. Install the supplied `.vsix` through **Extensions → … → Install from VSIX**. Install Microsoft’s **Python** and **Pylance** extensions for Python completion.
+2. Leave VS Code open. The extension advertises this window automatically. Both devices must share a reachable LAN; wired Ethernet on the computer works too.
+3. On the phone, open **Python → More → Connect computer**, select the VS Code window, and click **Accept** in its notification. No copied link or code is needed. Rejecting, dismissing, or letting the invitation expire grants no access.
+4. Pairing reveals the **Macrion sidebar** and its list of Advanced macros. Nothing is downloaded or uploaded until you select a macro.
+5. Click a macro to download it on first use and open it as the current VS Code folder, with `program.py` ready to edit. Reopening uses the same folder. Opening replaces the current workspace in that window; save unrelated work first.
 
-`program.py` is the saved Python. `resources.json` contains names, targets, settings declarations, and recorded gesture geometry. `images/` contains original image bytes. `.macrion/typings/` provides the Macrion API to Pylance; `.macrion/connection.json` stores identity and revision, without credentials. Keep the Macrion runtime import: `from macrion import macro`. Type hints describe the public API; they are not a desktop runtime emulator.
+Managed folders live beneath `~/.Macrion/<phone identity>/<macro name and identity>`. Windows uses the user's home directory too. There is no folder picker. Connection and type-hint metadata are hidden in the default Explorer presentation. The folder is ordinary local storage: you may initialize Git yourself, rename it within its phone directory, or add notes and IDE settings. Macrion never initializes Git, transfers `.git`, or overwrites unrelated files. Moving it out of the managed directory stops the sidebar finding it; opening that folder manually still allows synchronization.
 
-A recorded gesture appears as `macro.gesture("collect_reward")`; its geometry lives in `resources.json`. Normal inline gesture definitions remain supported.
+`program.py` is the saved Python. `resources.json` contains names, targets, settings declarations and recorded gesture geometry. `images/` contains the declared image assets. `.macrion/typings/` provides API hints to Pylance; `.macrion/connection.json` holds identity, revision and the last synchronized content hash, without credentials. Keep `from macrion import macro`; type hints are not a desktop runtime emulator. Recorded gestures can use `macro.gesture("collect_reward")`; inline definitions remain supported.
 
-The phone rejects uploads while its macro editor is open or when its saved revision has changed. Local work remains intact. Download a fresh copy into another folder to compare and merge; the extension does not silently overwrite either revision. Live chosen input values remain on the phone. Saved logic and resources apply on the next Play.
+## Live editing
 
-Discovery uses DNS-SD/mDNS (Android NSD and Bonjour) with a distinct `_macrion-code._tcp` service for VS Code windows. The phone searches while its connection screen is open. Each direction uses HTTPS with a pinned certificate. Selecting a computer sends it an encrypted, short-lived invitation; accepting claims that invitation once and obtains the phone credential. Device names and discovery advertisements provide presence, with trust established by your selection and approval. Desktop certificate keys and phone credentials are held in VS Code SecretStorage. The phone listens only during an explicitly enabled connection and exposes no run, delete, shell, or filesystem commands. **Disconnect** on the phone stops the listener; **Forget Phone** removes the computer’s local credential. One paired computer is remembered by this first version; a newly accepted connection replaces the previous credential.
+| Change | Behavior while connected |
+| --- | --- |
+| Save Python, resources or images in VS Code | Upload automatically after a short debounce. Sync on Save is enabled by default; disable it in VS Code settings if desired. |
+| Save on the phone | The open macro folder checks for newer saved versions every 15 seconds. A clean folder updates automatically. The sidebar Refresh command checks immediately. |
+| Unsaved text on either device | Stays on that device. Computer drafts block replacing the local macro files. Phone drafts are not exposed to the computer. |
+| Phone editor remains open during a computer upload | Wait and retry once it closes. No phone draft is overwritten. |
+| Both devices have changed since their last sync | Keep both versions and report a conflict. No automatic merge or overwrite. Compare/reconcile the content yourself in this alpha. |
+| A macro is already running | Saved program/asset changes apply on the next Play. The current run keeps its fixed version. |
 
-A foreground notification keeps the editing service eligible to run in the background. This cannot guarantee connectivity during Android Doze or device-specific power management. Pending network failures retry while VS Code remains open. Wake the phone or reopen its connection screen if necessary; discovery can locate the remembered phone’s new port. The status bar checks connectivity periodically and also shows sync/conflict states. Clicking it opens occasional connection commands; you do not need to click it to connect. Client isolation/firewalls can prevent mDNS discovery or LAN access; use **Search again** after fixing network access. There is no cloud relay, battery-exemption prompt, or permanent wake lock.
+Only opened macro folders are synchronized; listing other macros does not download them. Git and unrelated files do not trigger transfers. Saving an unrelated file does not require saving macro drafts. A downloaded phone change is not echoed back as another upload. Chosen live input values stay on the phone. The sidebar reports connection, synchronization and conflict states; **Sync Saved Files to Phone** is available through its menu or the Command Palette.
 
-No root certificate installation or global TLS/proxy-setting changes are required. The
-desktop client constructs its direct HTTPS request with its own certificate-pinning
-Agent, so VS Code's request/proxy wrapper cannot replace that verification. The TLS
-socket is released to the request only after its fingerprint matches the selected or
-remembered phone; a mismatch sends no invitation, credential, or macro content.
+## Pairing and reconnecting
 
-Build and verify through the repository’s deployment helper:
+Pairing remembers trust; connecting means the two services can currently reach each other. They are separate.
+
+| Event | What the user needs to do |
+| --- | --- |
+| Close the editor, unload a macro, press Home or switch apps | Nothing ordinarily. The separate foreground connection service can stay active. |
+| Reload/restart VS Code with the same profile | Pairing survives. The extension reconnects automatically when the phone service is reachable. |
+| Press Disconnect on the phone, reboot, force-stop, or Android kills the service | Open Connect computer to enable the service again. Remembered credentials allow automatic reconnection without another Accept. |
+| Network changes or temporarily sleeps | Pairing survives. The extension attempts discovery of the remembered phone and retries pending transport failures. Wake/re-enable the phone service if needed. |
+| Forget Phone, erase either device's stored credentials, replace its certificate, or pair another computer | Select and accept again. This alpha stores one computer credential on the phone; accepting another replaces it. |
+
+Closing the app UI is different from force-stopping it. Android Doze and manufacturer power management can interrupt even a foreground service; this is not a reason to discard pairing. The service is not automatically restarted after process death. There is no permanent wake lock, cloud relay or battery-exemption prompt. Connection-loss recovery and conflict tools remain alpha limitations.
+
+Discovery uses DNS-SD/mDNS (Android NSD and Bonjour), with `_macrion-code._tcp` for VS Code windows. The phone searches while its connection screen is open. Both directions use HTTPS with pinned certificates. Selecting a computer sends an encrypted, short-lived invitation; accepting claims it once and obtains the phone credential. Desktop certificate keys and credentials live in VS Code SecretStorage. The phone exposes no run, delete, shell or arbitrary filesystem commands.
+
+No root certificate installation or global TLS/proxy-setting changes are needed. Direct HTTPS requests use the client's own certificate-pinning Agent, which VS Code's request wrapper cannot replace. Certificate mismatch sends no invitation, credential or macro content. LAN isolation/firewalls can block discovery or access; use Search again after fixing network access.
+
+Build and verify through the repository helper:
 
 ```
 python3 scripts/deploy-debug.py --test-only --desktop-extension
