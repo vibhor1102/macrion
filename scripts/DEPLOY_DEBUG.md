@@ -138,3 +138,9 @@ maintenance. No global Android compilation settings are modified.
 ```sh
 python3 scripts/deploy-debug.py --test-only --desktop-extension --python-runtime-tests
 ```
+
+## Screen picker checks
+
+Use `python3 scripts/deploy-debug.py --test-only --screen-tests` to verify the
+[`macrion-screen`](SCREEN_TESTING.md) terminal picker, preset ordering, and display
+recovery. These focused checks simulate ADB and do not change device settings.

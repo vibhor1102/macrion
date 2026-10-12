@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Pick Android screen presets with arrows, or cycle through them with Enter."""
+
+import argparse
+import curses
+from dataclasses import asdict, dataclass
+import fcntl
+from fractions import Fraction
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+DEFAULT_DEVICE = "192.168.1.170:5555"
+
+
+class Failure(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Preset:
+    name: str
+    width: int
+    height: int
+    density: int
+
+    @property
+    def dp(self):
+        return Fraction(self.width * 160, self.density), Fraction(self.height * 160, self.density)
+
+    @property
+    def sort_key(self):
+        return min(self.dp), max(self.dp), self.name
+
+    def row(self):
+        width, height = self.dp
+        return (f"{int(min(self.dp)):4}dp  {self.name:<24} "
+                f"{self.width:4}x{self.height:<4}  {self.density:3}dpi  "
+                f"{int(width)}x{int(height)}dp")
+
+
+# Representative layout targets, not claims about particular device models.
+PRESETS = tuple(sorted((
+    Preset("Emulator compact 3:2", 320, 480, 160),
+    Preset("Phone 16:9", 720, 1280, 320),
+    Preset("Phone 18:9", 1080, 2160, 480),
+    Preset("Phone 19.5:9", 1080, 2340, 480),
+    Preset("Phone 20:9", 1080, 2400, 480),
+    Preset("Phone 21:9", 1080, 2520, 480),
+    Preset("Phone roomy 20:9", 1080, 2400, 440),
+    Preset("Phone wide 16:9", 1440, 2560, 560),
+    Preset("Phone large 20:9", 1080, 2400, 400),
+    Preset("Tablet compact 4:3", 1200, 1600, 320),
+    Preset("Tablet compact 16:10", 1200, 1920, 320),
+    Preset("Tablet 16:9", 1440, 2560, 320),
+    Preset("Tablet 4:3", 1536, 2048, 320),
+    Preset("Tablet large 16:10", 1600, 2560, 320),
+    Preset("Emulator desktop 16:9", 1920, 1080, 160),
+), key=lambda preset: preset.sort_key))
+
+
+def adb(*args):
+    try:
+        # Own the child so an interrupt cannot leave a late wm mutation racing restore.
+        with subprocess.Popen(["adb", *args], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, start_new_session=True) as child:
+            try:
+                output, _ = child.communicate(timeout=8)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                child.kill()
+                child.communicate()
+                raise
+        if child.returncode or re.search(r"(?im)^\s*(error:|exception|remote exception:)", output):
+            raise Failure(output.strip() or "ADB command failed")
+        return output.strip()
+    except subprocess.TimeoutExpired:
+        raise Failure("ADB timed out; reconnect the selected device and retry") from None
+
+
+def devices():
+    return [parts[0] for line in adb("devices").splitlines()
+            if len(parts := line.split()) >= 2 and parts[1] == "device"]
+
+
+@dataclass(frozen=True)
+class DisplayState:
+    physical_size: str
+    physical_density: int
+    size: str | None = None
+    density: int | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.physical_size, str) or type(self.physical_density) is not int:
+            raise Failure("Missing physical display size or density")
+        for size in (self.physical_size, self.size):
+            if size is not None and (not isinstance(size, str) or not re.fullmatch(r"[1-9]\d*x[1-9]\d*", size)):
+                raise Failure("Invalid saved display size")
+        for density in (self.physical_density, self.density):
+            if density is not None and (type(density) is not int or density < 72):
+                raise Failure("Invalid saved display density")
+
+    @classmethod
+    def read(cls, serial):
+        size_output = adb("-s", serial, "shell", "wm", "size")
+        density_output = adb("-s", serial, "shell", "wm", "density")
+        size = re.search(r"(?m)^Physical size: (\d+x\d+)\s*$", size_output)
+        density = re.search(r"(?m)^Physical density: (\d+)\s*$", density_output)
+        override_size = re.search(r"(?m)^Override size: (\d+x\d+)\s*$", size_output)
+        override_density = re.search(r"(?m)^Override density: (\d+)\s*$", density_output)
+        if not size or not density:
+            raise Failure("Cannot read wm size/density; no screen changes were made")
+        return cls(size[1], int(density[1]), override_size[1] if override_size else None,
+                   int(override_density[1]) if override_density else None)
+
+    @property
+    def effective(self):
+        return self.size or self.physical_size, self.density or self.physical_density
+
+    def write(self, serial):
+        errors = []
+        # Attempt both even when one fails, so recovery makes as much progress as possible.
+        for setting, value in (("size", self.size), ("density", self.density)):
+            try:
+                adb("-s", serial, "shell", "wm", setting, str(value) if value is not None else "reset")
+            except Failure as error:
+                errors.append(str(error))
+        if errors:
+            raise Failure("; ".join(errors))
+        actual = DisplayState.read(serial)
+        if actual.effective != self.effective:
+            raise Failure(f"Device did not accept display settings: {actual.effective}")
+
+
+class Session:
+    def __init__(self, serial, directory):
+        self.serial = serial
+        # Lock/journal follow the physical device across USB and wireless transports.
+        self.identity = adb("-s", serial, "shell", "getprop", "ro.serialno") or serial
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        key = hashlib.sha256(self.identity.encode()).hexdigest()
+        self.journal = directory / f"{key}.json"
+        self.lock = (directory / f"{key}.lock").open("a")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.lock.close()
+            raise Failure("Another macrion-screen session is using this device") from None
+        self.original = None
+        self.dirty = False
+
+    def recover(self):
+        if not self.journal.exists():
+            return False
+        try:
+            saved = json.loads(self.journal.read_text())
+            if saved["identity"] != self.identity or saved["version"] != 1:
+                raise Failure("Recovery file belongs to a different device or version")
+            state = DisplayState(**saved["display"])
+        except (ValueError, KeyError, TypeError) as error:
+            raise Failure(f"Cannot read recovery file {self.journal}: {error}") from None
+        state.write(self.serial)
+        self.journal.unlink()
+        return True
+
+    def save(self):
+        fd, path = tempfile.mkstemp(dir=self.journal.parent, prefix=".screen-")
+        try:
+            with os.fdopen(fd, "w") as output:
+                json.dump({"version": 1, "identity": self.identity,
+                           "display": asdict(self.original)}, output)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(path, self.journal)
+        finally:
+            Path(path).unlink(missing_ok=True)
+
+    def apply(self, preset):
+        self.dirty = True
+        self.save()  # Write recovery before either device mutation.
+        DisplayState(self.original.physical_size, self.original.physical_density,
+                     f"{preset.width}x{preset.height}", preset.density).write(self.serial)
+
+    def restore(self):
+        if self.dirty:
+            self.original.write(self.serial)
+            self.journal.unlink(missing_ok=True)
+            self.dirty = False
+
+    def close(self):
+        self.lock.close()
+
+
+def draw(window, title, rows, selected, active, status, footer,
+         subtitle="Order: smallest width in dp, then longest side. * = applied"):
+    window.erase()
+    height, width = window.getmaxyx()
+
+    def line(y, text, style=0):
+        if 0 <= y < height and width > 1:
+            try:
+                window.addnstr(y, 0, text, width - 1, style)
+            except curses.error:
+                pass  # Resizing the terminal can invalidate a previously valid position.
+
+    if height < 10 or width < 50:
+        line(0, "Resize terminal to at least 50 columns / 10 rows.")
+        line(1, "Ctrl+C or q: exit and restore")
+    else:
+        line(0, title, curses.A_BOLD)
+        line(1, subtitle)
+        visible = height - 7
+        start = max(0, min(selected - visible // 2, len(rows) - visible))
+        for position in range(start, min(len(rows), start + visible)):
+            marker = "*" if position == active else " "
+            line(3 + position - start, f"{marker} {rows[position]}",
+                 curses.A_REVERSE if position == selected else 0)
+        line(height - 3, status)
+        line(height - 2, footer)
+        line(height - 1, f"Selected {selected + 1}/{len(rows)} | Home/End, PgUp/PgDn, j/k also work")
+    window.refresh()
+
+
+def move(key, selected, count):
+    if key in (curses.KEY_UP, ord("k")):
+        return (selected - 1) % count
+    if key in (curses.KEY_DOWN, ord("j")):
+        return (selected + 1) % count
+    if key == curses.KEY_HOME:
+        return 0
+    if key == curses.KEY_END:
+        return count - 1
+    if key == curses.KEY_PPAGE:
+        return max(0, selected - 5)
+    if key == curses.KEY_NPAGE:
+        return min(count - 1, selected + 5)
+    return selected
+
+
+def picker(window, serial, session=None, choices=None):
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
+    curses.set_escdelay(25)
+    window.keypad(True)
+    selected, active = 0, None
+    status = "No changes yet. Enter applies the highlighted preset, then selects the next."
+    if choices is not None:
+        status = "Choose the device whose screen you want to test."
+    rows = choices if choices is not None else [preset.row() for preset in PRESETS]
+    while True:
+        draw(window, f"Macrion Screen | {serial}", rows, selected, active, status,
+             "Up/Down: select | Enter: choose | q/Ctrl+C: exit" if choices is not None else
+             "Up/Down: select | Enter: apply + advance | r: restore | q/Ctrl+C: exit",
+             "Online ADB devices" if choices is not None else
+             "Order: smallest width in dp, then longest side. * = applied")
+        key = window.getch()
+        if key in (ord("q"), 3):
+            return None
+        if key in (10, 13, curses.KEY_ENTER):
+            height, width = window.getmaxyx()
+            if height < 10 or width < 50:
+                continue  # Do not apply an unseen preset in a terminal too small to show it.
+            if choices is not None:
+                return choices[selected]
+            preset = PRESETS[selected]
+            status = f"Applying {preset.name}..."
+            draw(window, f"Macrion Screen | {serial}", rows, selected, active, status,
+                 "Ctrl+C: exit and restore")
+            if session:
+                try:
+                    session.apply(preset)
+                except Failure as error:
+                    session.restore()
+                    active = None
+                    status = f"Failed; starting settings restored. {error}"
+                    continue
+            active = selected
+            selected = (selected + 1) % len(PRESETS)
+            status = f"{'Demo: ' if session is None else ''}Applied {preset.name}. Enter: next; arrows: jump."
+        elif key == ord("r") and choices is None:
+            if session:
+                session.restore()
+            active = None
+            status = "Starting settings restored. Enter resumes at the highlighted preset."
+        else:
+            selected = move(key, selected, len(rows))
+
+
+def select_device(requested):
+    online = devices()
+    if requested:
+        if requested not in online and re.fullmatch(r"[A-Za-z0-9_.-]+:\d+", requested):
+            adb("connect", requested)
+            online = devices()
+        if requested not in online:
+            raise Failure(f"Device {requested} is offline or unauthorized; check adb devices")
+        return requested
+    if not online:
+        adb("connect", DEFAULT_DEVICE)
+        online = devices()
+    if not online:
+        raise Failure("No authorized ADB device. Enable USB/wireless debugging and retry")
+    if len(online) == 1:
+        return online[0]
+    return curses.wrapper(picker, "Choose an ADB device", choices=online)
+
+
+def run(args):
+    if args.list:
+        print("Approximate smallest width | Preset | Resolution | Density | Logical size")
+        print("\n".join(preset.row() for preset in PRESETS))
+        return
+    if not args.restore and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise Failure("Open an interactive terminal, or use --list / --restore")
+    if args.demo:
+        curses.wrapper(picker, "Demo (no ADB changes)")
+        return
+    if not shutil.which("adb"):
+        raise Failure("adb is unavailable; install Android platform-tools")
+    serial = select_device(args.device)
+    if serial is None:
+        return
+    directory = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "macrion-screen"
+    session = Session(serial, directory)
+    try:
+        recovered = session.recover()
+        if args.restore:
+            print("Previous display settings restored." if recovered else "No pending screen session to restore.")
+            return
+        if recovered:
+            print("Recovered previous display settings from an interrupted session.")
+        session.original = DisplayState.read(serial)
+        try:
+            curses.wrapper(picker, serial, session)
+        finally:
+            # Once quitting starts, finish the bounded recovery rather than abandon it
+            # on a second Ctrl+C. Keep the journal if either ADB command fails.
+            handlers = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
+            try:
+                if session.dirty:
+                    print("Restoring starting display settings...", flush=True)
+                    try:
+                        session.restore()
+                    except (Failure, OSError) as error:
+                        raise Failure(f"Restore incomplete: {error}\nReconnect this device and run "
+                                      f"macrion-screen --device {serial} --restore\n"
+                                      f"Recovery file: {session.journal}") from None
+                    print("Starting display settings restored.")
+            finally:
+                for sig, handler in handlers.items():
+                    signal.signal(sig, handler)
+    finally:
+        session.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", metavar="SERIAL", help="Choose a USB, wireless or emulator ADB serial")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--list", action="store_true", help="Print sorted presets without contacting ADB")
+    modes.add_argument("--demo", action="store_true", help="Try the terminal picker without contacting ADB")
+    modes.add_argument("--restore", action="store_true", help="Recover starting settings after a disconnect/crash")
+
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        run(parser.parse_args())
+    except KeyboardInterrupt:
+        print("Screen session cancelled.")
+        return 130
+    except (Failure, OSError, curses.error) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
