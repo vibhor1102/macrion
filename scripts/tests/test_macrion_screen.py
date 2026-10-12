@@ -29,6 +29,7 @@ loader.exec_module(screen)
 class FakeADB:
     def __init__(self, size=None, density=None):
         self.size, self.density = size, density
+        self.physical_size = "1080x2400"
         self.fail_density = False
         self.ignore_size = False
         self.interrupt_density = False
@@ -39,7 +40,7 @@ class FakeADB:
         if args[-2:] == ("getprop", "ro.serialno"):
             return "physical-device-123"
         if args[-2:] == ("wm", "size"):
-            return "Physical size: 1080x2400\n" + (f"Override size: {self.size}" if self.size else "")
+            return f"Physical size: {self.physical_size}\n" + (f"Override size: {self.size}" if self.size else "")
         if args[-2:] == ("wm", "density"):
             return "Physical density: 440\n" + (f"Override density: {self.density}" if self.density else "")
         if args[-3:-1] == ("wm", "size"):
@@ -83,6 +84,26 @@ class SessionTests(unittest.TestCase):
         self.session.apply(screen.PRESETS[0])
         self.assertEqual(list(Path(self.directory.name).glob("*.json")), [])
         self.assertFalse(hasattr(self.session, "original"))
+
+    def test_final_emulator_preserves_portrait_phone_dimension_order(self):
+        self.session.apply(screen.PRESETS[-1])
+        self.assertEqual((self.fake.size, self.fake.density), ("1080x1920", 160))
+
+    def test_other_presets_keep_existing_dimensions_on_portrait_phone(self):
+        for preset in screen.PRESETS[:-1]:
+            with self.subTest(preset=preset.name):
+                self.session.apply(preset)
+                self.assertEqual(self.fake.size, f"{preset.width}x{preset.height}")
+
+    def test_presets_preserve_landscape_device_natural_dimension_order(self):
+        self.fake.physical_size = "2400x1080"
+        for preset in screen.PRESETS:
+            with self.subTest(preset=preset.name):
+                self.session.apply(preset)
+                self.assertEqual(self.fake.size, f"{preset.height}x{preset.width}")
+        self.session.reset()
+        self.assertIsNone(self.fake.size)
+        self.assertIsNone(self.fake.density)
 
     def test_interrupt_between_size_and_density_can_reset(self):
         self.fake.interrupt_density = True

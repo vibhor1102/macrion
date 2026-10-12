@@ -61,7 +61,7 @@ PRESETS = tuple(sorted((
     Preset("Tablet 16:9", 1440, 2560, 320),
     Preset("Tablet 4:3", 1536, 2048, 320),
     Preset("Tablet large 16:10", 1600, 2560, 320),
-    Preset("Emulator desktop 16:9", 1920, 1080, 160),
+    Preset("Emulator large 16:9", 1080, 1920, 160),
 ), key=lambda preset: preset.sort_key))
 
 
@@ -155,7 +155,14 @@ class Session:
             raise Failure("Another macrion-screen session is using this device") from None
 
     def apply(self, preset):
-        write_display(self.serial, f"{preset.width}x{preset.height}", preset.density)
+        # wm size describes the unrotated display. Reversing its natural aspect
+        # changes Android's portrait/landscape mapping, including cutout geometry.
+        physical = DisplayState.read(self.serial).physical_size
+        physical_width, physical_height = map(int, physical.split("x"))
+        width, height = sorted((preset.width, preset.height))
+        if physical_width > physical_height:
+            width, height = height, width
+        write_display(self.serial, f"{width}x{height}", preset.density)
 
     def reset(self):
         write_display(self.serial)

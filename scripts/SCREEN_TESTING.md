@@ -39,7 +39,7 @@ any display size or density overrides that existed before starting the picker.
 The list is ordered by approximate smallest width in density-independent pixels
 (dp), then by the longest side: `pixels × 160 / density`. It covers compact
 emulators, phone ratios from 16:9 to 21:9, roomier phones, 4:3/16:9/16:10 tablets,
-and a desktop emulator layout. Equal-width screens run from shorter to taller.
+and a large emulator layout. Equal-width screens run from shorter to taller.
 The native display is reset with **r**, outside the preset sequence.
 
 These are representative layout targets, not exact models. The displayed dp values
@@ -48,6 +48,13 @@ system bars, cutouts, windowing, and orientation. Android uses dp for screen lay
 qualifiers ([Android documentation](https://developer.android.com/develop/ui/views/layout/responsive-adaptive-design-with-views)).
 You can rotate the device normally to inspect landscape layouts. The utility does
 not change rotation settings, launch apps, or execute scenarios.
+
+The listed resolutions use portrait dimension order. When applying a preset, the
+utility matches the physical display's natural dimension order so Android keeps
+its normal portrait/landscape and cutout mapping. For example, the final emulator
+preset uses `1080x1920` at 160dpi on a portrait-native phone; rotating the phone to
+landscape gives `1920x1080`. On a landscape-native device, its unrotated override
+uses `1920x1080`. This does not save or restore any previous display settings.
 
 The overrides approximate layout space; they do not reproduce another device's
 hardware, Android version, cutouts, or foldable features. Large tablet presets on a
