@@ -64,50 +64,47 @@ class SessionTests(unittest.TestCase):
         self.adb = patch.object(screen, "adb", self.fake)
         self.adb.start()
         self.session = screen.Session("usb-123", Path(self.directory.name))
-        self.session.original = screen.DisplayState.read("usb-123")
 
     def tearDown(self):
         self.session.close()
         self.adb.stop()
         self.directory.cleanup()
 
-    def test_preserve_preexisting_overrides_after_multiple_presets(self):
+    def test_reset_discards_preexisting_overrides_after_multiple_presets(self):
         for preset in screen.PRESETS:
             self.session.apply(preset)
-        self.session.restore()
-        self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
-        self.assertFalse(self.session.journal.exists())
+        self.session.reset()
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
+        self.assertIn(("-s", "usb-123", "shell", "wm", "size", "reset"), self.fake.calls)
+        self.assertIn(("-s", "usb-123", "shell", "wm", "density", "reset"), self.fake.calls)
 
-    def test_native_baseline_uses_independent_resets(self):
-        self.fake.size = self.fake.density = None
-        self.session.original = screen.DisplayState.read("usb-123")
+    def test_no_initial_display_snapshot_is_read_or_saved(self):
+        self.assertEqual(self.fake.calls, [("-s", "usb-123", "shell", "getprop", "ro.serialno")])
         self.session.apply(screen.PRESETS[0])
-        self.session.restore()
-        self.assertIsNone(self.fake.size)
-        self.assertIsNone(self.fake.density)
+        self.assertEqual(list(Path(self.directory.name).glob("*.json")), [])
+        self.assertFalse(hasattr(self.session, "original"))
 
-    def test_interrupt_between_size_and_density_can_restore(self):
+    def test_interrupt_between_size_and_density_can_reset(self):
         self.fake.interrupt_density = True
         with self.assertRaises(KeyboardInterrupt):
             self.session.apply(screen.PRESETS[0])
-        self.assertTrue(self.session.journal.exists())
-        self.session.restore()
-        self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
+        self.session.reset()
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
 
-    def test_failed_restore_keeps_original_journal_for_other_transport(self):
+    def test_failed_reset_attempts_both_commands_and_other_transport_can_retry(self):
         self.fake.fail_density = True
         with self.assertRaises(screen.Failure):
             self.session.apply(screen.PRESETS[0])
         with self.assertRaises(screen.Failure):
-            self.session.restore()
-        self.assertTrue(self.session.journal.exists())
+            self.session.reset()
+        self.assertEqual(self.fake.size, None)
+        self.assertIn(("-s", "usb-123", "shell", "wm", "density", "reset"), self.fake.calls)
         self.session.close()
         self.fake.fail_density = False
         replacement = screen.Session("192.168.1.170:5555", Path(self.directory.name))
         try:
-            self.assertTrue(replacement.recover())
-            self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
-            self.assertFalse(replacement.journal.exists())
+            replacement.reset()
+            self.assertEqual((self.fake.size, self.fake.density), (None, None))
         finally:
             replacement.close()
 
@@ -120,13 +117,11 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(screen.Failure, "Another"):
             screen.Session("wireless-123", Path(self.directory.name))
 
-    def test_corrupt_recovery_file_never_mutates_device(self):
-        self.session.journal.write_text('{"version": 1, "identity": "physical-device-123", "display": {"physical_size": "1080x2400", "physical_density": 440, "size": "bad", "density": 400}}')
-        count = len(self.fake.calls)
-        with self.assertRaises(screen.Failure):
-            self.session.recover()
-        self.assertEqual(len(self.fake.calls), count)
-        self.assertTrue(self.session.journal.exists())
+    def test_legacy_snapshot_is_discarded_without_reading_it(self):
+        self.session.legacy_journal.write_text("invalid old snapshot")
+        self.session.reset()
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
+        self.assertFalse(self.session.legacy_journal.exists())
 
     def test_missing_physical_values_are_rejected(self):
         with self.assertRaises(screen.Failure):
@@ -134,7 +129,7 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(screen.Failure):
             screen.DisplayState("1080x2400", None)
 
-    def test_exit_interrupt_restores_through_run_finally(self):
+    def test_exit_interrupt_resets_through_run_finally(self):
         def interrupted_picker(window_function, serial, session):
             session.apply(screen.PRESETS[0])
             raise KeyboardInterrupt
@@ -149,13 +144,14 @@ class SessionTests(unittest.TestCase):
             args = unittest.mock.Mock(list=False, demo=False, restore=False, device=None)
             with self.assertRaises(KeyboardInterrupt):
                 screen.run(args)
-        self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
         self.assertEqual(list((Path(self.directory.name) / "macrion-screen").glob("*.json")), [])
 
-    def test_run_reports_failed_exit_and_restore_command_recovers(self):
+    def test_run_reports_failed_exit_and_reset_command_recovers(self):
         def disconnected_picker(window_function, serial, session):
             session.apply(screen.PRESETS[0])
             self.fake.fail_density = True
+            return True
 
         with patch.object(screen, "select_device", return_value="usb-123"), \
                 patch.object(screen.curses, "wrapper", side_effect=disconnected_picker), \
@@ -163,15 +159,56 @@ class SessionTests(unittest.TestCase):
                 patch.object(sys.stdin, "isatty", return_value=True), \
                 patch.object(sys.stdout, "isatty", return_value=True), \
                 patch.dict(os.environ, {"XDG_STATE_HOME": self.directory.name}), \
-                patch("builtins.print"):
+                patch("builtins.print") as printed:
             args = unittest.mock.Mock(list=False, demo=False, restore=False, device=None)
-            with self.assertRaisesRegex(screen.Failure, "--restore"):
+            with self.assertRaisesRegex(screen.Failure, "--reset"):
                 screen.run(args)
+            self.assertNotIn(unittest.mock.call("Screen testing complete."), printed.call_args_list)
             self.fake.fail_density = False
             args.restore = True
             screen.run(args)
-        self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
         self.assertEqual(list((Path(self.directory.name) / "macrion-screen").glob("*.json")), [])
+
+    def test_normal_completion_resets_before_printing_success(self):
+        def completed_picker(window_function, serial, session):
+            session.apply(screen.PRESETS[-1])
+            return True
+
+        with patch.object(screen, "select_device", return_value="usb-123"), \
+                patch.object(screen.curses, "wrapper", side_effect=completed_picker), \
+                patch.object(screen.shutil, "which", return_value="adb"), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(sys.stdout, "isatty", return_value=True), \
+                patch.dict(os.environ, {"XDG_STATE_HOME": self.directory.name}), \
+                patch("builtins.print") as printed:
+            args = unittest.mock.Mock(list=False, demo=False, restore=False, device=None)
+            screen.run(args)
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
+        self.assertEqual(printed.call_args_list[-1], unittest.mock.call("Screen testing complete."))
+
+    def test_quitting_without_applying_any_preset_still_resets(self):
+        with patch.object(screen, "select_device", return_value="usb-123"), \
+                patch.object(screen.curses, "wrapper", return_value=None), \
+                patch.object(screen.shutil, "which", return_value="adb"), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(sys.stdout, "isatty", return_value=True), \
+                patch.dict(os.environ, {"XDG_STATE_HOME": self.directory.name}), \
+                patch("builtins.print"):
+            screen.run(unittest.mock.Mock(list=False, demo=False, restore=False, device=None))
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
+
+    def test_closed_terminal_output_cannot_prevent_reset(self):
+        with patch.object(screen, "select_device", return_value="usb-123"), \
+                patch.object(screen.curses, "wrapper", return_value=None), \
+                patch.object(screen.shutil, "which", return_value="adb"), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(sys.stdout, "isatty", return_value=True), \
+                patch.dict(os.environ, {"XDG_STATE_HOME": self.directory.name}), \
+                patch("builtins.print", side_effect=OSError("terminal closed")):
+            with self.assertRaises(OSError):
+                screen.run(unittest.mock.Mock(list=False, demo=False, restore=False, device=None))
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
 
 
 class PickerTests(unittest.TestCase):
@@ -181,7 +218,7 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(int(min(screen.PRESETS[0].dp)), 320)
         self.assertEqual(int(min(screen.PRESETS[-1].dp)), 1080)
 
-    def test_enter_cycles_wraps_and_arrows_jump(self):
+    def test_enter_after_fifteenth_finishes_without_reapplying_first(self):
         class Window:
             def keypad(self, enabled):
                 pass
@@ -192,14 +229,26 @@ class PickerTests(unittest.TestCase):
             def getch(self):
                 return next(keys)
 
-        keys = iter([10] * (len(screen.PRESETS) + 1) + [screen.curses.KEY_END, 10, ord("q")])
+        keys = iter([10] * (len(screen.PRESETS) + 1))
         applied = []
         with patch.object(screen, "draw"), patch.object(screen.curses, "curs_set"), \
                 patch.object(screen.curses, "set_escdelay"):
             session = unittest.mock.Mock()
             session.apply.side_effect = applied.append
-            screen.picker(Window(), "simulated-device", session)
-        self.assertEqual(applied, list(screen.PRESETS) + [screen.PRESETS[0], screen.PRESETS[-1]])
+            completed = screen.picker(Window(), "simulated-device", session)
+        self.assertTrue(completed)
+        self.assertEqual(applied, list(screen.PRESETS))
+
+    def test_last_preset_stays_applied_until_next_enter(self):
+        window = unittest.mock.Mock()
+        window.getmaxyx.return_value = (28, 110)
+        window.getch.side_effect = [screen.curses.KEY_END, screen.curses.KEY_UP, 10, ord("q")]
+        session = unittest.mock.Mock()
+        with patch.object(screen, "draw") as drawn, patch.object(screen.curses, "curs_set"), \
+                patch.object(screen.curses, "set_escdelay"):
+            self.assertIsNone(screen.picker(window, "simulated-device", session))
+        session.apply.assert_called_once_with(screen.PRESETS[-1])
+        self.assertEqual(drawn.call_args.args[3:5], (len(screen.PRESETS), len(screen.PRESETS) - 1))
 
     def test_tiny_terminal_cannot_apply_hidden_preset(self):
         window = unittest.mock.Mock()
@@ -217,6 +266,12 @@ class PickerTests(unittest.TestCase):
             screen.run(unittest.mock.Mock(list=True))
 
     def test_real_terminal_demo_enter_and_ctrl_c(self):
+        self.check_terminal_demo(complete=False)
+
+    def test_real_terminal_demo_finishes_after_last_test(self):
+        self.check_terminal_demo(complete=True)
+
+    def check_terminal_demo(self, complete):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 110, 0, 0))
         process = subprocess.Popen([sys.executable, str(SCRIPT), "--demo"], stdin=slave,
@@ -240,8 +295,13 @@ class PickerTests(unittest.TestCase):
             until(b"Demo: Applied Emulator compact 3:2")
             os.write(master, b"\n")
             until(b"Phone 16:9. Enter")
-            process.send_signal(signal.SIGINT)
-            self.assertEqual(process.wait(timeout=5), 130)
+            if complete:
+                os.write(master, b"\n" * (len(screen.PRESETS) - 1))
+                until(b"Demo complete.")
+                self.assertEqual(process.wait(timeout=5), 0)
+            else:
+                process.send_signal(signal.SIGINT)
+                self.assertEqual(process.wait(timeout=5), 130)
         finally:
             if process.poll() is None:
                 process.kill()

@@ -23,18 +23,24 @@ For wireless debugging, pair/connect the phone using ADB as usual.
 
 - **Up/Down** highlights any preset. The device changes only when you press Enter.
 - **Enter** applies the highlighted preset and advances the highlight to the next
-  row. Repeated Enter presses traverse the complete list and wrap to the beginning.
+  row. After preset 15, the highlight advances to **Finish testing**. Inspect the
+  final preset, then press Enter once more to reset the screen, show a completion
+  message, and exit. You can still use the arrows to revisit presets before finishing.
 - **Home/End**, **Page Up/Down**, and **j/k** also navigate.
-- **r** restores the settings captured when the session opened and keeps the picker
+- **r** resets screen size and density to Android defaults and keeps the picker
   open. The highlighted row stays ready for the next test.
-- **q** or **Ctrl+C** exits and restores those starting settings, including existing
-  overrides. The `*` marker identifies the currently applied preset.
+- **q** or **Ctrl+C** exits and resets screen size and density to Android defaults.
+  The `*` marker identifies the currently applied preset.
+
+Every reset uses `wm size reset` and `wm density reset`, then verifies the result.
+Previous resolution/density values are never saved or reapplied. This also clears
+any display size or density overrides that existed before starting the picker.
 
 The list is ordered by approximate smallest width in density-independent pixels
 (dp), then by the longest side: `pixels × 160 / density`. It covers compact
 emulators, phone ratios from 16:9 to 21:9, roomier phones, 4:3/16:9/16:10 tablets,
 and a desktop emulator layout. Equal-width screens run from shorter to taller.
-The native display is restored with **r**, outside the preset cycle.
+The native display is reset with **r**, outside the preset sequence.
 
 These are representative layout targets, not exact models. The displayed dp values
 are rounded down and describe the full display; app content space also depends on
@@ -45,7 +51,7 @@ not change rotation settings, launch apps, or execute scenarios.
 
 The overrides approximate layout space; they do not reproduce another device's
 hardware, Android version, cutouts, or foldable features. Large tablet presets on a
-phone can make controls very small. Keep the laptop terminal available to restore.
+phone can make controls very small. Keep the laptop terminal available to reset.
 
 ## Device selection and recovery
 
@@ -58,21 +64,21 @@ macrion-screen --device emulator-5554
 macrion-screen --device 192.168.1.170:5555
 macrion-screen --list       # Print presets; no ADB access
 macrion-screen --demo       # Try the interactive picker; no ADB access
-macrion-screen --restore    # Recover after a failed/disconnected session
+macrion-screen --reset      # Reset to defaults after a failed/disconnected session
 ```
 
-Before the first change, the original settings are saved under
-`${XDG_STATE_HOME:-~/.local/state}/macrion-screen/`. A per-device lock prevents two
-pickers from competing. An unfinished journal is recovered on the next startup
-before a new session begins. On a disconnect, reconnect the **same physical device**
-and run `macrion-screen --restore`; use `--device SERIAL --restore` if necessary.
-The journal uses `ro.serialno` to follow devices across USB/wireless connections;
-devices without that property need the same ADB serial for recovery.
+A per-device lock under `${XDG_STATE_HOME:-~/.local/state}/macrion-screen/` prevents
+two pickers from competing. No display settings are stored there. Old snapshots
+from previous tool versions are discarded after a successful reset, without being
+read or reapplied. On a disconnect, reconnect the **same physical device** and run
+`macrion-screen --reset`; use `--device SERIAL --reset` if necessary. `--restore`
+remains an alias for `--reset` and always resets to defaults.
 
-Ctrl+C during application cancels the ADB child before restoration. During exit,
-further interrupts are ignored until the bounded restore attempt finishes. A
-forced kill or lost connection can prevent immediate restoration; the journal
-remains for recovery. A failed preset restores the session's starting settings.
+Ctrl+C during application cancels the ADB child before reset. Normal completion,
+q, Ctrl+C, SIGTERM, and terminal hangup all attempt a reset before exiting. During
+exit, further interrupts are ignored until the bounded reset attempt finishes.
+A forced kill or lost connection can prevent immediate reset; reconnect and use
+`--reset`. A failed preset also resets the screen to defaults.
 
 ## Verification
 
