@@ -2,6 +2,7 @@
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
 import pty
@@ -33,12 +34,51 @@ class FakeADB:
         self.fail_density = False
         self.ignore_size = False
         self.interrupt_density = False
+        self.identity = "physical-device-123"
+        self.model = screen.DEVICE_MODEL
+        self.preferences = {"system/font_scale": "1.15", "global/force_fsg_nav_bar": "1",
+                            "global/hide_gesture_line": "0", "secure/navigation_mode": "2"}
+        self.overlay_states = {p: False for p in (*screen.CUTOUTS.values(), *screen.NAV_OVERLAYS)}
+        self.overlay_states["com.android.systemui.gesture.line.overlay"] = True
+        self.overlay_states["unrelated.theme.overlay"] = True
+        self.fail_overlay = None
+        self.ignore_font = False
+        self.ignore_navigation = False
         self.calls = []
 
     def __call__(self, *args):
         self.calls.append(args)
+        command = args[3:] if args[:1] == ("-s",) and args[2] == "shell" else args
+        if args == ("devices",):
+            return "List of devices attached\n192.168.1.170:5555\tdevice\n"
+        if args[-2:] == ("getprop", "ro.product.device"):
+            return self.model
         if args[-2:] == ("getprop", "ro.serialno"):
-            return "physical-device-123"
+            return self.identity
+        if command[:2] == ("settings", "get"):
+            return self.preferences.get(f"{command[2]}/{command[3]}", "null")
+        if command[:2] in (("settings", "put"), ("settings", "delete")):
+            key = f"{command[2]}/{command[3]}"
+            value = "null" if command[1] == "delete" else command[4]
+            if key == "system/font_scale" and self.ignore_font:
+                return ""
+            self.preferences[key] = value
+            if key == "global/force_fsg_nav_bar" and not self.ignore_navigation:
+                self.preferences["secure/navigation_mode"] = "0" if value == "0" else "2"
+                for package in screen.NAV_OVERLAYS:
+                    self.overlay_states[package] = package == "com.android.systemui.gesture.line.overlay" and value == "1"
+            return ""
+        if command[:3] == ("cmd", "overlay", "list"):
+            return "android\n" + "\n".join(f"[{'x' if enabled else ' '}] {name}"
+                                           for name, enabled in self.overlay_states.items())
+        if command[:3] in (("cmd", "overlay", "enable"), ("cmd", "overlay", "disable")):
+            package = command[-1]
+            if package == self.fail_overlay:
+                raise screen.Failure("overlay operation failed")
+            self.overlay_states[package] = command[2] == "enable"
+            return ""
+        if command[:3] == ("cmd", "overlay", "lookup"):
+            return self.preferences["secure/navigation_mode"]
         if args[-2:] == ("wm", "size"):
             return f"Physical size: {self.physical_size}\n" + (f"Override size: {self.size}" if self.size else "")
         if args[-2:] == ("wm", "density"):
@@ -64,11 +104,19 @@ class SessionTests(unittest.TestCase):
         self.fake = FakeADB("1000x2000", 400)
         self.adb = patch.object(screen, "adb", self.fake)
         self.adb.start()
+        self.preferences = dict(self.fake.preferences)
+        self.overlays = dict(self.fake.overlay_states)
+        def immediate(check, label):
+            if not check():
+                raise screen.Failure(f"Device did not apply {label}")
+        self.wait = patch.object(screen, "wait_for", side_effect=immediate)
+        self.wait.start()
         self.session = screen.Session("usb-123", Path(self.directory.name))
 
     def tearDown(self):
         self.session.close()
         self.adb.stop()
+        self.wait.stop()
         self.directory.cleanup()
 
     def test_reset_discards_preexisting_overrides_after_multiple_presets(self):
@@ -80,9 +128,10 @@ class SessionTests(unittest.TestCase):
         self.assertIn(("-s", "usb-123", "shell", "wm", "density", "reset"), self.fake.calls)
 
     def test_no_initial_display_snapshot_is_read_or_saved(self):
-        self.assertEqual(self.fake.calls, [("-s", "usb-123", "shell", "getprop", "ro.serialno")])
+        self.assertFalse(any("wm" in call for call in self.fake.calls))
         self.session.apply(screen.PRESETS[0])
-        self.assertEqual(list(Path(self.directory.name).glob("*.json")), [])
+        recovery = json.loads(self.session.journal.read_text())
+        self.assertEqual(set(recovery), {"version", "identity_hash", "settings", "overlays", "mode"})
         self.assertFalse(hasattr(self.session, "original"))
 
     def test_final_emulator_preserves_portrait_phone_dimension_order(self):
@@ -126,6 +175,7 @@ class SessionTests(unittest.TestCase):
         try:
             replacement.reset()
             self.assertEqual((self.fake.size, self.fake.density), (None, None))
+            self.assertEqual(self.fake.preferences, self.preferences)
         finally:
             replacement.close()
 
@@ -143,6 +193,124 @@ class SessionTests(unittest.TestCase):
         self.session.reset()
         self.assertEqual((self.fake.size, self.fake.density), (None, None))
         self.assertFalse(self.session.legacy_journal.exists())
+
+    def test_every_preset_applies_its_full_environment_and_reset_restores_preferences(self):
+        for preset in screen.PRESETS:
+            with self.subTest(preset=preset.name):
+                self.session.apply(preset)
+                self.assertEqual(self.fake.preferences["system/font_scale"], str(preset.text / 100))
+                self.assertEqual(self.fake.preferences["secure/navigation_mode"], "0" if preset.navigation == "buttons" else "2")
+                for name, package in screen.CUTOUTS.items():
+                    self.assertEqual(self.fake.overlay_states[package], name == preset.cutout)
+                self.assertTrue(self.fake.overlay_states["unrelated.theme.overlay"])
+        self.session.reset()
+        self.assertEqual(self.fake.preferences, self.preferences)
+        self.assertEqual(self.fake.overlay_states, self.overlays)
+        self.assertFalse(self.session.journal.exists())
+
+    def test_original_preferences_survive_reset_then_new_sequence(self):
+        self.session.apply(screen.PRESETS[0])
+        self.session.reset()
+        self.session.apply(screen.PRESETS[-1])
+        self.session.reset()
+        self.assertEqual(self.fake.preferences, self.preferences)
+
+    def test_restore_original_button_navigation_and_hidden_indicator(self):
+        self.fake("-s", "usb-123", "shell", "settings", "put", "global", "force_fsg_nav_bar", "0")
+        self.fake.preferences["global/hide_gesture_line"] = "1"
+        original = dict(self.fake.preferences)
+        overlays = dict(self.fake.overlay_states)
+        self.session.apply(next(p for p in screen.PRESETS if p.navigation == "gestures"))
+        self.session.reset()
+        self.assertEqual(self.fake.preferences, original)
+        self.assertEqual(self.fake.overlay_states, overlays)
+
+    def test_journal_write_failure_prevents_device_mutations(self):
+        with patch.object(screen, "atomic_json", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.session.apply(screen.PRESETS[0])
+        self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
+        self.assertEqual(self.fake.preferences, self.preferences)
+        self.assertEqual(self.fake.overlay_states, self.overlays)
+
+    def test_normal_startup_recovers_before_showing_picker(self):
+        directory = Path(self.directory.name) / "macrion-screen"
+        interrupted = screen.Session("usb-123", directory)
+        try:
+            interrupted.apply(next(p for p in screen.PRESETS if p.text == 200))
+        finally:
+            interrupted.close()
+
+        def recovered_picker(*args):
+            self.assertEqual(self.fake.preferences, self.preferences)
+            self.assertEqual((self.fake.size, self.fake.density), (None, None))
+            return None
+
+        with patch.object(screen, "select_device", return_value="usb-123"), \
+                patch.object(screen.curses, "wrapper", side_effect=recovered_picker), \
+                patch.object(screen.shutil, "which", return_value="adb"), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(sys.stdout, "isatty", return_value=True), \
+                patch.dict(os.environ, {"XDG_STATE_HOME": self.directory.name}), \
+                patch("builtins.print"):
+            screen.run(unittest.mock.Mock(list=False, demo=False, restore=False, device=None))
+        self.assertEqual(list(directory.glob("*.environment.json")), [])
+
+    def test_partial_overlay_failure_still_resets_display_and_restores_text_navigation(self):
+        self.session.apply(next(p for p in screen.PRESETS if p.text == 200))
+        self.fake.fail_overlay = screen.CUTOUTS["double"]
+        with self.assertRaisesRegex(screen.Failure, "overlay operation failed"):
+            self.session.reset()
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
+        self.assertEqual(self.fake.preferences, self.preferences)
+        self.assertTrue(self.session.journal.exists())
+        self.fake.fail_overlay = None
+        self.session.reset()
+        self.assertFalse(self.session.journal.exists())
+
+    def test_rejected_font_scale_and_navigation_are_detected(self):
+        self.fake.ignore_font = True
+        with self.assertRaisesRegex(screen.Failure, "text scale"):
+            self.session.apply(screen.PRESETS[0])
+        self.fake.ignore_font = False
+        self.fake.ignore_navigation = True
+        with self.assertRaisesRegex(screen.Failure, "navigation mode"):
+            self.session.apply(screen.PRESETS[0])
+        self.fake.ignore_navigation = False
+        self.session.reset()
+
+    def test_missing_cutout_is_rejected_before_any_mutation(self):
+        del self.fake.overlay_states[screen.CUTOUTS["tall"]]
+        with self.assertRaisesRegex(screen.Failure, "unavailable"):
+            self.session.apply(screen.PRESETS[0])
+        self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
+        self.assertEqual(self.fake.preferences, self.preferences)
+        self.assertFalse(self.session.journal.exists())
+
+    def test_corrupt_environment_cannot_modify_device_or_be_discarded(self):
+        self.session.journal.write_text('{"version":1,"settings":{}}')
+        count = len(self.fake.calls)
+        with self.assertRaises(screen.Failure):
+            self.session.reset()
+        self.assertEqual(len(self.fake.calls), count)
+        self.assertTrue(self.session.journal.exists())
+
+    def test_different_phone_cannot_use_personalized_presets(self):
+        self.fake.model = "other-phone"
+        with self.assertRaisesRegex(screen.Failure, "personalized"):
+            screen.Session("other-transport", Path(self.directory.name))
+
+    def test_same_model_different_identity_cannot_replace_primary_phone(self):
+        self.fake.identity = "different-device"
+        with self.assertRaisesRegex(screen.Failure, "bound primary"):
+            screen.Session("other-transport", Path(self.directory.name))
+
+    def test_corrupt_primary_binding_is_reported_without_device_changes(self):
+        self.session.close()
+        self.session.binding.write_text("invalid binding")
+        with self.assertRaisesRegex(screen.Failure, "Cannot read primary phone binding"):
+            screen.Session("usb-123", Path(self.directory.name))
+        self.assertEqual((self.fake.size, self.fake.density), ("1000x2000", 400))
 
     def test_missing_physical_values_are_rejected(self):
         with self.assertRaises(screen.Failure):
@@ -166,7 +334,7 @@ class SessionTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 screen.run(args)
         self.assertEqual((self.fake.size, self.fake.density), (None, None))
-        self.assertEqual(list((Path(self.directory.name) / "macrion-screen").glob("*.json")), [])
+        self.assertEqual(list((Path(self.directory.name) / "macrion-screen").glob("*.environment.json")), [])
 
     def test_run_reports_failed_exit_and_reset_command_recovers(self):
         def disconnected_picker(window_function, serial, session):
@@ -189,7 +357,7 @@ class SessionTests(unittest.TestCase):
             args.restore = True
             screen.run(args)
         self.assertEqual((self.fake.size, self.fake.density), (None, None))
-        self.assertEqual(list((Path(self.directory.name) / "macrion-screen").glob("*.json")), [])
+        self.assertEqual(list((Path(self.directory.name) / "macrion-screen").glob("*.environment.json")), [])
 
     def test_normal_completion_resets_before_printing_success(self):
         def completed_picker(window_function, serial, session):
@@ -233,13 +401,22 @@ class SessionTests(unittest.TestCase):
 
 
 class PickerTests(unittest.TestCase):
+    def test_catalog_is_representative_and_bounded(self):
+        self.assertEqual(len(screen.PRESETS), 22)
+        self.assertEqual({p.cutout for p in screen.PRESETS}, {"native", *screen.CUTOUTS})
+        self.assertEqual({p.navigation for p in screen.PRESETS}, {"gestures", "buttons"})
+        self.assertEqual(max(p.text for p in screen.PRESETS), 200)
+        counts = {name: sum(p.cutout == name for p in screen.PRESETS) for name in ("native", *screen.CUTOUTS)}
+        self.assertGreater(counts["hole"], max(value for name, value in counts.items() if name != "hole"))
+        self.assertTrue(all(p.cutout == "native" for p in screen.PRESETS if p.name.startswith("Emulator")))
+
     def test_presets_sort_by_content_capacity_then_long_side(self):
         keys = [preset.sort_key for preset in screen.PRESETS]
         self.assertEqual(keys, sorted(keys))
         self.assertEqual(int(min(screen.PRESETS[0].dp)), 320)
         self.assertEqual(int(min(screen.PRESETS[-1].dp)), 1080)
 
-    def test_enter_after_fifteenth_finishes_without_reapplying_first(self):
+    def test_enter_after_final_preset_finishes_without_reapplying_first(self):
         class Window:
             def keypad(self, enabled):
                 pass
@@ -286,6 +463,16 @@ class PickerTests(unittest.TestCase):
                 patch("builtins.print"):
             screen.run(unittest.mock.Mock(list=True))
 
+    def test_offline_primary_never_falls_back_to_another_phone(self):
+        calls = []
+        def adb(*args):
+            calls.append(args)
+            return "List of devices attached\nolder-phone\tdevice\n" if args == ("devices",) else "unable to connect"
+        with patch.object(screen, "adb", side_effect=adb):
+            with self.assertRaisesRegex(screen.Failure, "Primary phone"):
+                screen.select_device(None)
+        self.assertEqual(calls, [("devices",), ("connect", screen.DEFAULT_DEVICE), ("devices",)])
+
     def test_real_terminal_demo_enter_and_ctrl_c(self):
         self.check_terminal_demo(complete=False)
 
@@ -315,7 +502,7 @@ class PickerTests(unittest.TestCase):
             os.write(master, b"\n")
             until(b"Demo: Applied Emulator compact 3:2")
             os.write(master, b"\n")
-            until(b"Phone 16:9. Enter")
+            until(b"Fold cover narrow. Enter")
             if complete:
                 os.write(master, b"\n" * (len(screen.PRESETS) - 1))
                 until(b"Demo complete.")

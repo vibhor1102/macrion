@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import fcntl
 from fractions import Fraction
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -14,9 +15,21 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import time
 
 
 DEFAULT_DEVICE = "192.168.1.170:5555"
+DEVICE_MODEL = "haydnin"
+CUTOUTS = {name: f"com.android.internal.display.cutout.emulation.{name}"
+           for name in ("corner", "double", "hole", "tall", "waterfall")}
+NAV_OVERLAYS = {"com.android.systemui.gesture.line.overlay",
+                "com.android.internal.systemui.navbar.threebutton",
+                "com.android.internal.systemui.navbar.gestural",
+                *(f"com.android.internal.systemui.navbar.gestural_{name}_back"
+                  for name in ("narrow", "wide", "extra_wide"))}
+PREFERENCES = (("system", "font_scale"), ("global", "force_fsg_nav_bar"),
+               ("global", "hide_gesture_line"), ("secure", "navigation_mode"))
 
 
 class Failure(Exception):
@@ -29,6 +42,9 @@ class Preset:
     width: int
     height: int
     density: int
+    cutout: str = "native"
+    text: int = 100
+    navigation: str = "gestures"
 
     @property
     def dp(self):
@@ -40,28 +56,35 @@ class Preset:
 
     def row(self):
         width, height = self.dp
-        return (f"{int(min(self.dp)):4}dp  {self.name:<24} "
-                f"{self.width:4}x{self.height:<4}  {self.density:3}dpi  "
-                f"{int(width)}x{int(height)}dp")
+        return (f"{round(min(self.dp)):4}dp  {self.name:<27} "
+                f"{round(width):4}x{round(height):<4}dp  {self.cutout:<9} "
+                f"{self.text:3}%  {self.navigation}")
 
 
 # Representative layout targets, not claims about particular device models.
 PRESETS = tuple(sorted((
-    Preset("Emulator compact 3:2", 320, 480, 160),
-    Preset("Phone 16:9", 720, 1280, 320),
-    Preset("Phone 18:9", 1080, 2160, 480),
-    Preset("Phone 19.5:9", 1080, 2340, 480),
-    Preset("Phone 20:9", 1080, 2400, 480),
-    Preset("Phone 21:9", 1080, 2520, 480),
-    Preset("Phone roomy 20:9", 1080, 2400, 440),
-    Preset("Phone wide 16:9", 1440, 2560, 560),
-    Preset("Phone large 20:9", 1080, 2400, 400),
-    Preset("Tablet compact 4:3", 1200, 1600, 320),
-    Preset("Tablet compact 16:10", 1200, 1920, 320),
-    Preset("Tablet 16:9", 1440, 2560, 320),
-    Preset("Tablet 4:3", 1536, 2048, 320),
-    Preset("Tablet large 16:10", 1600, 2560, 320),
-    Preset("Emulator large 16:9", 1080, 1920, 160),
+    Preset("Emulator compact 3:2", 320, 480, 160, navigation="buttons"),
+    Preset("Fold cover narrow", 640, 1708, 320, "hole"),
+    Preset("Phone older 16:9", 720, 1280, 320, navigation="buttons"),
+    Preset("Phone budget notch", 720, 1560, 320, "tall", navigation="buttons"),
+    Preset("Phone standard 20:9", 1080, 2400, 480, "hole"),
+    Preset("Phone corner camera", 1080, 2400, 480, "corner", 125),
+    Preset("Phone larger text", 1080, 2400, 480, "hole", 150, "buttons"),
+    Preset("Phone tall 21:9", 1080, 2520, 480, "hole"),
+    Preset("Fold cover extra tall", 720, 2000, 320, "hole"),
+    Preset("Phone curved edges", 1080, 2400, 440, "waterfall"),
+    Preset("Phone roomy", 1080, 2400, 440, "hole"),
+    Preset("Fold cover near square", 800, 880, 320),
+    Preset("Fold cover short and wide", 800, 1280, 320, "hole"),
+    Preset("Phone large", 1080, 2400, 400, "hole", 125),
+    Preset("Phone maximum text", 1080, 2400, 400, text=200),
+    Preset("Phone double cutout test", 1080, 2400, 400, "double"),
+    Preset("Tablet compact", 1200, 1920, 320, navigation="buttons"),
+    Preset("Fold inner near square", 1200, 1320, 320, "hole"),
+    Preset("Fold inner wide", 1440, 1920, 320),
+    Preset("Tablet classic 4:3", 1536, 2048, 320, text=150, navigation="buttons"),
+    Preset("Tablet large camera cutout", 1600, 2560, 320, "hole"),
+    Preset("Emulator large 16:9", 1080, 1920, 160, navigation="buttons"),
 ), key=lambda preset: preset.sort_key))
 
 
@@ -139,22 +162,155 @@ def write_display(serial, size=None, density=None):
         raise Failure(f"Device did not accept display settings: {actual.effective}")
 
 
+def atomic_json(path, data):
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".screen-")
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump(data, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def wait_for(check, label):
+    deadline = time.monotonic() + 6
+    while True:
+        if check():
+            return
+        if time.monotonic() >= deadline:
+            raise Failure(f"Device did not apply {label}")
+        time.sleep(0.2)
+
+
 class Session:
     def __init__(self, serial, directory):
         self.serial = serial
+        if self.shell("getprop", "ro.product.device") != DEVICE_MODEL:
+            raise Failure(f"This personalized tool requires the {DEVICE_MODEL} phone")
         # The lock follows the physical device across USB and wireless transports.
-        self.identity = adb("-s", serial, "shell", "getprop", "ro.serialno") or serial
+        self.identity = self.shell("getprop", "ro.serialno")
+        if not self.identity:
+            raise Failure("Cannot identify the primary phone; no settings changed")
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         key = hashlib.sha256(self.identity.encode()).hexdigest()
         self.legacy_journal = directory / f"{key}.json"
+        self.journal = directory / f"{key}.environment.json"
+        self.binding = directory / "primary-device.json"
+        self.environment = None
         self.lock = (directory / f"{key}.lock").open("a")
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             self.lock.close()
             raise Failure("Another macrion-screen session is using this device") from None
+        try:
+            if self.binding.exists():
+                try:
+                    binding = json.loads(self.binding.read_text())
+                except ValueError:
+                    raise Failure(f"Cannot read primary phone binding: {self.binding}") from None
+                if binding != {"identity_hash": key}:
+                    raise Failure("Selected device is not the bound primary phone")
+            else:
+                atomic_json(self.binding, {"identity_hash": key})
+        except BaseException:
+            self.lock.close()
+            raise
+
+    def shell(self, *args):
+        return adb("-s", self.serial, "shell", *args)
+
+    def overlays(self):
+        return {name: flag == "x" for flag, name in re.findall(
+            r"^\[([ x])\] (.+)$", self.shell("cmd", "overlay", "list", "--user", "0", "android"), re.M)}
+
+    def setting(self, namespace, key):
+        return self.shell("settings", "get", namespace, key)
+
+    def put_setting(self, namespace, key, value):
+        if self.setting(namespace, key) == value:
+            return
+        if value == "null":
+            self.shell("settings", "delete", namespace, key)
+        else:
+            self.shell("settings", "put", namespace, key, value)
+
+    def navigation_mode(self):
+        return self.shell("cmd", "overlay", "lookup", "android", "android:integer/config_navBarInteractionMode")
+
+    def begin(self):
+        if self.environment is not None:
+            return
+        if self.journal.exists():
+            raise Failure("An unfinished session needs --reset before applying presets")
+        overlays = self.overlays()
+        missing = set(CUTOUTS.values()) - overlays.keys()
+        if missing:
+            raise Failure("Required cutout overlays unavailable: " + ", ".join(sorted(missing)))
+        environment = {
+            "version": 1, "identity_hash": hashlib.sha256(self.identity.encode()).hexdigest(),
+            "settings": {f"{ns}/{key}": self.setting(ns, key) for ns, key in PREFERENCES},
+            "overlays": {name: overlays[name] for name in NAV_OVERLAYS if name in overlays},
+            "mode": self.navigation_mode(),
+        }
+        self.validate_environment(environment)
+        atomic_json(self.journal, environment)  # Persist before the first device change.
+        self.environment = environment
+
+    def validate_environment(self, data):
+        try:
+            if data["version"] != 1 or data["identity_hash"] != hashlib.sha256(self.identity.encode()).hexdigest():
+                raise ValueError("device or version mismatch")
+            settings = data["settings"]
+            if set(settings) != {f"{ns}/{key}" for ns, key in PREFERENCES}:
+                raise ValueError("unexpected preferences")
+            font = settings["system/font_scale"]
+            if font != "null" and (not isinstance(font, str) or not re.fullmatch(r"\d+(\.\d+)?", font)
+                                   or not 0.5 <= float(font) <= 3):
+                raise ValueError("invalid font scale")
+            for key in ("global/force_fsg_nav_bar", "global/hide_gesture_line"):
+                if settings[key] not in ("0", "1", "null"):
+                    raise ValueError("invalid Xiaomi preference")
+            if settings["secure/navigation_mode"] not in ("0", "2", "null") or data["mode"] not in ("0", "2"):
+                raise ValueError("unsupported navigation mode")
+            if not data["overlays"] or not set(data["overlays"]).issubset(NAV_OVERLAYS):
+                raise ValueError("unexpected overlays")
+            if any(type(value) is not bool for value in data["overlays"].values()):
+                raise ValueError("invalid overlay states")
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise Failure(f"Invalid environment recovery file: {error}") from None
+
+    def recover(self):
+        if self.journal.exists():
+            try:
+                data = json.loads(self.journal.read_text())
+            except ValueError as error:
+                raise Failure(f"Cannot read environment recovery file: {error}") from None
+            self.validate_environment(data)
+            self.environment = data
+            self.reset()
+            return True
+        return False
+
+    def cutout(self, name):
+        desired = CUTOUTS.get(name)
+        states = self.overlays()
+        # Never disable unrelated Android overlays (navigation/theme/etc.).
+        for package in CUTOUTS.values():
+            if states.get(package, False) and package != desired:
+                self.shell("cmd", "overlay", "disable", "--user", "0", package)
+        if desired and not states.get(desired, False):
+            self.shell("cmd", "overlay", "enable", "--user", "0", desired)
+
+        def applied():
+            current = self.overlays()
+            return all(current.get(package, False) == (package == desired) for package in CUTOUTS.values())
+        wait_for(applied, "cutout selection")
 
     def apply(self, preset):
+        self.begin()
         # wm size describes the unrotated display. Reversing its natural aspect
         # changes Android's portrait/landscape mapping, including cutout geometry.
         physical = DisplayState.read(self.serial).physical_size
@@ -163,9 +319,55 @@ class Session:
         if physical_width > physical_height:
             width, height = height, width
         write_display(self.serial, f"{width}x{height}", preset.density)
+        self.cutout(preset.cutout)
+        font = str(preset.text / 100)
+        self.put_setting("system", "font_scale", font)
+        wait_for(lambda: self.setting("system", "font_scale") == font, "text scale")
+        self.put_setting("global", "force_fsg_nav_bar", "0" if preset.navigation == "buttons" else "1")
+        wait_for(lambda: self.navigation_mode() == ("0" if preset.navigation == "buttons" else "2"),
+                 "navigation mode")
 
     def reset(self):
-        write_display(self.serial)
+        if self.environment is None and self.journal.exists():
+            self.recover()
+            return
+        errors = []
+
+        def attempt(action):
+            try:
+                action()
+            except (Failure, OSError) as error:
+                errors.append(str(error))
+
+        attempt(lambda: write_display(self.serial))
+        # Reset each cutout independently; failure in one must not block the others.
+        for package in CUTOUTS.values():
+            attempt(lambda package=package: self.shell("cmd", "overlay", "disable", "--user", "0", package))
+        if self.environment:
+            saved = self.environment
+            attempt(lambda: self.put_setting("global", "force_fsg_nav_bar", saved["settings"]["global/force_fsg_nav_bar"]))
+            for package, enabled in saved["overlays"].items():
+                attempt(lambda package=package, enabled=enabled: self.shell(
+                    "cmd", "overlay", "enable" if enabled else "disable", "--user", "0", package))
+            for ns, key in PREFERENCES:
+                attempt(lambda ns=ns, key=key: self.put_setting(ns, key, saved["settings"][f"{ns}/{key}"]))
+
+            def restored():
+                overlays = self.overlays()
+                return (self.navigation_mode() == saved["mode"]
+                        and all(self.setting(ns, key) == saved["settings"][f"{ns}/{key}"] for ns, key in PREFERENCES)
+                        and all(overlays.get(name) == enabled for name, enabled in saved["overlays"].items()))
+
+            attempt(lambda: wait_for(restored, "original text/navigation preferences"))
+
+        def native_cutout():
+            overlays = self.overlays()
+            return not any(overlays.get(p, False) for p in CUTOUTS.values())
+        attempt(lambda: wait_for(native_cutout, "native cutout"))
+        if errors:
+            raise Failure("; ".join(errors))
+        self.journal.unlink(missing_ok=True)
+        self.environment = None
         # Discard snapshots left by older versions; never read or restore them.
         self.legacy_journal.unlink(missing_ok=True)
 
@@ -174,7 +376,7 @@ class Session:
 
 
 def draw(window, title, rows, selected, active, status, footer,
-         subtitle="Order: smallest width in dp, then longest side. * = applied"):
+         subtitle="Order: smallest width in dp, then longest side. * = applied", detail=""):
     window.erase()
     height, width = window.getmaxyx()
 
@@ -191,12 +393,13 @@ def draw(window, title, rows, selected, active, status, footer,
     else:
         line(0, title, curses.A_BOLD)
         line(1, subtitle)
-        visible = height - 7
+        visible = height - 8
         start = max(0, min(selected - visible // 2, len(rows) - visible))
         for position in range(start, min(len(rows), start + visible)):
             marker = "*" if position == active else " "
             line(3 + position - start, f"{marker} {rows[position]}",
                  curses.A_REVERSE if position == selected else 0)
+        line(height - 4, detail)
         line(height - 3, status)
         line(height - 2, footer)
         line(height - 1, f"Selected {selected + 1}/{len(rows)} | Home/End, PgUp/PgDn, j/k also work")
@@ -231,13 +434,17 @@ def picker(window, serial, session=None, choices=None):
     if choices is not None:
         status = "Choose the device whose screen you want to test."
     rows = choices if choices is not None else [preset.row() for preset in PRESETS] + [
-        "Finish testing - reset screen to defaults and exit"]
+        "Finish testing - reset display, restore preferences, exit"]
     while True:
+        detail = ""
+        if choices is None and selected < len(PRESETS):
+            preset = PRESETS[selected]
+            detail = f"{preset.cutout} | {preset.text}% | {preset.navigation} | {preset.width}x{preset.height}px / {preset.density}dpi"
         draw(window, f"Macrion Screen | {serial}", rows, selected, active, status,
              "Up/Down: select | Enter: choose | q/Ctrl+C: exit" if choices is not None else
              "Up/Down: select | Enter: apply / finish | r: reset | q/Ctrl+C: exit",
              "Online ADB devices" if choices is not None else
-             "Order: smallest width in dp, then longest side. * = applied")
+             "Smallest width order | native = physical camera hole | * = applied", detail)
         key = window.getch()
         if key in (ord("q"), 3):
             return None
@@ -259,7 +466,7 @@ def picker(window, serial, session=None, choices=None):
                 except Failure as error:
                     session.reset()
                     active = None
-                    status = f"Failed; screen reset to defaults. {error}"
+                    status = f"Failed; display reset and preferences restored. {error}"
                     continue
             active = selected
             selected += 1
@@ -269,34 +476,28 @@ def picker(window, serial, session=None, choices=None):
             if session:
                 session.reset()
             active = None
-            status = "Screen reset to defaults. Enter resumes at the highlighted row."
+            status = "Display reset; text/navigation restored. Enter resumes at highlighted row."
         else:
             selected = move(key, selected, len(rows))
 
 
 def select_device(requested):
+    # Never silently select another connected phone when the primary is offline.
+    requested = requested or DEFAULT_DEVICE
     online = devices()
-    if requested:
-        if requested not in online and re.fullmatch(r"[A-Za-z0-9_.-]+:\d+", requested):
-            adb("connect", requested)
-            online = devices()
-        if requested not in online:
-            raise Failure(f"Device {requested} is offline or unauthorized; check adb devices")
-        return requested
-    if not online:
-        adb("connect", DEFAULT_DEVICE)
+    if requested not in online and re.fullmatch(r"[A-Za-z0-9_.-]+:\d+", requested):
+        adb("connect", requested)
         online = devices()
-    if not online:
-        raise Failure("No authorized ADB device. Enable USB/wireless debugging and retry")
-    if len(online) == 1:
-        return online[0]
-    return curses.wrapper(picker, "Choose an ADB device", choices=online)
+    if requested not in online:
+        raise Failure(f"Primary phone {requested} is offline or unauthorized; check wireless ADB")
+    return requested
 
 
 def run(args):
     if args.list:
-        print("Approximate smallest width | Preset | Resolution | Density | Logical size")
+        print("Smallest width | Preset | Logical size | Cutout | Text | Navigation")
         print("\n".join(preset.row() for preset in PRESETS))
+        print("Native means the physical camera hole remains. Pixel sizes/densities are shown in the picker.")
         return
     if not args.restore and (not sys.stdin.isatty() or not sys.stdout.isatty()):
         raise Failure("Open an interactive terminal, or use --list / --reset")
@@ -313,6 +514,13 @@ def run(args):
     session = Session(serial, directory)
     try:
         try:
+            recovered = session.recover()
+        except (Failure, OSError) as error:
+            raise Failure(f"Recovery incomplete: {error}\nRecovery file retained: {session.journal}\n"
+                          f"Reconnect this phone and retry macrion-screen --device {serial} --reset") from None
+        if recovered:
+            print("Recovered an interrupted session: display reset and text/navigation restored.")
+        try:
             completed = False if args.restore else curses.wrapper(picker, serial, session)
         finally:
             # Once quitting starts, finish the bounded reset rather than abandon it
@@ -321,7 +529,7 @@ def run(args):
                         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
             try:
                 try:
-                    print("Resetting screen size and density to Android defaults...", flush=True)
+                    print("Resetting display and restoring text/navigation preferences...", flush=True)
                 except OSError:
                     pass  # A closed terminal must not prevent the device reset.
                 try:
@@ -329,7 +537,7 @@ def run(args):
                 except (Failure, OSError) as error:
                     raise Failure(f"Reset incomplete: {error}\nReconnect this device and run "
                                   f"macrion-screen --device {serial} --reset") from None
-                print("Screen size and density reset to Android defaults.")
+                print("Display reset to Android defaults; text/navigation preferences restored.")
             finally:
                 for sig, handler in handlers.items():
                     signal.signal(sig, handler)
@@ -341,12 +549,12 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", metavar="SERIAL", help="Choose a USB, wireless or emulator ADB serial")
+    parser.add_argument("--device", metavar="SERIAL", help="Override the primary phone's ADB transport (same bound phone only)")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--list", action="store_true", help="Print sorted presets without contacting ADB")
     modes.add_argument("--demo", action="store_true", help="Try the terminal picker without contacting ADB")
     modes.add_argument("--reset", "--restore", dest="restore", action="store_true",
-                       help="Reset screen size and density to Android defaults")
+                       help="Reset display/cutouts and recover saved text/navigation preferences")
 
     def interrupted(signum, frame):
         raise KeyboardInterrupt

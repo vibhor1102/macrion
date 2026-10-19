@@ -1,100 +1,145 @@
 # Screen layout testing
 
-Run `macrion-screen` in a laptop terminal while inspecting Macrion on an ADB-connected
-phone, tablet, or emulator. This changes the target device's main display resolution
-and density through Android's `wm` commands. It affects the whole device, so stop
-running automation scenarios before changing screen sizes.
+Run `macrion-screen` in a laptop terminal while inspecting Macrion on the primary
+Xiaomi `haydnin` phone. The command applies 22 representative configurations of
+screen size, density, cutout, text scale, and navigation. These settings affect the
+whole phone; stop automation scenarios before testing.
 
-## Setup
+## Setup and device selection
 
 Python 3.10+ with curses and Android platform-tools (`adb`) are required. No pip
-packages are needed. From the repository root, install the command once:
+packages are needed. Install the command once from the repository root:
 
 ```sh
 mkdir -p ~/.local/bin
 ln -s "$PWD/scripts/macrion-screen" ~/.local/bin/macrion-screen
 ```
 
-Ensure `~/.local/bin` is on your PATH. You can also run `./scripts/macrion-screen`
-directly. USB debugging must be authorized; for emulators, start the emulator first.
-For wireless debugging, pair/connect the phone using ADB as usual.
+Ensure `~/.local/bin` is on PATH, or run `./scripts/macrion-screen` directly.
+The existing local command is a symlink, so repository updates take effect on the
+next invocation.
+
+The default target is `192.168.1.170:5555`. If it is offline, the tool tries to
+reconnect that endpoint and never silently chooses another connected phone.
+`--device SERIAL` can select a different ADB transport for the same physical
+phone, including USB. The device must report `haydnin`. On its first successful
+connection, the tool binds a hash of its hardware serial under
+`${XDG_STATE_HOME:-~/.local/state}/macrion-screen/primary-device.json`; a different
+phone is rejected even if it has the same model. A device lock prevents competing
+sessions across USB and wireless transports.
 
 ## Controls
 
-- **Up/Down** highlights any preset. The device changes only when you press Enter.
-- **Enter** applies the highlighted preset and advances the highlight to the next
-  row. After preset 15, the highlight advances to **Finish testing**. Inspect the
-  final preset, then press Enter once more to reset the screen, show a completion
-  message, and exit. You can still use the arrows to revisit presets before finishing.
+- **Up/Down** highlights a preset; **Enter** applies all its settings and advances.
 - **Home/End**, **Page Up/Down**, and **j/k** also navigate.
-- **r** resets screen size and density to Android defaults and keeps the picker
-  open. The highlighted row stays ready for the next test.
-- **q** or **Ctrl+C** exits and resets screen size and density to Android defaults.
-  The `*` marker identifies the currently applied preset.
+- The `*` identifies the applied preset. The highlight identifies the next action.
+- After the 22nd preset, the highlight advances to **Finish testing**. Inspect the
+  final configuration, then press Enter to reset, print completion, and exit.
+  Arrows can revisit earlier presets before finishing.
+- **r** resets the display and restores text/navigation preferences while keeping
+  the picker open. Enter resumes at the highlighted row.
+- **q** or **Ctrl+C** performs the same cleanup and exits.
 
-Every reset uses `wm size reset` and `wm density reset`, then verifies the result.
-Previous resolution/density values are never saved or reapplied. This also clears
-any display size or density overrides that existed before starting the picker.
+Rows show approximate smallest width, logical size, cutout, text percentage, and
+navigation mode. The selected row's details also show pixel resolution and dpi.
+Use a terminal roughly 100 columns wide to see every column; narrower terminals
+still show the selected configuration's details. Enter is disabled below 50
+columns or 10 rows so a hidden preset cannot be applied.
 
-The list is ordered by approximate smallest width in density-independent pixels
-(dp), then by the longest side: `pixels × 160 / density`. It covers compact
-emulators, phone ratios from 16:9 to 21:9, roomier phones, 4:3/16:9/16:10 tablets,
-and a large emulator layout. Equal-width screens run from shorter to taller.
-The native display is reset with **r**, outside the preset sequence.
+## Representative presets
 
-These are representative layout targets, not exact models. The displayed dp values
-are rounded down and describe the full display; app content space also depends on
-system bars, cutouts, windowing, and orientation. Android uses dp for screen layout
-qualifiers ([Android documentation](https://developer.android.com/develop/ui/views/layout/responsive-adaptive-design-with-views)).
-You can rotate the device normally to inspect landscape layouts. The utility does
-not change rotation settings, launch apps, or execute scenarios.
+The sequence is ordered by the shorter side in dp, then the longer side. Logical
+dimensions use `pixels × 160 / density`, rounded to the nearest integer for display.
+They describe the full display before system bars and cutout insets, not an app's
+available window. These are category representatives, not exact device replicas.
 
-The listed resolutions use portrait dimension order. When applying a preset, the
-utility matches the physical display's natural dimension order so Android keeps
-its normal portrait/landscape and cutout mapping. For example, the final emulator
-preset uses `1080x1920` at 160dpi on a portrait-native phone; rotating the phone to
-landscape gives `1920x1080`. On a landscape-native device, its unrotated override
-uses `1920x1080`. This does not save or restore any previous display settings.
+| Configuration | Approximate dp | Cutout | Text | Navigation |
+|---|---|---|---|---|
+| Emulator compact 3:2 | 320×480 | native | 100% | buttons |
+| Fold cover narrow | 320×854 | hole | 100% | gestures |
+| Phone older 16:9 | 360×640 | native | 100% | buttons |
+| Phone budget notch | 360×780 | tall | 100% | buttons |
+| Phone corner camera | 360×800 | corner | 125% | gestures |
+| Phone larger text | 360×800 | hole | 150% | buttons |
+| Phone standard 20:9 | 360×800 | hole | 100% | gestures |
+| Phone tall 21:9 | 360×840 | hole | 100% | gestures |
+| Fold cover extra tall | 360×1000 | hole | 100% | gestures |
+| Phone curved edges | 393×873 | waterfall | 100% | gestures |
+| Phone roomy | 393×873 | hole | 100% | gestures |
+| Fold cover near square | 400×440 | native | 100% | gestures |
+| Fold cover short and wide | 400×640 | hole | 100% | gestures |
+| Phone double cutout test | 432×960 | double | 100% | gestures |
+| Phone large | 432×960 | hole | 125% | gestures |
+| Phone maximum text | 432×960 | native | 200% | gestures |
+| Fold inner near square | 600×660 | hole | 100% | gestures |
+| Tablet compact | 600×960 | native | 100% | buttons |
+| Fold inner wide | 720×960 | native | 100% | gestures |
+| Tablet classic 4:3 | 768×1024 | native | 150% | buttons |
+| Tablet large camera cutout | 800×1280 | hole | 100% | gestures |
+| Emulator large 16:9 | 1080×1920 | native | 100% | buttons |
 
-The overrides approximate layout space; they do not reproduce another device's
-hardware, Android version, cutouts, or foldable features. Large tablet presets on a
-phone can make controls very small. Keep the laptop terminal available to reset.
+**Native** disables added cutout simulations; the physical centre camera hole
+remains. There is no no-cutout simulation in this firmware. **Waterfall** simulates
+edge insets. **Double** is a synthetic cutout stress case rather than a common
+phone model. The tool checks that all five simulation overlays are available
+before applying its first preset and only changes those cutout overlays.
 
-## Device selection and recovery
+Navigation uses Xiaomi's `force_fsg_nav_bar` preference and waits for Android's
+resolved mode to match. This was verified on this phone: gestures reserve 44px at
+native density and three buttons reserve 130px. System bars otherwise retain the
+firmware's own styling. Text scales are 100%, 125%, 150%, and 200%, assigned to a
+few presets rather than multiplying every combination.
 
-With one online device, selection is automatic. With several, an arrow-key device
-picker appears. With none, the utility attempts the configured development phone
-at `192.168.1.170:5555`. An explicit target is optional:
+Rotate the phone normally to test landscape. Presets preserve the physical
+display's natural dimension order; the final emulator target is `1080x1920` on
+this portrait-native phone, giving `1920x1080` after landscape rotation. Rotation
+preferences are not changed. Foldable targets simulate geometry, not hinges,
+posture, or actual cover-to-inner display switching. No CPU, RAM, network, RTL,
+keyboard, app-launch, or scenario controls are introduced.
+
+## Cleanup and recovery
+
+Resolution and density **always reset to Android defaults** through `wm size reset`
+and `wm density reset`. Their previous values are never saved or reapplied.
+Every added cutout simulation is disabled, returning to the physical cutout.
+The original text scale, Xiaomi navigation preferences, and navigation overlay
+states are restored and verified. This preserves gesture-indicator visibility.
+
+Before the first device change, only those text/navigation preferences are saved
+in a per-device `*.environment.json` file in the state directory. The same baseline
+is kept across all presets. Completion, q, Ctrl+C, SIGTERM, terminal hangup, and
+preset failure all attempt cleanup. The recovery file is removed only after all
+cleanup checks pass. Old files containing resolution/density snapshots are never
+read and are discarded after successful cleanup.
+
+If the phone disconnects or the process is forcibly killed, reconnect the same
+phone and run:
 
 ```sh
-macrion-screen --device emulator-5554
-macrion-screen --device 192.168.1.170:5555
-macrion-screen --list       # Print presets; no ADB access
-macrion-screen --demo       # Try the interactive picker; no ADB access
-macrion-screen --reset      # Reset to defaults after a failed/disconnected session
+macrion-screen --reset
+# Alternate transport for the same bound phone:
+macrion-screen --device SERIAL --reset
 ```
 
-A per-device lock under `${XDG_STATE_HOME:-~/.local/state}/macrion-screen/` prevents
-two pickers from competing. No display settings are stored there. Old snapshots
-from previous tool versions are discarded after a successful reset, without being
-read or reapplied. On a disconnect, reconnect the **same physical device** and run
-`macrion-screen --reset`; use `--device SERIAL --reset` if necessary. `--restore`
-remains an alias for `--reset` and always resets to defaults.
+The next normal startup also recovers an unfinished environment before opening
+the picker. Without an unfinished session, `--reset` resets resolution, density,
+and cutout simulations without changing text or navigation preferences.
+`--restore` remains an alias for `--reset`. Invalid recovery files are retained
+and reported instead of being applied or silently overwritten.
 
-Ctrl+C during application cancels the ADB child before reset. Normal completion,
-q, Ctrl+C, SIGTERM, and terminal hangup all attempt a reset before exiting. During
-exit, further interrupts are ignored until the bounded reset attempt finishes.
-A forced kill or lost connection can prevent immediate reset; reconnect and use
-`--reset`. A failed preset also resets the screen to defaults.
+During exit, repeated interrupts are ignored until the bounded cleanup attempt
+finishes. Each ADB command has a timeout, and independent cleanup operations are
+attempted even if another fails. A disconnect can prevent immediate cleanup;
+the tool reports the `--reset` recovery command and retains the baseline.
 
-## Verification
-
-Run the focused Python checks through the standard deployment helper:
+## Preview and verification
 
 ```sh
+macrion-screen --list   # Print the complete sequence without ADB
+macrion-screen --demo   # Interactive preview without ADB
 python3 scripts/deploy-debug.py --test-only --screen-tests
 ```
 
-These checks use simulated ADB and a local terminal demo. They do not assemble an
-APK or touch a device. The command is laptop tooling, so no APK installation is
-needed for changes to it.
+The focused checks use simulated ADB and real local terminal demos. They do not
+change the phone or assemble/install an APK. This is laptop tooling; no APK
+deployment is needed to use the updated command.
