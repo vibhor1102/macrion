@@ -295,6 +295,23 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len(self.fake.calls), count)
         self.assertTrue(self.session.journal.exists())
 
+    def test_interrupted_accessibility_cycle_recovers_on_new_session(self):
+        self.session.apply(screen.PRESETS[0])
+        target = "com.example.automation/.AccessService"
+        other = "com.other.reader/.AccessService"
+        self.fake.preferences["secure/enabled_accessibility_services"] = other
+        self.session.environment["app_services"] = [target]
+        screen.atomic_json(self.session.journal, self.session.environment)
+        self.session.close()
+        replacement = screen.Session("usb-123", Path(self.directory.name))
+        try:
+            self.assertTrue(replacement.recover())
+            self.assertEqual(set(replacement.enabled_services()), {target, other})
+            self.assertEqual(self.fake.preferences["secure/accessibility_enabled"], "1")
+            self.assertFalse(replacement.journal.exists())
+        finally:
+            replacement.close()
+
     def test_different_phone_cannot_use_personalized_presets(self):
         self.fake.model = "other-phone"
         with self.assertRaisesRegex(screen.Failure, "personalized"):
@@ -400,7 +417,124 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((self.fake.size, self.fake.density), (None, None))
 
 
+class AppRestartTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.session = object.__new__(screen.Session)
+        self.session.serial = "test-phone"
+        self.session.environment = {"version": 1}
+        self.session.journal = Path(self.directory.name) / "environment.json"
+        self.session.restart_package = None
+        self.session.launcher = None
+        self.target = "com.example.automation/.AccessService"
+        self.other = "com.other.reader/.AccessService"
+        self.preferences = {"enabled_accessibility_services": self.other + ":" + self.target,
+                            "accessibility_enabled": "1"}
+        self.calls = []
+        self.interrupt_stop = False
+        self.fail_restore = False
+
+        def shell(*args):
+            self.calls.append(args)
+            if args[:2] == ("settings", "get"):
+                return self.preferences.get(args[3], "null")
+            if args[:2] == ("settings", "put"):
+                if self.fail_restore and self.target in args[4]:
+                    raise screen.Failure("device offline")
+                self.preferences[args[3]] = args[4]
+                return ""
+            if args[:3] == ("cmd", "package", "resolve-activity"):
+                return "priority=0\ncom.example.automation/.Launcher"
+            if args[:2] == ("am", "force-stop"):
+                self.assertNotIn(self.target, self.session.enabled_services())
+                # Simulate another accessibility app enabled during the operation.
+                self.preferences["enabled_accessibility_services"] += ":com.new.reader/.Service"
+                if self.interrupt_stop:
+                    raise KeyboardInterrupt
+                return ""
+            if args[:2] == ("am", "start"):
+                self.assertIn(self.target, self.session.enabled_services())
+                return "Status: ok"
+            raise AssertionError(args)
+
+        self.session.shell = shell
+        def immediate(check, label):
+            if not check():
+                raise screen.Failure(label)
+        self.wait = patch.object(screen, "wait_for", side_effect=immediate)
+        self.wait.start()
+
+    def tearDown(self):
+        self.wait.stop()
+        self.directory.cleanup()
+
+    def test_restart_cycles_target_and_launches_without_disturbing_others(self):
+        self.session.configure_restart("com.example.automation")
+        self.session.restart_app()
+        self.assertEqual(set(self.session.enabled_services()),
+                         {self.target, self.other, "com.new.reader/.Service"})
+        self.assertNotIn("app_services", self.session.environment)
+        self.assertIn(("am", "force-stop", "--user", "0", "com.example.automation"), self.calls)
+        self.assertTrue(any(c[:2] == ("am", "start") for c in self.calls))
+
+    def test_ctrl_c_reenables_target_and_does_not_launch(self):
+        self.session.configure_restart("com.example.automation")
+        self.interrupt_stop = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.session.restart_app()
+        self.assertIn(self.target, self.session.enabled_services())
+        self.assertFalse(any(c[:2] == ("am", "start") for c in self.calls))
+
+    def test_disconnect_keeps_pending_service_recovery(self):
+        self.session.configure_restart("com.example.automation")
+        self.fail_restore = True
+        with self.assertRaisesRegex(screen.Failure, "offline"):
+            self.session.restart_app()
+        saved = json.loads(self.session.journal.read_text())
+        self.assertEqual(saved["app_services"], [self.target])
+        self.fail_restore = False
+        self.session.restore_app_services()
+        self.assertIn(self.target, self.session.enabled_services())
+
+    def test_disabled_accessibility_is_not_granted_silently(self):
+        self.preferences["enabled_accessibility_services"] = self.other
+        with self.assertRaisesRegex(screen.Failure, "Enable accessibility"):
+            self.session.configure_restart("com.example.automation")
+        self.assertFalse(any(c[:2] == ("settings", "put") for c in self.calls))
+
+    def test_invalid_package_rejected(self):
+        with self.assertRaises(screen.Failure):
+            self.session.configure_restart("com.example;reboot")
+        self.assertEqual(self.calls, [])
+
+    def test_only_enabled_service_can_be_cycled(self):
+        self.preferences["enabled_accessibility_services"] = self.target
+        self.session.configure_restart("com.example.automation")
+        self.session.restart_app()
+        self.assertIn(self.target, self.session.enabled_services())
+
+    def test_remote_shell_preserves_empty_values_and_nested_class_names(self):
+        process = unittest.mock.MagicMock()
+        process.__enter__.return_value = process
+        process.communicate.return_value = ("", "")
+        process.returncode = 0
+        with patch.object(screen.subprocess, "Popen", return_value=process) as popen:
+            screen.adb("-s", "phone", "shell", "settings", "put", "secure", "enabled_accessibility_services", "")
+            self.assertTrue(popen.call_args.args[0][-1].endswith(" ''"))
+            screen.adb("-s", "phone", "shell", "am", "start", "-n", "com.example/.Outer$Inner")
+            self.assertIn("'com.example/.Outer$Inner'", popen.call_args.args[0][-1])
+
+
 class PickerTests(unittest.TestCase):
+    def test_perfect_squares_are_forbidden_before_any_device_command(self):
+        with self.assertRaisesRegex(screen.Failure, "SystemUI"):
+            screen.Preset("Forbidden", 1000, 1000, 320)
+        with patch.object(screen, "adb") as adb:
+            with self.assertRaisesRegex(screen.Failure, "SystemUI"):
+                screen.write_display("phone", "1000x1000", 320)
+        adb.assert_not_called()
+        self.assertTrue(all(p.width != p.height for p in screen.PRESETS))
+
     def test_catalog_is_representative_and_bounded(self):
         self.assertEqual(len(screen.PRESETS), 22)
         self.assertEqual({p.cutout for p in screen.PRESETS}, {"native", *screen.CUTOUTS})

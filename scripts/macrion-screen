@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -36,6 +37,14 @@ class Failure(Exception):
     pass
 
 
+def require_non_square(width, height):
+    # Device safety invariant: the user's haydnin firmware crashes SystemUI when
+    # wm size has identical dimensions. NEVER add a perfect 1:1 square preset.
+    # Near-square targets (e.g. 400x440dp) are intentional and must stay unequal.
+    if width == height:
+        raise Failure("Perfect 1:1 square sizes are forbidden: this phone's OS crashes SystemUI")
+
+
 @dataclass(frozen=True)
 class Preset:
     name: str
@@ -45,6 +54,9 @@ class Preset:
     cutout: str = "native"
     text: int = 100
     navigation: str = "gestures"
+
+    def __post_init__(self):
+        require_non_square(self.width, self.height)
 
     @property
     def dp(self):
@@ -89,6 +101,11 @@ PRESETS = tuple(sorted((
 
 
 def adb(*args):
+    # adb shell reparses its arguments remotely. Preserve empty service lists and
+    # literal '$' in nested Android component names rather than shell-expanding them.
+    if "shell" in args:
+        index = args.index("shell")
+        args = (*args[:index + 1], " ".join(shlex.quote(str(arg)) for arg in args[index + 1:]))
     try:
         # Own the child so an interrupt cannot leave a late wm mutation racing reset.
         with subprocess.Popen(["adb", *args], stdout=subprocess.PIPE,
@@ -147,6 +164,8 @@ class DisplayState:
 
 
 def write_display(serial, size=None, density=None):
+    if size is not None:
+        require_non_square(*map(int, size.split("x")))
     errors = []
     # Attempt both reset commands even if one fails.
     for setting, value in (("size", size), ("density", density)):
@@ -199,6 +218,8 @@ class Session:
         self.journal = directory / f"{key}.environment.json"
         self.binding = directory / "primary-device.json"
         self.environment = None
+        self.restart_package = None
+        self.launcher = None
         self.lock = (directory / f"{key}.lock").open("a")
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -240,6 +261,61 @@ class Session:
     def navigation_mode(self):
         return self.shell("cmd", "overlay", "lookup", "android", "android:integer/config_navBarInteractionMode")
 
+    def enabled_services(self):
+        value = self.setting("secure", "enabled_accessibility_services")
+        return [] if value in ("", "null") else [service for service in value.split(":") if service]
+
+    def configure_restart(self, package):
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", package):
+            raise Failure("--restart-app requires an exact Android package name")
+        output = self.shell("cmd", "package", "resolve-activity", "--brief", "--user", "0",
+                            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", package)
+        components = [line.strip() for line in output.splitlines()
+                      if re.fullmatch(re.escape(package) + r"/[A-Za-z0-9_.$]+", line.strip())]
+        if not components:
+            raise Failure(f"No launcher activity found for {package}; no settings changed")
+        if not any(service.startswith(package + "/") for service in self.enabled_services()):
+            raise Failure(f"Enable accessibility for {package} first; no settings changed")
+        self.restart_package, self.launcher = package, components[-1]
+
+    def restore_app_services(self):
+        pending = self.environment.get("app_services") if self.environment else None
+        if not pending:
+            return
+        # Merge with current services, not an old global snapshot: unrelated apps
+        # enabled/disabled by the user during this session must retain their state.
+        current = self.enabled_services()
+        merged = list(dict.fromkeys(current + pending))
+        self.put_setting("secure", "enabled_accessibility_services", ":".join(merged))
+        self.put_setting("secure", "accessibility_enabled", "1")
+        wait_for(lambda: set(pending).issubset(self.enabled_services()), "target accessibility services")
+        self.environment.pop("app_services")
+        atomic_json(self.journal, self.environment)
+
+    def restart_app(self):
+        if not self.restart_package:
+            return
+        package = self.restart_package
+        services = self.enabled_services()
+        target = [s for s in services if s.startswith(package + "/")]
+        if not target:
+            raise Failure(f"Accessibility for {package} is no longer enabled")
+        self.environment["app_services"] = target
+        atomic_json(self.journal, self.environment)
+        try:
+            remaining = [s for s in services if s not in target]
+            self.put_setting("secure", "enabled_accessibility_services", ":".join(remaining))
+            wait_for(lambda: not any(s.startswith(package + "/") for s in self.enabled_services()),
+                     "target accessibility disable")
+            self.shell("am", "force-stop", "--user", "0", package)
+        finally:
+            # Also runs on Ctrl+C. A disconnect retains the pending list for --reset.
+            self.restore_app_services()
+        result = self.shell("am", "start", "-W", "--user", "0", "-a", "android.intent.action.MAIN",
+                            "-c", "android.intent.category.LAUNCHER", "-n", self.launcher)
+        if "Error" in result or "Exception" in result:
+            raise Failure(f"Could not reopen {package}: {result}")
+
     def begin(self):
         if self.environment is not None:
             return
@@ -279,6 +355,13 @@ class Session:
                 raise ValueError("unexpected overlays")
             if any(type(value) is not bool for value in data["overlays"].values()):
                 raise ValueError("invalid overlay states")
+            if "app_services" in data:
+                services = data["app_services"]
+                if (not isinstance(services, list) or not services or
+                        any(not isinstance(s, str) or not re.fullmatch(
+                            r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+/[A-Za-z0-9_.$]+", s)
+                            for s in services) or len({s.split('/')[0] for s in services}) != 1):
+                    raise ValueError("invalid pending app services")
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise Failure(f"Invalid environment recovery file: {error}") from None
 
@@ -326,6 +409,7 @@ class Session:
         self.put_setting("global", "force_fsg_nav_bar", "0" if preset.navigation == "buttons" else "1")
         wait_for(lambda: self.navigation_mode() == ("0" if preset.navigation == "buttons" else "2"),
                  "navigation mode")
+        self.restart_app()
 
     def reset(self):
         if self.environment is None and self.journal.exists():
@@ -345,6 +429,7 @@ class Session:
             attempt(lambda package=package: self.shell("cmd", "overlay", "disable", "--user", "0", package))
         if self.environment:
             saved = self.environment
+            attempt(self.restore_app_services)
             attempt(lambda: self.put_setting("global", "force_fsg_nav_bar", saved["settings"]["global/force_fsg_nav_bar"]))
             for package, enabled in saved["overlays"].items():
                 attempt(lambda package=package, enabled=enabled: self.shell(
@@ -472,6 +557,8 @@ def picker(window, serial, session=None, choices=None):
             selected += 1
             action = "finish and reset" if selected == len(PRESETS) else "next"
             status = f"{'Demo: ' if session is None else ''}Applied {preset.name}. Enter: {action}; arrows: jump."
+            if session and isinstance(getattr(session, "restart_package", None), str):
+                status = f"App reopened; reload/play your macro. Enter: {action}; arrows: jump."
         elif key == ord("r") and choices is None:
             if session:
                 session.reset()
@@ -520,6 +607,9 @@ def run(args):
                           f"Reconnect this phone and retry macrion-screen --device {serial} --reset") from None
         if recovered:
             print("Recovered an interrupted session: display reset and text/navigation restored.")
+        restart_package = getattr(args, "restart_app", None)
+        if isinstance(restart_package, str) and not args.restore:
+            session.configure_restart(restart_package)
         try:
             completed = False if args.restore else curses.wrapper(picker, serial, session)
         finally:
@@ -550,6 +640,8 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", metavar="SERIAL", help="Override the primary phone's ADB transport (same bound phone only)")
+    parser.add_argument("--restart-app", metavar="PACKAGE",
+                        help="After each preset, force-stop this app, cycle its enabled accessibility services, and reopen it")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--list", action="store_true", help="Print sorted presets without contacting ADB")
     modes.add_argument("--demo", action="store_true", help="Try the terminal picker without contacting ADB")

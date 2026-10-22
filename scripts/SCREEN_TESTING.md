@@ -48,6 +48,11 @@ columns or 10 rows so a hidden preset cannot be applied.
 
 ## Representative presets
 
+**Never add a perfect 1:1 square preset.** The user has observed a critical OS bug
+on this phone: equal display width and height trigger a SystemUI crash. This is a
+device safety rule, enforced both when constructing presets and before sending
+an explicit `wm size` override. Near-square sizes must keep unequal dimensions.
+
 The sequence is ordered by the shorter side in dp, then the longer side. Logical
 dimensions use `pixels × 160 / density`, rounded to the nearest integer for display.
 They describe the full display before system bars and cutout insets, not an app's
@@ -95,7 +100,8 @@ display's natural dimension order; the final emulator target is `1080x1920` on
 this portrait-native phone, giving `1920x1080` after landscape rotation. Rotation
 preferences are not changed. Foldable targets simulate geometry, not hinges,
 posture, or actual cover-to-inner display switching. No CPU, RAM, network, RTL,
-keyboard, app-launch, or scenario controls are introduced.
+keyboard, or macro-execution controls are introduced. App launching is opt-in as
+described below.
 
 ## Cleanup and recovery
 
@@ -131,6 +137,36 @@ During exit, repeated interrupts are ignored until the bounded cleanup attempt
 finishes. Each ADB command has a timeout, and independent cleanup operations are
 attempted even if another fails. A disconnect can prevent immediate cleanup;
 the tool reports the `--reset` recovery command and retains the baseline.
+
+## Optional app restart and accessibility cycle
+
+Some automation apps cache the old screen resolution until restarted. To reopen
+one after each preset with its accessibility service freshly enabled, provide its
+exact installed package name:
+
+```sh
+macrion-screen --restart-app com.kok_emm.mobile
+macrion-screen --restart-app io.github.vibhor1102.macrion
+macrion-screen --restart-app io.github.vibhor1102.macrion.debug
+```
+
+The first example is Macrorify; the others are Macrion's normal and debug packages.
+The app must be installed with a launcher activity and have its accessibility
+service enabled already. The tool checks this before the first preset. It does
+not grant accessibility to a previously disabled app.
+
+After applying each preset's full environment, this optional mode disables only
+the selected package's enabled accessibility service entries, force-stops that
+package, re-enables those entries, and opens its launcher activity explicitly.
+It preserves other apps' accessibility entries, including changes made during the
+session. Android reconnects the service as the app restarts. No app data or macro
+configuration is cleared. You load and play the macro manually, then minimize the
+app to return to the game. The script does not automate those actions.
+
+Pending target service entries are recorded before disabling them and restored
+on cancellation or `--reset` after a disconnect. The app is reopened only after
+successful preset application; exiting or resetting does not automatically launch
+it. Without `--restart-app`, no apps or accessibility services are restarted.
 
 ## Preview and verification
 
