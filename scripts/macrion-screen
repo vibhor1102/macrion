@@ -193,8 +193,8 @@ def atomic_json(path, data):
         Path(name).unlink(missing_ok=True)
 
 
-def wait_for(check, label):
-    deadline = time.monotonic() + 6
+def wait_for(check, label, timeout=6):
+    deadline = time.monotonic() + timeout
     while True:
         if check():
             return
@@ -292,6 +292,34 @@ class Session:
         self.environment.pop("app_services")
         atomic_json(self.journal, self.environment)
 
+    def app_services_bound(self, services):
+        def canonical(component):
+            package, name = component.split("/", 1)
+            return package + "/" + (package + name if name.startswith(".") else name)
+
+        output = self.shell("dumpsys", "activity", "services", self.restart_package)
+        # Only inspect active user-0 records. Historical DEAD connections and
+        # enabled-services preferences do not prove a live binding exists.
+        active = re.search(r"User 0 active services:(.*?)(?=\n  (?:User \d|Connection bindings|Restarting|Pending)|\Z)",
+                           output, re.S)
+        if not active:
+            return False
+        bound = set()
+        for record in re.split(r"(?m)^  \* ServiceRecord", active[1])[1:]:
+            component = re.match(r"\{[^\n]*\bu0\s+([^\s}]+/[^\s}]+)\}", record)
+            if not component or "permission=android.permission.BIND_ACCESSIBILITY_SERVICE" not in record:
+                continue
+            bindings = record.split("Bindings:", 1)
+            if len(bindings) != 2 or not re.search(r"(?m)^\s+app=ProcessRecord\{", record):
+                continue
+            for binding in re.split(r"\* IntentBindRecord", bindings[1])[1:]:
+                if (re.search(r"binder=android\.os\.[^\s]+", binding)
+                        and re.search(r"requested=true\s+received=true\s+hasBound=true\b", binding)
+                        and re.search(r"Client AppBindRecord\{[^\n]*:system/1000\}", binding)):
+                    bound.add(canonical(component[1]))
+                    break
+        return {canonical(service) for service in services}.issubset(bound)
+
     def restart_app(self):
         if not self.restart_package:
             return
@@ -311,6 +339,8 @@ class Session:
         finally:
             # Also runs on Ctrl+C. A disconnect retains the pending list for --reset.
             self.restore_app_services()
+        wait_for(lambda: self.app_services_bound(target),
+                 f"accessibility binding for {package}; app not opened", timeout=10)
         result = self.shell("am", "start", "-W", "--user", "0", "-a", "android.intent.action.MAIN",
                             "-c", "android.intent.category.LAUNCHER", "-n", self.launcher)
         if "Error" in result or "Exception" in result:

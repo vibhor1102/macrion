@@ -433,6 +433,7 @@ class AppRestartTests(unittest.TestCase):
         self.calls = []
         self.interrupt_stop = False
         self.fail_restore = False
+        self.bound = True
 
         def shell(*args):
             self.calls.append(args)
@@ -445,6 +446,8 @@ class AppRestartTests(unittest.TestCase):
                 return ""
             if args[:3] == ("cmd", "package", "resolve-activity"):
                 return "priority=0\ncom.example.automation/.Launcher"
+            if args[:3] == ("dumpsys", "activity", "services"):
+                return self.binding_dump()
             if args[:2] == ("am", "force-stop"):
                 self.assertNotIn(self.target, self.session.enabled_services())
                 # Simulate another accessibility app enabled during the operation.
@@ -454,15 +457,57 @@ class AppRestartTests(unittest.TestCase):
                 return ""
             if args[:2] == ("am", "start"):
                 self.assertIn(self.target, self.session.enabled_services())
+                self.assertTrue(self.bound)
                 return "Status: ok"
             raise AssertionError(args)
 
         self.session.shell = shell
-        def immediate(check, label):
+        def immediate(check, label, timeout=6):
             if not check():
                 raise screen.Failure(label)
         self.wait = patch.object(screen, "wait_for", side_effect=immediate)
         self.wait.start()
+
+    def binding_dump(self):
+        return ("ACTIVITY MANAGER SERVICES\n  User 0 active services:\n"
+                "  * ServiceRecord{abc u0 com.example.automation/.AccessService}\n"
+                "    permission=android.permission.BIND_ACCESSIBILITY_SERVICE\n"
+                "    app=ProcessRecord{abc 123:com.example.automation/u0a123}\n"
+                "    Bindings:\n    * IntentBindRecord{123 CREATE}:\n"
+                "      binder=android.os.BinderProxy@123\n"
+                f"      requested=true received={'true' if self.bound else 'false'} hasBound=true doRebind=false\n"
+                "      * Client AppBindRecord{123 ProcessRecord{123 456:system/1000}}\n"
+                "  Connection bindings to services:\n")
+
+    def test_enabled_but_unbound_service_prevents_launch(self):
+        self.session.configure_restart("com.example.automation")
+        self.bound = False
+        with self.assertRaisesRegex(screen.Failure, "accessibility binding"):
+            self.session.restart_app()
+        self.assertIn(self.target, self.session.enabled_services())
+        self.assertFalse(any(c[:2] == ("am", "start") for c in self.calls))
+        self.assertEqual(screen.wait_for.call_args.kwargs["timeout"], 10)
+
+    def test_binding_accepts_full_component_names_and_rejects_dead_records(self):
+        self.session.restart_package = "com.example.automation"
+        self.assertTrue(self.session.app_services_bound(["com.example.automation/com.example.automation.AccessService"]))
+        self.assertFalse(self.session.app_services_bound(["com.example.automation/.AnotherService"]))
+        dump = self.binding_dump().replace("  User 0 active services:", "  Restarting services:")
+        with patch.object(self.session, "shell", return_value=dump):
+            self.assertFalse(self.session.app_services_bound([self.target]))
+
+    def test_launch_waits_for_delayed_binding(self):
+        self.session.configure_restart("com.example.automation")
+        self.bound = False
+        def polling(check, label, timeout=6):
+            if "accessibility binding" in label:
+                self.assertFalse(check())
+                self.assertFalse(any(c[:2] == ("am", "start") for c in self.calls))
+                self.bound = True
+            self.assertTrue(check())
+        screen.wait_for.side_effect = polling
+        self.session.restart_app()
+        self.assertTrue(any(c[:2] == ("am", "start") for c in self.calls))
 
     def tearDown(self):
         self.wait.stop()

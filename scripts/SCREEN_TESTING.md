@@ -159,7 +159,13 @@ After applying each preset's full environment, this optional mode disables only
 the selected package's enabled accessibility service entries, force-stops that
 package, re-enables those entries, and opens its launcher activity explicitly.
 It preserves other apps' accessibility entries, including changes made during the
-session. Android reconnects the service as the app restarts. No app data or macro
+session. Before opening the launcher, the tool polls Android's active service
+records for up to 10 seconds, requiring a running target service, a published
+binder, and a completed binding to the system process for every cycled service.
+Enabled preferences or historical/dead connections alone do not qualify. If the
+binding is not confirmed, the app is not opened and the preset's normal failure
+cleanup runs. This check confirms system binding, not completion of any app-specific
+macro initialization. No app data or macro
 configuration is cleared. You load and play the macro manually, then minimize the
 app to return to the game. The script does not automate those actions.
 
