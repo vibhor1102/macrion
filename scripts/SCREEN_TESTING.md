@@ -114,7 +114,9 @@ states are restored and verified. This preserves gesture-indicator visibility.
 Before the first device change, only those text/navigation preferences are saved
 in a per-device `*.environment.json` file in the state directory. The same baseline
 is kept across all presets. Completion, q, Ctrl+C, SIGTERM, terminal hangup, and
-preset failure all attempt cleanup. The recovery file is removed only after all
+display-preset failure all attempt cleanup. An app-only restart failure keeps the
+selected display configuration and leaves the picker open for recovery or retry.
+The recovery file is removed only after all
 cleanup checks pass. Old files containing resolution/density snapshots are never
 read and are discarded after successful cleanup.
 
@@ -155,16 +157,26 @@ The app must be installed with a launcher activity and have its accessibility
 service enabled already. The tool checks this before the first preset. It does
 not grant accessibility to a previously disabled app.
 
-After applying each preset's full environment, this optional mode disables only
-the selected package's enabled accessibility service entries, force-stops that
-package, re-enables those entries, and opens its launcher activity explicitly.
+After applying each preset's full environment, this optional mode force-stops the
+target and waits for Android's accessibility manager to finish removing its
+services and unbinding them. It then explicitly clears any remaining target
+entries, re-enables those entries, and opens its launcher activity explicitly
+only after binding is confirmed. Force-stop callbacks must finish before restoring
+accessibility, otherwise they can remove a freshly restored service later.
 It preserves other apps' accessibility entries, including changes made during the
 session. Before opening the launcher, the tool polls Android's active service
 records for up to 10 seconds, requiring a running target service, a published
 binder, and a completed binding to the system process for every cycled service.
 Enabled preferences or historical/dead connections alone do not qualify. If the
-binding is not confirmed, the app is not opened and the preset's normal failure
-cleanup runs. This check confirms system binding, not completion of any app-specific
+binding is not confirmed, the app is not opened. After launch, it also requires
+three consecutive checks of enabled settings, accessibility-manager state, and
+active binding before reporting success. Short and full Android component names
+are compared as equivalent. On an app-only failure the display preset is kept:
+press **a** to retry just the app restart, or repair accessibility manually. Exit
+and **r** still perform normal display cleanup. Retry can restore the target
+services remembered when this optional mode was configured even if Android has
+removed them from the current enabled list.
+This check confirms system binding, not completion of any app-specific
 macro initialization. No app data or macro
 configuration is cleared. You load and play the macro manually, then minimize the
 app to return to the game. The script does not automate those actions.
@@ -173,6 +185,9 @@ Pending target service entries are recorded before disabling them and restored
 on cancellation or `--reset` after a disconnect. The app is reopened only after
 successful preset application; exiting or resetting does not automatically launch
 it. Without `--restart-app`, no apps or accessibility services are restarted.
+
+Timestamped restart steps and failures are appended to a per-device
+`*.environment.restart.log` file in the state directory for troubleshooting.
 
 ## Preview and verification
 

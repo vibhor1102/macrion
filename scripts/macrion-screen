@@ -37,6 +37,15 @@ class Failure(Exception):
     pass
 
 
+class AppRestartFailure(Failure):
+    """App recovery failed, but the selected display environment remains valid."""
+
+
+def canonical_component(component):
+    package, name = component.split("/", 1)
+    return package + "/" + (package + name if name.startswith(".") else name)
+
+
 def require_non_square(width, height):
     # Device safety invariant: the user's haydnin firmware crashes SystemUI when
     # wm size has identical dimensions. NEVER add a perfect 1:1 square preset.
@@ -277,26 +286,31 @@ class Session:
         if not any(service.startswith(package + "/") for service in self.enabled_services()):
             raise Failure(f"Enable accessibility for {package} first; no settings changed")
         self.restart_package, self.launcher = package, components[-1]
+        self.restart_services = [s for s in self.enabled_services() if s.startswith(package + "/")]
 
-    def restore_app_services(self):
+    def restore_app_services(self, complete=True):
         pending = self.environment.get("app_services") if self.environment else None
         if not pending:
             return
         # Merge with current services, not an old global snapshot: unrelated apps
         # enabled/disabled by the user during this session must retain their state.
         current = self.enabled_services()
-        merged = list(dict.fromkeys(current + pending))
+        merged = list({canonical_component(s): s for s in current + pending}.values())
         self.put_setting("secure", "enabled_accessibility_services", ":".join(merged))
         self.put_setting("secure", "accessibility_enabled", "1")
-        wait_for(lambda: set(pending).issubset(self.enabled_services()), "target accessibility services")
-        self.environment.pop("app_services")
-        atomic_json(self.journal, self.environment)
+        wait_for(lambda: {canonical_component(s) for s in pending}.issubset(
+            {canonical_component(s) for s in self.enabled_services()}), "target accessibility services")
+        if complete:
+            self.environment.pop("app_services")
+            atomic_json(self.journal, self.environment)
+
+    def manager_enabled_services(self):
+        output = self.shell("dumpsys", "accessibility")
+        section = re.search(r"Enabled services:(.*?)(?=\n\s*(?:Binding services:|Crashed services:)|\Z)", output, re.S)
+        return {canonical_component(s) for s in re.findall(
+            r"[A-Za-z][A-Za-z0-9_.]+/[A-Za-z0-9_.$]+", section[1])} if section else set()
 
     def app_services_bound(self, services):
-        def canonical(component):
-            package, name = component.split("/", 1)
-            return package + "/" + (package + name if name.startswith(".") else name)
-
         output = self.shell("dumpsys", "activity", "services", self.restart_package)
         # Only inspect active user-0 records. Historical DEAD connections and
         # enabled-services preferences do not prove a live binding exists.
@@ -316,35 +330,74 @@ class Session:
                 if (re.search(r"binder=android\.os\.[^\s]+", binding)
                         and re.search(r"requested=true\s+received=true\s+hasBound=true\b", binding)
                         and re.search(r"Client AppBindRecord\{[^\n]*:system/1000\}", binding)):
-                    bound.add(canonical(component[1]))
+                    bound.add(canonical_component(component[1]))
                     break
-        return {canonical(service) for service in services}.issubset(bound)
+        return {canonical_component(service) for service in services}.issubset(bound)
 
     def restart_app(self):
         if not self.restart_package:
             return
+        try:
+            self.log_restart("begin " + self.restart_package)
+            self._restart_app()
+            self.log_restart("success: enabled and bound before and after launch")
+        except (Failure, OSError, KeyboardInterrupt) as error:
+            self.log_restart(f"failed: {type(error).__name__}: {error}")
+            raise
+
+    def log_restart(self, message):
+        # A best-effort diagnostic must never obstruct recovery.
+        try:
+            with self.journal.with_suffix(".restart.log").open("a") as output:
+                output.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
+        except OSError:
+            pass
+
+    def _restart_app(self):
+        if not self.restart_package:
+            return
         package = self.restart_package
         services = self.enabled_services()
-        target = [s for s in services if s.startswith(package + "/")]
+        target = [s for s in services if s.startswith(package + "/")] or self.restart_services
         if not target:
             raise Failure(f"Accessibility for {package} is no longer enabled")
         self.environment["app_services"] = target
         atomic_json(self.journal, self.environment)
         try:
-            remaining = [s for s in services if s not in target]
+            # Force-stop's package callback removes accessibility entries. Wait
+            # for the manager to finish that removal before writing them back.
+            self.shell("am", "force-stop", "--user", "0", package)
+            self.log_restart("force-stop issued; waiting for manager removal and unbinding")
+            wait_for(lambda: not any(s.startswith(package + "/") for s in self.manager_enabled_services())
+                     and not any(self.app_services_bound([s]) for s in target),
+                     "accessibility shutdown after force-stop", timeout=10)
+            remaining = [s for s in self.enabled_services() if not s.startswith(package + "/")]
             self.put_setting("secure", "enabled_accessibility_services", ":".join(remaining))
             wait_for(lambda: not any(s.startswith(package + "/") for s in self.enabled_services()),
                      "target accessibility disable")
-            self.shell("am", "force-stop", "--user", "0", package)
         finally:
             # Also runs on Ctrl+C. A disconnect retains the pending list for --reset.
-            self.restore_app_services()
+            self.restore_app_services(complete=False)
         wait_for(lambda: self.app_services_bound(target),
                  f"accessibility binding for {package}; app not opened", timeout=10)
+        self.log_restart("target bound; opening launcher")
         result = self.shell("am", "start", "-W", "--user", "0", "-a", "android.intent.action.MAIN",
                             "-c", "android.intent.category.LAUNCHER", "-n", self.launcher)
         if "Error" in result or "Exception" in result:
             raise Failure(f"Could not reopen {package}: {result}")
+        consecutive = 0
+
+        def still_ready():
+            nonlocal consecutive
+            expected = {canonical_component(s) for s in target}
+            ready = (expected.issubset({canonical_component(s) for s in self.enabled_services()})
+                     and expected.issubset(self.manager_enabled_services()) and self.app_services_bound(target))
+            consecutive = consecutive + 1 if ready else 0
+            return consecutive >= 3
+
+        wait_for(still_ready, f"stable accessibility binding after opening {package}", timeout=10)
+        self.environment.pop("app_services")
+        atomic_json(self.journal, self.environment)
 
     def begin(self):
         if self.environment is not None:
@@ -439,7 +492,10 @@ class Session:
         self.put_setting("global", "force_fsg_nav_bar", "0" if preset.navigation == "buttons" else "1")
         wait_for(lambda: self.navigation_mode() == ("0" if preset.navigation == "buttons" else "2"),
                  "navigation mode")
-        self.restart_app()
+        try:
+            self.restart_app()
+        except (Failure, OSError) as error:
+            raise AppRestartFailure(str(error)) from None
 
     def reset(self):
         if self.environment is None and self.journal.exists():
@@ -578,6 +634,10 @@ def picker(window, serial, session=None, choices=None):
             if session:
                 try:
                     session.apply(preset)
+                except AppRestartFailure as error:
+                    active = selected
+                    status = f"App issue; preset kept. Press a to retry, or fix manually: {error}"
+                    continue
                 except Failure as error:
                     session.reset()
                     active = None
@@ -589,6 +649,12 @@ def picker(window, serial, session=None, choices=None):
             status = f"{'Demo: ' if session is None else ''}Applied {preset.name}. Enter: {action}; arrows: jump."
             if session and isinstance(getattr(session, "restart_package", None), str):
                 status = f"App reopened; reload/play your macro. Enter: {action}; arrows: jump."
+        elif key == ord("a") and choices is None and session and session.restart_package:
+            try:
+                session.restart_app()
+                status = "App reopened and binding checked. Reload/play your macro."
+            except (Failure, OSError) as error:
+                status = f"App retry failed; preset kept. {error}"
         elif key == ord("r") and choices is None:
             if session:
                 session.reset()

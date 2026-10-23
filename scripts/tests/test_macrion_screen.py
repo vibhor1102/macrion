@@ -434,6 +434,8 @@ class AppRestartTests(unittest.TestCase):
         self.interrupt_stop = False
         self.fail_restore = False
         self.bound = True
+        self.stopped = False
+        self.drop_after_launch = False
 
         def shell(*args):
             self.calls.append(args)
@@ -443,13 +445,19 @@ class AppRestartTests(unittest.TestCase):
                 if self.fail_restore and self.target in args[4]:
                     raise screen.Failure("device offline")
                 self.preferences[args[3]] = args[4]
+                if args[3] == "enabled_accessibility_services" and self.target in args[4]:
+                    self.stopped = False
                 return ""
             if args[:3] == ("cmd", "package", "resolve-activity"):
                 return "priority=0\ncom.example.automation/.Launcher"
             if args[:3] == ("dumpsys", "activity", "services"):
                 return self.binding_dump()
+            if args == ("dumpsys", "accessibility"):
+                return "Enabled services:{" + self.preferences["enabled_accessibility_services"].replace(":", ", ") + "}\n Binding services:{}\n Crashed services:{}"
             if args[:2] == ("am", "force-stop"):
-                self.assertNotIn(self.target, self.session.enabled_services())
+                self.stopped = True
+                self.preferences["enabled_accessibility_services"] = ":".join(
+                    s for s in self.session.enabled_services() if s != self.target)
                 # Simulate another accessibility app enabled during the operation.
                 self.preferences["enabled_accessibility_services"] += ":com.new.reader/.Service"
                 if self.interrupt_stop:
@@ -458,17 +466,23 @@ class AppRestartTests(unittest.TestCase):
             if args[:2] == ("am", "start"):
                 self.assertIn(self.target, self.session.enabled_services())
                 self.assertTrue(self.bound)
+                if self.drop_after_launch:
+                    self.preferences["enabled_accessibility_services"] = self.other
                 return "Status: ok"
             raise AssertionError(args)
 
         self.session.shell = shell
         def immediate(check, label, timeout=6):
-            if not check():
-                raise screen.Failure(label)
+            for _ in range(4):
+                if check():
+                    return
+            raise screen.Failure(label)
         self.wait = patch.object(screen, "wait_for", side_effect=immediate)
         self.wait.start()
 
     def binding_dump(self):
+        if self.stopped:
+            return "ACTIVITY MANAGER SERVICES\n Connection bindings to services: DEAD"
         return ("ACTIVITY MANAGER SERVICES\n  User 0 active services:\n"
                 "  * ServiceRecord{abc u0 com.example.automation/.AccessService}\n"
                 "    permission=android.permission.BIND_ACCESSIBILITY_SERVICE\n"
@@ -488,6 +502,24 @@ class AppRestartTests(unittest.TestCase):
         self.assertFalse(any(c[:2] == ("am", "start") for c in self.calls))
         self.assertEqual(screen.wait_for.call_args.kwargs["timeout"], 10)
 
+    def test_lost_accessibility_after_launch_is_not_reported_as_success(self):
+        self.session.configure_restart("com.example.automation")
+        self.drop_after_launch = True
+        with self.assertRaisesRegex(screen.Failure, "stable accessibility binding"):
+            self.session.restart_app()
+        self.assertEqual(self.session.environment["app_services"], [self.target])
+        self.assertTrue(self.session.journal.exists())
+
+    def test_full_and_short_service_names_are_equivalent_during_restore(self):
+        full = "com.example.automation/com.example.automation.AccessService"
+        self.session.environment["app_services"] = [full]
+        with patch.object(self.session, "enabled_services", return_value=[self.other, self.target]):
+            self.session.restore_app_services()
+        self.assertNotIn("app_services", self.session.environment)
+        written = self.preferences["enabled_accessibility_services"].split(":")
+        self.assertEqual(len(written), 2)
+        self.assertIn(full, written)
+
     def test_binding_accepts_full_component_names_and_rejects_dead_records(self):
         self.session.restart_package = "com.example.automation"
         self.assertTrue(self.session.app_services_bound(["com.example.automation/com.example.automation.AccessService"]))
@@ -500,11 +532,14 @@ class AppRestartTests(unittest.TestCase):
         self.session.configure_restart("com.example.automation")
         self.bound = False
         def polling(check, label, timeout=6):
-            if "accessibility binding" in label:
+            if label.startswith("accessibility binding"):
                 self.assertFalse(check())
                 self.assertFalse(any(c[:2] == ("am", "start") for c in self.calls))
                 self.bound = True
-            self.assertTrue(check())
+            for _ in range(4):
+                if check():
+                    return
+            self.fail(label)
         screen.wait_for.side_effect = polling
         self.session.restart_app()
         self.assertTrue(any(c[:2] == ("am", "start") for c in self.calls))
@@ -571,6 +606,20 @@ class AppRestartTests(unittest.TestCase):
 
 
 class PickerTests(unittest.TestCase):
+    def test_app_restart_failure_keeps_preset_and_allows_retry_without_reapplying(self):
+        window = unittest.mock.Mock()
+        window.getmaxyx.return_value = (28, 110)
+        window.getch.side_effect = [10, ord("a"), ord("q")]
+        session = unittest.mock.Mock()
+        session.restart_package = "com.example.automation"
+        session.apply.side_effect = screen.AppRestartFailure("binding failed")
+        with patch.object(screen, "draw"), patch.object(screen.curses, "curs_set"), \
+                patch.object(screen.curses, "set_escdelay"):
+            screen.picker(window, "phone", session)
+        session.apply.assert_called_once_with(screen.PRESETS[0])
+        session.restart_app.assert_called_once()
+        session.reset.assert_not_called()
+
     def test_perfect_squares_are_forbidden_before_any_device_command(self):
         with self.assertRaisesRegex(screen.Failure, "SystemUI"):
             screen.Preset("Forbidden", 1000, 1000, 320)
