@@ -2,6 +2,7 @@
 package io.github.vibhor1102.macrion.advanced.proof
 
 import android.graphics.Rect
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedTextTarget
 import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedTextTarget
 import org.json.JSONObject
@@ -19,17 +20,12 @@ internal fun resolveScreenProofTextSearch(
     target: AdvancedTextTarget,
     frameWidth: Int,
     frameHeight: Int,
+    defaults: AdvancedReferenceLayout? = null,
 ): ScreenProofTextSearch {
     validateAdvancedTextTarget(target)
-    require(target.frameWidth == frameWidth && target.frameHeight == frameHeight) {
-        "The text target uses a different display size; select its region again."
-    }
-    val area = if (arguments.has("region")) screenProofTextRegion(arguments.get("region")) else {
-        target.area?.let { Rect(it.left, it.top, it.right, it.bottom) } ?: Rect(0, 0, frameWidth, frameHeight)
-    }
-    require(area.left >= 0 && area.top >= 0 && area.right <= frameWidth && area.bottom <= frameHeight &&
-        area.left < area.right && area.top < area.bottom
-    ) { "A text region must be a positive rectangle inside the captured display." }
+    val layout = resolveScreenLayout(arguments, frameWidth, frameHeight, defaults)
+    val area = if (arguments.has("region")) actualScreenRegion(arguments.get("region"), frameWidth, frameHeight)
+        else layout.region(target.area?.let { Rect(it.left, it.top, it.right, it.bottom) }, target.frameWidth, target.frameHeight)
     val minimum = if (!arguments.has("min_similarity")) target.minSimilarity.toLong() else {
         val value = arguments.get("min_similarity")
         require(value is Int || value is Long) { "Minimum text similarity must be a whole number." }
@@ -39,21 +35,4 @@ internal fun resolveScreenProofTextSearch(
         "Minimum text similarity must be from ${AdvancedTextTarget.MIN_SIMILARITY} to ${AdvancedTextTarget.MAX_SIMILARITY} percent."
     }
     return ScreenProofTextSearch(target.text, target.alphabet.name, area, minimum.toInt())
-}
-
-private fun screenProofTextRegion(value: Any): Rect {
-    val region = value as? JSONObject ?: throw IllegalArgumentException("A text region must be an object.")
-    require(region.keys().asSequence().toSet() == setOf("left", "top", "right", "bottom")) {
-        "A text region needs exactly left, top, right and bottom."
-    }
-    fun coordinate(key: String): Int {
-        val raw = region.get(key)
-        require(raw is Int || raw is Long) { "Text region coordinates must be whole numbers." }
-        val number = (raw as Number).toLong()
-        require(number in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
-            "Text region coordinates are outside the supported range."
-        }
-        return number.toInt()
-    }
-    return Rect(coordinate("left"), coordinate("top"), coordinate("right"), coordinate("bottom"))
 }

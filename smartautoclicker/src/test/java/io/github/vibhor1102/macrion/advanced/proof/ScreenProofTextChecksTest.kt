@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Point
 import android.graphics.Rect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedNumberTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
@@ -52,6 +53,51 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ScreenProofTextChecksTest {
+    @Test fun `all saved target kinds share reference anchors in one captured observation`() = runTest {
+        val number = AdvancedNumberTarget("balance", "Balance", 100, 100, AdvancedScreenRect(10, 20, 80, 90))
+        val fixture = fixture(numbers = listOf(number), display = Point(400, 200),
+            reference = AdvancedReferenceLayout(100, 100, anchor = "right"))
+        try {
+            val request = request("image" to spec("image", "image"), "color" to spec("color", "color"),
+                "text" to spec("text", "label"), "number" to spec("number", "balance"))
+            val matches = JSONObject(fixture.capabilities.execute("detect_screen", request.toString())).getJSONObject("matches")
+            assertEquals(listOf(Rect(0, 0, 400, 200), Rect(220, 40, 260, 80), Rect(240, 60, 360, 180),
+                Rect(220, 40, 360, 180)), fixture.detector.areas)
+            assertEquals(listOf(4 to 6), fixture.detector.imageSizes)
+            assertEquals(300, matches.getJSONObject("text").getInt("x"))
+            assertEquals(290, matches.getJSONObject("number").getInt("x"))
+            assertEquals(400, matches.getJSONObject("number").getInt("frameWidth"))
+            assertEquals(1, fixture.captureCount)
+            assertEquals(1, fixture.detector.releaseCount)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `custom layouts and actual region overrides work on every detection kind`() = runTest {
+        val number = AdvancedNumberTarget("balance", "Balance", 100, 100, AdvancedScreenRect(10, 20, 80, 90))
+        val fixture = fixture(numbers = listOf(number), display = Point(400, 200),
+            reference = AdvancedReferenceLayout(100, 100, anchor = "right"))
+        val layout = JSONObject().put("policy", "fit").put("anchor", "left").put("deviceWidth", 400).put("deviceHeight", 200)
+            .put("viewport", Rect(0, 0, 400, 200).json())
+        try {
+            val request = request("image" to spec("image", "image").put("layout", layout),
+                "color" to spec("color", "color").put("layout", layout),
+                "text" to spec("text", "label").put("layout", layout),
+                "number" to spec("number", "balance").put("layout", layout))
+            fixture.capabilities.execute("detect_screen", request.toString())
+            assertEquals(listOf(Rect(0, 0, 400, 200), Rect(20, 40, 60, 80), Rect(40, 60, 160, 180),
+                Rect(20, 40, 160, 180)), fixture.detector.areas)
+            for ((operation, id) in listOf("detect_image" to "image", "detect_color" to "color", "detect_text" to "label", "detect_number" to "balance")) {
+                fixture.capabilities.execute(operation, JSONObject().put("target", id).put("layout", layout)
+                    .put("region", Rect(10, 10, 30, 30).json()).toString())
+                assertEquals(Rect(10, 10, 30, 30), fixture.detector.areas.last())
+            }
+            assertEquals(5, fixture.captureCount)
+            val stale = JSONObject(layout.toString()).put("deviceWidth", 399)
+            assertInvalid { fixture.capabilities.execute("detect_number", JSONObject().put("target", "balance").put("layout", stale).toString()) }
+            assertEquals(5, fixture.captureCount)
+        } finally { fixture.close() }
+    }
+
     @Test
     fun `number only targets load Latin OCR and preserve zero observations`() = runTest {
         val zero = AdvancedNumberTarget("balance", "Balance", 100, 100, AdvancedScreenRect(10, 20, 80, 90),
@@ -85,7 +131,7 @@ class ScreenProofTextChecksTest {
             assertEquals(1, fixture.captureCount)
             assertEquals(1, fixture.detector.releaseCount)
             for (bad in listOf(spec("number", "label"), spec("number", "balance").put("threshold", 5),
-                spec("number", "balance").put("region", Rect(0, 0, 1, 1).json()))) {
+                spec("number", "balance").put("region", Rect(0, 0, 0, 1).json()))) {
                 assertInvalid { fixture.capabilities.execute("detect_screen", request("image" to spec("image", "image"), "bad" to bad).toString()) }
                 assertEquals(1, fixture.captureCount)
             }
@@ -280,12 +326,12 @@ class ScreenProofTextChecksTest {
     }
 
     @Test
-    fun `text references and global image color text IDs are validated before model preparation`() = runTest {
+    fun `text reference sizes adapt and global image color text IDs are validated`() = runTest {
         val mismatch = fixture(initialize = false, texts = listOf(text().copy(frameWidth = 99)))
         try {
-            assertInvalid { mismatch.capabilities.initialize() }
-            assertEquals(0, mismatch.prepareCount)
-            assertEquals(0, mismatch.detector.initCount)
+            mismatch.capabilities.initialize()
+            assertEquals(1, mismatch.prepareCount)
+            assertEquals(1, mismatch.detector.initCount)
             assertEquals(0, mismatch.captureCount)
         } finally { mismatch.close() }
         for (texts in listOf(listOf(text("image")), listOf(text("color")), listOf(text(), text()))) {
@@ -426,8 +472,10 @@ class ScreenProofTextChecksTest {
         texts: List<AdvancedTextTarget> = listOf(text()),
         numbers: List<AdvancedNumberTarget> = emptyList(),
         providerAvailable: Boolean = true,
+        display: Point = Point(100, 100),
+        reference: AdvancedReferenceLayout? = null,
     ): Fixture {
-        val frame = bitmap(100, 100, Color.RED)
+        val frame = bitmap(display.x, display.y, Color.RED)
         val image = bitmap(2, 3, Color.RED)
         val fixture = Fixture(frame)
         val recorder = mock<DisplayRecorder>()
@@ -441,13 +489,14 @@ class ScreenProofTextChecksTest {
         }
         try {
             fixture.capabilities = ScreenProofCapabilities(recorder, mock<AndroidActionExecutor>(),
-                UnconfinedTestDispatcher(testScheduler), null, null, Rect(0, 0, 100, 100), Point(100, 100),
+                UnconfinedTestDispatcher(testScheduler), null, null, Rect(0, 0, display.x, display.y), display,
                 ownedImageTargets = listOf(AdvancedImageTarget("image", "Image", image.png(), 7,
                     AdvancedImageGeometry(100, 100, AdvancedScreenRect(0, 0, 2, 3)))),
                 detectorFactory = { fixture.detector }, allowDisplayGestures = true,
                 ownedColorTargets = listOf(AdvancedColorTarget("color", "Color", Color.RED and 0xFFFFFF, 100, 100,
                     AdvancedScreenRect(10, 20, 30, 40), 9)), ownedTextTargets = texts, ownedNumberTargets = numbers,
-                ocrModelsProvider = provider, ensureSessionUsable = { check(fixture.usable) { "Session ended" } })
+                ocrModelsProvider = provider, referenceLayout = reference,
+                ensureSessionUsable = { check(fixture.usable) { "Session ended" } })
             if (initialize) fixture.capabilities.initialize()
             return fixture
         } catch (error: Exception) {
@@ -486,6 +535,7 @@ class ScreenProofTextChecksTest {
         val minimums = mutableListOf<Int>()
         val areas = mutableListOf<Rect>()
         val textQueries = mutableListOf<Pair<String, String>>()
+        val imageSizes = mutableListOf<Pair<Int, Int>>()
         var onLoad: () -> Unit = {}
         var onSet: () -> Unit = {}
         var onDetect: (Int) -> Unit = {}
@@ -510,6 +560,7 @@ class ScreenProofTextChecksTest {
             onDetect(kinds.lastIndex)
         }
         override fun detectImage(conditionBitmap: Bitmap, conditionWidth: Int, conditionHeight: Int, detectionArea: Rect, threshold: Int): DetectionResult {
+            imageSizes += conditionWidth to conditionHeight
             observe("image", detectionArea, threshold)
             return DetectionResult(true, position = Point(detectionArea.centerX(), detectionArea.centerY()))
         }

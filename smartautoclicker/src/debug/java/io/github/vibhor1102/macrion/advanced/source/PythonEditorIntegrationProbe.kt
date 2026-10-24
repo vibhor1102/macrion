@@ -95,6 +95,18 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
             editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
             diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
         })
+        source("panel = macro.screen.layout().with_options(anchor='bottom')\n" +
+            "area = panel.bounds(0, 0, 50, 50)\nmacro.detect_color('color_1', region=area, layout=panel)\n" +
+            "macro.detect_text('text_1', region=area, layout=panel)\nmacro.detect_number('number_1', region=area, layout=panel)\n")
+        record("Sora portable color text and number checks have no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
+        source("macro.detect_number('number_1', layout=")
+        awaitEditor { intelligence.lastHint.signature?.contains("layout") == true }
+        record("Sora number region and layout argument help", intelligence.lastHint.signature?.contains("region") == true &&
+            intelligence.lastHint.signature?.contains("layout") == true)
         source("with macro.screen.capture() as frame:\n    frame.pi")
         record("Sora context-managed Frame completion", completions().any { it.label.toString() == "pixel" })
         source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")

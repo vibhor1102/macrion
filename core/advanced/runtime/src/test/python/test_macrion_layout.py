@@ -277,6 +277,58 @@ macro.start_routine("Play", play)
         self.assertEqual("completed", result["status"], output.errors)
         self.assertEqual("fit", bridge.requests[-1][1]["layout"]["policy"])
 
+    def test_all_saved_check_calls_accept_actual_bounds_and_layout_overrides(self):
+        def reply(operation, payload):
+            match = dict(x=120, y=40, frameWidth=600, frameHeight=200)
+            if operation == "detect_text":
+                match.update(minSimilarity=90, similarity=95.0)
+            if operation == "detect_number":
+                match.update(number=0.0, confidence=90.0)
+            return envelope(dict(match=match))
+
+        self.bridge.reply = reply
+        layout = Layout(200, 100, 600, 200, anchor="left")
+        area = layout.bounds(10, 20, 80, 90)
+        for call in (self.macro.detect_image, self.macro.detect_color, self.macro.detect_text, self.macro.detect_number):
+            found = call("ready", region=area, layout=layout)
+            self.assertEqual(120, found["x"])
+            payload = self.bridge.requests[-1][2]
+            self.assertEqual(dict(left=20, top=40, right=160, bottom=180), payload["region"])
+            self.assertEqual("left", payload["layout"]["anchor"])
+        self.assertEqual(0, sum(op == "screen_info" for _, op, _ in self.bridge.requests))
+        self.assertEqual(0.0, found["number"])
+
+    def test_mixed_and_image_batches_detach_layouts_and_regions_before_one_request(self):
+        def reply(operation, payload):
+            definitions = payload["checks"] if operation == "detect_screen" else payload["images"]
+            return envelope(dict(matches={alias: None for alias in definitions}))
+
+        self.bridge.reply = reply
+        layout = Layout(200, 100, 600, 200, anchor="left")
+        region = Bounds(10, 20, 30, 40)
+        definitions = {kind: dict(kind=kind, target="ready", region=region, layout=layout)
+                       for kind in ("image", "color", "text", "number")}
+        self.capabilities.detect_screen(definitions)
+        self.capabilities.detect_images(dict(ready=dict(target="ready", region=region, layout=layout)))
+        self.assertEqual(["detect_screen", "detect_images"], [op for _, op, _ in self.bridge.requests])
+        for value in self.bridge.requests[0][2]["checks"].values():
+            self.assertEqual("left", value["layout"]["anchor"])
+            self.assertEqual(dict(left=10, top=20, right=30, bottom=40), value["region"])
+        definitions["number"]["layout"] = {}
+        before = len(self.bridge.requests)
+        with self.assertRaises(ValueError):
+            self.capabilities.detect_screen(definitions)
+        self.assertEqual(before, len(self.bridge.requests))
+
+    def test_invalid_layout_options_never_submit_standalone_or_combined_checks(self):
+        for invalid in ({}, "layout", True, 1):
+            for call in (self.macro.detect_image, self.macro.detect_color, self.macro.detect_text, self.macro.detect_number):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    call("ready", layout=invalid)
+            with self.assertRaises(ValueError):
+                self.capabilities.detect_images(dict(ready=dict(target="ready", layout=invalid)))
+        self.assertEqual([], self.bridge.requests)
+
 
 if __name__ == "__main__":
     unittest.main()

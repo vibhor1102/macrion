@@ -30,8 +30,8 @@ class Capabilities:
         self._bridge = bridge
         self._targets = frozenset(targets)
 
-    def detect_image(self, target, *, threshold=None, region=None):
-        return self._detect_target("image", target, threshold=threshold, region=region)
+    def detect_image(self, target, *, threshold=None, region=None, layout=None):
+        return self._detect_target("image", target, threshold=threshold, region=region, layout=layout)
 
     def require_owned_target(self, target):
         if not isinstance(target, str) or target not in self._targets:
@@ -93,17 +93,17 @@ class Capabilities:
             raise CapabilityError("Host pixel read returned invalid RGB values")
         return colors
 
-    def detect_color(self, target, *, threshold=None, region=None):
-        return self._detect_target("color", target, threshold=threshold, region=region)
+    def detect_color(self, target, *, threshold=None, region=None, layout=None):
+        return self._detect_target("color", target, threshold=threshold, region=region, layout=layout)
 
-    def detect_text(self, target, *, min_similarity=None, region=None):
-        return self._detect_target("text", target, min_similarity=min_similarity, region=region)
+    def detect_text(self, target, *, min_similarity=None, region=None, layout=None):
+        return self._detect_target("text", target, min_similarity=min_similarity, region=region, layout=layout)
 
-    def detect_number(self, target):
+    def detect_number(self, target, *, region=None, layout=None):
         """Return a matching numeric observation, or None (zero itself is a valid value)."""
-        return self._detect_target("number", target)
+        return self._detect_target("number", target, region=region, layout=layout)
 
-    def _detect_target(self, kind, target, *, threshold=None, min_similarity=None, region=None):
+    def _detect_target(self, kind, target, *, threshold=None, min_similarity=None, region=None, layout=None):
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned {kind} target: {target}")
         payload = {"target": target}
@@ -115,6 +115,8 @@ class Capabilities:
             payload["min_similarity"] = self._minimum_similarity(min_similarity)
         if region is not None:
             payload["region"] = self._region(region)
+        if layout is not None:
+            payload["layout"] = self._layout(layout)
         # An omitted override leaves the fixed run snapshot's target default to
         # the host. Python only needs to know which target IDs this macro owns.
         result = self._request(f"detect_{kind}", payload)
@@ -132,8 +134,8 @@ class Capabilities:
         for alias, spec in images.items():
             if not isinstance(alias, str) or not alias:
                 raise ValueError("An image alias must be a nonempty string")
-            if not isinstance(spec, dict) or not {"target"} <= spec.keys() <= {"target", "threshold", "region"}:
-                raise ValueError("An image specification requires target and only optional threshold and region overrides")
+            if not isinstance(spec, dict) or not {"target"} <= spec.keys() <= {"target", "threshold", "region", "layout"}:
+                raise ValueError("An image specification requires target and optional threshold, region and layout")
             target = spec["target"]
             if not isinstance(target, str) or target not in self._targets:
                 raise ValueError(f"Unknown owned image target: {target}")
@@ -145,6 +147,8 @@ class Capabilities:
                 validated[alias]["threshold"] = threshold
             if spec.get("region") is not None:
                 validated[alias]["region"] = self._region(spec["region"])
+            if spec.get("layout") is not None:
+                validated[alias]["layout"] = self._layout(spec["layout"])
         # Validate the entire batch before submitting any Android work.
         result = self._request("detect_images", {"images": validated})
         return self._batch_matches(result, validated, "image")
@@ -162,12 +166,12 @@ class Capabilities:
             if not isinstance(spec, dict):
                 raise ValueError("A screen check requires kind and target and only optional threshold and region overrides")
             kind = spec.get("kind")
-            allowed = {"kind", "target"}
+            allowed = {"kind", "target", "region", "layout"}
             if kind != "number":
                 allowed |= {"min_similarity", "region"} if kind == "text" else {"threshold", "region"}
             if not {"kind", "target"} <= spec.keys() <= allowed:
                 if kind == "number":
-                    raise ValueError("A number screen check requires only kind and target; configure its owned target")
+                    raise ValueError("A number screen check requires kind, target and optional region/layout; configure its owned comparison")
                 if kind == "text":
                     raise ValueError("A text screen check requires kind and target and only optional min_similarity and region overrides")
                 raise ValueError("A screen check requires kind and target and only optional threshold and region overrides")
@@ -186,6 +190,8 @@ class Capabilities:
                 validated[alias]["min_similarity"] = self._minimum_similarity(spec["min_similarity"])
             if spec.get("region") is not None:
                 validated[alias]["region"] = self._region(spec["region"])
+            if spec.get("layout") is not None:
+                validated[alias]["layout"] = self._layout(spec["layout"])
         # No partial captures: the entire mixed batch is detached and validated
         # before its one request crosses into Android.
         result = self._request("detect_screen", {"checks": validated})
@@ -428,7 +434,18 @@ class Capabilities:
         return dict(match)
 
     @staticmethod
+    def _layout(layout):
+        # Lazy import avoids the Screen/Capabilities module dependency cycle.
+        from macrion_screen import Layout
+        if not isinstance(layout, Layout):
+            raise ValueError("Use a Layout for screen coordinate mapping")
+        return layout._screen_options()
+
+    @staticmethod
     def _region(region):
+        from macrion_screen import Bounds
+        if isinstance(region, Bounds):
+            return dict(left=region.left, top=region.top, right=region.right, bottom=region.bottom)
         if not isinstance(region, dict) or region.keys() != {"left", "top", "right", "bottom"}:
             raise ValueError("An image search region requires exactly left, top, right and bottom")
         if any(type(value) is not int or not 0 <= value <= _MAX_REGION_COORDINATE for value in region.values()):

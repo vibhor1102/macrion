@@ -60,7 +60,7 @@ data class AdvancedImageTarget(
     }
 }
 
-/** Opaque RGB searched in a fixed region of the macro's exact reference display. */
+/** Opaque RGB and a saved region in the target's capture reference space. */
 data class AdvancedColorTarget(
     val id: String,
     val name: String,
@@ -77,7 +77,7 @@ data class AdvancedColorTarget(
     }
 }
 
-/** Recognized text searched in an optional region of the macro's exact reference display. */
+/** Recognized text searched in an optional region recorded in capture reference space. */
 data class AdvancedTextTarget(
     val id: String,
     val name: String,

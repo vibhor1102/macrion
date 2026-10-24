@@ -183,23 +183,23 @@ class _Macro:
     def sleep(self, seconds: float) -> None:
         """Wait for seconds without blocking other routines. Stop and group cancellation interrupt this wait."""
         ...
-    def detect_image(self, target: str, *, threshold: int | None = None, region: _Region | None = None) -> dict[str, Any] | None:
-        """Search the current screen for an owned image target key. Return a match dictionary with x/y coordinates, or None. Optional threshold (1-20) and region override the target defaults."""
+    def detect_image(self, target: str, *, threshold: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
+        """Search the current screen for an owned image target key. Return a match dictionary with x/y coordinates, or None. Saved regions adapt from their capture size using macro defaults or an explicit Layout. Actual-pixel region/Bounds and threshold (1-20) override target defaults."""
         ...
-    def detect_color(self, target: str, *, threshold: int | None = None, region: _Region | None = None) -> dict[str, Any] | None:
-        """Search the current screen for an owned color target key. Return a match dictionary with x/y coordinates, or None. Optional threshold (1-20) and region override the target defaults."""
+    def detect_color(self, target: str, *, threshold: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
+        """Search the current screen for an owned color target key. Return a match dictionary with x/y coordinates, or None. Saved regions adapt from their capture size using macro defaults or an explicit Layout. Actual-pixel region/Bounds and threshold (1-20) override target defaults."""
         ...
-    def detect_text(self, target: str, *, min_similarity: int | None = None, region: _Region | None = None) -> dict[str, Any] | None:
-        """Recognize an owned text target on the current screen. Return a match dictionary with x/y coordinates, or None. min_similarity (80-95) and region optionally override its defaults."""
+    def detect_text(self, target: str, *, min_similarity: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
+        """Recognize an owned text target on the current screen. Return a match dictionary with x/y coordinates, or None. Saved regions adapt using macro defaults or an explicit Layout; min_similarity (80-95) and an actual-pixel region/Bounds override its defaults."""
         ...
-    def detect_number(self, target: str) -> dict[str, Any] | None:
-        """Recognize and compare an owned number target. Return a dictionary containing number and confidence, or None. A detected zero is a valid match."""
+    def detect_number(self, target: str, *, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
+        """Recognize and compare an owned number target. Return a dictionary containing number and confidence, or None. A detected zero is a valid match. The saved region adapts using macro defaults or an explicit Layout; an actual-pixel region/Bounds overrides it."""
         ...
     def check_images(self, images: Mapping[str, Any], predicate: Callable[[dict[str, Any]], Any]) -> dict[str, Any] | None:
-        """Detect aliased image specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None."""
+        """Detect aliased image specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None. Each specification can supply actual region/Bounds and a Layout override; omitted options use saved defaults."""
         ...
     def check_screen(self, checks: Mapping[str, Any], predicate: Callable[[dict[str, Any]], Any]) -> dict[str, Any] | None:
-        """Detect aliased image/color/text/number specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None."""
+        """Detect aliased image/color/text/number specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None. Each specification can supply actual region/Bounds and a Layout override; omitted options use saved defaults."""
         ...
     def tap(self, x: float | Point, y: float | None = None, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
         """Click an actual Point or numeric actual-pixel x/y. Layout.point() maps a reference point first; detections are already actual pixels. With a Point use duration by keyword. duration is press time; delays use seconds before/after EVERY repeat, including the last (default after 0.1 s). repeat=0 does nothing. One call owns one execution turn; cancellation/errors propagate."""

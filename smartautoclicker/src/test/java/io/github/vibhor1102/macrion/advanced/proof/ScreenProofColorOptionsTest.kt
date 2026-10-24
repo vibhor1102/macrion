@@ -34,13 +34,12 @@ class ScreenProofColorOptionsTest {
     }
 
     @Test
-    fun `reference dimensions are exact even with a valid per use region`() {
-        for (dimensions in listOf(99 to 80, 100 to 79)) {
-            assertThrows(IllegalArgumentException::class.java) {
-                resolveScreenProofColorSearch(JSONObject().put("region", region(0, 0, 1, 1)), target,
-                    dimensions.first, dimensions.second)
-            }
+    fun `reference dimensions adapt while explicit actual regions remain unchanged`() {
+        for (dimensions in listOf(99 to 80, 100 to 79, 80 to 100)) {
+            assertEquals(Rect(0, 0, 1, 1), resolveScreenProofColorSearch(JSONObject().put("region", region(0, 0, 1, 1)), target,
+                dimensions.first, dimensions.second).area)
         }
+        assertEquals(Rect(40, 40, 80, 80), resolveScreenProofColorSearch(JSONObject(), target, 240, 160).area)
     }
 
     @Test

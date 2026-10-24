@@ -80,12 +80,10 @@ class ScreenProofCombinedImagesTest {
         val fixture = fixture(capturedTargets = true, readyGeometry = AdvancedImageGeometry(200, 200,
             AdvancedScreenRect(10, 10, 12, 13)))
         try {
-            // The new search API maps this reference later. Legacy detect_image
-            // still requires equal geometry instead of silently changing its contract.
-            assertIllegalArgument("legacy display mismatch") {
-                fixture.capabilities.execute("detect_image", image("ready").toString())
-            }
-            assertEquals(0, fixture.captureCount)
+            fixture.capabilities.execute("detect_image", image("ready").toString())
+            assertEquals(1, fixture.captureCount)
+            assertEquals(1, fixture.detector.searches.last().width)
+            assertEquals(2, fixture.detector.searches.last().height)
             assertEquals(1, fixture.detector.initCount)
         } finally { fixture.close() }
     }

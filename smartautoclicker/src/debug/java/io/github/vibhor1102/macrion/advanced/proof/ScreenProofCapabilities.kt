@@ -8,9 +8,13 @@ import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
+import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedColorTarget
+import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedTextTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedNumberTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
+import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedReferenceLayout
 import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedNumberTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedTextTarget
 import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
@@ -48,6 +52,7 @@ internal class ScreenProofCapabilities(
     ownedNumberTargets: List<AdvancedNumberTarget> = emptyList(),
     ownedGestures: List<io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource> = emptyList(),
     private val ocrModelsProvider: (suspend (Set<OCRAlphabet>) -> ScreenProofOcrModels)? = null,
+    private val referenceLayout: AdvancedReferenceLayout? = null,
     private val ensureSessionUsable: () -> Unit,
 ) : PythonWorkerCapabilityExecutor {
     private val area = Rect(targetArea)
@@ -71,6 +76,7 @@ internal class ScreenProofCapabilities(
     private var initialized = false
 
     init {
+        referenceLayout?.let(::validateAdvancedReferenceLayout)
         val imageIds = ownedImageTargets?.map { it.id } ?: listOf("ready", "done")
         val allIds = imageIds + ownedColorTargets.map { it.id } + ownedTextTargets.map { it.id } + ownedNumberTargets.map { it.id }
         require(allIds.distinct().size == allIds.size) { "The macro has duplicate screen target IDs." }
@@ -101,15 +107,9 @@ internal class ScreenProofCapabilities(
             ) { "The diagnostic target is outside the captured display." }
             ensureSessionUsable()
             decodeOwnedTargets()
-            colorTargets.values.forEach { target ->
-                ensureSessionUsable()
-                resolveScreenProofColorSearch(JSONObject(), target, dimensions.x, dimensions.y)
-            }
-            textTargets.values.forEach { target ->
-                ensureSessionUsable()
-                resolveScreenProofTextSearch(JSONObject(), target, dimensions.x, dimensions.y)
-            }
-            numberTargets.values.forEach(::validateNumberTarget)
+            colorTargets.values.forEach { ensureSessionUsable(); validateAdvancedColorTarget(it) }
+            textTargets.values.forEach { ensureSessionUsable(); validateAdvancedTextTarget(it) }
+            numberTargets.values.forEach { ensureSessionUsable(); validateAdvancedNumberTarget(it) }
             val ocrModels = if (textTargets.isEmpty() && numberTargets.isEmpty()) null else {
                 val provider = checkNotNull(ocrModelsProvider) { "Text detection model preparation is unavailable." }
                 val alphabets = textTargets.values.map { it.alphabet }.toSet() +
@@ -185,7 +185,7 @@ internal class ScreenProofCapabilities(
             detectionCheckpoint()
             val id = arguments.opt("target") as? String ?: error("An image search needs a target key.")
             val target = targets[id] ?: throw IllegalArgumentException("Unknown owned image target: $id")
-            val options = resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height, dimensions.x, dimensions.y)
+            val options = resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height, dimensions.x, dimensions.y, referenceLayout)
             val retained = options.frameId?.let(retainedFrames::get)
             val matches = withScreenFrame("advanced:find:$id", retained) { engine, frame ->
                 val results = if (options.region.width() < options.width || options.region.height() < options.height) emptyList()
@@ -346,7 +346,7 @@ internal class ScreenProofCapabilities(
     }
 
     private fun resolveImageCheck(targetName: String, arguments: JSONObject): ImageCheck {
-        require(arguments.keys().asSequence().all { it == "target" || it == "threshold" || it == "region" }) {
+        require(arguments.keys().asSequence().all { it == "target" || it == "threshold" || it == "region" || it == "layout" }) {
             "An image check contains an unsupported option."
         }
         val target = targets[targetName] ?: throw IllegalArgumentException("Unknown diagnostic target: $targetName")
@@ -354,7 +354,7 @@ internal class ScreenProofCapabilities(
             target = target,
             threshold = resolveScreenProofImageThreshold(arguments, targetThresholds.getValue(targetName)),
             search = resolveScreenProofImageSearch(arguments, targetGeometry[targetName], dimensions.x, dimensions.y,
-                target.width, target.height, area),
+                target.width, target.height, area, referenceLayout),
         )
     }
 
@@ -394,18 +394,16 @@ internal class ScreenProofCapabilities(
         }
     }
 
-    private fun validateNumberTarget(target: AdvancedNumberTarget) {
-        validateAdvancedNumberTarget(target)
-        require(target.frameWidth == dimensions.x && target.frameHeight == dimensions.y) {
-            "The number target uses a different display size; select its region again."
-        }
-    }
-
     private fun resolveNumberCheck(arguments: JSONObject): AdvancedNumberTarget {
-        require(arguments.keys().asSequence().toSet() == setOf("target")) { "A number check needs only its owned target ID." }
+        require(arguments.keys().asSequence().all { it in setOf("target", "region", "layout") }) { "A number check accepts target, region and layout." }
         val id = arguments.get("target") as? String ?: throw IllegalArgumentException("Invalid number target ID")
-        return (numberTargets[id] ?: throw IllegalArgumentException("Unknown number target: $id"))
-            .also(::validateNumberTarget)
+        val target = numberTargets[id] ?: throw IllegalArgumentException("Unknown number target: $id")
+        validateAdvancedNumberTarget(target)
+        val layout = resolveScreenLayout(arguments, dimensions.x, dimensions.y, referenceLayout)
+        val area = if (arguments.has("region")) actualScreenRegion(arguments.get("region"), dimensions.x, dimensions.y)
+            else layout.region(target.area.let { Rect(it.left, it.top, it.right, it.bottom) }, target.frameWidth, target.frameHeight)
+        return target.copy(frameWidth = dimensions.x, frameHeight = dimensions.y,
+            area = io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect(area.left, area.top, area.right, area.bottom))
     }
 
     private fun numberMatch(detector: ImageDetector, frame: Bitmap, target: AdvancedNumberTarget): Any {
@@ -439,7 +437,7 @@ internal class ScreenProofCapabilities(
                 val definition = definitions.get(alias) as? JSONObject
                     ?: throw IllegalArgumentException("Screen check '$alias' must be an object.")
                 require(definition.keys().asSequence().all {
-                    it == "kind" || it == "target" || it == "threshold" || it == "min_similarity" || it == "region"
+                    it == "kind" || it == "target" || it == "threshold" || it == "min_similarity" || it == "region" || it == "layout"
                 }) { "Screen check '$alias' contains an unsupported option." }
                 val kind = definition.opt("kind") as? String
                     ?: throw IllegalArgumentException("Screen check '$alias' needs an image, color, text or number kind.")
@@ -486,23 +484,23 @@ internal class ScreenProofCapabilities(
     }
 
     private fun resolveColorCheck(arguments: JSONObject): ScreenProofColorSearch {
-        require(arguments.keys().asSequence().all { it == "target" || it == "threshold" || it == "region" }) {
+        require(arguments.keys().asSequence().all { it == "target" || it == "threshold" || it == "region" || it == "layout" }) {
             "A color check contains an unsupported option."
         }
         val targetName = arguments.opt("target") as? String
             ?: throw IllegalArgumentException("A color check needs an owned target ID.")
         val target = colorTargets[targetName] ?: throw IllegalArgumentException("Unknown color target: $targetName")
-        return resolveScreenProofColorSearch(arguments, target, dimensions.x, dimensions.y)
+        return resolveScreenProofColorSearch(arguments, target, dimensions.x, dimensions.y, referenceLayout)
     }
 
     private fun resolveTextCheck(arguments: JSONObject): ScreenProofTextSearch {
-        require(arguments.keys().asSequence().all { it == "target" || it == "min_similarity" || it == "region" }) {
+        require(arguments.keys().asSequence().all { it == "target" || it == "min_similarity" || it == "region" || it == "layout" }) {
             "A text check contains an unsupported option."
         }
         val targetName = arguments.opt("target") as? String
             ?: throw IllegalArgumentException("A text check needs an owned target ID.")
         val target = textTargets[targetName] ?: throw IllegalArgumentException("Unknown text target: $targetName")
-        return resolveScreenProofTextSearch(arguments, target, dimensions.x, dimensions.y)
+        return resolveScreenProofTextSearch(arguments, target, dimensions.x, dimensions.y, referenceLayout)
     }
 
     private suspend fun detectionCheckpoint() {

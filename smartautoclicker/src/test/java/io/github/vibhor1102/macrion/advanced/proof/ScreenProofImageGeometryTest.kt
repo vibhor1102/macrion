@@ -34,6 +34,18 @@ class ScreenProofImageGeometryTest {
         assertEquals(Rect(20, 10, 70, 60), resolve(geometry = target).area)
     }
 
+    @Test fun `an actual region override replaces an offscreen mapped default`() {
+        val target = geometry(searchArea = AdvancedScreenRect(0, 0, 8, 6))
+        val args = JSONObject().put("region", region(20, 20, 40, 40))
+        val mapped = resolveScreenProofImageSearch(args, target, 100, 100, 8, 6, Rect(0, 0, 100, 100))
+        assertEquals(Rect(20, 20, 40, 40), mapped.area)
+        assertEquals(10, mapped.templateWidth)
+        assertEquals(8, mapped.templateHeight)
+        assertThrows(IllegalArgumentException::class.java) {
+            resolveScreenProofImageSearch(JSONObject(), target, 100, 100, 8, 6, Rect(0, 0, 100, 100))
+        }
+    }
+
     @Test
     fun `legacy diagnostic assets preserve the original scaled template and bounds`() {
         val result = resolve(geometry = null)
@@ -44,10 +56,10 @@ class ScreenProofImageGeometryTest {
     }
 
     @Test
-    fun `incompatible frame size or encoded crop dimensions are errors`() {
+    fun `invalid reference frame or encoded crop dimensions are errors`() {
         for (invalid in listOf(
-            geometry().copy(frameWidth = 101),
-            geometry().copy(frameHeight = 79),
+            geometry().copy(frameWidth = 0),
+            geometry().copy(frameHeight = 0),
             geometry().copy(captureArea = AdvancedScreenRect(2, 3, 11, 9)),
             geometry().copy(captureArea = AdvancedScreenRect(-1, 3, 7, 9)),
             geometry().copy(captureArea = AdvancedScreenRect(95, 3, 103, 9)),

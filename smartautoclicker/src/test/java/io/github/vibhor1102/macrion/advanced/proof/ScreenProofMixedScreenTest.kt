@@ -189,11 +189,11 @@ class ScreenProofMixedScreenTest {
     }
 
     @Test
-    fun `color reference mismatch fails before detector initialization or capture`() = runTest {
+    fun `color reference size adapts without recapturing the saved target`() = runTest {
         val fixture = fixture(initialize = false, colorFrameWidth = 99)
         try {
-            assertInvalid { fixture.capabilities.initialize() }
-            assertEquals(0, fixture.detector.initCount)
+            fixture.capabilities.initialize()
+            assertEquals(1, fixture.detector.initCount)
             assertEquals(0, fixture.captureCount)
         } finally { fixture.close() }
     }

@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.proof.prepareScreenProofOcrModels
 import io.github.vibhor1102.macrion.advanced.proof.screenProofWorkerMetadataJson
 import io.github.vibhor1102.macrion.advanced.storage.withReferenceDisplay
+import io.github.vibhor1102.macrion.advanced.storage.effectiveReferenceLayout
 import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorSession
 import io.github.vibhor1102.macrion.advanced.source.PythonSourceAnalyzer
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
@@ -843,6 +844,7 @@ internal class OverlayMacroProofHostService : Service() {
             ownedTextTargets = document.draft.textTargets,
             ownedNumberTargets = document.draft.numberTargets,
             ownedGestures = document.draft.gestures,
+            referenceLayout = document.draft.effectiveReferenceLayout(),
             ocrModelsProvider = { required -> prepareScreenProofOcrModels(ocrModelsRepository, required) },
             settingReader = { key ->
                 session.store.readSetting(document.id, declarations[key] ?: error("Unknown macro setting: $key"))

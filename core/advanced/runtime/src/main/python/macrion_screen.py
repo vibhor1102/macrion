@@ -148,7 +148,7 @@ class Layout:
         return replace(self, **{key: value for key, value in (
             ("policy", policy), ("anchor", anchor), ("viewport", viewport)) if value is not _UNSET})
 
-    def _image_options(self):
+    def _screen_options(self):
         # Each image retains its own capture resolution. Rebase this policy
         # and anchor onto that image's geometry in the host; do not pretend
         # every bitmap was captured at this layout's reference dimensions.
@@ -236,7 +236,7 @@ def _find(capabilities, image, region, similarity, scale, color_tolerance, limit
     result = capabilities.find_images(template.resource, similarity=float(template.similarity), scale=float(template.scale),
         color_tolerance=None if template.color_tolerance is None else float(template.color_tolerance),
         region=None if region is None else dict(left=region.left, top=region.top, right=region.right, bottom=region.bottom),
-        limit=limit, frame=frame, layout=None if mapping is None else mapping._image_options())
+        limit=limit, frame=frame, layout=None if mapping is None else mapping._screen_options())
     if not isinstance(result, dict) or set(result) != {"width", "height", "matches"}:
         raise CapabilityError("Image search returned invalid observation metadata")
     width, height = result["width"], result["height"]

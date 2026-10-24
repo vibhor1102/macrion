@@ -102,17 +102,17 @@ class _Macro:
     def sleep(self, seconds):
         return self._runtime.sleep(seconds)
 
-    def detect_image(self, target, *, threshold=None, region=None):
-        return self._capabilities.detect_image(target, threshold=threshold, region=region)
+    def detect_image(self, target, *, threshold=None, region=None, layout=None):
+        return self._capabilities.detect_image(target, threshold=threshold, region=region, layout=layout)
 
-    def detect_color(self, target, *, threshold=None, region=None):
-        return self._capabilities.detect_color(target, threshold=threshold, region=region)
+    def detect_color(self, target, *, threshold=None, region=None, layout=None):
+        return self._capabilities.detect_color(target, threshold=threshold, region=region, layout=layout)
 
-    def detect_text(self, target, *, min_similarity=None, region=None):
-        return self._capabilities.detect_text(target, min_similarity=min_similarity, region=region)
+    def detect_text(self, target, *, min_similarity=None, region=None, layout=None):
+        return self._capabilities.detect_text(target, min_similarity=min_similarity, region=region, layout=layout)
 
-    def detect_number(self, target):
-        return self._capabilities.detect_number(target)
+    def detect_number(self, target, *, region=None, layout=None):
+        return self._capabilities.detect_number(target, region=region, layout=layout)
 
     def check_images(self, images, predicate):
         """Return one current image batch when an ordinary Python condition holds."""
