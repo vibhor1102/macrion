@@ -19,7 +19,7 @@ class _Macro:
         """Start parallel work owned by the current execution group. The group waits for it and cancels it with its other work."""
         ...
     def execution_group(self, name: str, policy: str = "wait", entry_check: Callable[[], Any] | None = None) -> ContextManager[Any]:
-        """Coordinate a screen-action sequence: wait (default), cancel, or concurrent. entry_check runs once after admission; inspect the returned group's allowed and entry_result fields before acting."""
+        """Coordinate a screen-action sequence: wait (default), cancel, or concurrent. Standalone actions automatically take their own Wait turn; use a group to keep a sequence together. entry_check runs once after admission; inspect the returned group's allowed and entry_result fields before acting."""
         ...
     def check(self, predicate: Callable[[], Any]) -> Any:
         """Evaluate a synchronous predicate once and return its value, with cancellation checks."""
@@ -49,7 +49,7 @@ class _Macro:
         """Detect aliased image/color/text/number specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None."""
         ...
     def tap(self, x: float, y: float, duration: float | None = None) -> bool:
-        """Click at screen-pixel coordinates x/y. duration is press time in seconds. Gestures take turns even between concurrent routines; return whether Android completed the gesture."""
+        """Click at screen-pixel coordinates x/y. duration is press time in seconds. Without a group, wait for this action's execution turn. Gestures serialize even in concurrent groups; return whether Android completed the gesture."""
         ...
     def swipe(self, start_x: float, start_y: float, end_x: float, end_y: float, duration: float | None = None) -> bool:
         """Swipe between screen-pixel coordinates. duration is seconds. Return whether Android completed the gesture."""

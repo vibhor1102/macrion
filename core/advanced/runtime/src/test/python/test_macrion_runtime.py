@@ -690,7 +690,94 @@ class RuntimeTests(unittest.TestCase):
         self.finish(runtime)
         self.assertEqual(["outer", "fresh"], operations)
 
-    def test_ungrouped_and_skipped_actions_cannot_bypass_execution_admission(self):
+    def test_standalone_actions_take_individual_wait_turns_between_protected_sequences(self):
+        holder_started = threading.Event()
+        standalone_queued = threading.Event()
+        follower_queued = threading.Event()
+        follower_finished = threading.Event()
+        operations = []
+        returned = object()
+
+        def events(event):
+            if event["type"] == "group_waiting":
+                if event["group"] == "standalone 1":
+                    standalone_queued.set()
+                elif event["group"] == "follower":
+                    follower_queued.set()
+
+        runtime = self.runtime(events)
+
+        def holder():
+            with runtime.execution_group("holder"):
+                holder_started.set()
+                self.await_signal(runtime, follower_queued, "Follower did not queue")
+                runtime.action("first", fn=lambda: operations.append("first"))
+                runtime.action("second", fn=lambda: operations.append("second"))
+
+        def standalone():
+            self.await_signal(runtime, holder_started, "Holder did not start")
+            value = runtime.action("standalone 1", fn=lambda: (operations.append("standalone 1"), returned)[1])
+            self.assertIs(returned, value)
+            self.await_signal(runtime, follower_finished, "Standalone action retained its turn after returning")
+            runtime.action("standalone 2", fn=lambda: operations.append("standalone 2"))
+
+        def follower():
+            self.await_signal(runtime, standalone_queued, "Standalone action did not queue")
+            with runtime.execution_group("follower"):
+                runtime.action("follower 1", fn=lambda: operations.append("follower 1"))
+                runtime.action("follower 2", fn=lambda: operations.append("follower 2"))
+            follower_finished.set()
+
+        runtime.start_routine("holder", holder)
+        runtime.start_routine("standalone", standalone)
+        runtime.start_routine("follower", follower)
+        self.finish(runtime)
+        self.assertEqual(["first", "second", "standalone 1", "follower 1", "follower 2", "standalone 2"], operations)
+
+    def test_standalone_errors_release_the_turn_and_allow_explicit_or_standalone_recovery(self):
+        runtime = self.runtime()
+        operations = []
+
+        def fail():
+            raise ValueError("Authored action failed")
+
+        def routine():
+            with self.assertRaisesRegex(ValueError, "Authored action failed"):
+                runtime.action("failure", fn=fail)
+            with runtime.execution_group("recovery"):
+                runtime.action("grouped", fn=lambda: operations.append("grouped"))
+            runtime.action("standalone", fn=lambda: operations.append("standalone"))
+
+        runtime.start_routine("routine", routine)
+        self.finish(runtime)
+        self.assertEqual(["grouped", "standalone"], operations)
+
+    def test_stop_cancels_a_queued_standalone_action_before_its_body_runs(self):
+        holder_started = threading.Event()
+        queued = threading.Event()
+        operations = []
+
+        def events(event):
+            if event["type"] == "group_waiting" and event["group"] == "queued action":
+                queued.set()
+
+        runtime = self.runtime(events)
+
+        def holder():
+            with runtime.execution_group("holder"):
+                holder_started.set()
+                runtime.wait_for(lambda: False, timeout=5)
+
+        runtime.start_routine("holder", holder)
+        self.assertTrue(holder_started.wait(2))
+        runtime.start_routine("queued", lambda: runtime.action("queued action", fn=lambda: operations.append("ran")))
+        self.assertTrue(queued.wait(2))
+        runtime.stop_macro()
+        result = self.finish(runtime, "stopped")
+        self.assertEqual([], operations)
+        self.assertEqual(["stopped", "stopped"], [item["status"] for item in result["routines"]])
+
+    def test_standalone_actions_do_not_let_skipped_groups_bypass_execution_admission(self):
         runtime = self.runtime()
         operations = []
 
@@ -698,8 +785,7 @@ class RuntimeTests(unittest.TestCase):
             operations.append(name)
 
         def routine():
-            with self.assertRaises(RuntimeError):
-                runtime.action("ungrouped", fn=lambda: record("ungrouped"))
+            runtime.action("ungrouped", fn=lambda: record("ungrouped"))
             with runtime.execution_group("skipped", entry_check=lambda: False) as group:
                 self.assertFalse(group.allowed)
                 with self.assertRaises(RuntimeError):
@@ -716,7 +802,7 @@ class RuntimeTests(unittest.TestCase):
 
         runtime.start_routine("routine", routine)
         self.finish(runtime)
-        self.assertEqual(["valid"], operations)
+        self.assertEqual(["ungrouped", "valid"], operations)
 
     def test_immediate_and_bounded_wait_return_current_match_without_accumulating_child_timeouts(self):
         runtime = self.runtime()

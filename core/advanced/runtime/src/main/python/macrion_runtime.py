@@ -319,16 +319,25 @@ class Runtime:
             self.sleep(min(poll_interval, remaining))
 
     def action(self, name, duration=0, fn=None):
-        """Proof capability operation: gestures serialize even in Concurrent groups."""
+        """Run an action, obtaining a default Wait turn when outside a group.
+
+        Explicit groups retain their turn across related actions. Physical
+        operations serialize even inside Concurrent groups.
+        """
         self._require_managed()
-        groups = self._local.groups
-        if not groups or any(not ancestor.allowed or ancestor.closed for ancestor in groups):
-            raise RuntimeError("A capability operation requires an active execution group")
         duration = self._seconds(duration, "Action duration")
         if fn is not None and not callable(fn):
             raise TypeError("An action body must be callable")
         if getattr(self._local, "in_action", False):
             raise RuntimeError("A capability operation cannot recursively invoke another action")
+        if not self._local.groups:
+            with self.execution_group(name):
+                return self._perform_action(name, duration, fn)
+        return self._perform_action(name, duration, fn)
+
+    def _perform_action(self, name, duration, fn):
+        if any(not ancestor.allowed or ancestor.closed for ancestor in self._local.groups):
+            raise RuntimeError("A capability operation requires an active execution group")
         acquired = False
         try:
             while not acquired:

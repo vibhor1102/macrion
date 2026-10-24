@@ -7,6 +7,7 @@ The production Python runtime and capability adapter are exercised directly.
 Only Android capture/gesture replies are simulated; no device is operated.
 """
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import sys
@@ -1111,6 +1112,12 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual([1], bridge.cancelled)
 
     def test_cancelled_gesture_drains_host_before_group_turn_and_action_lock_release(self):
+        self.assert_cancelled_gesture_drains_host(grouped=True)
+
+    def test_cancelled_standalone_gesture_drains_host_before_recovery_and_action_lock_release(self):
+        self.assert_cancelled_gesture_drains_host(grouped=False)
+
+    def assert_cancelled_gesture_drains_host(self, grouped):
         recovery_entered = threading.Event()
         original_group_exited = threading.Event()
         runtime = self.runtime()
@@ -1123,8 +1130,7 @@ class CapabilityTests(unittest.TestCase):
 
         def original():
             try:
-                with runtime.execution_group("original") as group:
-                    self.assertTrue(group.allowed)
+                with runtime.execution_group("original") if grouped else nullcontext():
                     try:
                         if runtime.action("old tap", fn=nested_python_function):
                             outcomes.append("success")

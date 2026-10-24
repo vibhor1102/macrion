@@ -81,7 +81,7 @@ internal class AdvancedDeviceActions(private val executor: AndroidActionExecutor
     private fun JSONObject.optionalText(key: String): String? = if (isNull(key)) null else getString(key)
 
     companion object {
-        val operations = setOf("write_text", "system_action", "external_action", "notify", "play_sound", "capture_screenshot", "send_intent")
+        val operations = PythonWorkerCapabilityOperations.deviceActions
         // Smart database IDs are positive; these keys use the shared notification ID allocator.
         private val nextId = AtomicLong(-1)
     }

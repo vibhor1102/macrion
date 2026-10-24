@@ -1614,18 +1614,17 @@ macro.start_routine("Observe", observe)
         result = run_source(textwrap.dedent(source), json.dumps(snapshot), output, bridge)
         return result, output, bridge
 
-    def test_device_actions_share_worker_dispatch_and_preserve_screenshot_outcome(self):
+    def test_standalone_device_actions_share_worker_dispatch_and_preserve_screenshot_outcome(self):
         bridge = Bridge(lambda operation, payload: {"completed": operation != "capture_screenshot"})
         result, output, bridge = self.run_program("""
             def work():
-                with macro.execution_group("Device actions"):
-                    macro.write_text("Hello", validate=True)
-                    macro.system_action("back")
-                    macro.external_action("Collect")
-                    macro.notify("Finished", "Round complete", importance=4)
-                    macro.play_sound("content://settings/system/notification_sound")
-                    macro.report(macro.capture_screenshot())
-                    macro.send_intent("example.ACTION", broadcast=True, extras={"round": 3, "ready": True})
+                macro.write_text("Hello", validate=True)
+                macro.system_action("back")
+                macro.external_action("Collect")
+                macro.notify("Finished", "Round complete", importance=4)
+                macro.play_sound("content://settings/system/notification_sound")
+                macro.report(macro.capture_screenshot())
+                macro.send_intent("example.ACTION", broadcast=True, extras={"round": 3, "ready": True})
             macro.start_routine("Work", work)
         """, bridge)
         self.assertEqual("completed", result["status"])
@@ -2575,18 +2574,20 @@ macro.start_routine("Play", play)
                 self.assertEqual("error", result["status"])
                 self.assertEqual(1, len(output.errors))
 
-    def test_gestures_outside_group_are_known_errors_before_host_dispatch(self):
+    def test_standalone_gestures_dispatch_without_an_explicit_group(self):
         for gesture in ("macro.tap(1, 2)", "macro.tap(1, 2, duration=1.0)",
                         "macro.swipe(1, 2, 3, 4, duration=0.6)"):
             with self.subTest(gesture=gesture):
+                bridge = Bridge(lambda operation, payload: {"completed": True})
                 result, output, bridge = self.run_program(f'''
                     def play():
-                        {gesture}
+                        assert {gesture}
                     macro.start_routine("Play", play)
-                ''')
-                self.assertEqual("error", result["status"])
-                self.assertEqual([], bridge.requests)
-                self.assertIn("active execution group", output.errors[0])
+                ''', bridge)
+                self.assertEqual("completed", result["status"])
+                self.assertEqual([], output.errors)
+                self.assertEqual(["swipe" if "swipe" in gesture else "tap"], [op for op, _ in bridge.requests])
+                self.assertEqual({}, bridge.pending)
 
     def test_syntax_error_is_reported_with_saved_filename_and_line(self):
         result, output, bridge = self.run_program("def play(:\n    pass\n")

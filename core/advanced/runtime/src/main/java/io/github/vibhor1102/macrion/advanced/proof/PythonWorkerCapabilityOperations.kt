@@ -1,0 +1,15 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.proof
+
+/** Shared by worker admission and Android device-action routing. */
+object PythonWorkerCapabilityOperations {
+    val deviceActions: Set<String> = setOf(
+        "write_text", "system_action", "external_action", "notify", "play_sound",
+        "capture_screenshot", "send_intent",
+    )
+
+    val supported: Set<String> = deviceActions + setOf(
+        "detect_image", "detect_images", "detect_color", "detect_text", "detect_number", "detect_screen",
+        "tap", "swipe", "gesture", "read_setting",
+    )
+}

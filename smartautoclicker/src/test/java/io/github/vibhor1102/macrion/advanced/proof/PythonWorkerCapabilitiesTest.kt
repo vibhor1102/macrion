@@ -52,6 +52,49 @@ class PythonWorkerCapabilitiesTest {
     }
 
     @Test
+    fun `number detection crosses the worker boundary with numeric zero intact`() {
+        val submitted = ConcurrentLinkedQueue<Triple<Long, String, String>>()
+        val bridge = bridge(submitRequest = { id, operation, payload -> submitted.add(Triple(id, operation, payload)) })
+        val payload = "{\"target\":\"balance\"}"
+        val id = offMain { bridge.submit("detect_number", payload) }
+        assertEquals(listOf(Triple(id, "detect_number", payload)), submitted.toList())
+
+        val result = "{\"match\":{\"x\":12,\"y\":34,\"frameWidth\":100,\"frameHeight\":200,\"number\":0,\"confidence\":90}}"
+        complete(bridge, id, "ok", result)
+        val reply = JSONObject(offMain { bridge.poll(id, 0) }!!)
+        assertEquals("ok", reply.getString("status"))
+        assertEquals(result, reply.getString("message"))
+        offMain { bridge.forget(id) }
+    }
+
+    @Test
+    fun `all device action payloads cross the actual worker boundary and return their outcomes`() {
+        val submitted = ConcurrentLinkedQueue<Triple<Long, String, String>>()
+        val bridge = bridge(submitRequest = { id, operation, payload -> submitted.add(Triple(id, operation, payload)) })
+        val payloads = linkedMapOf(
+            "write_text" to "{\"text\":\"Hello\",\"validate\":true}",
+            "system_action" to "{\"action\":\"back\"}",
+            "external_action" to "{\"name\":\"Collect\"}",
+            "notify" to "{\"title\":\"Done\",\"message\":\"Complete\",\"importance\":3}",
+            "play_sound" to "{\"uri\":\"content://settings/system/notification_sound\"}",
+            "capture_screenshot" to "{\"folder_uri\":null,\"folder_name\":null}",
+            "send_intent" to "{\"action\":\"example.ACTION\",\"broadcast\":true,\"extras\":{\"round\":3}}",
+        )
+        assertEquals(payloads.keys, AdvancedDeviceActions.operations)
+        payloads.forEach { (operation, payload) ->
+            val id = offMain { bridge.submit(operation, payload) }
+            assertEquals(Triple(id, operation, payload), submitted.last())
+            val result = "{\"completed\":${operation != "capture_screenshot"}}"
+            complete(bridge, id, "ok", result)
+            val reply = JSONObject(offMain { bridge.poll(id, 0) }!!)
+            assertEquals("ok", reply.getString("status"))
+            assertEquals(result, reply.getString("message"))
+            offMain { bridge.forget(id) }
+        }
+        assertEquals(payloads.toList(), submitted.map { it.second to it.third })
+    }
+
+    @Test
     fun `replies belong to their request IDs and the first terminal reply wins`() {
         val bridge = bridge()
         val first = offMain { bridge.submit("detect_image", "{\"target\":\"ready\"}") }
