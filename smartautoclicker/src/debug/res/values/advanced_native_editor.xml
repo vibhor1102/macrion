@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="advanced_code_analysis_starting">Starting Python analysis…</string>
+    <string name="advanced_code_analysis_unavailable">Python analysis unavailable. Basic suggestions remain available.</string>
     <string name="advanced_native_editor">Editor</string>
     <string name="advanced_native_python">Python</string>
     <string name="advanced_native_resources">Resources</string>

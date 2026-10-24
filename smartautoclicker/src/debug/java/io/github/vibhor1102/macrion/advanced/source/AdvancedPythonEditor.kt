@@ -48,6 +48,7 @@ internal class AdvancedPythonEditorState {
     var search by mutableStateOf(false)
     var query by mutableStateOf(TextFieldValue())
     var searchFocusRequest by mutableIntStateOf(0)
+    var analysisStatus by mutableStateOf<PythonAnalysisStatus?>(null)
     var scrollX = 0
     var scrollY = 0
 }
@@ -106,7 +107,8 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
             else searcher.search(state.query.text, EditorSearcher.SearchOptions(true, false))
         }
     }
-    LaunchedEffect(source, ui.pythonValue.selection) {
+    LaunchedEffect(source, ui.pythonValue.selection, state.analysisStatus) {
+        if (state.analysisStatus == PythonAnalysisStatus.READY) return@LaunchedEffect
         val offset = ui.pythonValue.selection.start
         val member = withContext(Dispatchers.Default) { api.cursor(source, offset).call }
         signature = member?.signature
@@ -131,6 +133,12 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                         onClick = { state.focus = !state.focus; menu = false })
                 }
             }
+        }
+        if (state.analysisStatus == PythonAnalysisStatus.STARTING || state.analysisStatus == PythonAnalysisStatus.UNAVAILABLE) {
+            Text(stringResource(if (state.analysisStatus == PythonAnalysisStatus.STARTING)
+                R.string.advanced_code_analysis_starting else R.string.advanced_code_analysis_unavailable),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
         }
         signature?.let { hint ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp)) {
@@ -166,23 +174,11 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 setTabWidth(4)
                 setHighlightBracketPair(true)
                 setText(state.content?.takeIf { it.toString() == source } ?: Content(source))
-                val theme = pythonTheme(dark)
-                @Suppress("DEPRECATION")
-                val language = context.assets.open("python-editor/python.json").bufferedReader().use { grammar ->
-                    val enhanced = macrionPythonGrammar(grammar.readText(), api)
-                    TextMateLanguage.create(IGrammarSource.fromInputStream(enhanced.byteInputStream(), "python.json", null),
-                        PYTHON_CONFIG.reader(), IThemeSource.fromInputStream(theme.byteInputStream(), "macrion.json", null))
-                }
-                language.useTab(false)
-                language.setTabSize(4)
-                language.setCompleterKeywords(arrayOf("macro", "def", "class", "if", "elif", "else", "for", "while",
-                    "return", "break", "continue", "pass", "try", "except", "finally", "with", "as", "import", "from",
-                    "lambda", "and", "or", "not", "in", "is", "True", "False", "None"))
-                props.autoCompletionOnComposing = true
-                setEditorLanguage(AdvancedPythonLanguage(language, api) { latestResources })
-                replaceComponent(EditorAutoCompletion::class.java, AdvancedPythonAutoCompletion(this, api))
-                colorScheme = TextMateColorScheme.create(io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry.getInstance())
                 state.view = this
+                state.analysisStatus = PythonAnalysisStatus.STARTING
+                attachPythonIntelligence(this, api, { latestResources }, dark,
+                    onHint = { if (state.view === this) { signature = it.signature; documentation = it.documentation } },
+                    onStatus = { if (state.view === this) state.analysisStatus = it })
                 subscribeEvent(ContentChangeEvent::class.java) { event, _ ->
                     val changed = text.toString()
                     state.content = text
@@ -229,6 +225,15 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                     setColor(EditorColorScheme.COMPLETION_WND_TEXT_SECONDARY, colors.onSurfaceVariant.toArgb())
                     setColor(EditorColorScheme.COMPLETION_WND_TEXT_MATCHED, colors.primary.toArgb())
                     setColor(EditorColorScheme.COMPLETION_WND_ITEM_CURRENT, colors.secondaryContainer.toArgb())
+                    setColor(EditorColorScheme.FUNCTION_NAME, if (dark) 0xff8dcfea.toInt() else 0xff075a85.toInt())
+                    setColor(EditorColorScheme.IDENTIFIER_NAME, if (dark) 0xfff3c88b.toInt() else 0xff8b4c06.toInt())
+                    setColor(EditorColorScheme.IDENTIFIER_VAR, if (dark) 0xffc4d5f3.toInt() else 0xff334d71.toInt())
+                    setColor(EditorColorScheme.ATTRIBUTE_NAME, if (dark) 0xffa8dca5.toInt() else 0xff286331.toInt())
+                    setColor(EditorColorScheme.ANNOTATION, if (dark) 0xffc4a7ff.toInt() else 0xff7139a8.toInt())
+                    setColor(EditorColorScheme.PROBLEM_ERROR, colors.error.toArgb())
+                    setColor(EditorColorScheme.DIAGNOSTIC_TOOLTIP_BACKGROUND, colors.surfaceContainerHigh.toArgb())
+                    setColor(EditorColorScheme.DIAGNOSTIC_TOOLTIP_BRIEF_MSG, colors.onSurface.toArgb())
+                    setColor(EditorColorScheme.DIAGNOSTIC_TOOLTIP_DETAILED_MSG, colors.onSurfaceVariant.toArgb())
                 }
                 editor.tag = schemeKey
             }
@@ -239,13 +244,45 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 editor.ensurePositionVisible(point.line, point.column)
             }
         }, onRelease = { editor ->
-            state.content = editor.text
-            state.scrollX = editor.offsetX
-            state.scrollY = editor.offsetY
-            state.view = null
+            editor.intelligence?.close()
+            editor.intelligence = null
+            if (state.view === editor) {
+                state.content = editor.text
+                state.scrollX = editor.offsetX
+                state.scrollY = editor.offsetY
+                state.view = null
+                state.analysisStatus = null
+            }
             editor.release()
         })
     }
+}
+
+/** Shared by the actual AndroidView and the device regression check. */
+internal fun attachPythonIntelligence(editor: AdvancedPythonCodeEditor, api: AdvancedPythonApi,
+    resources: () -> List<PythonResource>, dark: Boolean,
+    onHint: (PythonCallHint) -> Unit = {}, onStatus: (PythonAnalysisStatus) -> Unit = {},
+): PythonEditorIntelligence {
+    val intelligence = PythonEditorIntelligence(editor, api).apply { this.onHint = onHint; this.onStatus = onStatus }
+    val theme = pythonTheme(dark)
+    @Suppress("DEPRECATION")
+    val language = editor.context.assets.open("python-editor/python.json").bufferedReader().use { grammar ->
+        val enhanced = macrionPythonGrammar(grammar.readText(), api)
+        TextMateLanguage.create(IGrammarSource.fromInputStream(enhanced.byteInputStream(), "python.json", null),
+            PYTHON_CONFIG.reader(), IThemeSource.fromInputStream(theme.byteInputStream(), "macrion.json", null))
+    }
+    language.useTab(false)
+    language.setTabSize(4)
+    language.setCompleterKeywords(arrayOf("macro", "def", "class", "if", "elif", "else", "for", "while",
+        "return", "break", "continue", "pass", "try", "except", "finally", "with", "as", "import", "from",
+        "lambda", "and", "or", "not", "in", "is", "True", "False", "None"))
+    editor.props.autoCompletionOnComposing = true
+    editor.setEditorLanguage(AdvancedPythonLanguage(language, api, intelligence, resources))
+    editor.replaceComponent(EditorAutoCompletion::class.java, AdvancedPythonAutoCompletion(editor, api))
+    editor.colorScheme = TextMateColorScheme.create(io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry.getInstance())
+    editor.intelligence = intelligence
+    intelligence.start()
+    return intelligence
 }
 
 @Composable

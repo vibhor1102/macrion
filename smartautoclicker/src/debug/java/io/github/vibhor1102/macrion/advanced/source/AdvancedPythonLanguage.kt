@@ -15,7 +15,10 @@ import kotlinx.serialization.json.*
 
 /** Keep Sora's Python analysis, indentation and bracket handling; add our implicit API. */
 internal class AdvancedPythonLanguage(private val python: Language, private val api: AdvancedPythonApi,
+    private val intelligence: PythonEditorIntelligence? = null,
     private val resources: () -> List<PythonResource> = { emptyList() }) : Language by python {
+    private val analyzer = intelligence?.let { PythonSemanticAnalyzer(python.analyzeManager, it.semantic) } ?: python.analyzeManager
+    override fun getAnalyzeManager() = analyzer
     override fun requireAutoComplete(content: ContentReference, position: CharPosition,
         publisher: CompletionPublisher, extraArguments: Bundle) {
         val cursor = api.cursor(content, position.index)
@@ -36,6 +39,13 @@ internal class AdvancedPythonLanguage(private val python: Language, private val 
             return
         }
         if (!cursor.inCode) return
+        intelligence?.let { service ->
+            val source = buildString { for (index in 0 until content.length) append(content[index]) }
+            service.complete(source, position.line, position.column)?.let { items ->
+                items.forEach(publisher::addItem)
+                return
+            }
+        }
         val prefix = cursor.prefix
         if (prefix == null) {
             python.requireAutoComplete(content, position, publisher, extraArguments)

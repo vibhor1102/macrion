@@ -1,0 +1,113 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.source
+
+import android.content.Context
+import android.graphics.Canvas
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import io.github.rosemoe.sora.lang.Language
+import io.github.rosemoe.sora.lang.completion.CompletionItem
+import io.github.rosemoe.sora.lang.completion.CompletionPublisher
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
+import io.github.rosemoe.sora.text.ContentReference
+import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Exercise the same Sora language installation used by the Python AndroidView. */
+internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray) {
+    val api = AdvancedPythonApi(context.assets.open("macrion/__init__.pyi").bufferedReader().use { it.readText() },
+        context.assets.open("resource-parameters.json").bufferedReader().use { it.readText() })
+    val editor = onEditorThread {
+        AdvancedPythonCodeEditor(context).apply {
+            setText("pass\n")
+            measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY))
+            layout(0, 0, 800, 600)
+            attachPythonIntelligence(this, api, { listOf(PythonResource("imageTargets", "image_1", "Start battle")) }, true)
+        }
+    }
+    val intelligence = checkNotNull(editor.intelligence)
+    fun source(code: String) {
+        onEditorThread {
+            editor.setText(code)
+        }
+        awaitEditor { onEditorThread { editor.isEditable } }
+        onEditorThread {
+            val point = editor.text.indexer.getCharPosition(code.length)
+            editor.setSelection(point.line, point.column)
+            editor.draw(Canvas())
+        }
+        awaitEditor { intelligence.lastAppliedSource == code && onEditorThread { editor.isEditable && editor.styles != null } }
+    }
+    fun completions(): List<CompletionItem> {
+        val publisher = CompletionPublisher(Handler(Looper.getMainLooper()), {}, Language.INTERRUPTION_LEVEL_NONE)
+        val point = onEditorThread { editor.cursor.left().fromThis() }
+        editor.editorLanguage.requireAutoComplete(ContentReference(editor.text), point, publisher, Bundle())
+        publisher.updateList(true)
+        return onEditorThread { publisher.items.toList() }
+    }
+    fun record(name: String, success: Boolean) { checks.put(JSONObject().put("name", name).put("passed", success)) }
+    try {
+        val original = "value = 'ready'\nvalue.up"
+        source(original)
+        val upper = completions().firstOrNull { it.label.toString() == "upper" }
+        record("Sora inferred completion", upper != null)
+        onEditorThread { upper?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }
+        record("Sora completion edits source", onEditorThread { editor.text.toString() == "value = 'ready'\nvalue.upper()" })
+        onEditorThread { editor.undo() }
+        record("Sora completion is undoable", onEditorThread { editor.text.toString() == original })
+
+        source("macro.")
+        record("Sora implicit macro completion", completions().any { it.label.toString() == "tap" })
+        source("macro.detect_image(\"Sta")
+        val resource = completions().singleOrNull { it.label.toString() == "Start battle" }
+        onEditorThread { resource?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }
+        record("Sora resource suggestions retained", onEditorThread { editor.text.toString() == "macro.detect_image(\"image_1\"" })
+
+        source("def attack(rounds: int) -> None:\n    pass\nattack(")
+        awaitEditor { intelligence.lastHint.signature?.contains("rounds") == true }
+        record("Sora authored-function argument hint", intelligence.lastHint.signature?.contains("rounds") == true)
+
+        source("count: int = 'wrong'\n")
+        val regions = onEditorThread {
+            mutableListOf<DiagnosticRegion>().also { editor.diagnostics?.queryInRegion(it, 0, editor.text.length) }
+        }
+        record("Sora error underline and detail", regions.any { it.severity == DiagnosticRegion.SEVERITY_ERROR &&
+            it.detail?.briefMessage?.contains("int") == true })
+        source("count: int = 2\n")
+        record("Sora corrected errors clear", onEditorThread {
+            val corrected = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(corrected, 0, editor.text.length)
+            corrected.isEmpty()
+        })
+
+        source("def attack(rounds: int) -> None:\n    pass\nattack(2)\n")
+        record("Sora renderer receives semantic colors", onEditorThread {
+            editor.styles?.spans?.read()?.getSpansOnLine(2)?.any {
+                it.foregroundColorId == EditorColorScheme.FUNCTION_NAME
+            } == true
+        })
+    } finally {
+        onEditorThread { intelligence.close(); editor.release() }
+    }
+}
+
+private fun awaitEditor(condition: () -> Boolean) {
+    val deadline = SystemClock.elapsedRealtime() + 8000
+    while (!condition()) {
+        check(SystemClock.elapsedRealtime() < deadline) { "Python editor integration did not become ready" }
+        Thread.sleep(10)
+    }
+}
+
+private fun <T> onEditorThread(action: () -> T): T {
+    val task = FutureTask<T> { action() }
+    Handler(Looper.getMainLooper()).post(task)
+    return task.get(4, TimeUnit.SECONDS)
+}

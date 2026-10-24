@@ -1,7 +1,8 @@
-"""Opt-in on-device ty feasibility check, invoked only by deploy-debug.py."""
+"""Pinned Python language engine and device checks, invoked by deploy-debug.py."""
 
 import hashlib
 import json
+import re
 import shutil
 import tarfile
 import time
@@ -16,7 +17,7 @@ SHA256 = "238dd696f23fb81fc2509f66ebec4b9977441c21f52bc1991dea98b27861ccf4"
 URL = f"https://github.com/astral-sh/ty/releases/download/{VERSION}/{ARCHIVE}"
 
 
-def prepare_ty_probe(root):
+def prepare_ty_language(root):
     """Verify the pinned upstream artifact; never run an upstream install script."""
     cache = root / ".gradle/ty-feasibility" / VERSION
     cache.mkdir(parents=True, exist_ok=True)
@@ -38,7 +39,7 @@ def prepare_ty_probe(root):
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     if digest != SHA256:
         raise ValueError(f"ty artifact checksum mismatch: {archive}")
-    target = root / "smartautoclicker/build/generated/tyProbe/jniLibs/arm64-v8a/libmacrion_ty.so"
+    target = root / "smartautoclicker/build/generated/tyLanguage/jniLibs/arm64-v8a/libmacrion_ty.so"
     target.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive) as bundle:
         member = bundle.getmember("ty-aarch64-unknown-linux-musl/ty")
@@ -68,7 +69,16 @@ def run_ty_probe(phone, runner, package, device_step, failure):
         (runner.logs / "ty-probe.log").write_text("\n".join(lines) + "\n")
         summary = next((line.split(marker, 1)[1] for line in lines if marker in line), None)
         if summary is not None:
-            report = json.loads(summary)
+            chunks = {}
+            count = None
+            for line in lines:
+                match = re.search(rf"REPORT {token} ([0-9]+)/([0-9]+) (.*)$", line)
+                if match:
+                    chunks[int(match[1])] = match[3]
+                    count = int(match[2])
+            if count is None or set(chunks) != set(range(count)):
+                raise failure(f"Incomplete Python language diagnostic report. See {runner.logs / 'ty-probe.log'}")
+            report = json.loads("".join(chunks[index] for index in range(count)))
             print(json.dumps(report, indent=2), flush=True)
             (runner.logs / "ty-probe.json").write_text(json.dumps(report, indent=2) + "\n")
             if not report.get("passed"):

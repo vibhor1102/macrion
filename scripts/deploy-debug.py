@@ -371,7 +371,7 @@ def options():
     parser.add_argument("--ocr-probe", action="store_true",
                         help="After installation, run generated native OCR fixtures and collect their diagnostic images")
     parser.add_argument("--ty-probe", action="store_true",
-                        help="Package pinned ty and test its Python language service inside the Android app (synthetic documents only)")
+                        help="Verify Python language intelligence and its editor integration on-device (synthetic documents only)")
     parser.add_argument("--verbose", action="store_true", help="Stream Gradle output (ADB recovery always stays quiet)")
     args = parser.parse_args()
     args.device_explicit = args.device is not None
@@ -451,11 +451,10 @@ def deploy(args):
             print(f"Done in {time.monotonic() - started:.0f}s. Requested checks passed.\nLogs: {logs}", flush=True)
             return
 
-        if args.ty_probe:
-            from ty_language_probe import prepare_ty_probe
-            print("Preparing checksum-verified ty ARM64 feasibility artifact…", flush=True)
-            binary = prepare_ty_probe(ROOT)
-            print(f"ty executable: {binary.stat().st_size / (1024 * 1024):.1f} MiB (probe APK only)", flush=True)
+        if not is_test_only:
+            from ty_language import prepare_ty_language
+            print("Preparing checksum-verified Python analysis engine…", flush=True)
+            prepare_ty_language(ROOT)
 
         effective_mode = "debug" if is_test_only else args.mode
         base = [str(ROOT / "gradlew"), "--daemon", "--console=plain",
@@ -466,8 +465,8 @@ def deploy(args):
                 f"-PmacrionDebugMode={effective_mode}"]
         if args.source_info:
             base += ["-PmacrionIncludeComposeSourceInfo=true"]
-        if args.ty_probe:
-            base += ["-PmacrionTyProbe=true"]
+        if not is_test_only:
+            base += ["-PmacrionTyLanguage=true"]
         # Do not silently create an extra daemon if an unmanaged build is busy.
         _, status = runner.run("daemon-status", [*base, "--status"], timeout=30)
         if re.search(r"^\s*\d+\s+BUSY\b", status.read_text(), re.MULTILINE):
@@ -528,7 +527,7 @@ def deploy(args):
                 if args.ocr_probe:
                     run_ocr_probe(phone, runner, package, stop)
                 if args.ty_probe:
-                    from ty_language_probe import run_ty_probe
+                    from ty_language import run_ty_probe
                     run_ty_probe(phone, runner, package, device_step, Failure)
                 print(f"Done in {time.monotonic() - started:.0f}s. APK: {apk}\nLogs: {logs}", flush=True)
             except Failure as error:

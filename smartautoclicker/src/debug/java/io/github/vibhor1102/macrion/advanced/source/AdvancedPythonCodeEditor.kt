@@ -7,6 +7,7 @@ import io.github.rosemoe.sora.widget.CodeEditor
 
 /** Keep Sora's native editing commands; bridge the commands owned by our editor host. */
 internal class AdvancedPythonCodeEditor(context: Context) : CodeEditor(context) {
+    var intelligence: PythonEditorIntelligence? = null
     var onFind: () -> Unit = {}
     var onSave: () -> Unit = {}
     var onFindNext: (backwards: Boolean) -> Unit = {}
