@@ -308,15 +308,39 @@ class Runtime:
         poll_interval = self._seconds(poll_interval, "Polling interval")
         if poll_interval == 0:
             raise ValueError("Polling interval must be greater than zero")
-        deadline = time.monotonic() + timeout
+        return self._wait_for(predicate, timeout, poll_interval, scan_cadence=False)
+
+    def wait_for_scans(self, predicate, timeout=0, scan_rate=3):
+        """Macrorify-style scan-start cadence; a negative timeout waits until Stop."""
+        if type(timeout) not in (int, float) or type(scan_rate) not in (int, float):
+            raise ValueError("Search timeout and scan rate must be finite numbers")
+        try:
+            timeout = float(timeout)
+            scan_rate = float(scan_rate)
+        except OverflowError as error:
+            raise ValueError("Search timeout and scan rate must be finite numbers") from error
+        if not math.isfinite(timeout) or not math.isfinite(scan_rate) or scan_rate <= 0:
+            raise ValueError("Search timeout must be finite and scan rate must be positive and finite")
+        period = self._seconds(1 / scan_rate, "Scan interval")
+        return self._wait_for(predicate, None if timeout < 0 else timeout, period, scan_cadence=True)
+
+    def _wait_for(self, predicate, timeout, interval, scan_cadence):
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
+            started = time.monotonic()
             result = self.check(predicate)
             if result:
                 return result
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            now = time.monotonic()
+            remaining = None if deadline is None else deadline - now
+            if remaining is not None and remaining <= 0:
                 return None
-            self.sleep(min(poll_interval, remaining))
+            # The retry is admitted when this failed scan finishes. Like
+            # Macrorify, its scheduled start may fall beyond the deadline.
+            if scan_cadence:
+                self.sleep(max(0, interval - (now - started)))
+            else:
+                self.sleep(interval if remaining is None else min(interval, remaining))
 
     def action(self, name, duration=0, fn=None):
         """Run an action, obtaining a default Wait turn when outside a group.

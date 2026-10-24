@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 # Gradle launches this file in isolated mode. Import only checked-in trusted code.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
@@ -834,6 +835,96 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertIs(fresh, runtime.wait_for(condition, timeout=0.2, poll_interval=0.005))
         self.assertEqual(3, len(attempts))
+
+    def test_scan_rate_counts_work_time_and_does_not_add_an_extra_full_interval(self):
+        runtime = self.runtime()
+        clock = [0.0]
+        attempts = []
+        found = object()
+
+        def scan():
+            attempts.append(clock[0])
+            clock[0] += 0.0625
+            return found if len(attempts) == 3 else None
+
+        def sleep(seconds):
+            runtime.checkpoint()
+            clock[0] += seconds
+
+        with patch("macrion_runtime.time.monotonic", side_effect=lambda: clock[0]), patch.object(runtime, "sleep", side_effect=sleep):
+            self.assertIs(found, runtime.wait_for_scans(scan, timeout=2, scan_rate=4))
+        self.assertEqual([0.0, 0.25, 0.5], attempts)
+
+    def test_scan_timeout_matches_macrorify_single_check_final_retry_and_exact_boundary(self):
+        runtime = self.runtime()
+        for timeout, work, succeeds, expected_starts, expected in (
+            (0, 0, False, [0], None),
+            (0, 0, True, [0], True),
+            (0.125, 0, False, [0, 0.25], None),
+            (0.125, 0, True, [0, 0.25], True),
+            (0.125, 0.125, False, [0], None),
+        ):
+            clock = [0.0]
+            attempts = []
+
+            def scan():
+                attempts.append(clock[0])
+                clock[0] += work
+                return True if succeeds and (timeout == 0 or len(attempts) > 1) else None
+
+            def sleep(seconds):
+                runtime.checkpoint()
+                clock[0] += seconds
+
+            with self.subTest(timeout=timeout, work=work, succeeds=succeeds), \
+                    patch("macrion_runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(runtime, "sleep", side_effect=sleep):
+                self.assertIs(expected, runtime.wait_for_scans(scan, timeout=timeout, scan_rate=4))
+                self.assertEqual(expected_starts, attempts)
+
+    def test_slow_scans_do_not_accumulate_delay_or_missed_scan_backlog(self):
+        runtime = self.runtime()
+        clock = [0.0]
+        attempts = []
+
+        def scan():
+            attempts.append(clock[0])
+            clock[0] += 0.5
+            return True if len(attempts) == 3 else None
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with patch("macrion_runtime.time.monotonic", side_effect=lambda: clock[0]), patch.object(runtime, "sleep", side_effect=sleep):
+            self.assertTrue(runtime.wait_for_scans(scan, timeout=2, scan_rate=4))
+        self.assertEqual([0, 0.5, 1.0], attempts)
+
+    def test_negative_scan_timeout_is_explicit_unlimited_wait_and_still_stops(self):
+        runtime = self.runtime()
+        started = threading.Event()
+        scans = []
+
+        def absent():
+            scans.append(None)
+            started.set()
+            return None
+
+        handle = runtime.start_routine("Wait until Stop", lambda: runtime.wait_for_scans(absent, timeout=-1))
+        self.assertTrue(started.wait(2))
+        runtime.stop_macro()
+        result = self.finish(runtime, "stopped")
+        self.assertEqual("stopped", handle.status)
+        self.assertTrue(scans)
+
+    def test_invalid_scan_timing_never_evaluates_the_condition(self):
+        runtime = self.runtime()
+        attempts = []
+        for options in (dict(timeout=True), dict(timeout=None), dict(timeout="1"), dict(timeout=float("inf")),
+                        dict(timeout=float("nan")), dict(timeout=2**2000), dict(scan_rate=0), dict(scan_rate=-1),
+                        dict(scan_rate=True), dict(scan_rate=float("nan")), dict(scan_rate=float("inf")), dict(scan_rate=1e-320)):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                runtime.wait_for_scans(lambda: attempts.append(None), **options)
+        self.assertEqual([], attempts)
 
     def test_condition_errors_are_not_reported_as_absent_targets(self):
         runtime = self.runtime()

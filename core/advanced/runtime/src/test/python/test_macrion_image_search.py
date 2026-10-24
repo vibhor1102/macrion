@@ -1,11 +1,13 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
 """Public image objects using the real runtime and transport with controlled screen replies."""
 from dataclasses import FrozenInstanceError
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from macrion_capabilities import Capabilities, CapabilityError
@@ -47,6 +49,18 @@ class ImageSearchTests(unittest.TestCase):
         self.assertEqual("find_images", operation)
         entries = self.frames[args["frame"]] if "frame" in args else self.current
         return envelope(dict(width=100, height=80, matches=entries[:args["limit"]]))
+
+    @contextmanager
+    def scan_clock(self):
+        clock = [0.0]
+
+        def sleep(seconds):
+            self.runtime.checkpoint()
+            clock[0] += seconds
+
+        with patch("macrion_runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch.object(self.runtime, "sleep", side_effect=sleep):
+            yield clock
 
     def test_live_best_match_and_multiple_results_are_rich_fixed_observations(self):
         self.current = [hit(score=1.0), hit(left=40, score=0.8)]
@@ -164,6 +178,103 @@ class ImageSearchTests(unittest.TestCase):
             latest = self.runtime.wait_for(lambda: self.screen.find("ready"), timeout=0.1)
             self.assertEqual(35, latest.center.x)
             self.assertEqual(15, frame.find("ready").center.x)
+
+    def test_timed_find_uses_new_observations_at_three_scans_per_second(self):
+        self.current = []
+        attempts = []
+        with self.scan_clock() as clock:
+            def reply(operation, args):
+                attempts.append(clock[0])
+                clock[0] += 0.05
+                if len(attempts) == 3:
+                    self.current = [hit(left=30)]
+                return self.reply(operation, args)
+
+            self.bridge.reply = reply
+            found = self.screen.find("ready", timeout=1)
+        self.assertEqual(35, found.center.x)
+        self.assertEqual(3, len(attempts))
+        for actual, expected in zip(attempts, (0, 1 / 3, 2 / 3)):
+            self.assertAlmostEqual(expected, actual)
+        self.assertEqual(["find_images"] * 3, [op for _, op, _ in self.bridge.requests])
+
+    def test_timed_multi_returns_one_successful_picture_instead_of_accumulated_hits(self):
+        self.current = []
+        attempts = []
+        with self.scan_clock():
+            def reply(operation, args):
+                attempts.append(None)
+                if len(attempts) == 2:
+                    self.current = [hit(), hit(left=40, score=0.8)]
+                return self.reply(operation, args)
+
+            self.bridge.reply = reply
+            matches = self.screen.find_multi("ready", timeout=1, scan_rate=4)
+        self.assertEqual([15, 45], [match.center.x for match in matches])
+        self.assertEqual(2, len(attempts))
+
+    def test_wait_means_disappearance_and_already_absent_succeeds_immediately(self):
+        attempts = []
+        with self.scan_clock():
+            def reply(operation, args):
+                attempts.append(None)
+                if len(attempts) == 3:
+                    self.current = []
+                return self.reply(operation, args)
+
+            self.bridge.reply = reply
+            self.assertTrue(self.screen.wait("ready", timeout=1, scan_rate=4))
+        self.assertEqual(3, len(attempts))
+        self.bridge.reply = self.reply
+        count = len(self.bridge.requests)
+        self.assertTrue(self.screen.wait("ready", timeout=5))
+        self.assertEqual(count + 1, len(self.bridge.requests))
+
+    def test_timed_absence_returns_none_empty_list_or_false_and_errors_are_not_timeouts(self):
+        with self.scan_clock():
+            self.current = []
+            self.assertIsNone(self.screen.find("ready", timeout=0.5, scan_rate=4))
+            self.assertEqual([], self.screen.find_multi("ready", timeout=0.5, scan_rate=4))
+            self.current = [hit()]
+            self.assertFalse(self.screen.wait("ready", timeout=0.5, scan_rate=4))
+            self.assertFalse(self.screen.wait("ready"))
+        self.bridge.reply = lambda *_: envelope(status="error", message="Capture revoked")
+        count = len(self.bridge.requests)
+        with self.assertRaisesRegex(CapabilityError, "Capture revoked"):
+            self.screen.find("ready", timeout=10)
+        self.assertEqual(count + 1, len(self.bridge.requests))
+
+    def test_frame_searches_cannot_accidentally_poll_an_unchanging_picture(self):
+        with self.screen.capture() as frame:
+            count = len(self.bridge.requests)
+            with self.assertRaises(TypeError):
+                frame.find("ready", timeout=10)
+            with self.assertRaises(TypeError):
+                frame.find_multi("ready", scan_rate=3)
+            self.assertEqual(count, len(self.bridge.requests))
+
+    def test_search_timing_does_not_override_template_matching_settings(self):
+        self.current = []
+        target = self.screen.template("ready", similarity=0.8)
+        with self.scan_clock():
+            self.assertIsNone(self.screen.find(target, similarity=0.99, timeout=0.25, scan_rate=4))
+        self.assertEqual(2, len(self.bridge.requests))
+        self.assertTrue(all(payload["similarity"] == 0.8 for _, _, payload in self.bridge.requests))
+
+    def test_explicit_unlimited_find_still_returns_normally_when_a_match_appears(self):
+        self.current = []
+        attempts = []
+        with self.scan_clock():
+            def reply(operation, args):
+                attempts.append(None)
+                if len(attempts) == 5:
+                    self.current = [hit()]
+                return self.reply(operation, args)
+
+            self.bridge.reply = reply
+            found = self.screen.find("ready", timeout=-1, scan_rate=4)
+        self.assertEqual(15, found.center.x)
+        self.assertEqual(5, len(attempts))
 
     def test_cancellation_drains_image_search_before_recovery_and_frame_release(self):
         reading = threading.Event()

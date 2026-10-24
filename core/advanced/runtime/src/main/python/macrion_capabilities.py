@@ -49,6 +49,9 @@ class Capabilities:
     def click_point(self, point, duration=None):
         return self._runtime.action("Click image match", fn=lambda: self.tap(point.x, point.y, duration=duration))
 
+    def wait_for_scans(self, predicate, timeout=0, scan_rate=3):
+        return self._runtime.wait_for_scans(predicate, timeout, scan_rate)
+
     def capture_frame(self, frame_id):
         try:
             result = self._request("capture_frame", {"frame": frame_id})

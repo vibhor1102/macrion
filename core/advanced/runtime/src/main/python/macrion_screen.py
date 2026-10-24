@@ -272,15 +272,23 @@ class Screen:
         self._capabilities.require_owned_target(resource)
         return Template(resource, similarity, scale, color_tolerance)
 
-    def find(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
-        """Search once. Template settings take precedence; use wait_for for live waits."""
+    def find(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
+        """Find the best match, optionally waiting on current pictures. Times are seconds."""
         hits = self.find_multi(image, region=region, similarity=similarity, scale=scale,
-                             color_tolerance=color_tolerance, limit=1)
+                             color_tolerance=color_tolerance, limit=1, timeout=timeout, scan_rate=scan_rate)
         return hits[0] if hits else None
 
-    def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
-        """Search one current picture for separate occurrences, best score first."""
-        return _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit)
+    def find_multi(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
+        """Return separate occurrences from the first successful current picture."""
+        return self._capabilities.wait_for_scans(
+            lambda: _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit),
+            timeout, scan_rate) or []
+
+    def wait(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
+        """Wait for disappearance, matching Macrorify Region.wait; return a boolean."""
+        return bool(self._capabilities.wait_for_scans(
+            lambda: not _find(self._capabilities, image, region, similarity, scale, color_tolerance, 1),
+            timeout, scan_rate))
 
     def capture(self):
         """Retain a current screenshot. Prefer `with macro.screen.capture() as frame:`."""

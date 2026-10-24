@@ -103,11 +103,14 @@ class Screen:
     def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None) -> Template:
         """Configure an owned image. Scale multiplies uniform shorter-edge display scaling. Similarity is >0 to 1; optional HSV mean color tolerance is 0–100 (lower is stricter)."""
         ...
-    def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> Match | None:
-        """Search a current picture once. Template settings take precedence; call matching options apply to resource keys. Defaults: similarity=0.7, scale=1, color verification off. Use macro.wait_for for live waits."""
+    def find(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> Match | None:
+        """Find the best current match, optionally waiting for appearance. timeout is seconds (0: one check; negative: until found or stopped); scan_rate is scans per second. A scheduled final retry may start after timeout, matching Macrorify. Template matching settings take precedence."""
         ...
-    def find_multi(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
-        """Search one current picture for separate occurrences, best score first, up to limit (1–256). Empty list means no accepted match. Use a Frame for dependent follow-up reads."""
+    def find_multi(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
+        """Return separate occurrences from the first successful current picture, best score first, up to limit (1–256); empty list on timeout. Uses find's timing rules. Use a Frame for dependent reads of one picture."""
+        ...
+    def wait(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> bool:
+        """Wait for disappearance, like Macrorify Region.wait: true when absent, false on timeout. Already absent succeeds immediately. timeout is seconds; scan_rate defaults to 3/s. Errors and cancellation propagate."""
         ...
 
 class _Region(TypedDict):
