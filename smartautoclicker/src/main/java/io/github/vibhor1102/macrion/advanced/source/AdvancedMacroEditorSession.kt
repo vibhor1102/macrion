@@ -9,6 +9,7 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroFormat
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroRevisionConflictException
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
+import io.github.vibhor1102.macrion.advanced.project.PythonProjectSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +72,40 @@ internal class AdvancedMacroEditorSession(
     private var closed = false
 
     init { reloadDiscardingDraft() }
+
+    /** Typing is synchronous and lossless; Save validates budgets, just as for program.py. */
+    fun setPythonFileSource(path: String, source: String): Boolean {
+        val current = mutableState.value
+        val draft = current.draft ?: return false
+        if (closed || current.loading || current.editor?.state?.value?.isApplying == true) return false
+        if (path == PythonProjectSources.ENTRY_POINT) {
+            current.editor?.setSource(source) ?: return false
+        } else {
+            if (path !in draft.modules) return false
+            if (draft.modules[path] != source) mutableState.value = current.copy(
+                draft = draft.copy(modules = draft.modules + (path to source)),
+                generation = current.generation + 1, message = null)
+        }
+        return true
+    }
+
+    fun addPythonFile(path: String): Boolean = updateDraft(mutableState.value.generation) { draft ->
+        require(path != PythonProjectSources.ENTRY_POINT && path !in draft.modules) { "This Python file already exists" }
+        draft.copy(modules = draft.modules + (path to ""))
+    }
+
+    fun renamePythonFile(path: String, replacement: String): Boolean = updateDraft(mutableState.value.generation) { draft ->
+        require(path in draft.modules) { "Only a helper file can be renamed" }
+        require(replacement != PythonProjectSources.ENTRY_POINT && (replacement == path || replacement !in draft.modules)) {
+            "This Python file already exists"
+        }
+        draft.copy(modules = (draft.modules - path) + (replacement to draft.modules.getValue(path)))
+    }
+
+    fun deletePythonFile(path: String): Boolean = updateDraft(mutableState.value.generation) { draft ->
+        require(path in draft.modules) { "Only a helper file can be deleted" }
+        draft.copy(modules = draft.modules - path)
+    }
 
     /** A child applies only to the exact working version it opened. Cancel needs no mutation. */
     fun updateDraft(expectedGeneration: Long, transform: (AdvancedMacroDraft) -> AdvancedMacroDraft): Boolean =

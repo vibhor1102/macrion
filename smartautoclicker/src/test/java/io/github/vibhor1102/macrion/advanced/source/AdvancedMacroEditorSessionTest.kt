@@ -91,6 +91,52 @@ class AdvancedMacroEditorSessionTest {
         } finally { session.closeAndDrain() }
     }
 
+    @Test fun `phone file edits save synchronously alongside the entry point and keep renamed imports explicit`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val original = store.create(draft())
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(), this,
+            StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            assertTrue(session.addPythonFile("helpers/army.py"))
+            assertTrue(session.setPythonFileSource("helpers/army.py", "def unfinished(\r\n"))
+            assertTrue(session.setPythonFileSource("program.py", "import helpers.army\n"))
+            assertTrue(session.dirty)
+            session.save()
+            runCurrent()
+            assertFalse(session.dirty)
+            assertEquals("def unfinished(\r\n", store.load(original.id).draft.modules["helpers/army.py"])
+            assertEquals("import helpers.army\n", store.load(original.id).draft.source)
+            assertTrue(session.renamePythonFile("helpers/army.py", "army.py"))
+            assertFalse(session.setPythonFileSource("helpers/army.py", "late edit"))
+            assertEquals("import helpers.army\n", session.state.value.draft?.source)
+            assertEquals(mapOf("army.py" to "def unfinished(\r\n"), session.state.value.draft?.modules)
+            assertTrue(session.deletePythonFile("army.py"))
+            assertTrue(session.state.value.draft!!.modules.isEmpty())
+            assertFalse(session.deletePythonFile("program.py"))
+            assertFalse(session.renamePythonFile("program.py", "other.py"))
+        } finally { session.closeAndDrain() }
+    }
+
+    @Test fun `invalid file operations and discard preserve the saved project`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val original = store.create(draft().copy(modules = mapOf("army.py" to "saved")))
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(), this,
+            StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            assertFalse(session.addPythonFile("../other.py"))
+            assertFalse(session.addPythonFile("army.py"))
+            assertFalse(session.renamePythonFile("army.py", "program.py"))
+            assertEquals(mapOf("army.py" to "saved"), session.state.value.draft?.modules)
+            assertTrue(session.setPythonFileSource("army.py", "unsaved"))
+            session.reloadDiscardingDraft()
+            runCurrent()
+            assertEquals(mapOf("army.py" to "saved"), session.state.value.draft?.modules)
+            assertFalse(session.dirty)
+        } finally { session.closeAndDrain() }
+    }
+
     @Test
     fun `gesture reference-only changes are dirty and survive save`() = runTest {
         val store = AdvancedMacroStore(temporaryFolder.newFolder())

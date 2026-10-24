@@ -33,7 +33,7 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         }
     }
     val intelligence = checkNotNull(editor.intelligence)
-    fun source(code: String) {
+    fun source(code: String, file: String = "program.py") {
         onEditorThread {
             editor.setText(code)
         }
@@ -43,7 +43,8 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
             editor.setSelection(point.line, point.column)
             editor.draw(Canvas())
         }
-        awaitEditor { intelligence.lastAppliedSource == code && onEditorThread { editor.isEditable && editor.styles != null } }
+        awaitEditor { intelligence.lastAppliedSource == code && intelligence.lastAppliedFile == file &&
+            onEditorThread { editor.isEditable && editor.styles != null } }
     }
     fun completions(): List<CompletionItem> {
         val publisher = CompletionPublisher(Handler(Looper.getMainLooper()), {}, Language.INTERRUPTION_LEVEL_NONE)
@@ -65,6 +66,47 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
 
         source("macro.")
         record("Sora implicit macro completion", completions().any { it.label.toString() == "tap" })
+        val helperCode = "def fight(rounds: int) -> str:\n    return str(rounds)\n"
+        val programCode = "from army import fight\nvalue = fight(1)\nvalue."
+        onEditorThread { intelligence.setProject("program.py", mapOf("program.py" to programCode, "army.py" to helperCode)) }
+        source(programCode)
+        record("Sora unsaved helper return-type completion", completions().any { it.label.toString() == "upper" })
+        source("from army import fight\nfight(")
+        awaitEditor { intelligence.lastHint.signature?.contains("rounds") == true }
+        record("Sora imported helper argument help", intelligence.lastHint.signature?.contains("rounds") == true)
+        val changedHelper = "def fight(rounds: int) -> int:\n    return rounds\n"
+        onEditorThread { intelligence.setProject("program.py", mapOf("program.py" to programCode, "army.py" to changedHelper)) }
+        source(programCode)
+        record("Sora changed helper invalidates importing-file inference", completions().any { it.label.toString() == "bit_length" })
+        onEditorThread { intelligence.setProject("army.py", mapOf("program.py" to "import army\n", "army.py" to changedHelper)) }
+        source("macro.", "army.py")
+        record("Sora helper-file built-in completion", completions().any { it.label.toString() == "tap" })
+        source("macro.report('helper')\n", "army.py")
+        record("Sora helper-file built-in has no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
+        val packageFiles = mapOf("program.py" to "from recovery import Patrol\npatrol = Patrol()\npatrol.",
+            "recovery/__init__.py" to "from .logic import Patrol\n",
+            "recovery/logic.py" to "class Patrol:\n    def restart(self) -> None:\n        macro.report('restart')\n")
+        onEditorThread { intelligence.setProject("program.py", packageFiles) }
+        source(packageFiles.getValue("program.py"))
+        record("Sora package relative imports infer helper classes", completions().any { it.label.toString() == "restart" })
+        onEditorThread { intelligence.setProject("recovery/logic.py", packageFiles) }
+        source("macro.report('nested helper')\n", "recovery/logic.py")
+        record("Sora nested helper inherits built-in types", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
+        onEditorThread { intelligence.setProject("program.py", emptyMap()) }
+        source("import recovery\n")
+        record("Sora deleted helper no longer resolves", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.any { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("macro.screen.")
         val screenMembers = completions().map { it.label.toString() }
         record("Sora typed Screen completion", screenMembers.containsAll(listOf(

@@ -38,10 +38,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
+import io.github.vibhor1102.macrion.advanced.storage.pythonFiles
 
 /** Content owns undo history; retaining it avoids discarding history when switching tabs. */
 internal class AdvancedPythonEditorState {
-    var content: Content? = null
+    var path by mutableStateOf("program.py")
+        private set
+    private val files = mutableMapOf<String, AdvancedPythonFileState>()
+    val file get() = stateFor(path)
+    fun stateFor(path: String) = files.getOrPut(path) { AdvancedPythonFileState() }
+    var boundPath: String? = null
     var view by mutableStateOf<AdvancedPythonCodeEditor?>(null)
     var wrap by mutableStateOf(false)
     var focus by mutableStateOf(false)
@@ -49,14 +56,66 @@ internal class AdvancedPythonEditorState {
     var query by mutableStateOf(TextFieldValue())
     var searchFocusRequest by mutableIntStateOf(0)
     var analysisStatus by mutableStateOf<PythonAnalysisStatus?>(null)
+    var filesMenu by mutableStateOf(false)
+    var fileAction by mutableStateOf<PythonFileAction?>(null)
+
+    fun retainView(editor: AdvancedPythonCodeEditor? = view) {
+        val bound = boundPath?.let(files::get) ?: return
+        editor ?: return
+        bound.content = editor.text
+        bound.value = TextFieldValue(editor.text.toString(), TextRange(editor.cursor.left, editor.cursor.right))
+        bound.scrollX = editor.offsetX
+        bound.scrollY = editor.offsetY
+    }
+
+    /** One Sora view, separate Content/undo and cursor/viewport state for every file. */
+    fun bind(editor: AdvancedPythonCodeEditor, path: String, source: String) {
+        val switching = boundPath != path || view !== editor
+        if (switching) retainView()
+        val file = stateFor(path)
+        val selection = file.value.selection
+        boundPath = path
+        view = editor
+        if (switching || editor.text.toString() != source) {
+            editor.setText(file.content?.takeIf { it.toString() == source } ?: Content(source))
+            val left = editor.text.indexer.getCharPosition(selection.min.coerceIn(0, source.length))
+            val right = editor.text.indexer.getCharPosition(selection.max.coerceIn(0, source.length))
+            editor.setSelectionRegion(left.line, left.column, right.line, right.column)
+            file.content = editor.text
+            file.value = TextFieldValue(source, TextRange(left.index, right.index))
+            if (switching && file.jumpOffset == null) editor.post { if (view === editor && boundPath == path) {
+                editor.scroller.startScroll(editor.offsetX, editor.offsetY, file.scrollX - editor.offsetX, file.scrollY - editor.offsetY, 0)
+                editor.invalidate()
+            } }
+        }
+    }
+
+    fun select(path: String) { retainView(); this.path = path }
+    fun renamed(old: String, replacement: String) {
+        retainView()
+        files.remove(old)?.let { files[replacement] = it }
+        path = replacement
+    }
+    fun deleted(path: String) { files.remove(path); select("program.py") }
+}
+
+internal class AdvancedPythonFileState {
+    var content: Content? = null
+    var value by mutableStateOf(TextFieldValue())
+    var jumpOffset by mutableStateOf<Int?>(null)
     var scrollX = 0
     var scrollY = 0
 }
 
 @Composable
-internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String, enabled: Boolean,
-    resources: List<PythonResource>, onSave: () -> Unit, onChange: (String) -> Unit) {
+internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, draft: AdvancedMacroDraft, enabled: Boolean,
+    resources: List<PythonResource>, onSave: () -> Unit, onChange: (String, String) -> Boolean,
+    onAddFile: (String) -> Boolean, onRenameFile: (String, String) -> Boolean, onDeleteFile: (String) -> Boolean,
+    fileError: () -> String?) {
     val state = ui.pythonEditor
+    val files = draft.pythonFiles()
+    val path = state.path.takeIf { it in files } ?: "program.py"
+    val source = files.getValue(path)
     val colors = MaterialTheme.colorScheme
     val latestChange by rememberUpdatedState(onChange)
     val latestSave by rememberUpdatedState(onSave)
@@ -101,7 +160,7 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
         if (state.search) searchFocus.requestFocus()
     }
     // Restore the query when recreating Sora after a tab or orientation change.
-    LaunchedEffect(state.view, state.search, state.query.text) {
+    LaunchedEffect(state.view, state.path, state.search, state.query.text) {
         state.view?.searcher?.let { searcher ->
             if (!state.search || state.query.text.isEmpty()) searcher.stopSearch()
             else searcher.search(state.query.text, EditorSearcher.SearchOptions(true, false))
@@ -115,6 +174,14 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
         documentation = member?.documentation?.takeIf { it.isNotEmpty() }
     }
     Column(Modifier.fillMaxSize()) {
+        if (files.size > 1) TextButton(onClick = { state.filesMenu = true }, enabled = enabled,
+            modifier = Modifier.fillMaxWidth()) {
+            Icon(painterResource(R.drawable.ic_advanced_code), null, Modifier.size(20.dp))
+            Text(path, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+            Icon(painterResource(UiR.drawable.ic_chevron_down), stringResource(R.string.advanced_code_files))
+        }
+        PythonFileDialogs(state, files, enabled, onAddFile, onRenameFile, onDeleteFile, fileError)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Tool(R.drawable.ic_code_undo, stringResource(R.string.advanced_code_undo), enabled) { state.view?.undo() }
             Tool(R.drawable.ic_code_redo, stringResource(R.string.advanced_code_redo), enabled) { state.view?.redo() }
@@ -127,6 +194,14 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 var menu by remember { mutableStateOf(false) }
                 IconButton(onClick = { menu = true }) { Icon(painterResource(UiR.drawable.ic_more), stringResource(R.string.advanced_code_tools)) }
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.advanced_code_files)) }, enabled = enabled,
+                        onClick = { state.filesMenu = true; menu = false })
+                    if (path != "program.py") {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.advanced_code_rename_file)) }, enabled = enabled,
+                            onClick = { state.fileAction = PythonFileAction.Rename(path); menu = false })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.advanced_code_delete_file)) }, enabled = enabled,
+                            onClick = { state.fileAction = PythonFileAction.Delete(path); menu = false })
+                    }
                     DropdownMenuItem(text = { Text(stringResource(if (state.wrap) R.string.advanced_code_no_wrap else R.string.advanced_code_wrap)) },
                         onClick = { state.wrap = !state.wrap; menu = false })
                     DropdownMenuItem(text = { Text(stringResource(if (state.focus) R.string.advanced_code_exit_focus else R.string.advanced_code_focus)) },
@@ -173,28 +248,25 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 setPinLineNumber(true)
                 setTabWidth(4)
                 setHighlightBracketPair(true)
-                setText(state.content?.takeIf { it.toString() == source } ?: Content(source))
-                state.view = this
+                state.bind(this, path, source)
                 state.analysisStatus = PythonAnalysisStatus.STARTING
                 attachPythonIntelligence(this, api, { latestResources }, dark,
                     onHint = { if (state.view === this) { signature = it.signature; documentation = it.documentation } },
-                    onStatus = { if (state.view === this) state.analysisStatus = it })
+                    onStatus = { if (state.view === this) state.analysisStatus = it },
+                    projectFile = path, projectFiles = files)
                 subscribeEvent(ContentChangeEvent::class.java) { event, _ ->
                     val changed = text.toString()
-                    state.content = text
-                    ui.pythonValue = TextFieldValue(changed, TextRange(cursor.left, cursor.right))
+                    val boundPath = state.boundPath ?: return@subscribeEvent
+                    val bound = state.stateFor(boundPath)
+                    bound.content = text
+                    bound.value = TextFieldValue(changed, TextRange(cursor.left, cursor.right))
                     // Setting the saved/GUI source is an inbound synchronization, not a user
                     // edit. Publish every real edit, including an undo before recomposition.
-                    if (event.action != ContentChangeEvent.ACTION_SET_NEW_TEXT) latestChange(changed)
+                    if (event.action != ContentChangeEvent.ACTION_SET_NEW_TEXT) latestChange(boundPath, changed)
                 }
                 subscribeEvent(SelectionChangeEvent::class.java) { _, _ ->
-                    ui.pythonValue = TextFieldValue(text.toString(), TextRange(cursor.left, cursor.right))
+                    state.boundPath?.let { state.stateFor(it).value = TextFieldValue(text.toString(), TextRange(cursor.left, cursor.right)) }
                 }
-                val restoreScroll = ui.pythonJumpOffset == null
-                val left = text.indexer.getCharPosition(ui.pythonValue.selection.min.coerceIn(0, text.length))
-                val right = text.indexer.getCharPosition(ui.pythonValue.selection.max.coerceIn(0, text.length))
-                setSelectionRegion(left.line, left.column, right.line, right.column)
-                if (restoreScroll) post { scroller.startScroll(offsetX, offsetY, state.scrollX - offsetX, state.scrollY - offsetY, 0); invalidate() }
             }
         }, update = { editor ->
             editor.onFind = ::openSearch
@@ -202,13 +274,8 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
             editor.onFindNext = ::findNext
             editor.onCloseSearch = ::closeSearch
             editor.isEditable = enabled
-            if (editor.text.toString() != source) {
-                val selection = ui.pythonValue.selection
-                editor.setText(source)
-                val left = editor.text.indexer.getCharPosition(selection.min.coerceIn(0, source.length))
-                val right = editor.text.indexer.getCharPosition(selection.max.coerceIn(0, source.length))
-                editor.setSelectionRegion(left.line, left.column, right.line, right.column)
-            }
+            state.bind(editor, path, source)
+            editor.intelligence?.setProject(path, files)
             if (editor.isWordwrap != state.wrap) editor.setWordwrap(state.wrap)
             if (editor.tag != schemeKey) {
                 @Suppress("DEPRECATION")
@@ -247,10 +314,9 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
             editor.intelligence?.close()
             editor.intelligence = null
             if (state.view === editor) {
-                state.content = editor.text
-                state.scrollX = editor.offsetX
-                state.scrollY = editor.offsetY
+                state.retainView(editor)
                 state.view = null
+                state.boundPath = null
                 state.analysisStatus = null
             }
             editor.release()
@@ -262,8 +328,10 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
 internal fun attachPythonIntelligence(editor: AdvancedPythonCodeEditor, api: AdvancedPythonApi,
     resources: () -> List<PythonResource>, dark: Boolean,
     onHint: (PythonCallHint) -> Unit = {}, onStatus: (PythonAnalysisStatus) -> Unit = {},
+    projectFile: String = "program.py", projectFiles: Map<String, String> = emptyMap(),
 ): PythonEditorIntelligence {
     val intelligence = PythonEditorIntelligence(editor, api).apply { this.onHint = onHint; this.onStatus = onStatus }
+    intelligence.setProject(projectFile, projectFiles)
     val theme = pythonTheme(dark)
     @Suppress("DEPRECATION")
     val language = editor.context.assets.open("python-editor/python.json").bufferedReader().use { grammar ->

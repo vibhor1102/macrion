@@ -15,6 +15,7 @@ internal class PythonLanguageCompletion(
     private val column: Int,
     api: AdvancedPythonApi,
     macroMember: Boolean = false,
+    private val isCurrent: () -> Boolean = { true },
 ) : SimpleCompletionItem(item.getString("label"), description(item, api, macroMember), 0, item.getString("label")) {
     init {
         kind(when (item.optInt("kind")) {
@@ -27,7 +28,7 @@ internal class PythonLanguageCompletion(
     }
 
     override fun performCompletion(editor: CodeEditor, text: Content, line: Int, column: Int) {
-        if (text.toString() != source) return // A popup from an earlier document cannot edit the new one.
+        if (!isCurrent() || text.toString() != source) return // Includes a different file with identical text.
         val planned = runCatching { plan() }.getOrNull() ?: return
         text.beginBatchEdit()
         try {

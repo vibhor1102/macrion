@@ -6,6 +6,14 @@
     <string name="advanced_code_search">Find</string>
     <string name="advanced_code_next">Next</string>
     <string name="advanced_code_tools">Code tools</string>
+    <string name="advanced_code_files">Python files</string>
+    <string name="advanced_code_new_file">New file</string>
+    <string name="advanced_code_rename_file">Rename file</string>
+    <string name="advanced_code_delete_file">Delete file</string>
+    <string name="advanced_code_file_path">Python file path</string>
+    <string name="advanced_code_file_imports">Update imports that use the old name.</string>
+    <string name="advanced_code_delete_file_message">Delete %1$s? Update any imports that use it.</string>
+    <string name="advanced_code_file_failed">Unable to change this Python file.</string>
     <string name="advanced_code_api_help">Function help</string>
     <string name="advanced_code_wrap">Wrap lines</string>
     <string name="advanced_code_no_wrap">Scroll long lines</string>

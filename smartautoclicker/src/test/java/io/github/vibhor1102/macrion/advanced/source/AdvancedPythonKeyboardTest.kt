@@ -181,4 +181,51 @@ class AdvancedPythonKeyboardTest {
         press(editor, KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
         assertEquals(source, editor.text.toString())
     }
+
+    @Test fun `switching Python files keeps independent undo histories and cursor positions in one editor`() = withEditor { editor ->
+        val state = AdvancedPythonEditorState()
+        state.bind(editor, "program.py", "main = 1")
+        loadSource(editor, editor.text)
+        editor.setSelection(0, 8)
+        editor.commitText("0")
+        val main = editor.text.toString()
+        val mainCursor = editor.cursor.left
+        state.select("army.py")
+        state.bind(editor, "army.py", "army = 2")
+        loadSource(editor, editor.text)
+        editor.setSelection(0, 8)
+        editor.commitText("0")
+        val helper = editor.text.toString()
+        state.select("program.py")
+        state.bind(editor, "program.py", main)
+        loadSource(editor, editor.text)
+        assertSame(editor, state.view)
+        assertEquals(mainCursor, editor.cursor.left)
+        editor.undo()
+        assertEquals("main = 1", editor.text.toString())
+        assertEquals(helper, state.stateFor("army.py").content.toString())
+        state.select("army.py")
+        state.bind(editor, "army.py", helper)
+        loadSource(editor, editor.text)
+        editor.undo()
+        assertEquals("army = 2", editor.text.toString())
+    }
+
+    @Test fun `renaming preserves editing state while deleting returns to the entry point`() = withEditor { editor ->
+        val state = AdvancedPythonEditorState()
+        state.select("army.py")
+        state.bind(editor, "army.py", "army = 1")
+        loadSource(editor, editor.text)
+        editor.setSelection(0, 5)
+        val before = state.file
+        state.renamed("army.py", "helpers/army.py")
+        assertSame(before, state.file)
+        state.bind(editor, "helpers/army.py", "army = 1")
+        assertEquals(5, editor.cursor.left)
+        state.deleted("helpers/army.py")
+        assertEquals("program.py", state.path)
+        state.bind(editor, "program.py", "main = 1")
+        assertEquals("main = 1", editor.text.toString())
+        assertNotSame(before, state.file)
+    }
 }

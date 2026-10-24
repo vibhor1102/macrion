@@ -22,7 +22,11 @@ import org.json.JSONObject
 
 internal enum class PythonAnalysisStatus { STARTING, READY, UNAVAILABLE }
 internal data class PythonCallHint(val signature: String?, val documentation: String?)
-private data class PythonEditorSnapshot(val source: String, val line: Int, val column: Int)
+private data class PythonEditorProject(val path: String, val otherFiles: Map<String, String>)
+private data class PythonEditorSnapshot(val source: String, val line: Int, val column: Int,
+    val project: PythonEditorProject = PythonEditorProject("program.py", emptyMap())) {
+    fun files() = project.otherFiles + (project.path to source)
+}
 
 /** Owns one editor's private analysis workspace and native process; never executes its Python. */
 internal class PythonEditorIntelligence(private val editor: CodeEditor, private val api: AdvancedPythonApi) : AutoCloseable {
@@ -30,6 +34,8 @@ internal class PythonEditorIntelligence(private val editor: CodeEditor, private 
     var onHint: (PythonCallHint) -> Unit = {}
     var onStatus: (PythonAnalysisStatus) -> Unit = {}
     @Volatile var lastAppliedSource: String? = null
+        private set
+    @Volatile var lastAppliedFile: String? = null
         private set
     @Volatile var lastHint = PythonCallHint(null, null)
         private set
@@ -44,8 +50,26 @@ internal class PythonEditorIntelligence(private val editor: CodeEditor, private 
     @Volatile private var server: TyLanguageServer? = null
     private var analysis: ScheduledFuture<*>? = null
     private var hints: ScheduledFuture<*>? = null
+    private var project = PythonEditorProject("program.py", emptyMap())
+    private var started = false
+
+    /** Called on the UI thread; active typing is read directly from Sora, not a delayed Flow. */
+    fun setProject(path: String, files: Map<String, String>) {
+        val others = files.filterKeys { it != path }.let {
+            if (path != "program.py" && "program.py" !in it) it + ("program.py" to "") else it
+        }
+        val next = PythonEditorProject(path, others)
+        if (next == project) return
+        project = next
+        if (started) {
+            lastHint = PythonCallHint(null, null)
+            onHint(lastHint)
+            update(force = true)
+        }
+    }
 
     fun start() {
+        started = true
         editor.subscribeEvent(ContentChangeEvent::class.java) { _, _ -> update() }
         editor.subscribeEvent(SelectionChangeEvent::class.java) { _, _ -> update() }
         update(force = true)
@@ -53,25 +77,27 @@ internal class PythonEditorIntelligence(private val editor: CodeEditor, private 
 
     private fun update(force: Boolean = false) {
         if (closed.get()) return
-        val next = PythonEditorSnapshot(editor.text.toString(), editor.cursor.leftLine, editor.cursor.leftColumn)
+        val next = PythonEditorSnapshot(editor.text.toString(), editor.cursor.leftLine, editor.cursor.leftColumn, project)
         val previous = current.getAndSet(next)
-        if (force || previous.source != next.source) {
+        if (force || previous.source != next.source || previous.project != next.project) {
             semantic.clear()
             editor.setDiagnostics(null)
             lastAppliedSource = null
+            lastAppliedFile = null
             analysis?.cancel(false)
             analysis = worker.schedule({ guarded {
-                if (current.get().source != next.source) return@guarded
+                if (!sameDocument(current.get(), next)) return@guarded
                 val client = client()
-                client.document(next.source)
+                client.project(next.files(), next.project.path)
                 val diagnostics = client.request("textDocument/diagnostic", client.documentParams()).optJSONArray("items") ?: JSONArray()
                 val tokens = client.request("textDocument/semanticTokens/full", client.documentParams()).optJSONArray("data") ?: JSONArray()
                 editor.postInLifecycle {
-                    if (!closed.get() && current.get().source == next.source) {
+                    if (!closed.get() && sameDocument(current.get(), next)) {
                         semantic.update(tokens, client.semanticTypes)
                         editor.setDiagnostics(pythonDiagnostics(next.source, diagnostics))
                         editor.styles?.let(editor::setStyles)
                         lastAppliedSource = next.source
+                        lastAppliedFile = next.project.path
                     }
                 }
             } }, 220, TimeUnit.MILLISECONDS)
@@ -81,7 +107,7 @@ internal class PythonEditorIntelligence(private val editor: CodeEditor, private 
             hints = worker.schedule({ guarded {
                 if (current.get() != next) return@guarded
                 val client = client()
-                client.document(next.source)
+                client.project(next.files(), next.project.path)
                 val result = client.request("textDocument/signatureHelp", client.position(next.line, next.column))
                 val signatures = result.optJSONArray("signatures") ?: JSONArray()
                 val selected = signatures.optJSONObject(result.optInt("activeSignature", 0))
@@ -100,18 +126,20 @@ internal class PythonEditorIntelligence(private val editor: CodeEditor, private 
     /** Called only on Sora's completion thread, never its UI/input thread. */
     fun complete(source: String, line: Int, column: Int): List<CompletionItem>? {
         if (closed.get() || failed.get()) return null
+        val snapshot = current.get()
         val future = try { worker.submit<List<CompletionItem>?> {
-            if (closed.get() || current.get().source != source) return@submit emptyList()
+            if (closed.get() || snapshot.source != source || !sameDocument(current.get(), snapshot)) return@submit emptyList()
             try {
                 val client = client()
-                client.document(source)
+                client.project(snapshot.files(), snapshot.project.path)
                 val result = client.requestValue("textDocument/completion", client.position(line, column))
                 val items = if (result is JSONArray) result else (result as? JSONObject)?.optJSONArray("items") ?: JSONArray()
-                if (current.get().source != source) emptyList()
+                if (!sameDocument(current.get(), snapshot)) emptyList()
                 else {
                     val macroMember = api.cursor(source, pythonOffset(source,
                         JSONObject().put("line", line).put("character", column))).prefix != null
-                    (0 until items.length()).map { PythonLanguageCompletion(source, items.getJSONObject(it), line, column, api, macroMember) }
+                    (0 until items.length()).map { PythonLanguageCompletion(source, items.getJSONObject(it), line, column, api,
+                        macroMember, isCurrent = { !closed.get() && sameDocument(current.get(), snapshot) }) }
                 }
             } catch (error: Exception) {
                 unavailable(error)
@@ -138,6 +166,9 @@ internal class PythonEditorIntelligence(private val editor: CodeEditor, private 
         editor.postInLifecycle { if (!closed.get()) onStatus(status) }
         return created
     }
+
+    private fun sameDocument(left: PythonEditorSnapshot, right: PythonEditorSnapshot) =
+        left.source == right.source && left.project == right.project
 
     private inline fun guarded(action: () -> Unit) {
         if (!closed.get() && !failed.get()) try { action() } catch (error: Exception) { unavailable(error) }

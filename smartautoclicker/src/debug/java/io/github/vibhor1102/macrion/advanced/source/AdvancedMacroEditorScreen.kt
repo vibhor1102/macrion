@@ -97,9 +97,13 @@ internal class AdvancedMacroEditorUiState {
     var outline by mutableStateOf(AdvancedEditorOutlineState())
     var outlineAnalysis by mutableStateOf<PythonSourceAnalysis?>(null, referentialEqualityPolicy())
     var destination by mutableStateOf(AdvancedNativeDestination.EDITOR)
-    var pythonValue by mutableStateOf(TextFieldValue())
     val pythonEditor = AdvancedPythonEditorState()
-    var pythonJumpOffset by mutableStateOf<Int?>(null)
+    var pythonValue: TextFieldValue
+        get() = pythonEditor.file.value
+        set(value) { pythonEditor.file.value = value }
+    var pythonJumpOffset: Int?
+        get() = pythonEditor.file.jumpOffset
+        set(value) { pythonEditor.file.jumpOffset = value }
     val listStates = mutableMapOf<String, LazyListState>()
     var child by mutableStateOf<AdvancedNativeChild?>(null)
     var unitPicker by mutableStateOf(false)
@@ -175,8 +179,10 @@ internal fun AdvancedMacroEditorScreen(
             ui.outlineAnalysis = analysis
         }
     }
-    LaunchedEffect(sourceState?.source) {
-        sourceState?.source?.let { source ->
+    LaunchedEffect(draft?.source, draft?.modules, ui.pythonEditor.path) {
+        if (ui.pythonEditor.path != "program.py" && ui.pythonEditor.path !in draft?.modules.orEmpty())
+            ui.pythonEditor.select("program.py")
+        (if (ui.pythonEditor.path == "program.py") draft?.source else draft?.modules?.get(ui.pythonEditor.path))?.let { source ->
             if (ui.pythonValue.text != source) ui.pythonValue = TextFieldValue(source,
                 TextRange(ui.pythonValue.selection.start.coerceIn(0, source.length),
                     ui.pythonValue.selection.end.coerceIn(0, source.length)))
@@ -198,6 +204,7 @@ internal fun AdvancedMacroEditorScreen(
         ui.child = null
         ui.unitPicker = false
         ui.destination = AdvancedNativeDestination.PYTHON
+        ui.pythonEditor.select("program.py")
         val source = session.state.value.sourceState?.source.orEmpty()
         ui.pythonValue = TextFieldValue(source, TextRange(span?.start?.coerceIn(0, source.length) ?: 0))
         ui.pythonJumpOffset = span?.start?.coerceIn(0, source.length)
@@ -241,6 +248,8 @@ internal fun AdvancedMacroEditorScreen(
             busy -> Unit
             ui.closeConfirmation -> ui.closeConfirmation = false
             ui.captureConfirmation -> ui.captureConfirmation = false
+            ui.pythonEditor.fileAction != null -> ui.pythonEditor.fileAction = null
+            ui.pythonEditor.filesMenu -> ui.pythonEditor.filesMenu = false
             ui.unitPicker -> ui.unitPicker = false
             ui.destination == AdvancedNativeDestination.PYTHON && ui.pythonEditor.focus -> ui.pythonEditor.focus = false
             ui.child != null -> ui.child = null
@@ -439,10 +448,11 @@ internal fun AdvancedMacroEditorScreen(
                             }
                         }
                         ui.destination == AdvancedNativeDestination.PYTHON -> {
-                            AdvancedPythonEditor(ui, sourceState?.source.orEmpty(), !busy, pythonResources(draft),
-                                onSave = { if (!busy) session.save { if (!session.dirty) onClose() } }) { source ->
-                                current.editor?.setSource(source)
-                            }
+                            AdvancedPythonEditor(ui, draft, !busy, pythonResources(draft),
+                                onSave = { if (!busy) session.save { if (!session.dirty) onClose() } },
+                                onChange = session::setPythonFileSource, onAddFile = session::addPythonFile,
+                                onRenameFile = session::renamePythonFile, onDeleteFile = session::deletePythonFile,
+                                fileError = { session.state.value.error })
                         }
                         ui.destination == AdvancedNativeDestination.RESOURCES -> AdvancedResourcesList(draft,
                             onEdit = { request -> if (!busy) ui.child = AdvancedNativeChild.Resource(request, draft, current.generation) },

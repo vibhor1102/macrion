@@ -79,6 +79,16 @@ class PythonLanguageServicesTest {
         }
     }
 
+    @Test fun `a completion from another file cannot change identical source text`() {
+        val source = "value.up"
+        val item = JSONObject().put("label", "upper").put("kind", 2)
+        withEditor(source) { editor ->
+            val completion = PythonLanguageCompletion(source, item, 0, 8, AdvancedPythonApi(""), isCurrent = { false })
+            completion.performCompletion(editor, editor.text, 0, 8)
+            assertEquals(source, editor.text.toString())
+        }
+    }
+
     @Test fun `malformed completion ranges cannot partially edit or crash the editor`() {
         val source = "value.up"
         val item = JSONObject().put("label", "upper").put("kind", 2)

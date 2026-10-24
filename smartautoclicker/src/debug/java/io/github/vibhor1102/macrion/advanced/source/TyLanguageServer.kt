@@ -33,9 +33,11 @@ internal class TyLanguageServer(binary: File, private val directory: File) : Aut
     private val reader = process.inputStream.buffered()
     private val executor = Executors.newSingleThreadExecutor()
     private var sequence = 0
-    private var version = 0
-    private var lastSource: String? = null
-    private val uri = File(directory, "program.py").toURI().toString()
+    private data class OpenDocument(val source: String, val version: Int)
+    private val documents = mutableMapOf<String, OpenDocument>()
+    private val workspace = PythonAnalysisWorkspace(directory)
+    private var activeFile = "program.py"
+    private fun uri(path: String) = File(directory, path).toURI().toString()
 
 
     var semanticTypes: List<String> = emptyList()
@@ -64,17 +66,33 @@ internal class TyLanguageServer(binary: File, private val directory: File) : Aut
         return response
     }
 
-    fun document(code: String) {
-        if (code == lastSource) return
-        lastSource = code
-        version++
-        if (version == 1) notify("textDocument/didOpen", JSONObject().put("textDocument", JSONObject()
-            .put("uri", uri).put("languageId", "python").put("version", version).put("text", code)))
-        else notify("textDocument/didChange", JSONObject().put("textDocument", JSONObject().put("uri", uri).put("version", version))
+    fun document(code: String, path: String = "program.py") {
+        activeFile = path
+        val previous = documents[path]
+        if (code == previous?.source) return
+        val version = (previous?.version ?: 0) + 1
+        documents[path] = OpenDocument(code, version)
+        if (previous == null) notify("textDocument/didOpen", JSONObject().put("textDocument", JSONObject()
+            .put("uri", uri(path)).put("languageId", "python").put("version", version).put("text", code)))
+        else notify("textDocument/didChange", JSONObject().put("textDocument", JSONObject().put("uri", uri(path)).put("version", version))
             .put("contentChanges", JSONArray().put(JSONObject().put("text", code))))
     }
 
-    fun documentParams() = JSONObject().put("textDocument", JSONObject().put("uri", uri))
+    /** Open the complete unsaved project; imports see the phone draft, not older disk revisions. */
+    fun project(files: Map<String, String>, selected: String) {
+        require(selected in files) { "The selected Python file no longer exists" }
+        val changes = workspace.synchronize(files)
+        for (path in documents.keys.toList() - files.keys) {
+            notify("textDocument/didClose", JSONObject().put("textDocument", JSONObject().put("uri", uri(path))))
+            documents.remove(path)
+        }
+        if (changes.isNotEmpty()) notify("workspace/didChangeWatchedFiles", JSONObject().put("changes",
+            JSONArray().also { events -> changes.forEach { (path, type) -> events.put(JSONObject().put("uri", uri(path)).put("type", type)) } }))
+        for ((path, code) in files) document(code, path)
+        activeFile = selected
+    }
+
+    fun documentParams() = JSONObject().put("textDocument", JSONObject().put("uri", uri(activeFile)))
     fun atCursor(code: String) = documentParams().put("position", JSONObject()
         .put("line", code.count { it == '\n' }).put("character", code.substringAfterLast('\n').length))
 
