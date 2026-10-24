@@ -3,9 +3,14 @@ package io.github.vibhor1102.macrion.advanced.source
 
 import android.graphics.Typeface
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -13,6 +18,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
@@ -21,7 +27,6 @@ import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
 import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.text.Content
-import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
 import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
@@ -37,21 +42,23 @@ import kotlinx.coroutines.withContext
 /** Content owns undo history; retaining it avoids discarding history when switching tabs. */
 internal class AdvancedPythonEditorState {
     var content: Content? = null
-    var view by mutableStateOf<CodeEditor?>(null)
+    var view by mutableStateOf<AdvancedPythonCodeEditor?>(null)
     var wrap by mutableStateOf(false)
     var focus by mutableStateOf(false)
     var search by mutableStateOf(false)
-    var query by mutableStateOf("")
+    var query by mutableStateOf(TextFieldValue())
+    var searchFocusRequest by mutableIntStateOf(0)
     var scrollX = 0
     var scrollY = 0
 }
 
 @Composable
 internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String, enabled: Boolean,
-    resources: List<PythonResource>, onChange: (String) -> Unit) {
+    resources: List<PythonResource>, onSave: () -> Unit, onChange: (String) -> Unit) {
     val state = ui.pythonEditor
     val colors = MaterialTheme.colorScheme
     val latestChange by rememberUpdatedState(onChange)
+    val latestSave by rememberUpdatedState(onSave)
     val latestResources by rememberUpdatedState(resources)
     val dark = colors.surface.luminance() < .5f
     val schemeKey = colors.surface.toArgb() to dark
@@ -64,6 +71,41 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
     var signature by remember { mutableStateOf<String?>(null) }
     var documentation by remember { mutableStateOf<String?>(null) }
     var showDocumentation by remember(documentation) { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    fun openSearch() {
+        val selected = state.view?.let { editor ->
+            val cursor = editor.cursor
+            if (cursor.isSelected && cursor.leftLine == cursor.rightLine)
+                editor.text.getLineString(cursor.leftLine).substring(cursor.leftColumn, cursor.rightColumn) else null
+        }
+        val query = selected?.takeIf { it.isNotEmpty() } ?: state.query.text
+        state.query = TextFieldValue(query, TextRange(0, query.length))
+        state.search = true
+        state.searchFocusRequest++
+    }
+    fun closeSearch(): Boolean {
+        if (!state.search) return false
+        state.search = false
+        state.view?.searcher?.stopSearch()
+        state.view?.requestFocus()
+        return true
+    }
+    fun findNext(backwards: Boolean = false) {
+        if (!state.search) { openSearch(); return }
+        state.view?.searcher?.takeIf { it.hasQuery() }?.let { searcher ->
+            if (backwards) searcher.gotoPrevious() else searcher.gotoNext()
+        }
+    }
+    LaunchedEffect(state.search, state.searchFocusRequest) {
+        if (state.search) searchFocus.requestFocus()
+    }
+    // Restore the query when recreating Sora after a tab or orientation change.
+    LaunchedEffect(state.view, state.search, state.query.text) {
+        state.view?.searcher?.let { searcher ->
+            if (!state.search || state.query.text.isEmpty()) searcher.stopSearch()
+            else searcher.search(state.query.text, EditorSearcher.SearchOptions(true, false))
+        }
+    }
     LaunchedEffect(source, ui.pythonValue.selection) {
         val offset = ui.pythonValue.selection.start
         val member = withContext(Dispatchers.Default) { api.cursor(source, offset).call }
@@ -76,7 +118,7 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
             Tool(R.drawable.ic_code_redo, stringResource(R.string.advanced_code_redo), enabled) { state.view?.redo() }
             Tool(R.drawable.ic_code_format_indent_increase, stringResource(R.string.advanced_code_indent), enabled) { state.view?.indentLines(false) }
             Tool(R.drawable.ic_code_format_indent_decrease, stringResource(R.string.advanced_code_unindent), enabled) { state.view?.unindentSelection() }
-            IconButton(onClick = { state.search = !state.search; if (!state.search) state.view?.searcher?.stopSearch() }) {
+            IconButton(onClick = { if (state.search) closeSearch() else openSearch() }) {
                 Icon(painterResource(UiR.drawable.ic_search), stringResource(R.string.advanced_code_search))
             }
             Box {
@@ -106,16 +148,17 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 color = colors.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
         }
         if (state.search) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            OutlinedTextField(state.query, { query ->
-                state.query = query
-                state.view?.searcher?.let { searcher ->
-                    if (query.isEmpty()) searcher.stopSearch() else searcher.search(query, EditorSearcher.SearchOptions(true, false))
-                }
-            }, singleLine = true, label = { Text(stringResource(R.string.advanced_code_search)) }, modifier = Modifier.weight(1f))
-            TextButton(onClick = { if (state.query.isNotEmpty()) state.view?.searcher?.gotoNext() }) { Text(stringResource(R.string.advanced_code_next)) }
+            OutlinedTextField(state.query, { state.query = it }, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { findNext() }),
+                label = { Text(stringResource(R.string.advanced_code_search)) },
+                modifier = Modifier.weight(1f).focusRequester(searchFocus).onPreviewKeyEvent { event ->
+                    state.view?.handleShortcut(event.nativeKeyEvent, searchField = true) == true
+                })
+            TextButton(onClick = { findNext() }, enabled = state.query.text.isNotEmpty()) { Text(stringResource(R.string.advanced_code_next)) }
         }
         AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
-            CodeEditor(context).apply {
+            AdvancedPythonCodeEditor(context).apply {
                 typefaceText = Typeface.MONOSPACE
                 setTextSize(14f)
                 setLineNumberEnabled(true)
@@ -158,6 +201,10 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 if (restoreScroll) post { scroller.startScroll(offsetX, offsetY, state.scrollX - offsetX, state.scrollY - offsetY, 0); invalidate() }
             }
         }, update = { editor ->
+            editor.onFind = ::openSearch
+            editor.onSave = { latestSave() }
+            editor.onFindNext = ::findNext
+            editor.onCloseSearch = ::closeSearch
             editor.isEditable = enabled
             if (editor.text.toString() != source) {
                 val selection = ui.pythonValue.selection

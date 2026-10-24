@@ -439,7 +439,8 @@ internal fun AdvancedMacroEditorScreen(
                             }
                         }
                         ui.destination == AdvancedNativeDestination.PYTHON -> {
-                            AdvancedPythonEditor(ui, sourceState?.source.orEmpty(), !busy, pythonResources(draft)) { source ->
+                            AdvancedPythonEditor(ui, sourceState?.source.orEmpty(), !busy, pythonResources(draft),
+                                onSave = { if (!busy) session.save { if (!session.dirty) onClose() } }) { source ->
                                 current.editor?.setSource(source)
                             }
                         }
