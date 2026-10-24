@@ -14,6 +14,15 @@
   "screen.find_multi": {
     "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
   },
+  "screen.find_all": {
+    "collection": "imageTargets", "key": "id", "parameter": "images", "label": "Image", "sequence": true
+  },
+  "screen.find_any": {
+    "collection": "imageTargets", "key": "id", "parameter": "images", "label": "Image", "sequence": true
+  },
+  "screen.wait_all": {
+    "collection": "imageTargets", "key": "id", "parameter": "images", "label": "Image", "sequence": true
+  },
   "screen.wait": {
     "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
   },

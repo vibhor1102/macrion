@@ -67,7 +67,23 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         record("Sora implicit macro completion", completions().any { it.label.toString() == "tap" })
         source("macro.screen.")
         val screenMembers = completions().map { it.label.toString() }
-        record("Sora typed Screen completion", screenMembers.containsAll(listOf("capture", "find", "find_multi", "wait", "layout")) && "find_all" !in screenMembers)
+        record("Sora typed Screen completion", screenMembers.containsAll(listOf(
+            "capture", "find", "find_multi", "find_all", "find_any", "wait", "wait_all", "layout")))
+        source("with macro.screen.capture() as frame:\n    frame.")
+        val frameMembers = completions().map { it.label.toString() }
+        record("Sora typed Frame image-set completion", frameMembers.containsAll(listOf("find_all", "find_any")) &&
+            "wait_all" !in frameMembers)
+        source("matches = macro.screen.find_all(['image_1'])\nif matches is not None:\n    matches[0].")
+        record("Sora typed image-set results", completions().map { it.label.toString() }
+            .containsAll(listOf("score", "bounds", "center", "click")))
+        source("matches = macro.screen.find_any(['image_1'])\nif matches is not None:\n" +
+            "    for match in matches:\n        if match is not None:\n            match.click()\n" +
+            "macro.screen.wait_all(['image_1'], timeout=5)\n")
+        record("Sora image-set null checks have no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("layout = macro.screen.layout(100, 200)\nlayout.")
         record("Sora typed coordinate layout completion", completions().map { it.label.toString() }
             .containsAll(listOf("point", "bounds", "with_options", "scale")))
@@ -148,6 +164,16 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         val image = completions().singleOrNull { it.label.toString() == "Start battle" }
         onEditorThread { image?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }
         record("Sora nested Screen image resource suggestions", onEditorThread { editor.text.toString() == "macro.screen.find(\"image_1\"" })
+        source("macro.screen.find_any(['image_1', \"Sta")
+        val setImage = completions().singleOrNull { it.label.toString() == "Start battle" }
+        onEditorThread { setImage?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }
+        record("Sora image-list resource suggestions", onEditorThread {
+            editor.text.toString() == "macro.screen.find_any(['image_1', \"image_1\""
+        })
+        source("macro.screen.find_all(['image_1'], timeout=")
+        awaitEditor { intelligence.lastHint.signature?.contains("scan_rate") == true }
+        record("Sora image-set shared timeout help", intelligence.lastHint.signature?.contains("timeout") == true &&
+            intelligence.lastHint.signature?.contains("scan_rate") == true)
         source("macro.screen.find('image_1', timeout=")
         awaitEditor { intelligence.lastHint.signature?.contains("scan_rate") == true }
         record("Sora timed search argument help", intelligence.lastHint.signature?.contains("timeout") == true &&

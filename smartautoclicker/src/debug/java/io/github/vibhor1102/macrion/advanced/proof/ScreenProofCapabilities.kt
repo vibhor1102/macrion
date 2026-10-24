@@ -156,6 +156,7 @@ internal class ScreenProofCapabilities(
                 }
             }
             "find_images" -> findImages(arguments)
+            "find_image_set" -> findImageSet(arguments)
             "read_text" -> readText(arguments)
             "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)
@@ -248,31 +249,71 @@ internal class ScreenProofCapabilities(
     private suspend fun findImages(arguments: JSONObject): String = withContext(nativeDispatcher) {
         nativeMutex.withLock {
             detectionCheckpoint()
-            val id = arguments.opt("target") as? String ?: error("An image search needs a target key.")
-            val target = targets[id] ?: throw IllegalArgumentException("Unknown owned image target: $id")
-            val options = resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height, dimensions.x, dimensions.y, referenceLayout)
-            val retained = options.frameId?.let(retainedFrames::get)
-            val matches = withScreenFrame("advanced:find:$id", retained) { engine, frame ->
-                val results = if (options.region.width() < options.width || options.region.height() < options.height) emptyList()
-                    else engine.findImages(target, options.width, options.height, options.region,
-                        options.similarity, options.colorTolerance, options.limit)
-                check(results.size <= options.limit) { "The engine returned too many image results." }
-                val hits = JSONArray()
-                for (result in results) {
-                    detectionCheckpoint()
-                    val left = result.position.x - result.size.x / 2
-                    val top = result.position.y - result.size.y / 2
-                    val bounds = Rect(left, top, left + result.size.x, top + result.size.y)
-                    check(result.isDetected && result.confidenceRate.isFinite() && result.confidenceRate >= options.similarity &&
-                        result.confidenceRate <= 1 && result.size.x == options.width && result.size.y == options.height &&
-                        options.region.contains(bounds)) { "The engine returned invalid image match data." }
-                    hits.put(JSONObject().put("left", left).put("top", top).put("right", bounds.right)
-                        .put("bottom", bounds.bottom).put("score", result.confidenceRate))
-                }
-                JSONObject().put("width", frame.width).put("height", frame.height).put("matches", hits)
+            val check = resolveScoredImageCheck(arguments)
+            val retained = check.options.frameId?.let(retainedFrames::get)
+            val matches = withScreenFrame("advanced:find:${check.options.target}", retained) { engine, frame ->
+                JSONObject().put("width", frame.width).put("height", frame.height).put("matches", imageSearchHits(engine, check))
             }
             detectionCheckpoint()
             matches.toString()
+        }
+    }
+
+    private data class ScoredImageCheck(val target: Bitmap, val options: ScreenImageSearchOptions)
+
+    private fun resolveScoredImageCheck(arguments: JSONObject): ScoredImageCheck {
+        val id = arguments.opt("target") as? String ?: error("An image search needs a target key.")
+        val target = targets[id] ?: throw IllegalArgumentException("Unknown owned image target: $id")
+        return ScoredImageCheck(target, resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height,
+            dimensions.x, dimensions.y, referenceLayout))
+    }
+
+    /** Individual and multi-template searches share matching and result validation. */
+    private suspend fun imageSearchHits(engine: ImageDetector, search: ScoredImageCheck): JSONArray {
+        detectionCheckpoint()
+        val options = search.options
+        val results = if (options.region.width() < options.width || options.region.height() < options.height) emptyList()
+            else engine.findImages(search.target, options.width, options.height, options.region,
+                options.similarity, options.colorTolerance, options.limit)
+        check(results.size <= options.limit) { "The engine returned too many image results." }
+        val hits = JSONArray()
+        for (result in results) {
+            detectionCheckpoint()
+            val left = result.position.x - result.size.x / 2
+            val top = result.position.y - result.size.y / 2
+            val bounds = Rect(left, top, left + result.size.x, top + result.size.y)
+            check(result.isDetected && result.confidenceRate.isFinite() && result.confidenceRate >= options.similarity &&
+                result.confidenceRate <= 1 && result.size.x == options.width && result.size.y == options.height &&
+                options.region.contains(bounds)) { "The engine returned invalid image match data." }
+            hits.put(JSONObject().put("left", left).put("top", top).put("right", bounds.right)
+                .put("bottom", bounds.bottom).put("score", result.confidenceRate))
+        }
+        return hits
+    }
+
+    /** Validate the complete ordered query, then pin exactly one current/retained picture. */
+    private suspend fun findImageSet(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            require(arguments.keys().asSequence().toSet().let { it == setOf("images") || it == setOf("images", "frame") }) {
+                "Multi-template search accepts images and an optional Frame"
+            }
+            val images = arguments.get("images") as? JSONArray ?: error("Images must be a list of search specifications")
+            require(images.length() in 1..MAX_COMBINED_IMAGE_CHECKS) { "Search from 1 to $MAX_COMBINED_IMAGE_CHECKS images" }
+            val checks = (0 until images.length()).map { index ->
+                val spec = images.get(index) as? JSONObject ?: error("Invalid image search specification")
+                require(!spec.has("frame")) { "A multi-template search has one shared Frame" }
+                resolveScoredImageCheck(spec).also { require(it.options.limit == 1) { "Search one occurrence per input image" } }
+            }
+            val retained = if (arguments.has("frame")) retainedFrames.get(
+                arguments.get("frame") as? String ?: error("Invalid Frame ID.")) else null
+            val result = withScreenFrame("advanced:find-image-set", retained) { engine, frame ->
+                val hits = JSONArray()
+                checks.forEach { check -> hits.put(imageSearchHits(engine, check).optJSONObject(0) ?: JSONObject.NULL) }
+                JSONObject().put("width", frame.width).put("height", frame.height).put("matches", hits)
+            }
+            detectionCheckpoint()
+            result.toString()
         }
     }
 

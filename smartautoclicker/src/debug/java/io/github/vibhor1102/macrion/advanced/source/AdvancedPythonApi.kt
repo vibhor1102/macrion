@@ -7,7 +7,8 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
         (json as kotlinx.serialization.json.JsonObject).mapValues { (_, value) ->
             val spec = value as kotlinx.serialization.json.JsonObject
             fun field(key: String) = (spec.getValue(key) as kotlinx.serialization.json.JsonPrimitive).content
-            PythonResourceKind(field("collection"), field("key"), field("parameter"), field("label"))
+            PythonResourceKind(field("collection"), field("key"), field("parameter"), field("label"),
+                spec["sequence"] == kotlinx.serialization.json.JsonPrimitive(true))
         }
     }
     val members: List<PythonApiMember> = buildList {
@@ -63,19 +64,29 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                     quote = char
                     triple = index + 2 < source.length && source[index + 1] == char && source[index + 2] == char
                     val frame = brackets.lastOrNull()
-                    val kind = resourceKinds[frame?.name]
+                    val kind = frame?.elements ?: resourceKinds[frame?.name]?.takeUnless { it.sequence }
                     if (!triple && frame != null && kind != null) {
-                        val argument = slice(source, frame.argumentStart, index)
-                            .replace(Regex("(?m)#.*$"), "").replace("\\\n", "").trim()
+                        val argument = argumentBefore(source, frame, index)
                         val named = Regex("${kind.parameter}\\s*=\\s*[rRuU]?").matches(argument)
-                        if (named || frame.argumentIndex == 0 && argument.matches(Regex("[rRuU]?"))) {
+                        if (frame.elements != null && argument.matches(Regex("[rRuU]?")) ||
+                            frame.elements == null && (named || frame.argumentIndex == 0 && argument.matches(Regex("[rRuU]?")))) {
                             resource = PythonResourceCursor(kind, "", index + 1, index + 1, char)
                         }
                     }
                     if (triple) index += 2
                 }
-                char == '(' || char == '[' || char == '{' -> brackets.add(CallFrame(char,
-                    if (char == '(') memberBefore(source, index) else null, index + 1))
+                char == '(' || char == '[' || char == '{' -> {
+                    val parent = brackets.lastOrNull()
+                    val kind = resourceKinds[parent?.name]?.takeIf { it.sequence }
+                    val argument = parent?.let { argumentBefore(source, it, index) }
+                    // Only direct list/tuple items in the images argument. Do not
+                    // treat nested expressions, dicts or unrelated strings as keys.
+                    val elements = kind?.takeIf { char != '{' && parent != null &&
+                        (Regex("${it.parameter}\\s*=\\s*").matches(argument.orEmpty()) ||
+                            parent.argumentIndex == 0 && argument.isNullOrEmpty()) }
+                    brackets.add(CallFrame(char, if (char == '(') memberBefore(source, index) else null,
+                        index + 1, elements = elements))
+                }
                 char == ',' -> brackets.lastOrNull()?.let { it.argumentStart = index + 1; it.argumentIndex++ }
                 char in ")]}" -> {
                     val expected = when (char) { ')' -> '('; ']' -> '['; else -> '{' }
@@ -133,6 +144,9 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
         return path
     }
 
+    private fun argumentBefore(source: CharSequence, frame: CallFrame, end: Int) =
+        slice(source, frame.argumentStart, end).replace(Regex("(?m)#.*$"), "").replace("\\\n", "").trim()
+
     companion object {
         // Sora's TextReference rejects subSequence's exclusive end at length,
         // including empty final slices. Read characters to retain its validator.
@@ -158,7 +172,8 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
             return result
         }
     }
-    private data class CallFrame(val bracket: Char, val name: String?, var argumentStart: Int, var argumentIndex: Int = 0)
+    private data class CallFrame(val bracket: Char, val name: String?, var argumentStart: Int, var argumentIndex: Int = 0,
+                                val elements: PythonResourceKind? = null)
 }
 
 internal data class PythonApiMember(val name: String, val signature: String, val callable: Boolean, val documentation: String = "") {
@@ -174,7 +189,8 @@ internal data class PythonApiMember(val name: String, val signature: String, val
 }
 internal data class PythonApiCompletionEdit(val start: Int, val end: Int, val text: String, val cursor: Int)
 internal data class PythonApiCursor(val prefix: String?, val call: PythonApiMember?, val inCode: Boolean, val resource: PythonResourceCursor? = null)
-internal data class PythonResourceKind(val collection: String, val key: String, val parameter: String, val label: String)
+internal data class PythonResourceKind(val collection: String, val key: String, val parameter: String, val label: String,
+                                       val sequence: Boolean = false)
 internal data class PythonResourceCursor(val kind: PythonResourceKind, val prefix: String, val start: Int, val end: Int, val quote: Char)
 internal data class PythonResource(val kind: String, val key: String, val name: String) {
     fun matches(prefix: String) = key.startsWith(prefix, ignoreCase = true) || name.startsWith(prefix, ignoreCase = true)

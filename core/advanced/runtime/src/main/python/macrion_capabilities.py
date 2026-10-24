@@ -52,6 +52,12 @@ class Capabilities:
         return self.perform_tap(point.x, point.y, duration, repeat=repeat,
                                 delay_before=delay_before, delay_after=delay_after)
 
+    def find_image_set(self, images, frame=None):
+        payload = dict(images=images)
+        if frame is not None:
+            payload["frame"] = frame
+        return self._request("find_image_set", payload)
+
     def read_text(self, payload):
         return self._request("read_text", payload)
 

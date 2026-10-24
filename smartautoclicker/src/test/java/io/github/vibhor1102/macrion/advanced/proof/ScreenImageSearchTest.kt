@@ -15,10 +15,12 @@ import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +37,8 @@ import org.robolectric.annotation.Config
 class ScreenImageSearchTest {
     private fun request() = JSONObject().put("target", "button").put("similarity", 0.7).put("scale", 1.0)
         .put("color_tolerance", JSONObject.NULL).put("limit", 256)
+    private fun imageSet(vararg requests: JSONObject) = JSONObject().put("images", JSONArray(requests.toList()))
+    private fun oneImage() = request().put("limit", 1)
     private val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 10, 60, 60))
 
     private fun layout(width: Int, height: Int, policy: String = "shorter_edge", anchor: String = "center",
@@ -173,6 +177,111 @@ class ScreenImageSearchTest {
         } finally { fixture.close() }
     }
 
+    @Test fun `multi-template host keeps null slots and uses one native picture for the whole set`() = runTest {
+        val fixture = fixture()
+        try {
+            fixture.results.add(emptyList())
+            fixture.results.add(listOf(DetectionResult(true, 0.9, Point(15, 24), Point(10, 8))))
+            val result = fixture.execute("find_image_set", imageSet(oneImage(), oneImage().put("target", "other")))
+            val matches = result.getJSONArray("matches")
+            assertEquals(2, matches.length())
+            assertTrue(matches.isNull(0))
+            assertEquals(10, matches.getJSONObject(1).getInt("left"))
+            assertEquals(listOf(Color.RED, Color.RED), fixture.observed)
+            assertEquals(1, fixture.captures)
+            assertEquals(1, fixture.pins)
+            assertEquals(1, fixture.releases)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `multi-template searches allow overlapping inputs but use each input acceptance settings`() = runTest {
+        val fixture = fixture()
+        try {
+            val result = fixture.execute("find_image_set", imageSet(oneImage().put("similarity", 0.8),
+                oneImage().put("similarity", 0.9).put("color_tolerance", 2.0)))
+            assertEquals(2, result.getJSONArray("matches").length())
+            assertEquals(listOf(0.8 to null, 0.9 to 2.0), fixture.matchingOptions)
+            assertEquals(1, fixture.captures)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `multi-template validates later inputs and shared frame before any capture`() = runTest {
+        val fixture = fixture()
+        try {
+            val invalid = listOf(
+                imageSet(), imageSet(*Array(65) { oneImage() }),
+                imageSet(oneImage(), oneImage().put("target", "missing")),
+                imageSet(oneImage(), oneImage().put("limit", 2)),
+                imageSet(oneImage(), oneImage().put("similarity", false)),
+                imageSet(oneImage(), oneImage().put("layout", layout(101, 80))),
+                imageSet(oneImage(), oneImage().put("frame", "1".repeat(32))),
+                imageSet(oneImage()).put("frame", "1".repeat(32)),
+                imageSet(oneImage()).put("frame", true),
+                imageSet(oneImage()).put("timeout", 5),
+            )
+            for (request in invalid) {
+                try { fixture.execute("find_image_set", request); fail("Accepted $request") }
+                catch (_: RuntimeException) { }
+            }
+            assertEquals(0, fixture.captures)
+            assertEquals(0, fixture.pins)
+            assertTrue(fixture.observed.isEmpty())
+        } finally { fixture.close() }
+    }
+
+    @Test fun `too small region leaves an absent slot without skipping the other image`() = runTest {
+        val fixture = fixture()
+        try {
+            val small = oneImage().put("region", JSONObject()
+                .put("left", 0).put("top", 0).put("right", 1).put("bottom", 1))
+            val matches = fixture.execute("find_image_set", imageSet(small, oneImage())).getJSONArray("matches")
+            assertTrue(matches.isNull(0))
+            assertFalse(matches.isNull(1))
+            assertEquals(1, fixture.observed.size)
+            assertEquals(1, fixture.releases)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `multi-template retained search does not reacquire even after a later engine failure`() = runTest {
+        val fixture = fixture()
+        try {
+            val id = "1".repeat(32)
+            fixture.execute("capture_frame", JSONObject().put("frame", id))
+            fixture.source.eraseColor(Color.BLUE)
+            fixture.failAtSearch = 2
+            val query = imageSet(oneImage(), oneImage()).put("frame", id)
+            try { fixture.execute("find_image_set", query); fail("Expected second template failure") }
+            catch (_: IllegalStateException) { }
+            assertEquals(1, fixture.releases)
+            fixture.failAtSearch = null
+            assertEquals(2, fixture.execute("find_image_set", query).getJSONArray("matches").length())
+            assertEquals(listOf(Color.RED, Color.RED, Color.RED, Color.RED), fixture.observed)
+            assertEquals(1, fixture.captures)
+            assertEquals(2, fixture.pins)
+            assertEquals(2, fixture.releases)
+            fixture.execute("release_frame", JSONObject().put("frame", id))
+            try { fixture.execute("find_image_set", query); fail("Read closed Frame") }
+            catch (_: IllegalArgumentException) { }
+            assertEquals(1, fixture.captures)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `cancellation between templates releases the picture and does not search later templates`() = runTest {
+        val fixture = fixture()
+        try {
+            fixture.checkpoint = { if (fixture.observed.isNotEmpty()) throw CancellationException("Macro stopped") }
+            try { fixture.execute("find_image_set", imageSet(oneImage(), oneImage())); fail("Cancellation ignored") }
+            catch (_: CancellationException) { }
+            assertEquals(1, fixture.observed.size)
+            assertEquals(1, fixture.captures)
+            assertEquals(1, fixture.pins)
+            assertEquals(1, fixture.releases)
+            fixture.checkpoint = {}
+            fixture.execute("find_image_set", imageSet(oneImage(), oneImage()))
+            assertEquals(3, fixture.observed.size)
+        } finally { fixture.checkpoint = {}; fixture.close() }
+    }
+
     private suspend fun TestScope.fixture(): Fixture {
         val fixture = Fixture(Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) })
         val image = Bitmap.createBitmap(10, 8, Bitmap.Config.ARGB_8888)
@@ -181,17 +290,19 @@ class ScreenImageSearchTest {
         val recorder = mock<DisplayRecorder>()
         whenever(recorder.acquireLatestBitmap()).thenAnswer { fixture.captures++; fixture.source }
         val detector = mock<ImageDetector>()
-        whenever(detector.setScreenBitmap(any(), any())).thenAnswer { fixture.active = it.getArgument(0); Unit }
+        whenever(detector.setScreenBitmap(any(), any())).thenAnswer { fixture.pins++; fixture.active = it.getArgument(0); Unit }
         whenever(detector.releaseScreenBitmap(any())).thenAnswer { fixture.releases++; Unit }
         whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any())).thenAnswer {
             fixture.observed.add(fixture.active!!.getPixel(0, 0))
-            if (fixture.failSearch) error("Synthetic engine failure")
-            listOf(DetectionResult(true, 0.9, Point(15, 24), Point(10, 8)))
+            fixture.matchingOptions.add(it.getArgument<Double>(4) to it.getArgument<Double?>(5))
+            if (fixture.failSearch || fixture.failAtSearch == fixture.observed.size) error("Synthetic engine failure")
+            fixture.results.removeFirstOrNull() ?: listOf(DetectionResult(true, 0.9, Point(15, 24), Point(10, 8)))
         }
         fixture.capabilities = ScreenProofCapabilities(recorder, mock<AndroidActionExecutor>(), UnconfinedTestDispatcher(testScheduler),
             null, null, Rect(0, 0, 100, 80), Point(100, 80),
-            ownedImageTargets = listOf(AdvancedImageTarget("button", "Button", bytes, geometry = geometry)),
-            detectorFactory = { detector }, ensureSessionUsable = {})
+            ownedImageTargets = listOf(AdvancedImageTarget("button", "Button", bytes, geometry = geometry),
+                AdvancedImageTarget("other", "Other", bytes, geometry = geometry)),
+            detectorFactory = { detector }, ensureSessionUsable = { fixture.checkpoint() })
         fixture.capabilities.initialize()
         return fixture
     }
@@ -200,8 +311,13 @@ class ScreenImageSearchTest {
         lateinit var capabilities: ScreenProofCapabilities
         var active: Bitmap? = null
         var captures = 0
+        var pins = 0
         var releases = 0
         var failSearch = false
+        var failAtSearch: Int? = null
+        var checkpoint: () -> Unit = {}
+        val results = ArrayDeque<List<DetectionResult>>()
+        val matchingOptions = mutableListOf<Pair<Double, Double?>>()
         val observed = mutableListOf<Int>()
         suspend fun execute(operation: String, args: JSONObject) = JSONObject(capabilities.execute(operation, args.toString()))
         suspend fun close() { capabilities.close(); source.recycle() }

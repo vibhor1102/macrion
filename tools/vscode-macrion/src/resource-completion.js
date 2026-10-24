@@ -14,11 +14,24 @@ function memberBefore(source, end) {
     spaces(); if (source[index--] !== '.') return;
     spaces(); const receiverEnd = index + 1;
     while (index >= 0 && identifier(source[index])) index--;
-    if (source.slice(index + 1, receiverEnd) !== 'macro') return;
+    const receiver = source.slice(index + 1, receiverEnd);
+    let path;
+    if (receiver === 'screen') {
+        spaces(); if (source[index--] !== '.') return;
+        spaces(); const macroEnd = index + 1;
+        while (index >= 0 && identifier(source[index])) index--;
+        if (source.slice(index + 1, macroEnd) !== 'macro') return;
+        path = `screen.${name}`;
+    } else if (receiver === 'macro') path = name;
+    else return;
     spaces();
     if (source[index] === '.') return;
-    return name;
+    return path;
 }
+
+const argumentBefore = (source, frame, end) => source.slice(frame.argumentStart, end)
+    .replace(/#.*$/gm, '').replace(/\\\n/g, '').trim();
+const resourceKind = frame => Object.hasOwn(parameters, frame?.name) ? parameters[frame.name] : undefined;
 
 /** Lexical context only: never execute a macro or interpret arbitrary expressions. */
 function resourceContext(source, offset) {
@@ -39,18 +52,25 @@ function resourceContext(source, offset) {
         if (char === '"' || char === "'") {
             quote = char;
             triple = index + 2 < source.length && source.slice(index, index + 3) === char.repeat(3);
-            const frame = brackets.at(-1), kind = Object.hasOwn(parameters, frame?.name) ? parameters[frame.name] : undefined;
+            const frame = brackets.at(-1), directKind = resourceKind(frame);
+            const kind = frame?.elements || (!directKind?.sequence ? directKind : undefined);
             if (!triple && kind) {
-                const argument = source.slice(frame.argumentStart, index).replace(/#.*$/gm, '').replace(/\\\n/g, '').trim();
-                if (new RegExp(`^${kind.parameter}\\s*=\\s*[rRuU]?$`).test(argument) ||
+                const argument = argumentBefore(source, frame, index);
+                if (frame.elements ? /^[rRuU]?$/.test(argument) :
+                    new RegExp(`^${kind.parameter}\\s*=\\s*[rRuU]?$`).test(argument) ||
                     frame.argumentIndex === 0 && /^[rRuU]?$/.test(argument)) {
                     resource = {kind, start: index + 1, quote};
                 }
             }
             if (triple) index += 2;
         } else if ('([{'.includes(char)) {
+            const parent = brackets.at(-1), kind = resourceKind(parent);
+            const argument = parent ? argumentBefore(source, parent, index) : undefined;
+            const elements = kind?.sequence && char !== '{' &&
+                (new RegExp(`^${kind.parameter}\\s*=\\s*$`).test(argument) || parent.argumentIndex === 0 && argument === '')
+                ? kind : undefined;
             brackets.push({bracket: char, name: char === '(' ? memberBefore(source, index) : undefined,
-                argumentStart: index + 1, argumentIndex: 0});
+                argumentStart: index + 1, argumentIndex: 0, elements});
         } else if (char === ',') {
             const frame = brackets.at(-1);
             if (frame) { frame.argumentStart = index + 1; frame.argumentIndex++; }
