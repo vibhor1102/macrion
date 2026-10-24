@@ -6,6 +6,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureGeometry
 import io.github.vibhor1102.macrion.advanced.storage.withRecordedGesture
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -95,7 +96,7 @@ internal class AdvancedBranchScreenMenu(
                     Text(request.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
                 }
-                Icon(painterResource(if (statement.screenGesture(draft) is SwipeDescription) UiR.drawable.ic_swipe else UiR.drawable.ic_click), null)
+                Icon(painterResource(if (statement.screenGesture(draft, displayConfigManager.displayConfig.sizePx) is SwipeDescription) UiR.drawable.ic_swipe else UiR.drawable.ic_click), null)
             }
         }
     }
@@ -104,14 +105,14 @@ internal class AdvancedBranchScreenMenu(
     private fun updatePreview() {
         val index = getFocusedItemIndex()
         val selected = rows.getOrNull(index)
-        val previews = rows.mapIndexedNotNull { order, row -> row.screenGesture(draft)?.let { NumberedActionPreview(order + 1, it) } }
+        val previews = rows.mapIndexedNotNull { order, row -> row.screenGesture(draft, displayConfigManager.displayConfig.sizePx)?.let { NumberedActionPreview(order + 1, it) } }
         briefViewBinding.viewBrief.setDescription(ActionCarouselDescription(previews, index + 1))
         briefViewBinding.updateControls(ItemBriefControlsState(
             indexText = "${if (rows.isEmpty()) 0 else index + 1}/${rows.size}",
             canDelete = selected?.canDelete == true && !previewBusy,
             canReorder = rows.size > 1 && !previewBusy,
             canSelectPosition = rows.size > 1 && !previewBusy,
-            canPlay = selected?.screenGesture(draft) != null && !previewBusy,
+            canPlay = selected?.screenGesture(draft, displayConfigManager.displayConfig.sizePx) != null && !previewBusy,
         ))
     }
 
@@ -140,7 +141,9 @@ internal class AdvancedBranchScreenMenu(
         startGestureCapture { description, finished ->
             if (finished && description != null) {
                 val block = controller.state.value.analysis?.findBranch(request.block.id) ?: return@startGestureCapture
-                val (updated, gesture) = draft.withRecordedGesture(recordedGestureJson(description))
+                val size = displayConfigManager.displayConfig.sizePx
+                val (updated, gesture) = draft.withRecordedGesture(recordedGestureJson(description),
+                    geometry = AdvancedGestureGeometry(size.x, size.y))
                 draft = updated
                 controller.insertStatement(block, PythonSourceTemplate.GestureResource(gesture.id))
             }
@@ -220,15 +223,15 @@ internal class AdvancedBranchScreenMenu(
         val before = controller.state.value
         if (!before.canEditStructure || previewBusy || getFocusedItemBrief()?.id != move.actionId) return null
         val selected = getFocusedItemBrief()?.data as? PythonSourceStatement ?: return null
-        val description = selected.screenGesture(draft) ?: return null
+        val description = selected.screenGesture(draft, displayConfigManager.displayConfig.sizePx) ?: return null
         val bounds = displayConfigManager.displayConfig.sizePx
         if (!move.newPosition.x.isFinite() || !move.newPosition.y.isFinite() ||
-            move.newPosition.x !in 0f..bounds.x.toFloat() || move.newPosition.y !in 0f..bounds.y.toFloat() ||
+            move.newPosition.x < 0f || move.newPosition.x >= bounds.x || move.newPosition.y < 0f || move.newPosition.y >= bounds.y ||
             description.focusedHandlePosition(move.handle) != move.handle.position) return null
         val moved = description.withFocusedHandleMoved(move.handle, move.newPosition)
         selected.gesture?.resourceId?.let { id ->
             val resource = draft.gestures.find { it.id == id } ?: return null
-            val replacement = resource.copy(strokes = recordedGestureJson(moved))
+            val replacement = resource.copy(strokes = recordedGestureJson(moved), geometry = AdvancedGestureGeometry(bounds.x, bounds.y))
             draft = draft.copy(gestures = draft.gestures.map { if (it.id == id) replacement else it })
             updatePreview()
             return {
@@ -244,7 +247,7 @@ internal class AdvancedBranchScreenMenu(
     }
 
     override fun onPlayItemClicked(index: Int) {
-        val description = rows.getOrNull(index)?.screenGesture(draft) ?: return
+        val description = rows.getOrNull(index)?.screenGesture(draft, displayConfigManager.displayConfig.sizePx) ?: return
         if (previewBusy) return
         previewBusy = true
         setOverlayViewVisibility(false)

@@ -3,6 +3,9 @@ package io.github.vibhor1102.macrion.advanced.source
 
 import android.app.Application
 import android.graphics.PointF
+import android.graphics.Point
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureGeometry
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ClickDescription
@@ -60,5 +63,20 @@ class AdvancedScreenGestureAuthoringTest {
         val statement = PythonSourceStatement("statement/0", "Expr", source.trim(), PythonSourceSpan(0, source.length - 1),
             emptyList(), emptyList())
         assertNull(movedScreenGestureSource(source, statement, ClickDescription(500, PointF(30f, 40f))))
+    }
+
+    @Test fun `named gesture carousel and focused editor agree on current screen coordinates`() {
+        val json = recordedGestureJson(ClickDescription(500, PointF(10f, 20f), startOffsetMs = 100))
+        val statement = PythonSourceStatement("statement/0", "Expr", "macro.gesture('reward')", PythonSourceSpan(0, 23),
+            emptyList(), emptyList(), gesture = PythonSourceGesture("", PythonSourceSpan(0, 23), "reward"))
+        val draft = AdvancedMacroDraft("Macro", "", gestures = listOf(AdvancedGestureResource("reward", "Reward", json,
+            AdvancedGestureGeometry(100, 100))), referenceLayout = AdvancedReferenceLayout(100, 100, anchor = "right"))
+        val preview = statement.screenGesture(draft, Point(400, 200)) as ClickDescription
+        val focused = statement.withGestureResource(draft, Point(400, 200)).screenGesture() as ClickDescription
+        assertEquals(PointF(220f, 40f), preview.position)
+        assertEquals(preview.position, focused.position)
+        assertEquals(500L, preview.pressDurationMs)
+        assertEquals(100L, preview.startOffsetMs)
+        assertEquals(json, draft.gestures.single().strokes)
     }
 }

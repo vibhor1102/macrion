@@ -33,6 +33,7 @@ internal class AdvancedScreenStepDialog(
         setContent { CompositionLocalProvider(
             LocalAdvancedEditorDialogWindowType provides OverlayManager.OVERLAY_WINDOW_TYPE,
             LocalAdvancedScreenTools provides tools,
+            LocalAdvancedDisplaySize provides displayConfigManager.displayConfig.sizePx,
         ) { MacrionTheme {
             AdvancedTransactionalStepEditor(request, draft, analyzer, uiState,
                 onApply = { updated, _, _ -> onConfirm(updated) },

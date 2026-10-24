@@ -2,6 +2,8 @@
 package io.github.vibhor1102.macrion.advanced.source
 
 import android.content.Context
+import io.github.vibhor1102.macrion.advanced.proof.onDisplay
+import io.github.vibhor1102.macrion.advanced.storage.effectiveReferenceLayout
 import android.graphics.BitmapFactory
 import android.graphics.Point
 import android.os.Build
@@ -128,6 +130,7 @@ internal class AdvancedResourceEditorUiState {
     val gestureFields = AdvancedFormDraftState()
     var gestureName by mutableStateOf<String?>(null)
     var gestureStrokes by mutableStateOf<String?>(null)
+    var gestureGeometry by mutableStateOf<io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureGeometry?>(null)
     var gestureOptions by mutableStateOf(false)
     val mainScroll = ScrollState(0)
     val matchingScroll = ScrollState(0)
@@ -739,11 +742,13 @@ private fun AdvancedGestureResourceEditor(resource: io.github.vibhor1102.macrion
     onDismiss: () -> Unit, registerBackHandler: ((() -> Unit)?) -> Unit) {
     val ui = retained ?: remember { AdvancedResourceEditorUiState() }
     if (ui.gestureName == null) ui.gestureName = resource.name
-    if (ui.gestureStrokes == null) ui.gestureStrokes = resource.strokes
+    if (ui.gestureStrokes == null) { ui.gestureStrokes = resource.strokes; ui.gestureGeometry = resource.geometry }
     val name = ui.gestureName.orEmpty()
     val strokes = ui.gestureStrokes.orEmpty()
     val fields = ui.gestureFields
     val tools = LocalAdvancedScreenTools.current
+    val displaySize = LocalAdvancedDisplaySize.current
+    val resources = LocalAdvancedResourceDraft.current
     if (ui.gestureOptions) {
         AdvancedRecordedGestureOptions(strokes, fields, { ui.gestureStrokes = it; ui.gestureOptions = false },
             { ui.gestureOptions = false }, registerBackHandler)
@@ -752,7 +757,7 @@ private fun AdvancedGestureResourceEditor(resource: io.github.vibhor1102.macrion
     AdvancedStepScaffold(stringResource(R.string.advanced_resource_gesture), false, ui.error,
         onBack = onDismiss, onApply = {
             try {
-                val replacement = resource.copy(name = name.trim(), strokes = strokes)
+                val replacement = resource.copy(name = name.trim(), strokes = strokes, geometry = ui.gestureGeometry)
                 io.github.vibhor1102.macrion.advanced.storage.validateAdvancedGesture(replacement)
                 if (onApply(generation) { current -> current.copy(gestures = current.gestures.map { if (it.id == resource.id) replacement else it }) }) onDismiss()
             } catch (failure: IllegalArgumentException) { ui.error = failure.message }
@@ -761,7 +766,16 @@ private fun AdvancedGestureResourceEditor(resource: io.github.vibhor1102.macrion
             item { OutlinedTextField(name, { ui.gestureName = it }, singleLine = true, label = { Text(stringResource(R.string.advanced_step_name)) }, modifier = Modifier.fillMaxWidth()) }
             item { ResourceRow(stringResource(R.string.advanced_resource_gesture), UiR.drawable.ic_swipe,
                 groupPosition = EditorChoiceGroupPosition.First, value = resource.id) {
-                tools?.invoke(AdvancedScreenTool.Position(recordedGestureDescription(strokes)) { ui.gestureStrokes = recordedGestureJson(it) })
+                try {
+                    val current = resource.copy(strokes = strokes, geometry = ui.gestureGeometry)
+                    val mapped = displaySize?.let { current.onDisplay(it, resources?.read?.invoke()?.effectiveReferenceLayout()) } ?: current
+                    tools?.invoke(AdvancedScreenTool.Position(recordedGestureDescription(mapped.strokes)) {
+                        ui.gestureStrokes = recordedGestureJson(it)
+                        ui.gestureGeometry = displaySize?.let { size ->
+                            io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureGeometry(size.x, size.y)
+                        } ?: mapped.geometry
+                    })
+                } catch (failure: IllegalArgumentException) { ui.error = failure.message }
             } }
             item { ResourceRow(stringResource(R.string.advanced_step_duration), UiR.drawable.ic_wait,
                 groupPosition = EditorChoiceGroupPosition.Last) { ui.gestureOptions = true } }

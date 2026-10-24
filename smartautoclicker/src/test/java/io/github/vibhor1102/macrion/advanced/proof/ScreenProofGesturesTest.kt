@@ -7,6 +7,8 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.RectF
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageTarget
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureGeometry
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
@@ -301,7 +303,30 @@ class ScreenProofGesturesTest {
         }
     }
 
-    private suspend fun TestScope.fixture(allowDisplayGestures: Boolean = false): Fixture {
+    @Test
+    fun `named portable gesture reaches the shared lane once and waits for Android completion`() = runTest {
+        val strokes = """[{"path":{"nodes":[{"position":{"x":10,"y":20}},{"position":{"x":30,"y":40}}]},"duration":0.5,"start":0.1}]"""
+        val fixture = fixture(allowDisplayGestures = true,
+            ownedGestures = listOf(AdvancedGestureResource("recorded", "Recorded", strokes, AdvancedGestureGeometry(50, 50))))
+        try {
+            val run = async { fixture.execute("gesture", JSONObject().put("resource", "recorded")) }
+            runCurrent()
+            assertEquals(1, fixture.submissions.size)
+            assertFalse(run.isCompleted)
+            val stroke = fixture.submissions.single().gesture.getStroke(0)
+            val bounds = RectF()
+            stroke.path.computeBounds(bounds, true)
+            assertEquals(RectF(20f, 40f, 60f, 80f), bounds)
+            assertEquals(100L, stroke.startTime)
+            assertEquals(500L, stroke.duration)
+            fixture.submissions.single().finish(true)
+            assertTrue(JSONObject(run.await()).getBoolean("completed"))
+            assertEquals(0, fixture.captureCount)
+        } finally { fixture.close() }
+    }
+
+    private suspend fun TestScope.fixture(allowDisplayGestures: Boolean = false,
+        ownedGestures: List<AdvancedGestureResource> = emptyList()): Fixture {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val actions = mock<AndroidActionExecutor>()
         val recorder = mock<DisplayRecorder>()
@@ -316,6 +341,7 @@ class ScreenProofGesturesTest {
             recorder = recorder, actions = actions, nativeDispatcher = UnconfinedTestDispatcher(testScheduler),
             readyBitmap = null, doneBitmap = null, targetArea = Rect(10, 20, 30, 40), displaySize = Point(100, 100),
             ownedImageTargets = emptyList(), detectorFactory = { mock<ImageDetector>() },
+            ownedGestures = ownedGestures,
             allowDisplayGestures = allowDisplayGestures, ensureSessionUsable = { check(fixture.usable) { "The session ended." } },
         )
         fixture.capabilities.initialize()

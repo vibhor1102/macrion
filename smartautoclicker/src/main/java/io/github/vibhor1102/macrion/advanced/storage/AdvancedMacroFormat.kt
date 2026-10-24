@@ -37,7 +37,10 @@ internal object AdvancedMacroFormat {
             })
             .put("gestures", JSONArray().also { resources ->
                 draft.gestures.forEach { resource -> resources.put(JSONObject().put("id", resource.id)
-                    .put("name", resource.name).put("strokes", JSONArray(resource.strokes))) }
+                    .put("name", resource.name).put("strokes", JSONArray(resource.strokes)).also { json ->
+                        resource.geometry?.let { json.put("geometry", JSONObject()
+                            .put("frameWidth", it.frameWidth).put("frameHeight", it.frameHeight)) }
+                    }) }
             })
             .put("settings", encodeSettings(draft.settings))
             .put("colorTargets", JSONArray().also { colors ->
@@ -85,7 +88,12 @@ internal object AdvancedMacroFormat {
         require(resources.length() <= 128) { "Too many gesture resources" }
         return (0 until resources.length()).map { index ->
             val resource = resources.getJSONObject(index)
-            AdvancedGestureResource(string(resource, "id"), string(resource, "name"), resource.getJSONArray("strokes").toString())
+            val geometry = if (!resource.has("geometry")) null else {
+                val value = resource.get("geometry") as? JSONObject ?: error("Invalid gesture geometry")
+                require(value.keys().asSequence().toSet() == setOf("frameWidth", "frameHeight")) { "Invalid gesture geometry fields" }
+                AdvancedGestureGeometry(geometryInteger(value, "frameWidth"), geometryInteger(value, "frameHeight"))
+            }
+            AdvancedGestureResource(string(resource, "id"), string(resource, "name"), resource.getJSONArray("strokes").toString(), geometry)
         }.also { resourcesList ->
             require(resourcesList.map { it.id }.distinct().size == resourcesList.size) { "Duplicate gesture IDs" }
             resourcesList.forEach(::validateAdvancedGesture)

@@ -38,6 +38,7 @@ fun AdvancedMacroDraft.effectiveReferenceLayout(): AdvancedReferenceLayout? = re
     ?: colorTargets.firstOrNull()?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
     ?: textTargets.firstOrNull()?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
     ?: numberTargets.firstOrNull()?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
+    ?: gestures.firstNotNullOfOrNull { it.geometry }?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
 
 /** Establish once from screen tools; later captures never silently redefine authored coordinates. */
 fun AdvancedMacroDraft.withReferenceDisplay(width: Int, height: Int): AdvancedMacroDraft =

@@ -240,15 +240,19 @@ class Capabilities:
             payload["durationMs"] = self._duration_ms(duration)
         return payload
 
-    def gesture(self, strokes):
+    def gesture(self, strokes, *, layout=None):
         """One faithful recorded gesture; strokes share the existing gesture lane."""
-        return self._gesture_completed(self._request("gesture", self._recorded_payload(strokes)))
+        return self._gesture_completed(self._request("gesture", self._recorded_payload(strokes, layout)))
 
-    def _recorded_payload(self, strokes):
+    def _recorded_payload(self, strokes, layout=None):
+        options = {}
+        if layout is not None:
+            options = dict(layout=self._layout(layout), referenceWidth=layout.reference_width,
+                           referenceHeight=layout.reference_height)
         if isinstance(strokes, str):
             if not 1 <= len(strokes) <= 64 or any(not c.isascii() or not (c.isalnum() or c in "_-") for c in strokes):
                 raise ValueError("Invalid gesture resource key")
-            return {"resource": strokes}
+            return dict(resource=strokes, **options)
         detached = validate_recorded_strokes(strokes)
         payload = []
         for stroke in detached:
@@ -259,7 +263,7 @@ class Capabilities:
             if start < 0 or start * 1000 + duration > 60000:
                 raise ValueError("Gesture timing must fit within sixty seconds")
             payload.append({"path": stroke["path"], "durationMs": duration, "startMs": round(start * 1000)})
-        return {"strokes": payload}
+        return dict(strokes=payload, **options)
 
     def perform_tap(self, x, y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
         return self._perform_gesture("Tap", "tap", self._tap_payload(x, y, duration),
@@ -269,8 +273,8 @@ class Capabilities:
         return self._perform_gesture("Swipe", "swipe", self._swipe_payload(start_x, start_y, end_x, end_y, duration),
                                      repeat, delay_before, delay_after)
 
-    def perform_gesture(self, strokes, *, repeat=1, delay_before=0, delay_after=0.1):
-        return self._perform_gesture("Recorded gesture", "gesture", self._recorded_payload(strokes),
+    def perform_gesture(self, strokes, *, layout=None, repeat=1, delay_before=0, delay_after=0.1):
+        return self._perform_gesture("Recorded gesture", "gesture", self._recorded_payload(strokes, layout),
                                      repeat, delay_before, delay_after)
 
     def _perform_gesture(self, name, operation, payload, repeat, delay_before, delay_after):

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from macrion_authored_program import _Macro
 from macrion_capabilities import Capabilities
 from macrion_runtime import GroupCancelled, Runtime
-from macrion_screen import Bounds, Match
+from macrion_screen import Bounds, Layout, Match
 from test_macrion_capabilities import Bridge, envelope
 from test_macrion_authored_program import Output
 
@@ -130,6 +130,44 @@ class GestureActionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             macro.gesture(invalid, repeat=3)
         self.assertEqual([], bridge.requests)
+
+    def test_layout_reference_is_sent_for_inline_paths_and_named_resource_overrides(self):
+        runtime, bridge, macro, _ = self.fixture()
+        panel = Layout(100, 100, 400, 200, anchor="right", viewport=Bounds(20, 10, 380, 190))
+
+        def body():
+            macro.gesture(STROKES, layout=panel, repeat=2, delay_after=0)
+            macro.gesture("collect_reward", layout=panel, delay_after=0)
+
+        runtime.start_routine("Portable paths", body)
+        self.finish(runtime)
+        self.assertEqual(3, len(bridge.requests))
+        for _, operation, payload in bridge.requests:
+            self.assertEqual("gesture", operation)
+            self.assertEqual((100, 100), (payload["referenceWidth"], payload["referenceHeight"]))
+            self.assertEqual(panel._screen_options(), payload["layout"])
+        # Mapping is performed once in the host, with the recording's own
+        # reference for named resources. Never eagerly scale inline coordinates.
+        self.assertEqual(10, bridge.requests[0][2]["strokes"][0]["path"]["nodes"][0]["position"]["x"])
+        self.assertEqual("collect_reward", bridge.requests[2][2]["resource"])
+        self.assertEqual(bridge.requests[0][2], bridge.requests[1][2])
+
+    def test_invalid_gesture_layout_is_rejected_without_any_host_work(self):
+        _, bridge, macro, _ = self.fixture()
+        for layout in (True, "fit", {}, 1):
+            for strokes in (STROKES, "collect_reward"):
+                with self.subTest(layout=layout, strokes=strokes), self.assertRaises(ValueError):
+                    macro.gesture(strokes, layout=layout)
+        self.assertEqual([], bridge.requests)
+
+    def test_default_recordings_do_not_invent_inline_reference_geometry(self):
+        runtime, bridge, macro, _ = self.fixture()
+        runtime.start_routine("Actual or owned reference", lambda: (
+            macro.gesture(STROKES, delay_after=0), macro.gesture("collect_reward", delay_after=0)))
+        self.finish(runtime)
+        for _, _, payload in bridge.requests:
+            self.assertNotIn("referenceWidth", payload)
+            self.assertNotIn("layout", payload)
 
     def test_strokes_are_detached_before_waiting_for_the_first_gesture(self):
         runtime, bridge, macro, _ = self.fixture()

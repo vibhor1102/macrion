@@ -49,6 +49,7 @@ internal class AdvancedOverlayEditorDialog(
             CompositionLocalProvider(
                 LocalAdvancedEditorDialogWindowType provides OverlayManager.OVERLAY_WINDOW_TYPE,
                 LocalAdvancedScreenTools provides onScreenTool,
+                io.github.vibhor1102.macrion.advanced.source.LocalAdvancedDisplaySize provides displayConfigManager.displayConfig.sizePx,
             ) {
                 MacrionTheme {
                     val childOpen = uiState.child != null

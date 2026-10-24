@@ -207,8 +207,8 @@ class _Macro:
     def swipe(self, start_x: float | Point, start_y: float | Point, end_x: float | None = None, end_y: float | None = None, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
         """Swipe using two actual Points or four numeric actual-pixel coordinates. With Points use duration by keyword. duration is movement time in seconds; repeat/delays follow tap's rules, including a final 0.1 s after-delay by default."""
         ...
-    def gesture(self, strokes: str | list[dict[str, Any]], *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
-        """Perform a named gesture resource or inline stroke list. Each repeat replays the whole gesture with original paths and relative finger timing. Stroke duration/start and before/after delays use seconds. Uses tap's per-repeat timing and cancellation rules."""
+    def gesture(self, strokes: str | list[dict[str, Any]], *, layout: Layout | None = None, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Replay a named recording with automatic reference scaling, or inline actual-pixel strokes. layout overrides policy/anchor/viewport; named recordings retain their own capture reference, while inline strokes use the supplied Layout's reference sizes. Old recordings without geometry stay in actual pixels unless a Layout is explicit. All curve controls scale together; an offscreen path fails before dispatch. Finger duration/start stay unchanged in seconds. Uses tap's per-repeat delays and cancellation rules."""
         ...
     def write_text(self, text: str, validate: bool = False) -> Any:
         """Write text into the currently focused Android field. validate optionally checks the field content."""

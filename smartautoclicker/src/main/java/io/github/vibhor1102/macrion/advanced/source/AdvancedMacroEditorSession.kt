@@ -230,7 +230,7 @@ private fun AdvancedMacroDraft.sameContentAs(other: AdvancedMacroDraft): Boolean
         referenceLayout == other.referenceLayout &&
         colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets &&
         gestures.size == other.gestures.size && gestures.zip(other.gestures).all { (left, right) ->
-            left.id == right.id && left.name == right.name &&
+            left.id == right.id && left.name == right.name && left.geometry == right.geometry &&
                 (left.strokes == right.strokes || sameGestureJson(JSONArray(left.strokes), JSONArray(right.strokes)))
         } &&
         imageTargets.size == other.imageTargets.size && imageTargets.zip(other.imageTargets).all { (left, right) ->

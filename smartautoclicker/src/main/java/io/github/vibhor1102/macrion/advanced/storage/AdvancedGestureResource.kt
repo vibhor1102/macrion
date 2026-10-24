@@ -6,12 +6,17 @@ import org.json.JSONObject
 import kotlin.math.round
 
 /** A stable Python key and a separately editable display name. Geometry belongs to the macro. */
-data class AdvancedGestureResource(val id: String, val name: String, val strokes: String)
+data class AdvancedGestureResource(val id: String, val name: String, val strokes: String,
+    val geometry: AdvancedGestureGeometry? = null)
+
+/** Null geometry on older alpha recordings means actual pixels, with no inferred reference. */
+data class AdvancedGestureGeometry(val frameWidth: Int, val frameHeight: Int)
 
 internal fun validateAdvancedGesture(resource: AdvancedGestureResource) {
     AdvancedMacroFormat.validateKey(resource.id)
     require(resource.name.isNotBlank() && resource.name.length <= 160) { "Invalid gesture name" }
     require(resource.strokes.length <= 128_000) { "Gesture is too large" }
+    resource.geometry?.let { require(it.frameWidth > 0 && it.frameHeight > 0) { "Gesture reference dimensions must be positive" } }
     val strokes = JSONArray(resource.strokes)
     require(strokes.length() in 1..10) { "A gesture needs one to ten strokes" }
     fun number(json: JSONObject, key: String): Double {
@@ -22,6 +27,11 @@ internal fun validateAdvancedGesture(resource: AdvancedGestureResource) {
     fun point(json: JSONObject) {
         require(json.keys().asSequence().toSet() == setOf("x", "y")) { "Invalid recorded point" }
         require(number(json, "x") in 0.0..Int.MAX_VALUE.toDouble() && number(json, "y") in 0.0..Int.MAX_VALUE.toDouble()) { "Invalid recorded point" }
+        resource.geometry?.let {
+            require(number(json, "x") < it.frameWidth && number(json, "y") < it.frameHeight) {
+                "Recorded gesture is outside its reference display"
+            }
+        }
     }
     var nodesCount = 0
     for (i in 0 until strokes.length()) {
@@ -50,11 +60,13 @@ internal fun validateAdvancedGesture(resource: AdvancedGestureResource) {
     }
 }
 
-internal fun AdvancedMacroDraft.withRecordedGesture(strokes: String, name: String = "Gesture"): Pair<AdvancedMacroDraft, AdvancedGestureResource> {
+internal fun AdvancedMacroDraft.withRecordedGesture(strokes: String, name: String = "Gesture",
+    geometry: AdvancedGestureGeometry? = null): Pair<AdvancedMacroDraft, AdvancedGestureResource> {
     val stem = name.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(40).ifEmpty { "gesture" }
     val ids = gestures.map { it.id }.toSet()
     val id = generateSequence(1) { it + 1 }.map { "${stem}_$it" }.first { it !in ids }
-    val gesture = AdvancedGestureResource(id, name, strokes)
+    val gesture = AdvancedGestureResource(id, name, strokes, geometry)
     validateAdvancedGesture(gesture)
-    return copy(gestures = gestures + gesture) to gesture
+    val current = geometry?.let { withReferenceDisplay(it.frameWidth, it.frameHeight) } ?: this
+    return current.copy(gestures = gestures + gesture) to gesture
 }

@@ -157,8 +157,8 @@ class _Macro:
         return self._capabilities.perform_swipe(start_x, start_y, end_x, end_y, duration, repeat=repeat,
                                                 delay_before=delay_before, delay_after=delay_after)
 
-    def gesture(self, strokes, *, repeat=1, delay_before=0, delay_after=0.1):
-        return self._capabilities.perform_gesture(strokes, repeat=repeat,
+    def gesture(self, strokes, *, layout=None, repeat=1, delay_before=0, delay_after=0.1):
+        return self._capabilities.perform_gesture(strokes, layout=layout, repeat=repeat,
                                                   delay_before=delay_before, delay_after=delay_after)
 
     def _device_action(self, operation, **options):

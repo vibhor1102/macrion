@@ -107,6 +107,15 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         awaitEditor { intelligence.lastHint.signature?.contains("layout") == true }
         record("Sora number region and layout argument help", intelligence.lastHint.signature?.contains("region") == true &&
             intelligence.lastHint.signature?.contains("layout") == true)
+        source("macro.gesture('collect_reward', layout=macro.screen.layout().with_options(anchor='bottom'))\n")
+        record("Sora portable recorded gesture has no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
+        source("macro.gesture('collect_reward', layout=")
+        awaitEditor { intelligence.lastHint.signature?.contains("layout") == true }
+        record("Sora recorded gesture layout argument help", intelligence.lastHint.signature?.contains("layout") == true)
         source("with macro.screen.capture() as frame:\n    frame.pi")
         record("Sora context-managed Frame completion", completions().any { it.label.toString() == "pixel" })
         source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")

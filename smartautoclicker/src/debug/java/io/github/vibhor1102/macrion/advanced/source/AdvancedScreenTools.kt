@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import io.github.vibhor1102.macrion.advanced.overlay.withCapturedColorTarget
 import android.graphics.Bitmap
 import android.graphics.PointF
+import android.graphics.Point
 import android.graphics.Rect
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.vibhor1102.macrion.core.base.gesture.SwipeNode
@@ -21,6 +22,7 @@ import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SplitDescr
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.vibhor1102.macrion.advanced.proof.onDisplay
 
 /** Requests keep the owning editor alive; result callbacks belong to its current child draft. */
 internal sealed interface AdvancedScreenTool {
@@ -32,6 +34,7 @@ internal sealed interface AdvancedScreenTool {
         val onReturn: () -> Unit = {}) : AdvancedScreenTool
 }
 internal val LocalAdvancedScreenTools = staticCompositionLocalOf<((AdvancedScreenTool) -> Unit)?> { null }
+internal val LocalAdvancedDisplaySize = staticCompositionLocalOf<Point?> { null }
 
 internal fun recordedGestureJson(description: ItemBriefDescription): String {
     val result = JSONArray()
@@ -71,9 +74,11 @@ internal fun recordedGestureDescription(json: String): ItemBriefDescription = JS
     if (descriptions.size == 1) descriptions.single() else SplitDescription(descriptions)
 }
 
-internal fun PythonSourceStatement.screenGesture(draft: AdvancedMacroDraft? = null): ItemBriefDescription? = runCatching {
+internal fun PythonSourceStatement.screenGesture(draft: AdvancedMacroDraft? = null, dimensions: Point? = null): ItemBriefDescription? = runCatching {
     gesture?.let { gesture ->
-        val json = gesture.resourceId?.let { id -> draft?.gestures?.find { it.id == id }?.strokes } ?: gesture.strokes
+        val json = gesture.resourceId?.let { id -> draft?.gestures?.find { it.id == id }?.let { resource ->
+            (dimensions?.let { resource.onDisplay(it, draft.effectiveReferenceLayout()) } ?: resource).strokes
+        } } ?: gesture.strokes
         return@runCatching recordedGestureDescription(json)
     }
     fun number(index: Int, keyword: String): Double? {
@@ -179,8 +184,10 @@ internal fun movedScreenGestureSource(source: String, statement: PythonSourceSta
 }
 
 /** Resolve resources for existing step controls without changing the parsed source or its spans. */
-internal fun PythonSourceStatement.withGestureResource(draft: AdvancedMacroDraft?): PythonSourceStatement {
+internal fun PythonSourceStatement.withGestureResource(draft: AdvancedMacroDraft?, dimensions: Point? = null): PythonSourceStatement {
     val reference = gesture?.resourceId ?: return this
-    val resource = draft?.gestures?.find { it.id == reference }
+    val resource = draft?.gestures?.find { it.id == reference }?.let { resource ->
+        runCatching { dimensions?.let { resource.onDisplay(it, draft.effectiveReferenceLayout()) } ?: resource }.getOrNull()
+    }
     return copy(gesture = resource?.let { gesture?.copy(strokes = it.strokes) })
 }

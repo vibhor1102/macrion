@@ -20,7 +20,9 @@ class AdvancedDesktopAuthoringTest {
 
     @Test fun `gesture resources persist through package and fixed run snapshots`() {
         val store = AdvancedMacroStore(temporary.newFolder())
-        val (draft, gesture) = AdvancedMacroDraft("Macro", "macro.gesture('reward_1')").withRecordedGesture(strokes, "Reward")
+        val geometry = AdvancedGestureGeometry(100, 200)
+        val (draft, gesture) = AdvancedMacroDraft("Macro", "macro.gesture('reward_1')").withRecordedGesture(strokes, "Reward", geometry)
+        assertEquals(AdvancedReferenceLayout(100, 200), draft.referenceLayout)
         val original = store.create(draft)
         val frozen = store.snapshot(original.id)
         val changed = draft.copy(gestures = listOf(gesture.copy(name = "Changed", strokes = strokes.replace("10", "30"))))
@@ -35,6 +37,8 @@ class AdvancedDesktopAuthoringTest {
         assertEquals(changed.gestures, imported.draft.gestures)
         val duplicate = store.duplicate(original.id, "Copy")
         assertEquals(changed.gestures, duplicate.draft.gestures)
+        assertEquals(geometry, imported.draft.gestures.single().geometry)
+        assertEquals(geometry, frozen.draft.gestures.single().geometry)
     }
     @Test fun `phone transactions block remote writes and releasing all editors permits sync`() {
         val root = temporary.newFolder()
@@ -82,5 +86,30 @@ class AdvancedDesktopAuthoringTest {
         assertThrows(IllegalArgumentException::class.java) { validateAdvancedGesture(AdvancedGestureResource("recorded", "Gesture", strokes.replace("0.08", "61"))) }
         val twoNodes = """[{"path":{"nodes":[{"position":{"x":10,"y":20},"controlOut":{"x":20,"y":20}},{"position":{"x":30,"y":20}}]},"duration":1,"start":0}]"""
         assertThrows(IllegalArgumentException::class.java) { validateAdvancedGesture(AdvancedGestureResource("recorded", "Gesture", twoNodes)) }
+    }
+
+    @Test fun `legacy gesture metadata stays actual while malformed references are rejected`() {
+        val draft = AdvancedMacroDraft("Macro", "pass\n", gestures = listOf(AdvancedGestureResource("old", "Old", strokes)))
+        assertNull(AdvancedMacroFormat.decodeGestures(AdvancedMacroFormat.encodeDraftMetadata(draft)).single().geometry)
+        assertNull(draft.effectiveReferenceLayout())
+        for ((key, value) in listOf("frameWidth" to 0, "frameHeight" to -1, "frameWidth" to "100",
+            "frameWidth" to true, "frameHeight" to 1.5, "frameWidth" to (Int.MAX_VALUE.toLong() + 1), "extra" to 1)) {
+            val encoded = AdvancedMacroFormat.encodeDraftMetadata(draft)
+            encoded.getJSONArray("gestures").getJSONObject(0).put("geometry",
+                JSONObject().put("frameWidth", 100).put("frameHeight", 200).put(key, value))
+            assertThrows(RuntimeException::class.java) { AdvancedMacroFormat.decodeGestures(encoded) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateAdvancedGesture(draft.gestures.single().copy(geometry = AdvancedGestureGeometry(10, 200)))
+        }
+    }
+
+    @Test fun `recording uses its own display without replacing an established macro reference`() {
+        val existing = AdvancedReferenceLayout(200, 100, anchor = "right")
+        val (draft, resource) = AdvancedMacroDraft("Macro", "pass\n", referenceLayout = existing)
+            .withRecordedGesture(strokes, geometry = AdvancedGestureGeometry(400, 200))
+        assertEquals(existing, draft.referenceLayout)
+        assertEquals(AdvancedGestureGeometry(400, 200), resource.geometry)
+        assertEquals(AdvancedReferenceLayout(400, 200), draft.copy(referenceLayout = null).effectiveReferenceLayout())
     }
 }

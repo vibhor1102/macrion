@@ -72,6 +72,27 @@ class AdvancedMacroEditorSessionTest {
     }
 
     @Test
+    fun `gesture reference-only changes are dirty and survive save`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val gesture = AdvancedGestureResource("reward", "Reward", recordedStrokes)
+        val original = store.create(draft().copy(gestures = listOf(gesture)))
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(), this,
+            StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            val reference = io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureGeometry(100, 200)
+            assertTrue(session.updateDraft(session.state.value.generation) {
+                it.copy(gestures = listOf(gesture.copy(geometry = reference)))
+            })
+            assertTrue(session.dirty)
+            session.save()
+            runCurrent()
+            assertFalse(session.dirty)
+            assertEquals(reference, store.load(original.id).draft.gestures.single().geometry)
+        } finally { session.closeAndDrain() }
+    }
+
+    @Test
     fun `save completion is clean and idle despite gesture JSON serialization`() = runTest {
         val store = AdvancedMacroStore(temporaryFolder.newFolder())
         val original = store.create(draft())

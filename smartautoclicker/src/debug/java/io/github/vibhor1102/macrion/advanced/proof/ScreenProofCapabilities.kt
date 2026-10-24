@@ -110,6 +110,7 @@ internal class ScreenProofCapabilities(
             colorTargets.values.forEach { ensureSessionUsable(); validateAdvancedColorTarget(it) }
             textTargets.values.forEach { ensureSessionUsable(); validateAdvancedTextTarget(it) }
             numberTargets.values.forEach { ensureSessionUsable(); validateAdvancedNumberTarget(it) }
+            gestures.values.forEach { ensureSessionUsable(); io.github.vibhor1102.macrion.advanced.storage.validateAdvancedGesture(it) }
             val ocrModels = if (textTargets.isEmpty() && numberTargets.isEmpty()) null else {
                 val provider = checkNotNull(ocrModelsProvider) { "Text detection model preparation is unavailable." }
                 val alphabets = textTargets.values.map { it.alphabet }.toSet() +
@@ -158,18 +159,8 @@ internal class ScreenProofCapabilities(
             "detect_text" -> detectText(arguments)
             "detect_number" -> detectNumber(arguments)
             "detect_screen" -> detectScreen(arguments)
-            "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(if (arguments.has("resource")) {
-                val resource = gestures[arguments.getString("resource")] ?: error("Unknown gesture resource")
-                val strokes = org.json.JSONArray(resource.strokes)
-                JSONObject().put("strokes", org.json.JSONArray().also { converted ->
-                    for (index in 0 until strokes.length()) {
-                        val stroke = strokes.getJSONObject(index)
-                        converted.put(JSONObject().put("path", stroke.getJSONObject("path"))
-                            .put("durationMs", kotlin.math.round(stroke.getDouble("duration") * 1000).toLong())
-                            .put("startMs", kotlin.math.round(stroke.getDouble("start") * 1000).toLong()))
-                    }
-                })
-            } else arguments, gestureArea))
+            "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(
+                resolveAdvancedGesturePayload(arguments, dimensions, gestures, referenceLayout), gestureArea))
             "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
             "read_setting" -> readSetting(arguments.getString("key"))
             in AdvancedDeviceActions.operations -> deviceActions.execute(operation, arguments) {

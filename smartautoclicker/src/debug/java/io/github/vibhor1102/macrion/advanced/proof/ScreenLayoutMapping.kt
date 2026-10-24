@@ -2,6 +2,7 @@
 package io.github.vibhor1102.macrion.advanced.proof
 
 import android.graphics.Rect
+import android.graphics.PointF
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -10,6 +11,21 @@ import org.json.JSONObject
 
 /** Shared mapping for every saved screen target; explicit regions remain actual pixels. */
 internal data class ScreenLayoutMapping(val fit: Boolean, val anchorX: Double, val anchorY: Double, val viewport: Rect) {
+    /** Keep fractional curve controls; rounding every node changes the recorded path. */
+    fun point(x: Double, y: Double, referenceWidth: Int, referenceHeight: Int): PointF {
+        require(x.isFinite() && y.isFinite() && x >= 0 && y >= 0 && x < referenceWidth && y < referenceHeight) {
+            "Recorded gesture is outside its reference display"
+        }
+        val scale = scale(referenceWidth, referenceHeight)
+        val mappedX = viewport.left + (viewport.width() - referenceWidth * scale) * anchorX + x * scale
+        val mappedY = viewport.top + (viewport.height() - referenceHeight * scale) * anchorY + y * scale
+        require(mappedX >= viewport.left && mappedX < viewport.right && mappedY >= viewport.top && mappedY < viewport.bottom) {
+            "Recorded gesture is outside the current viewport; use an anchor or fit layout."
+        }
+        return PointF(mappedX.toFloat().coerceAtMost(Math.nextDown(viewport.right.toFloat())),
+            mappedY.toFloat().coerceAtMost(Math.nextDown(viewport.bottom.toFloat())))
+    }
+
     fun scale(referenceWidth: Int, referenceHeight: Int): Double {
         require(referenceWidth > 0 && referenceHeight > 0)
         require((referenceWidth > referenceHeight) == (viewport.width() > viewport.height()) ||
