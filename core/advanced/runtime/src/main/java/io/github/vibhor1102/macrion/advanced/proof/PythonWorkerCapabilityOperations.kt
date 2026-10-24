@@ -11,7 +11,7 @@ object PythonWorkerCapabilityOperations {
     val supported: Set<String> = deviceActions + setOf(
         "detect_image", "detect_images", "detect_color", "detect_text", "detect_number", "detect_screen",
         "tap", "swipe", "gesture", "read_setting",
-        "capture_frame", "release_frame", "frame_pixels",
+        "capture_frame", "release_frame", "frame_pixels", "screen_info",
         "find_images",
     )
 }

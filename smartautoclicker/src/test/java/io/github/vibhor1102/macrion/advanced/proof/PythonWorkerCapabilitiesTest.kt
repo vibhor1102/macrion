@@ -73,6 +73,7 @@ class PythonWorkerCapabilitiesTest {
         val bridge = bridge(submitRequest = { id, operation, payload -> submitted.add(Triple(id, operation, payload)) })
         val frame = "1".repeat(32)
         val operations = listOf(
+            Triple("screen_info", "{}", "{\"width\":100,\"height\":200}"),
             Triple("capture_frame", "{\"frame\":\"$frame\"}", "{\"frame\":\"$frame\",\"width\":100,\"height\":200}"),
             Triple("frame_pixels", "{\"frame\":\"$frame\",\"points\":[[12,34]]}", "{\"colors\":[16711680]}"),
             Triple("find_images", "{\"frame\":\"$frame\",\"target\":\"button\",\"similarity\":0.8}", "{\"width\":100,\"height\":200,\"matches\":[]}"),

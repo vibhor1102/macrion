@@ -53,6 +53,13 @@ class Capabilities:
     def wait_for_scans(self, predicate, timeout=0, scan_rate=3):
         return self._runtime.wait_for_scans(predicate, timeout, scan_rate)
 
+    def screen_dimensions(self):
+        result = self._request("screen_info", {})
+        if (not isinstance(result, dict) or set(result) != {"width", "height"} or
+                any(type(result[k]) is not int or not 0 < result[k] <= _MAX_REGION_COORDINATE for k in ("width", "height"))):
+            raise CapabilityError("Host returned invalid screen dimensions")
+        return result["width"], result["height"]
+
     def capture_frame(self, frame_id):
         try:
             result = self._request("capture_frame", {"frame": frame_id})

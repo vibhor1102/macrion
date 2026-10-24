@@ -63,6 +63,100 @@ _UNSET = object()
 
 
 @dataclass(frozen=True, slots=True)
+class Layout:
+    """One reusable reference-to-device mapping. Outputs are actual pixels.
+
+    A viewport is an explicit actual-pixel rectangle, for example an app's
+    letterboxed content area. No game viewport or device cutout is inferred.
+    """
+    reference_width: int
+    reference_height: int
+    device_width: int
+    device_height: int
+    policy: str = "shorter_edge"
+    anchor: str = "center"
+    viewport: Bounds | None = None
+
+    def __post_init__(self):
+        if any(type(v) is not int or not 0 < v <= 2_147_483_647 for v in (
+                self.reference_width, self.reference_height, self.device_width, self.device_height)):
+            raise ValueError("Layout dimensions must be positive whole pixel sizes")
+        if self.policy not in ("shorter_edge", "fit"):
+            raise ValueError("Layout policy must be shorter_edge or fit")
+        if not isinstance(self.anchor, str) or self.anchor not in _LAYOUT_ANCHORS:
+            raise ValueError("Use center, an edge, or a corner such as bottom_right for the anchor")
+        area = self.area
+        if area.right > self.device_width or area.bottom > self.device_height:
+            raise ValueError("The layout viewport must be inside the device screen")
+        if (self.reference_width != self.reference_height and area.width != area.height and
+                (self.reference_width > self.reference_height) != (area.width > area.height)):
+            raise ValueError("The reference and viewport have different orientations; use a matching orientation")
+
+    @property
+    def area(self):
+        if self.viewport is None:
+            return Bounds(0, 0, self.device_width, self.device_height)
+        if not isinstance(self.viewport, Bounds):
+            raise ValueError("Use actual pixel Bounds for the layout viewport")
+        return self.viewport
+
+    @property
+    def scale(self):
+        area = self.area
+        if self.policy == "fit":
+            return min(area.width / self.reference_width, area.height / self.reference_height)
+        return min(area.width, area.height) / min(self.reference_width, self.reference_height)
+
+    def _mapped(self, x, y):
+        area, scale = self.area, self.scale
+        ax, ay = _LAYOUT_ANCHORS[self.anchor]
+        return (area.left + (area.width - self.reference_width * scale) * ax + x * scale,
+                area.top + (area.height - self.reference_height * scale) * ay + y * scale)
+
+    def point(self, x, y):
+        """Map a reference point to actual pixels, rounding once to the nearest pixel."""
+        x = _finite(x, "Reference x", 0, self.reference_width)
+        y = _finite(y, "Reference y", 0, self.reference_height)
+        if x >= self.reference_width or y >= self.reference_height:
+            raise ValueError("A reference point must be inside the reference display")
+        x, y = self._mapped(x, y)
+        area = self.area
+        if not area.left <= x < area.right or not area.top <= y < area.bottom:
+            raise ValueError("The mapped point is outside the viewport; use an edge anchor or fit policy")
+        x, y = min(area.right - 1, math.floor(x + 0.5)), min(area.bottom - 1, math.floor(y + 0.5))
+        return Point(x, y)
+
+    def bounds(self, left, top, right, bottom):
+        """Map a reference region, rounding outward and clipping to the viewport."""
+        left = _finite(left, "Reference left", 0, self.reference_width)
+        right = _finite(right, "Reference right", 0, self.reference_width)
+        top = _finite(top, "Reference top", 0, self.reference_height)
+        bottom = _finite(bottom, "Reference bottom", 0, self.reference_height)
+        if left >= right or top >= bottom:
+            raise ValueError("A reference region must be a nonempty rectangle")
+        left, top = self._mapped(left, top)
+        right, bottom = self._mapped(right, bottom)
+        area = self.area
+        left, top = max(area.left, math.floor(left)), max(area.top, math.floor(top))
+        right, bottom = min(area.right, math.ceil(right)), min(area.bottom, math.ceil(bottom))
+        if right <= left or bottom <= top:
+            raise ValueError("The reference region is entirely outside the viewport")
+        return Bounds(left, top, right, bottom)
+
+    def with_options(self, *, policy=_UNSET, anchor=_UNSET, viewport=_UNSET):
+        """Create an independent mapping variant; viewport=None uses the full display."""
+        return replace(self, **{key: value for key, value in (
+            ("policy", policy), ("anchor", anchor), ("viewport", viewport)) if value is not _UNSET})
+
+
+_LAYOUT_ANCHORS = {
+    "top_left": (0, 0), "top": (0.5, 0), "top_right": (1, 0),
+    "left": (0, 0.5), "center": (0.5, 0.5), "right": (1, 0.5),
+    "bottom_left": (0, 1), "bottom": (0.5, 1), "bottom_right": (1, 1),
+}
+
+
+@dataclass(frozen=True, slots=True)
 class Template:
     """Reusable image defaults. Variants never change this object or its resource."""
     resource: str
@@ -214,6 +308,12 @@ class Frame:
         """Read the RGB color at an actual screenshot pixel index."""
         return self.pixels([x if isinstance(x, Point) and y is None else (x, y)])[0]
 
+    def layout(self, reference_width, reference_height, *, policy="shorter_edge", anchor="center", viewport=None):
+        """Create a mapping for this picture's dimensions without another capture."""
+        with self._lock:
+            self._require_open()
+            return Layout(reference_width, reference_height, self.width, self.height, policy, anchor, viewport)
+
     def pixels(self, points):
         """Read 1–1024 actual pixel positions from this same captured picture."""
         with self._lock:
@@ -266,6 +366,11 @@ class Screen:
 
     def __init__(self, capabilities):
         self._capabilities = capabilities
+
+    def layout(self, reference_width, reference_height, *, policy="shorter_edge", anchor="center", viewport=None):
+        """Create a mapping from the loaded display's metadata, without capturing pixels."""
+        width, height = self._capabilities.screen_dimensions()
+        return Layout(reference_width, reference_height, width, height, policy, anchor, viewport)
 
     def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None):
         """Configure reusable defaults. Scale multiplies automatic display scaling."""

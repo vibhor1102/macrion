@@ -18,7 +18,7 @@ import types
 
 from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import GroupCancelled, MacroStopped, Runtime
-from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds
+from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout
 
 
 _MAX_SOURCE_LENGTH = 128_000
@@ -135,11 +135,19 @@ class _Macro:
 
         return matches if self._runtime.check(evaluate) else None
 
-    def tap(self, x, y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+    def tap(self, x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+        if isinstance(x, Point):
+            if y is not None:
+                raise ValueError("A Point already contains x and y; supply duration by keyword")
+            x, y = math.floor(x.x + 0.5), math.floor(x.y + 0.5)
         return self._capabilities.perform_tap(x, y, duration, repeat=repeat,
                                               delay_before=delay_before, delay_after=delay_after)
 
-    def swipe(self, start_x, start_y, end_x, end_y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+    def swipe(self, start_x, start_y, end_x=None, end_y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+        if isinstance(start_x, Point) or isinstance(start_y, Point):
+            if not isinstance(start_x, Point) or not isinstance(start_y, Point) or end_x is not None or end_y is not None:
+                raise ValueError("Use two Points or four numeric swipe coordinates; supply duration by keyword")
+            start_x, start_y, end_x, end_y = (math.floor(v + 0.5) for v in (start_x.x, start_x.y, start_y.x, start_y.y))
         return self._capabilities.perform_swipe(start_x, start_y, end_x, end_y, duration, repeat=repeat,
                                                 delay_before=delay_before, delay_after=delay_after)
 
@@ -250,7 +258,8 @@ def run_source(source, snapshot_json, output, bridge):
         sdk.macro = macro
         sdk.Screen, sdk.Frame, sdk.PixelColor = Screen, Frame, PixelColor
         sdk.Template, sdk.Match, sdk.Point, sdk.Bounds = Template, Match, Point, Bounds
-        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds"]
+        sdk.Layout = Layout
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

@@ -142,6 +142,14 @@ internal class ScreenProofCapabilities(
     override suspend fun execute(operation: String, payload: String): String {
         val arguments = JSONObject(payload)
         return when (operation) {
+            "screen_info" -> withContext(nativeDispatcher) {
+                nativeMutex.withLock {
+                    require(arguments.length() == 0) { "Screen metadata takes no arguments." }
+                    detectionCheckpoint()
+                    check(initialized) { "The screen session is not ready." }
+                    JSONObject().put("width", dimensions.x).put("height", dimensions.y).toString()
+                }
+            }
             "find_images" -> findImages(arguments)
             "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)

@@ -31,6 +31,20 @@ class ScreenFramesTest {
     private val first = "1".repeat(32)
     private val second = "2".repeat(32)
 
+    @Test fun `screen dimensions require a usable session but no capture`() = runTest {
+        val fixture = fixture()
+        try {
+            val info = fixture.execute("screen_info", JSONObject())
+            assertEquals(2, info.getInt("width"))
+            assertEquals(2, info.getInt("height"))
+            assertEquals(0, fixture.captures)
+            expectFailure<IllegalArgumentException> { fixture.execute("screen_info", JSONObject().put("extra", true)) }
+            fixture.usable = false
+            expectFailure<IllegalStateException> { fixture.execute("screen_info", JSONObject()) }
+            assertEquals(0, fixture.captures)
+        } finally { fixture.close() }
+    }
+
     @Test fun `retained pixels survive recorder reuse and another capture without reacquiring`() = runTest {
         val fixture = fixture()
         try {

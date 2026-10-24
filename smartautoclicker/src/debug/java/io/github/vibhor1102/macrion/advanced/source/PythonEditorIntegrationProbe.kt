@@ -67,7 +67,23 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         record("Sora implicit macro completion", completions().any { it.label.toString() == "tap" })
         source("macro.screen.")
         val screenMembers = completions().map { it.label.toString() }
-        record("Sora typed Screen completion", screenMembers.containsAll(listOf("capture", "find", "find_multi", "wait")) && "find_all" !in screenMembers)
+        record("Sora typed Screen completion", screenMembers.containsAll(listOf("capture", "find", "find_multi", "wait", "layout")) && "find_all" !in screenMembers)
+        source("layout = macro.screen.layout(100, 200)\nlayout.")
+        record("Sora typed coordinate layout completion", completions().map { it.label.toString() }
+            .containsAll(listOf("point", "bounds", "with_options", "scale")))
+        source("with macro.screen.capture() as frame:\n    frame.layout(100, 200).")
+        record("Sora Frame coordinate mapping completion", completions().any { it.label.toString() == "point" })
+        source("macro.screen.layout(100, 200, anchor=")
+        awaitEditor { intelligence.lastHint.signature?.contains("viewport") == true }
+        record("Sora layout policy and anchor help", intelligence.lastHint.signature?.contains("policy") == true &&
+            intelligence.lastHint.signature?.contains("anchor") == true)
+        source("layout = macro.screen.layout(100, 200)\nmacro.tap(layout.point(10, 20))\n" +
+            "macro.swipe(layout.point(10, 20), layout.point(30, 40), duration=0.3)\n")
+        record("Sora typed mapped input has no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("with macro.screen.capture() as frame:\n    frame.pi")
         record("Sora context-managed Frame completion", completions().any { it.label.toString() == "pixel" })
         source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")
