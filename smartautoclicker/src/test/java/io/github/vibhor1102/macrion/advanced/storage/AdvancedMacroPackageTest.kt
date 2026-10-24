@@ -91,7 +91,7 @@ class AdvancedMacroPackageTest {
 
         val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
         assertEquals("macrion-advanced-macro", manifest.getString("format"))
-        assertEquals(1, manifest.getInt("packageVersion"))
+        assertEquals(2, manifest.getInt("packageVersion"))
         assertFalse(manifest.has("id"))
         assertFalse(manifest.has("revision"))
         assertEquals(chosenValues().keys, manifest.getJSONObject("chosenValues").keys().asSequence().toSet())
@@ -551,7 +551,7 @@ class AdvancedMacroPackageTest {
         val entries = unzip(seedPackage())
         listOf<Pair<String, (JSONObject) -> Unit>>(
             "wrong format" to { it.put("format", "another-application") },
-            "unsupported version" to { it.put("packageVersion", 2) },
+            "unsupported version" to { it.put("packageVersion", 99) },
             "missing package version" to { it.remove("packageVersion") },
             "missing chosen values" to { it.remove("chosenValues") },
             "duplicate target" to {

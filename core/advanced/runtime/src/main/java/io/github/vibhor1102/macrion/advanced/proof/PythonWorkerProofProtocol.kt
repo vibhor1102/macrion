@@ -41,6 +41,7 @@ object PythonWorkerProofProtocol {
     const val STATUS = "status"
     const val SOURCE = "source"
     const val SNAPSHOT = "snapshot"
+    const val PROJECT_DIRECTORY = "project_directory"
 
     const val STATUS_OK = "ok"
     const val STATUS_ERROR = "error"

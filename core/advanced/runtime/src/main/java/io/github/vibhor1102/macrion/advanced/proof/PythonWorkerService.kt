@@ -31,10 +31,10 @@ import android.os.Process
 import android.os.RemoteException
 import android.util.Log
 import androidx.annotation.Keep
-import com.chaquo.python.PyException
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.util.concurrent.Executors
+import io.github.vibhor1102.macrion.advanced.project.PythonRunProject
 
 /**
  * Dedicated, bound-only process for bundled samples and saved authored programs. The main looper never
@@ -134,8 +134,11 @@ class PythonWorkerService : Service() {
         }
         val source = fields.getString(PythonWorkerProofProtocol.SOURCE)
         val snapshot = fields.getString(PythonWorkerProofProtocol.SNAPSHOT)
+        val projectDirectory = fields.getString(PythonWorkerProofProtocol.PROJECT_DIRECTORY)
         if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED && (
-                source == null || source.length > PythonWorkerProofProtocol.MAX_SOURCE_LENGTH ||
+                (source == null) == (projectDirectory == null) ||
+                    source != null && source.length > PythonWorkerProofProtocol.MAX_SOURCE_LENGTH ||
+                    projectDirectory != null && projectDirectory.length > 4096 ||
                     snapshot == null || snapshot.length > PythonWorkerProofProtocol.MAX_SNAPSHOT_LENGTH
                 )) {
             sendReply(runSession, PythonWorkerProofProtocol.ERROR, "Missing or oversized saved-program payload")
@@ -167,7 +170,9 @@ class PythonWorkerService : Service() {
                 }
                 val sample = Python.getInstance().getModule(module)
                 val authoredStopped = if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED) {
-                    val result = sample.callAttr("run_source", source, snapshot, output, run.capabilities)
+                    val result = if (projectDirectory == null) sample.callAttr("run_source", source, snapshot, output, run.capabilities)
+                        else sample.callAttr("run_project", PythonRunProject.resolve(filesDir, projectDirectory).path,
+                            snapshot, output, run.capabilities)
                     result.callAttr("get", "status").toString() == "stopped"
                 } else if (program == PythonWorkerProofProtocol.PROGRAM_SCREEN_ROUNDTRIP) {
                     sample.callAttr("run_sample", program, output, run.capabilities)
@@ -186,8 +191,8 @@ class PythonWorkerService : Service() {
                     },
                     terminal = true,
                 )
-            } catch (error: PyException) {
-                // A Python error is a run diagnostic, not an Android app crash.
+            } catch (error: Exception) {
+                // Python/source-staging errors are run diagnostics, not Android app crashes.
                 // JVM Errors remain uncaught for the app's crash reporting path.
                 val javaCause = error.cause
                 if (javaCause is Error) throw javaCause

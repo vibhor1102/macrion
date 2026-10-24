@@ -14,15 +14,16 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import org.json.JSONObject
+import io.github.vibhor1102.macrion.advanced.project.PythonProjectSources
 
 /** A portable owned copy, deliberately without any saved macro ID or revision. */
 internal object AdvancedMacroPackage {
     private const val PACKAGE_FORMAT = "macrion-advanced-macro"
-    private const val PACKAGE_VERSION = 1
+    private const val PACKAGE_VERSION = 2
     private const val MAX_PACKAGE_BYTES = 20 * 1024 * 1024
     // The store has separate bounded files for declarations and chosen values. Both must fit here.
     private const val MAX_PACKAGE_METADATA_BYTES = 2 * AdvancedMacroFormat.MAX_METADATA_BYTES + 1024
-    private const val MAX_ENTRIES = 66 // Source, manifest and at most 64 images; colors/text live in metadata.
+    private const val MAX_ENTRIES = 1 + PythonProjectSources.MAX_FILES + AdvancedMacroFormat.MAX_SCREEN_TARGETS
     private val IMAGE_PATH = Regex("images/([A-Za-z0-9_-]{1,64})\\.bin")
 
     data class Content(val draft: AdvancedMacroDraft, val chosenValues: Map<String, AdvancedSettingValue>)
@@ -43,6 +44,7 @@ internal object AdvancedMacroPackage {
         }).use { zip ->
             writeEntry(zip, AdvancedMacroFormat.MANIFEST_FILE, manifest)
             writeEntry(zip, AdvancedMacroFormat.SOURCE_FILE, document.draft.source.toByteArray(Charsets.UTF_8))
+            document.draft.modules.toSortedMap().forEach { (path, source) -> writeEntry(zip, path, source.toByteArray(Charsets.UTF_8)) }
             document.draft.imageTargets.forEach { target ->
                 writeEntry(zip, "images/${target.id}.bin", target.encodedImage)
             }
@@ -55,6 +57,7 @@ internal object AdvancedMacroPackage {
         val directory = readDirectory(archive)
         val entries = LinkedHashMap<String, ByteArray>()
         var imageBytes = 0L
+        var sourceBytes = 0L
         ZipInputStream(ByteArrayInputStream(archive)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
@@ -68,6 +71,10 @@ internal object AdvancedMacroPackage {
                     imageBytes += bytes.size
                     require(imageBytes <= AdvancedMacroFormat.MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
                 }
+                if (entry.name.endsWith(".py")) {
+                    sourceBytes += bytes.size
+                    require(sourceBytes <= PythonProjectSources.MAX_PROJECT_BYTES) { "The Python project is too large" }
+                }
                 entries[entry.name] = bytes
                 zip.closeEntry()
             }
@@ -75,7 +82,10 @@ internal object AdvancedMacroPackage {
         require(entries.keys == directory.keys) { "Missing macro package entries" }
         val manifest = JSONObject(decodeUtf8(entries.getValue(AdvancedMacroFormat.MANIFEST_FILE)))
         require(manifest.get("format") == PACKAGE_FORMAT) { "Not a Macrion Advanced macro package" }
-        require(manifest.get("packageVersion") == PACKAGE_VERSION) { "Unsupported Advanced macro package version" }
+        val version = manifest.get("packageVersion")
+        require(version == 1 || version == PACKAGE_VERSION) { "Unsupported Advanced macro package version" }
+        val modulePaths = AdvancedMacroFormat.decodeModulePaths(manifest)
+        require(version != 1 || modulePaths.isEmpty()) { "Legacy macro packages cannot declare Python helper files" }
         val imageMetadata = manifest.getJSONArray("imageTargets")
         val colors = AdvancedMacroFormat.decodeColorTargets(manifest)
         val texts = AdvancedMacroFormat.decodeTextTargets(manifest)
@@ -96,8 +106,8 @@ internal object AdvancedMacroPackage {
             )
         }
         val expected = setOf(AdvancedMacroFormat.MANIFEST_FILE, AdvancedMacroFormat.SOURCE_FILE) +
-            images.map { "images/${it.id}.bin" }
-        require(entries.keys == expected) { "Unexpected owned image assets" }
+            images.map { "images/${it.id}.bin" } + modulePaths
+        require(entries.keys == expected) { "Unexpected or missing macro assets" }
         val draft = AdvancedMacroDraft(
             name = AdvancedMacroFormat.string(manifest, "name"),
             source = decodeUtf8(entries.getValue(AdvancedMacroFormat.SOURCE_FILE)),
@@ -109,6 +119,7 @@ internal object AdvancedMacroPackage {
             gestures = AdvancedMacroFormat.decodeGestures(manifest),
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
             referenceLayout = AdvancedMacroFormat.decodeReferenceLayout(manifest),
+            modules = modulePaths.associateWith { decodeUtf8(entries.getValue(it)) },
         )
         AdvancedMacroFormat.validateDraft(draft)
         val values = AdvancedMacroFormat.decodeValues(manifest.getJSONObject("chosenValues"))
@@ -142,6 +153,7 @@ internal object AdvancedMacroPackage {
         var offset = directoryOffset.toInt()
         val result = LinkedHashMap<String, DirectoryEntry>()
         var totalImages = 0L
+        var totalSources = 0L
         repeat(count) {
             require(offset >= 0 && offset.toLong() + 46 <= footer && u32(bytes, offset) == 0x02014b50L) {
                 "Invalid macro package directory"
@@ -161,6 +173,10 @@ internal object AdvancedMacroPackage {
             if (IMAGE_PATH.matches(name)) {
                 totalImages += size
                 require(totalImages <= AdvancedMacroFormat.MAX_TOTAL_IMAGE_BYTES) { "Macro image assets are too large" }
+            }
+            if (name.endsWith(".py")) {
+                totalSources += size
+                require(totalSources <= PythonProjectSources.MAX_PROJECT_BYTES) { "The Python project is too large" }
             }
             val localOffset = u32(bytes, offset + 42)
             require(localOffset + 30 <= directoryOffset) { "Invalid macro package local entry" }
@@ -187,6 +203,7 @@ internal object AdvancedMacroPackage {
         name == AdvancedMacroFormat.MANIFEST_FILE -> MAX_PACKAGE_METADATA_BYTES
         name == AdvancedMacroFormat.SOURCE_FILE -> AdvancedMacroFormat.MAX_SOURCE_BYTES
         IMAGE_PATH.matches(name) -> AdvancedMacroFormat.MAX_IMAGE_BYTES
+        name.endsWith(".py") -> { PythonProjectSources.validatePath(name); AdvancedMacroFormat.MAX_SOURCE_BYTES }
         else -> throw IllegalArgumentException("Unexpected macro package path: $name")
     }
 

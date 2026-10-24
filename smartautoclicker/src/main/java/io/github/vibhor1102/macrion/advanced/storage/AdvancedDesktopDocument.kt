@@ -10,6 +10,7 @@ internal object AdvancedDesktopDocument {
     fun encode(document: AdvancedMacroDocument): JSONObject = JSONObject()
         .put("protocol", 1).put("id", document.id).put("revision", document.revision)
         .put("source", document.draft.source).put("resources", AdvancedMacroFormat.encodeDraftMetadata(document.draft))
+        .put("modules", JSONObject(document.draft.modules))
         .put("images", JSONObject().also { images ->
             document.draft.imageTargets.forEach { images.put(it.id, Base64.encodeToString(it.encodedImage, Base64.NO_WRAP)) }
         })
@@ -19,6 +20,10 @@ internal object AdvancedDesktopDocument {
         val resources = payload.getJSONObject("resources")
         val imageMetadata = resources.getJSONArray("imageTargets")
         val images = payload.getJSONObject("images")
+        val modulePaths = AdvancedMacroFormat.decodeModulePaths(resources)
+        val modules = if (!payload.has("modules")) JSONObject() else
+            payload.get("modules") as? JSONObject ?: error("Invalid Python modules")
+        require(modules.keys().asSequence().toSet() == modulePaths.toSet()) { "Missing or unexpected Python modules" }
         require(imageMetadata.length() <= AdvancedMacroFormat.MAX_SCREEN_TARGETS) { "Too many image targets" }
         val targets = (0 until imageMetadata.length()).map { i ->
             val target = imageMetadata.getJSONObject(i)
@@ -36,6 +41,7 @@ internal object AdvancedDesktopDocument {
             numberTargets = AdvancedMacroFormat.decodeNumberTargets(resources), gestures = AdvancedMacroFormat.decodeGestures(resources),
             showInputs = AdvancedMacroFormat.decodeShowInputs(resources),
             referenceLayout = AdvancedMacroFormat.decodeReferenceLayout(resources),
+            modules = modulePaths.associateWith { AdvancedMacroFormat.string(modules, it) },
         ).also(AdvancedMacroFormat::validateDraft)
     }
 }

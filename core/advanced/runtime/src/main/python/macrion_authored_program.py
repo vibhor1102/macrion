@@ -9,6 +9,7 @@ execution groups and calls to host-owned Android capabilities.
 """
 
 import inspect
+import builtins
 import json
 import math
 import sys
@@ -20,6 +21,7 @@ from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import GroupCancelled, MacroStopped, Runtime
 from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout
 from macrion_ocr import TextMatch, NumberReading
+from macrion_project import read_project, import_project, MAX_FILE_BYTES
 
 
 _MAX_SOURCE_LENGTH = 128_000
@@ -221,7 +223,18 @@ class _Macro:
         return call
 
 
-def run_source(source, snapshot_json, output, bridge):
+def run_project(directory, snapshot_json, output, bridge):
+    """Run the complete staged project; only program.py starts automatically."""
+    try:
+        root, source = read_project(directory)
+    except Exception:
+        output.error(traceback.format_exc())
+        return {"status": "error"}
+    with import_project(root):
+        return run_source(source, snapshot_json, output, bridge, project_directory=root)
+
+
+def run_source(source, snapshot_json, output, bridge, *, project_directory=None):
     """Compile/execute once, then join explicit macro-owned peers.
 
     A first clear failure is reported before joining so Android can invalidate
@@ -244,20 +257,25 @@ def run_source(source, snapshot_json, output, bridge):
             failure(item.get("detail") or item["error"])
 
     runtime = Runtime(on_event=event)
-    module_name = "__macrion_macro__"
+    module_name = "__macrion_macro__" if project_directory is None else "__main__"
     missing = object()
     previous_module = sys.modules.get(module_name, missing)
     module = None
     sdk = None
     previous_sdk = sys.modules.get("macrion", missing)
+    previous_macro = getattr(builtins, "macro", missing)
+    macro = None
     try:
-        if not isinstance(source, str) or len(source) > _MAX_SOURCE_LENGTH:
+        if not isinstance(source, str) or (len(source) > _MAX_SOURCE_LENGTH if project_directory is None else
+                                          len(source.encode("utf-8")) > MAX_FILE_BYTES):
             raise ValueError("Missing or oversized saved Python source")
         snapshot = _snapshot(snapshot_json)
-        filename = f"macro://{snapshot['id']}/{snapshot['revision']}"
+        filename = f"macro://{snapshot['id']}/{snapshot['revision']}" if project_directory is None else str(project_directory / "program.py")
         code = compile(source, filename, "exec", dont_inherit=True)
         capabilities = Capabilities(runtime, bridge, targets=snapshot["targets"])
         macro = _Macro(runtime, capabilities, snapshot["settings"], output, snapshot.get("referenceLayout"))
+        # Every ordinary imported helper sees the same run-scoped built-in.
+        builtins.macro = macro
         module = types.ModuleType(module_name)
         module.__file__ = filename
         module.macro = macro
@@ -290,6 +308,11 @@ def run_source(source, snapshot_json, output, bridge):
             failure(result["error"])
         return result
     finally:
+        if macro is not None:
+            if previous_macro is missing:
+                builtins.__dict__.pop("macro", None)
+            else:
+                builtins.macro = previous_macro
         if sdk is not None and sys.modules.get("macrion") is sdk:
             if previous_sdk is missing:
                 del sys.modules["macrion"]

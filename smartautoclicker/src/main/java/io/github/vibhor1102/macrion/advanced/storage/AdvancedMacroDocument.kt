@@ -18,7 +18,12 @@ data class AdvancedMacroDraft(
     val numberTargets: List<AdvancedNumberTarget> = emptyList(),
     val gestures: List<AdvancedGestureResource> = emptyList(),
     val referenceLayout: AdvancedReferenceLayout? = null,
+    /** Relative .py paths; program.py remains [source]. Every value is macro-owned. */
+    val modules: Map<String, String> = emptyMap(),
 )
+
+fun AdvancedMacroDraft.pythonFiles(): Map<String, String> =
+    modules + (io.github.vibhor1102.macrion.advanced.project.PythonProjectSources.ENTRY_POINT to source)
 
 /** Saved reference geometry; current-device viewports belong to runtime Layout objects. */
 data class AdvancedReferenceLayout(

@@ -263,9 +263,19 @@ class AdvancedMacroStore internal constructor(
                 geometry = AdvancedMacroFormat.decodeImageGeometry(target),
             )
         }
+        val modulePaths = AdvancedMacroFormat.decodeModulePaths(manifest)
+        var sourceBytes = 0L
+        fun source(path: String): String {
+            val file = File(revisionDirectory, path)
+            sourceBytes += file.length()
+            require(sourceBytes <= io.github.vibhor1102.macrion.advanced.project.PythonProjectSources.MAX_PROJECT_BYTES) {
+                "The Python project is too large"
+            }
+            return readBytes(file, MAX_SOURCE_BYTES).toString(Charsets.UTF_8)
+        }
         val draft = AdvancedMacroDraft(
             name = manifest.getString("name"),
-            source = readBytes(File(revisionDirectory, SOURCE_FILE), MAX_SOURCE_BYTES).toString(Charsets.UTF_8),
+            source = source(SOURCE_FILE),
             imageTargets = images,
             settings = AdvancedMacroFormat.decodeSettings(manifest.getJSONArray("settings")),
             colorTargets = colors,
@@ -274,6 +284,7 @@ class AdvancedMacroStore internal constructor(
             gestures = AdvancedMacroFormat.decodeGestures(manifest),
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
             referenceLayout = AdvancedMacroFormat.decodeReferenceLayout(manifest),
+            modules = modulePaths.associateWith(::source),
         )
         validateDraft(draft)
         return AdvancedMacroDocument(id, revision, draft, readValues(directory))
@@ -299,6 +310,11 @@ class AdvancedMacroStore internal constructor(
         ensureDirectory(File(pending, "images"))
         try {
             writeSynced(File(pending, SOURCE_FILE), draft.source.toByteArray(Charsets.UTF_8))
+            draft.modules.forEach { (path, source) ->
+                val file = File(pending, path)
+                ensureDirectory(file.parentFile!!)
+                writeSynced(file, source.toByteArray(Charsets.UTF_8))
+            }
             draft.imageTargets.forEach { target ->
                 writeSynced(File(pending, "images/${target.id}.bin"), target.encodedImage.copyOf())
             }
@@ -351,6 +367,7 @@ class AdvancedMacroStore internal constructor(
         textTargets = draft.textTargets.toList(),
         numberTargets = draft.numberTargets.toList(),
         gestures = draft.gestures.toList(),
+        modules = draft.modules.toMap(),
     )
 
     private fun macroDirectory(id: String): File {

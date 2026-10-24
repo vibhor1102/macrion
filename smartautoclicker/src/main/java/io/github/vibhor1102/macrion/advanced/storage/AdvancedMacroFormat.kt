@@ -11,13 +11,14 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.vibhor1102.macrion.advanced.project.PythonProjectSources
 
 /** Shared validation and metadata for stored revisions and portable macro packages. */
 internal object AdvancedMacroFormat {
     const val FORMAT_VERSION = 1
     const val MANIFEST_FILE = "manifest.json"
     const val SOURCE_FILE = "program.py"
-    const val MAX_SOURCE_BYTES = 512 * 1024
+    const val MAX_SOURCE_BYTES = PythonProjectSources.MAX_FILE_BYTES
     const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
     const val MAX_TOTAL_IMAGE_BYTES = 16L * 1024 * 1024
     const val MAX_METADATA_BYTES = 256 * 1024
@@ -26,6 +27,7 @@ internal object AdvancedMacroFormat {
 
     fun encodeDraftMetadata(draft: AdvancedMacroDraft): JSONObject =
         JSONObject().put("name", draft.name).put("showInputs", draft.showInputs)
+            .also { if (draft.modules.isNotEmpty()) it.put("modules", JSONArray(draft.modules.keys.sorted())) }
             .also { metadata -> draft.referenceLayout?.let { metadata.put("referenceLayout", encodeReferenceLayout(it)) } }
             .put("imageTargets", JSONArray().also { images ->
                 draft.imageTargets.forEach { target ->
@@ -73,6 +75,15 @@ internal object AdvancedMacroFormat {
 
     fun encodeReferenceLayout(layout: AdvancedReferenceLayout): JSONObject = JSONObject()
         .put("width", layout.width).put("height", layout.height).put("policy", layout.policy).put("anchor", layout.anchor)
+
+    fun decodeModulePaths(metadata: JSONObject): List<String> {
+        if (!metadata.has("modules")) return emptyList()
+        val entries = metadata.get("modules") as? JSONArray ?: error("Invalid Python module list")
+        require(entries.length() < PythonProjectSources.MAX_FILES) { "Too many Python files" }
+        return (0 until entries.length()).map { index ->
+            entries.get(index) as? String ?: error("A Python module needs a relative path")
+        }.also { PythonProjectSources.validatePaths(it + SOURCE_FILE) }
+    }
 
     fun decodeReferenceLayout(metadata: JSONObject): AdvancedReferenceLayout? {
         if (!metadata.has("referenceLayout")) return null
@@ -319,7 +330,8 @@ internal object AdvancedMacroFormat {
     fun validateDraft(draft: AdvancedMacroDraft) {
         draft.referenceLayout?.let(::validateAdvancedReferenceLayout)
         require(draft.name.isNotBlank() && draft.name.length <= 160) { "A macro needs a name of at most 160 characters" }
-        require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
+        require(SOURCE_FILE !in draft.modules) { "program.py belongs to the main source" }
+        PythonProjectSources.validate(draft.pythonFiles())
         validateImageTargets(draft.imageTargets)
         validateColorTargets(draft.colorTargets)
         validateTextTargets(draft.textTargets)

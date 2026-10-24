@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.advanced.proof.prepareScreenProofOcrModels
 import io.github.vibhor1102.macrion.advanced.proof.screenProofWorkerMetadataJson
 import io.github.vibhor1102.macrion.advanced.storage.withReferenceDisplay
 import io.github.vibhor1102.macrion.advanced.storage.effectiveReferenceLayout
+import io.github.vibhor1102.macrion.advanced.storage.pythonFiles
 import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorSession
 import io.github.vibhor1102.macrion.advanced.source.PythonSourceAnalyzer
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
@@ -860,6 +861,7 @@ internal class OverlayMacroProofHostService : Service() {
         }
         val controller = PythonWorkerProofController(this, capabilityExecutor = capabilities)
         return object : OverlayMacroProofRun {
+            private var project: io.github.vibhor1102.macrion.advanced.project.PythonRunProject? = null
             override val state: StateFlow<PythonWorkerProofState> = controller.state
             override suspend fun start() {
                 capabilities.initialize()
@@ -872,7 +874,14 @@ internal class OverlayMacroProofHostService : Service() {
                     event("Unable to save usage statistics: ${failure.message}")
                 }
                 check(runAllowed()) { "The macro run stopped during preparation." }
-                controller.runAuthored(document.draft.source, document.screenProofWorkerMetadataJson())
+                // Assignment stays inside the I/O block: cancellation while dispatching
+                // back to Main must not lose ownership of an already created directory.
+                withContext(Dispatchers.IO) {
+                    project = io.github.vibhor1102.macrion.advanced.project.PythonRunProject.create(filesDir,
+                        document.draft.pythonFiles())
+                }
+                check(runAllowed()) { "The macro run stopped during source preparation." }
+                controller.runProject(checkNotNull(project).directory, document.screenProofWorkerMetadataJson())
             }
             override fun stop() = controller.stop()
             override suspend fun stopAndDrain() {
@@ -884,6 +893,7 @@ internal class OverlayMacroProofHostService : Service() {
             override suspend fun close() {
                 controller.close()
                 capabilities.close()
+                withContext(Dispatchers.IO) { project?.close(); project = null }
             }
         }
     }

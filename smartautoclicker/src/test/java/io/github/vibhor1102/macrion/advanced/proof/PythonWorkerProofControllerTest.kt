@@ -369,6 +369,20 @@ class PythonWorkerProofControllerTest {
     }
 
     @Test
+    fun `authored project passes a snapshot directory rather than all sources in Binder`() {
+        val directory = java.io.File(context.cacheDir, "advanced-python-runs/11111111-1111-1111-1111-111111111111")
+        controller.runProject(directory, "{\"id\":\"project\"}")
+        val worker = connectWorker()
+        assertTrue(worker.runRequests.isEmpty())
+        worker.reply(PythonWorkerProofProtocol.READY, pid = WORKER_PID)
+        drainMessages()
+        val request = worker.runRequests.single()
+        assertEquals(directory.absolutePath, request.getString(PythonWorkerProofProtocol.PROJECT_DIRECTORY))
+        assertEquals("{\"id\":\"project\"}", request.getString(PythonWorkerProofProtocol.SNAPSHOT))
+        assertFalse(request.containsKey(PythonWorkerProofProtocol.SOURCE))
+    }
+
+    @Test
     fun `missing or oversized authored payload does not bind a worker`() {
         controller.run(PythonWorkerProofProtocol.PROGRAM_AUTHORED)
         assertEquals(PythonWorkerProofStatus.ERROR, controller.state.value.status)

@@ -222,12 +222,13 @@ private fun AdvancedMacroDraft.detached(): AdvancedMacroDraft = copy(
     textTargets = textTargets.toList(),
     numberTargets = numberTargets.toList(),
     gestures = gestures.toList(),
+    modules = modules.toMap(),
 )
 
 /** ByteArray identity must not mark independently loaded or copied assets as edited. */
 private fun AdvancedMacroDraft.sameContentAs(other: AdvancedMacroDraft): Boolean =
     name == other.name && source == other.source && showInputs == other.showInputs && settings == other.settings &&
-        referenceLayout == other.referenceLayout &&
+        referenceLayout == other.referenceLayout && modules == other.modules &&
         colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets &&
         gestures.size == other.gestures.size && gestures.zip(other.gestures).all { (left, right) ->
             left.id == right.id && left.name == right.name && left.geometry == right.geometry &&

@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
+import java.io.File
 
 internal enum class PythonWorkerProofStatus {
     IDLE, STARTING, RUNNING, STOPPING, COMPLETED, STOPPED, ERROR,
@@ -88,7 +89,11 @@ internal class PythonWorkerProofController(
     fun runAuthored(source: String, snapshotJson: String) =
         start(PythonWorkerProofProtocol.PROGRAM_AUTHORED, source, snapshotJson)
 
-    private fun start(program: String, source: String?, snapshotJson: String?) {
+    @MainThread
+    fun runProject(directory: File, snapshotJson: String) =
+        start(PythonWorkerProofProtocol.PROGRAM_AUTHORED, null, snapshotJson, directory)
+
+    private fun start(program: String, source: String?, snapshotJson: String?, projectDirectory: File? = null) {
         if (closed || active != null || retiring != null) return
         if (program !in PythonWorkerProofProtocol.programs) {
             mutableState.value = mutableState.value.copy(status = PythonWorkerProofStatus.ERROR)
@@ -96,8 +101,8 @@ internal class PythonWorkerProofController(
             return
         }
         if (program == PythonWorkerProofProtocol.PROGRAM_AUTHORED &&
-            (source == null || snapshotJson == null ||
-                source.length > PythonWorkerProofProtocol.MAX_SOURCE_LENGTH ||
+            ((source == null) == (projectDirectory == null) || snapshotJson == null ||
+                source != null && source.length > PythonWorkerProofProtocol.MAX_SOURCE_LENGTH ||
                 snapshotJson.length > PythonWorkerProofProtocol.MAX_SNAPSHOT_LENGTH)
         ) {
             mutableState.value = mutableState.value.copy(status = PythonWorkerProofStatus.ERROR)
@@ -105,7 +110,7 @@ internal class PythonWorkerProofController(
             return
         }
 
-        val session = Session(nextSessionId.incrementAndGet(), program, source, snapshotJson)
+        val session = Session(nextSessionId.incrementAndGet(), program, source, snapshotJson, projectDirectory)
         active = session
         mutableState.value = mutableState.value.copy(
             status = PythonWorkerProofStatus.STARTING,
@@ -231,6 +236,7 @@ internal class PythonWorkerProofController(
                     if (command == PythonWorkerProofProtocol.RUN) {
                         session.source?.let { putString(PythonWorkerProofProtocol.SOURCE, it) }
                         session.snapshotJson?.let { putString(PythonWorkerProofProtocol.SNAPSHOT, it) }
+                        session.projectDirectory?.let { putString(PythonWorkerProofProtocol.PROJECT_DIRECTORY, it.absolutePath) }
                     }
                 }
             })
@@ -397,6 +403,7 @@ internal class PythonWorkerProofController(
         val program: String,
         val source: String?,
         val snapshotJson: String?,
+        val projectDirectory: File?,
     ) : ServiceConnection {
         var bound = false
         var binder: IBinder? = null

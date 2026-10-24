@@ -71,6 +71,26 @@ class AdvancedMacroEditorSessionTest {
         } finally { session.closeAndDrain() }
     }
 
+    @Test fun `helper-only edits are dirty and save with the complete draft`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val original = store.create(draft())
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(), this,
+            StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            val helpers = mutableMapOf("army.py" to "def unfinished(\r\n")
+            assertTrue(session.updateDraft(session.state.value.generation) { it.copy(modules = helpers) })
+            helpers["army.py"] = "external change"
+            assertTrue(session.dirty)
+            session.save()
+            runCurrent()
+            assertFalse(session.dirty)
+            val saved = store.load(original.id)
+            assertEquals(mapOf("army.py" to "def unfinished(\r\n"), saved.draft.modules)
+            assertEquals(original.draft.source, saved.draft.source)
+        } finally { session.closeAndDrain() }
+    }
+
     @Test
     fun `gesture reference-only changes are dirty and survive save`() = runTest {
         val store = AdvancedMacroStore(temporaryFolder.newFolder())
