@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <application>
+        <!-- Shell-only synthetic language-service diagnostic; no macro execution. -->
+        <receiver android:name="io.github.vibhor1102.macrion.advanced.source.TyLanguageProbeReceiver"
+            android:exported="true" android:permission="android.permission.DUMP" android:process=":python" />
         <service android:name="io.github.vibhor1102.macrion.advanced.desktop.DesktopConnectionService"
             android:exported="false" android:foregroundServiceType="connectedDevice" />
         <activity android:name="io.github.vibhor1102.macrion.advanced.desktop.DesktopConnectionPermissionActivity"

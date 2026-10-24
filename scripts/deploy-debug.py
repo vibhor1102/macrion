@@ -370,6 +370,8 @@ def options():
     parser.add_argument("--skip-precompile", action="store_true", help="Skip device ART compilation for diagnostics")
     parser.add_argument("--ocr-probe", action="store_true",
                         help="After installation, run generated native OCR fixtures and collect their diagnostic images")
+    parser.add_argument("--ty-probe", action="store_true",
+                        help="Package pinned ty and test its Python language service inside the Android app (synthetic documents only)")
     parser.add_argument("--verbose", action="store_true", help="Stream Gradle output (ADB recovery always stays quiet)")
     args = parser.parse_args()
     args.device_explicit = args.device is not None
@@ -382,6 +384,8 @@ def options():
     is_test_only = args.test_only or args.mode == "test-only"
     if is_test_only and args.ocr_probe:
         parser.error("--ocr-probe requires APK deployment and cannot be combined with test-only mode")
+    if is_test_only and args.ty_probe:
+        parser.error("--ty-probe requires APK deployment and cannot be combined with test-only mode")
     if is_test_only and not (args.test or args.desktop_extension or args.python_runtime_tests or args.screen_tests):
         parser.error("Test-only mode requires --test, --desktop-extension, --python-runtime-tests, or --screen-tests")
     for task, pattern in args.test:
@@ -447,6 +451,12 @@ def deploy(args):
             print(f"Done in {time.monotonic() - started:.0f}s. Requested checks passed.\nLogs: {logs}", flush=True)
             return
 
+        if args.ty_probe:
+            from ty_language_probe import prepare_ty_probe
+            print("Preparing checksum-verified ty ARM64 feasibility artifact…", flush=True)
+            binary = prepare_ty_probe(ROOT)
+            print(f"ty executable: {binary.stat().st_size / (1024 * 1024):.1f} MiB (probe APK only)", flush=True)
+
         effective_mode = "debug" if is_test_only else args.mode
         base = [str(ROOT / "gradlew"), "--daemon", "--console=plain",
                 f"-Dorg.gradle.java.home={java.resolve()}",
@@ -456,6 +466,8 @@ def deploy(args):
                 f"-PmacrionDebugMode={effective_mode}"]
         if args.source_info:
             base += ["-PmacrionIncludeComposeSourceInfo=true"]
+        if args.ty_probe:
+            base += ["-PmacrionTyProbe=true"]
         # Do not silently create an extra daemon if an unmanaged build is busy.
         _, status = runner.run("daemon-status", [*base, "--status"], timeout=30)
         if re.search(r"^\s*\d+\s+BUSY\b", status.read_text(), re.MULTILINE):
@@ -515,6 +527,9 @@ def deploy(args):
                     verify_speed(output)
                 if args.ocr_probe:
                     run_ocr_probe(phone, runner, package, stop)
+                if args.ty_probe:
+                    from ty_language_probe import run_ty_probe
+                    run_ty_probe(phone, runner, package, device_step, Failure)
                 print(f"Done in {time.monotonic() - started:.0f}s. APK: {apk}\nLogs: {logs}", flush=True)
             except Failure as error:
                 raise Failure(f"{error}\nLogs: {logs}", error.code) from None

@@ -74,6 +74,15 @@ android {
     // The phone editor and Pylance consume the same public API definitions.
     sourceSets.getByName("debug").assets.srcDir(rootProject.file("tools/vscode-macrion/typings"))
 
+    // Opt-in feasibility diagnostic only. Ordinary APKs do not contain ty yet.
+    if (providers.gradleProperty("macrionTyProbe").orNull == "true") {
+        sourceSets.getByName("debug").jniLibs.srcDir(layout.buildDirectory.dir("generated/tyProbe/jniLibs").get().asFile)
+        packaging.jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libmacrion_ty.so"
+        }
+    }
+
     lint {
         // Local debug APKs intentionally target the connected ARM64 device; release APKs include x86_64.
         disable += "ChromeOsAbiSupport"
