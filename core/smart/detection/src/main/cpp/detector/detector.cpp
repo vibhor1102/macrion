@@ -17,6 +17,7 @@
 #include <android/log.h>
 #include <android/bitmap.h>
 #include <memory>
+#include <stdexcept>
 #include <opencv2/imgproc/imgproc_c.h>
 
 #include "../logs/log.h"
@@ -87,6 +88,16 @@ ColorMatchingResult* Detector::detectColor(int colorCondition, const cv::Rect& r
             threshold);
 
     return colorMatcher->getMatchingResults();
+}
+
+std::vector<ImageSearchHit> Detector::findImages(
+        std::unique_ptr<cv::Mat> conditionMat, int width, int height,
+        const cv::Rect& area, double similarity, double colorTolerance, int limit) {
+    if (!conditionMat || conditionMat->empty() || width <= 0 || height <= 0) {
+        throw std::invalid_argument("Invalid image template dimensions");
+    }
+    conditionImage->processNewData(std::move(conditionMat), width, height);
+    return TemplateMatcher::findImages(*screenImage, *conditionImage, area, similarity, colorTolerance, limit);
 }
 
 TextMatchingResult* Detector::detectText(const char* textCondition, const char* recognitionModelId, const cv::Rect& roi, int threshold) {

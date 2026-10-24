@@ -1,4 +1,13 @@
 {
+  "screen.find": {
+    "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
+  },
+  "screen.find_all": {
+    "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
+  },
+  "screen.template": {
+    "collection": "imageTargets", "key": "id", "parameter": "resource", "label": "Image"
+  },
   "detect_image": {
     "collection": "imageTargets",
     "key": "id",

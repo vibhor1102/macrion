@@ -76,6 +76,21 @@ class ScreenProofCombinedImagesTest {
     }
 
     @Test
+    fun `a portable captured target can initialize on another display size`() = runTest {
+        val fixture = fixture(capturedTargets = true, readyGeometry = AdvancedImageGeometry(200, 200,
+            AdvancedScreenRect(10, 10, 12, 13)))
+        try {
+            // The new search API maps this reference later. Legacy detect_image
+            // still requires equal geometry instead of silently changing its contract.
+            assertIllegalArgument("legacy display mismatch") {
+                fixture.capabilities.execute("detect_image", image("ready").toString())
+            }
+            assertEquals(0, fixture.captureCount)
+            assertEquals(1, fixture.detector.initCount)
+        } finally { fixture.close() }
+    }
+
+    @Test
     fun `invalid image regions fail the complete batch and single request before capture`() = runTest {
         val fixture = fixture(capturedTargets = true)
         try {
@@ -102,8 +117,8 @@ class ScreenProofCombinedImagesTest {
     @Test
     fun `asset and reference geometry must agree before the image engine starts`() = runTest {
         for (geometry in listOf(
-            AdvancedImageGeometry(99, 100, AdvancedScreenRect(10, 10, 12, 13)),
-            AdvancedImageGeometry(100, 99, AdvancedScreenRect(10, 10, 12, 13)),
+            AdvancedImageGeometry(11, 100, AdvancedScreenRect(10, 10, 12, 13)),
+            AdvancedImageGeometry(100, 12, AdvancedScreenRect(10, 10, 12, 13)),
             AdvancedImageGeometry(100, 100, AdvancedScreenRect(10, 10, 13, 13)),
         )) {
             val fixture = fixture(capturedTargets = true, initialize = false, readyGeometry = geometry)

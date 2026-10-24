@@ -69,6 +69,17 @@ interface ImageDetector : AutoCloseable {
         threshold: Int,
     ): DetectionResult
 
+    /** Advanced image acceptance: resemblance [0,1], independent optional color tolerance [0,100]. */
+    fun findImages(
+        conditionBitmap: Bitmap,
+        conditionWidth: Int,
+        conditionHeight: Int,
+        detectionArea: Rect,
+        similarity: Double,
+        colorTolerance: Double?,
+        limit: Int,
+    ): List<DetectionResult> = throw UnsupportedOperationException("Scored image search is unavailable")
+
     /**
      * Detect if the average color of the provided area match the condition color.
      * [setScreenBitmap] must have been called first with the content of the screen.

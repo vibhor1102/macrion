@@ -19,12 +19,18 @@
 #define MACRION_TEMPLATE_MATCHER_HPP
 
 #include <opencv2/core/types.hpp>
+#include <vector>
 
 #include "../../images/condition_image.hpp"
 #include "../../images/screen_image.hpp"
 #include "template_matching_result.hpp"
 
 namespace smartautoclicker {
+
+    struct ImageSearchHit {
+        cv::Rect bounds;
+        double score;
+    };
 
     class TemplateMatcher {
 
@@ -54,6 +60,12 @@ namespace smartautoclicker {
                 int threshold);
 
         TemplateMatchingResult* getMatchingResults();
+
+        // Independent Advanced contract: normalized resemblance and optional
+        // HSV verification, returning non-overlapping occurrences best first.
+        static std::vector<ImageSearchHit> findImages(
+                const ScreenImage& screen, const ConditionImage& condition,
+                const cv::Rect& area, double similarity, double colorTolerance, int limit);
 
     };
 }

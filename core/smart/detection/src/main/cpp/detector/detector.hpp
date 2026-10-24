@@ -56,6 +56,10 @@ namespace smartautoclicker {
                 const cv::Rect& roi,
                 int threshold);
 
+        std::vector<ImageSearchHit> findImages(
+                std::unique_ptr<cv::Mat> conditionMat, int width, int height,
+                const cv::Rect& area, double similarity, double colorTolerance, int limit);
+
         ColorMatchingResult* detectColor(
                 int colorCondition,
                 const cv::Rect& roi,

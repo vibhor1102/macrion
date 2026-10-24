@@ -142,6 +142,7 @@ internal class ScreenProofCapabilities(
     override suspend fun execute(operation: String, payload: String): String {
         val arguments = JSONObject(payload)
         return when (operation) {
+            "find_images" -> findImages(arguments)
             "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)
             "detect_images" -> detectImages(arguments)
@@ -168,6 +169,37 @@ internal class ScreenProofCapabilities(
                 check(!closed) { "The macro session has ended." }
             }
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
+        }
+    }
+
+    private suspend fun findImages(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            val id = arguments.opt("target") as? String ?: error("An image search needs a target key.")
+            val target = targets[id] ?: throw IllegalArgumentException("Unknown owned image target: $id")
+            val options = resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height, dimensions.x, dimensions.y)
+            val retained = options.frameId?.let(retainedFrames::get)
+            val matches = withScreenFrame("advanced:find:$id", retained) { engine, frame ->
+                val results = if (options.region.width() < options.width || options.region.height() < options.height) emptyList()
+                    else engine.findImages(target, options.width, options.height, options.region,
+                        options.similarity, options.colorTolerance, options.limit)
+                check(results.size <= options.limit) { "The engine returned too many image results." }
+                val hits = JSONArray()
+                for (result in results) {
+                    detectionCheckpoint()
+                    val left = result.position.x - result.size.x / 2
+                    val top = result.position.y - result.size.y / 2
+                    val bounds = Rect(left, top, left + result.size.x, top + result.size.y)
+                    check(result.isDetected && result.confidenceRate.isFinite() && result.confidenceRate >= options.similarity &&
+                        result.confidenceRate <= 1 && result.size.x == options.width && result.size.y == options.height &&
+                        options.region.contains(bounds)) { "The engine returned invalid image match data." }
+                    hits.put(JSONObject().put("left", left).put("top", top).put("right", bounds.right)
+                        .put("bottom", bounds.bottom).put("score", result.confidenceRate))
+                }
+                JSONObject().put("width", frame.width).put("height", frame.height).put("matches", hits)
+            }
+            detectionCheckpoint()
+            matches.toString()
         }
     }
 
@@ -239,7 +271,8 @@ internal class ScreenProofCapabilities(
             )) { "The image asset for '$id' could not be decoded." }
             targets[id] = bitmap
             // Fail before launching Python if the asset and its recorded geometry disagree.
-            resolveScreenProofImageSearch(JSONObject(), targetGeometry[id], dimensions.x, dimensions.y,
+            val geometry = targetGeometry[id]
+            resolveScreenProofImageSearch(JSONObject(), geometry, geometry?.frameWidth ?: dimensions.x, geometry?.frameHeight ?: dimensions.y,
                 bitmap.width, bitmap.height, area)
         }
     }
@@ -473,11 +506,12 @@ internal class ScreenProofCapabilities(
     /** Caller holds nativeMutex: the recorder reuses pixels, so no acquisition may interleave. */
     private suspend fun <T> withScreenFrame(
         metadata: String,
+        retained: Bitmap? = null,
         detect: suspend (ImageDetector, Bitmap) -> T,
     ): T {
         check(initialized) { "The image detection engine is not ready." }
         val activeDetector = checkNotNull(detector) { "The image detection engine is not ready." }
-        val frame = acquireScreenFrame()
+        val frame = retained ?: acquireScreenFrame()
         return try {
             // The native implementation pins the bitmap during setup. Attempt its release
             // even if setup itself throws after obtaining that pin.

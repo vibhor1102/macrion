@@ -72,6 +72,16 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")
         val colorMembers = completions().map { it.label.toString() }
         record("Sora typed pixel channel completion", colorMembers.containsAll(listOf("red", "rgb")))
+        source("match = macro.screen.find('image_1')\nif match is not None:\n    match.")
+        record("Sora rich image Match completion", completions().map { it.label.toString() }
+            .containsAll(listOf("score", "bounds", "center", "click")))
+        source("template = macro.screen.template('image_1')\ntemplate.")
+        record("Sora immutable Template completion", completions().map { it.label.toString() }
+            .containsAll(listOf("with_options", "similarity", "scale")))
+        source("macro.screen.find(\"Sta")
+        val image = completions().singleOrNull { it.label.toString() == "Start battle" }
+        onEditorThread { image?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }
+        record("Sora nested Screen image resource suggestions", onEditorThread { editor.text.toString() == "macro.screen.find(\"image_1\"" })
         source("macro.detect_image(\"Sta")
         val resource = completions().singleOrNull { it.label.toString() == "Start battle" }
         onEditorThread { resource?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }

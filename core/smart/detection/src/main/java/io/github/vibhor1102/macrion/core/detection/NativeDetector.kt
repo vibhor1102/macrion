@@ -111,6 +111,28 @@ class NativeDetector private constructor() : ImageDetector {
         }
     }
 
+    override fun findImages(
+        conditionBitmap: Bitmap, conditionWidth: Int, conditionHeight: Int, detectionArea: Rect,
+        similarity: Double, colorTolerance: Double?, limit: Int,
+    ): List<DetectionResult> {
+        check(!isClosed) { "The image detector is closed" }
+        require(conditionWidth > 0 && conditionHeight > 0 && conditionWidth.toLong() * conditionHeight <= 4L * 1024 * 1024)
+        require(similarity.isFinite() && similarity > 0 && similarity <= 1)
+        require(colorTolerance == null || colorTolerance.isFinite() && colorTolerance in 0.0..100.0)
+        require(limit in 1..256)
+        val values = checkNotNull(findImagesNative(conditionBitmap, conditionWidth, conditionHeight,
+            detectionArea.left, detectionArea.top, detectionArea.width(), detectionArea.height(),
+            similarity, colorTolerance ?: -1.0, limit)) { "The image engine did not return search results" }
+        check(values.size % 5 == 0) { "Invalid native image search results" }
+        return (values.indices step 5).map { offset ->
+            val left = values[offset].toInt()
+            val top = values[offset + 1].toInt()
+            val width = values[offset + 2].toInt()
+            val height = values[offset + 3].toInt()
+            DetectionResult(true, values[offset + 4], Point(left + width / 2, top + height / 2), Point(width, height))
+        }
+    }
+
     override fun detectColor(conditionColor: Int, detectionArea: Rect, threshold: Int): DetectionResult {
         if (isClosed) return DetectionResult()
 
@@ -231,6 +253,12 @@ class NativeDetector private constructor() : ImageDetector {
         width: Int,
         height: Int,
         threshold: Int,
+    ): DoubleArray?
+
+    private external fun findImagesNative(
+        conditionBitmap: Bitmap, conditionWidth: Int, conditionHeight: Int,
+        x: Int, y: Int, width: Int, height: Int,
+        similarity: Double, colorTolerance: Double, limit: Int,
     ): DoubleArray?
 
     /**

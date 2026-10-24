@@ -17,6 +17,9 @@
 
 #include <opencv2/imgproc/imgproc.hpp>
 #include <opencv2/imgproc/imgproc_c.h>
+#include <cmath>
+#include <algorithm>
+#include <stdexcept>
 
 #include "template_matcher.hpp"
 #include "../../../logs/log.h"
@@ -154,4 +157,49 @@ double TemplateMatcher::getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& 
 
     // Normalize each channel to [0, 100] then average
     return ((hDiff / 90.0) + (sDiff / 255.0) + (vDiff / 255.0)) * (100.0 / 3.0);
+}
+
+std::vector<ImageSearchHit> TemplateMatcher::findImages(
+        const ScreenImage& screen, const ConditionImage& condition,
+        const cv::Rect& area, double similarity, double colorTolerance, int limit) {
+    if (!std::isfinite(similarity) || similarity <= 0 || similarity > 1 ||
+        !std::isfinite(colorTolerance) || (colorTolerance != -1 && (colorTolerance < 0 || colorTolerance > 100)) ||
+        limit < 1 || limit > 256) {
+        throw std::invalid_argument("Invalid image search acceptance options");
+    }
+    if (!isRoiValidForMatching(screen.getRoi(), condition.getRoi(), area)) {
+        return {};
+    }
+    const auto& pattern = condition.getGrayMat();
+    cv::Scalar mean, deviation;
+    cv::meanStdDev(pattern, mean, deviation);
+    if (deviation[0] < 1e-6) {
+        throw std::invalid_argument("This image has no grayscale detail; use a color reading or capture a larger target");
+    }
+    cv::Mat scores;
+    cv::matchTemplate(screen.cropGray(area), pattern, scores, cv::TM_CCOEFF_NORMED);
+    std::vector<ImageSearchHit> hits;
+    const auto conditionColor = colorTolerance >= 0 ? condition.getHsvMean() : cv::Scalar();
+    int reviewed = 0;
+    while (static_cast<int>(hits.size()) < limit) {
+        double score;
+        cv::Point location;
+        cv::minMaxLoc(scores, nullptr, &score, nullptr, &location);
+        if (!std::isfinite(score) || score < similarity) break;
+        if (++reviewed > 10000) {
+            throw std::runtime_error("Too many image candidates; narrow the region or increase similarity");
+        }
+        const cv::Rect bounds(area.x + location.x, area.y + location.y, pattern.cols, pattern.rows);
+        if (colorTolerance >= 0 && getColorDiff(screen.cropHsv(bounds), conditionColor) > colorTolerance) {
+            scores.at<float>(location) = -2;
+            continue;
+        }
+        hits.push_back({bounds, std::max(0.0, std::min(score, 1.0))});
+        // Suppress every candidate whose bounds overlap this accepted instance,
+        // including candidates above/left of the peak. Adjacent instances remain.
+        const cv::Rect excluded(location.x - pattern.cols + 1, location.y - pattern.rows + 1,
+                                2 * pattern.cols - 1, 2 * pattern.rows - 1);
+        scores(excluded & cv::Rect(0, 0, scores.cols, scores.rows)).setTo(-2);
+    }
+    return hits;
 }

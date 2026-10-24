@@ -118,10 +118,19 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
         skipSpace()
         val receiverEnd = index + 1
         while (index >= 0 && identifierPart(source[index])) index--
-        if (slice(source, index + 1, receiverEnd) != "macro") return null
+        val receiver = slice(source, index + 1, receiverEnd)
+        val path = if (receiver == "screen") {
+            skipSpace()
+            if (index < 0 || source[index--] != '.') return null
+            skipSpace()
+            val macroEnd = index + 1
+            while (index >= 0 && identifierPart(source[index])) index--
+            if (slice(source, index + 1, macroEnd) != "macro") return null
+            "screen.$name"
+        } else if (receiver == "macro") name else return null
         skipSpace()
         if (index >= 0 && source[index] == '.') return null
-        return name
+        return path
     }
 
     companion object {

@@ -18,7 +18,7 @@ import types
 
 from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import GroupCancelled, MacroStopped, Runtime
-from macrion_screen import Screen, Frame, PixelColor
+from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds
 
 
 _MAX_SOURCE_LENGTH = 128_000
@@ -248,7 +248,8 @@ def run_source(source, snapshot_json, output, bridge):
         sdk = types.ModuleType("macrion")
         sdk.macro = macro
         sdk.Screen, sdk.Frame, sdk.PixelColor = Screen, Frame, PixelColor
-        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor"]
+        sdk.Template, sdk.Match, sdk.Point, sdk.Bounds = Template, Match, Point, Bounds
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

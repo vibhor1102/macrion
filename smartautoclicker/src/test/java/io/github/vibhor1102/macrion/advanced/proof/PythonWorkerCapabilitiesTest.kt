@@ -75,6 +75,7 @@ class PythonWorkerCapabilitiesTest {
         val operations = listOf(
             Triple("capture_frame", "{\"frame\":\"$frame\"}", "{\"frame\":\"$frame\",\"width\":100,\"height\":200}"),
             Triple("frame_pixels", "{\"frame\":\"$frame\",\"points\":[[12,34]]}", "{\"colors\":[16711680]}"),
+            Triple("find_images", "{\"frame\":\"$frame\",\"target\":\"button\",\"similarity\":0.8}", "{\"width\":100,\"height\":200,\"matches\":[]}"),
             Triple("release_frame", "{\"frame\":\"$frame\"}", "{\"released\":true}"),
         )
         operations.forEach { (operation, payload, result) ->

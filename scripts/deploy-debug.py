@@ -372,6 +372,7 @@ def options():
                         help="After installation, run generated native OCR fixtures and collect their diagnostic images")
     parser.add_argument("--ty-probe", action="store_true",
                         help="Verify Python language intelligence and its editor integration on-device (synthetic documents only)")
+    parser.add_argument("--image-probe", action="store_true", help="Verify native image searches using generated bitmaps (no screen capture or input)")
     parser.add_argument("--verbose", action="store_true", help="Stream Gradle output (ADB recovery always stays quiet)")
     args = parser.parse_args()
     args.device_explicit = args.device is not None
@@ -382,8 +383,8 @@ def options():
     if args.workers < 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+:[0-9]+", args.device):
         parser.error("Use a positive worker count and a wireless host:port")
     is_test_only = args.test_only or args.mode == "test-only"
-    if is_test_only and args.ocr_probe:
-        parser.error("--ocr-probe requires APK deployment and cannot be combined with test-only mode")
+    if is_test_only and (args.ocr_probe or args.image_probe):
+        parser.error("Image/OCR probes require APK deployment and cannot be combined with test-only mode")
     if is_test_only and args.ty_probe:
         parser.error("--ty-probe requires APK deployment and cannot be combined with test-only mode")
     if is_test_only and not (args.test or args.desktop_extension or args.python_runtime_tests or args.screen_tests):
@@ -529,6 +530,9 @@ def deploy(args):
                 if args.ty_probe:
                     from ty_language import run_ty_probe
                     run_ty_probe(phone, runner, package, device_step, Failure)
+                if args.image_probe:
+                    from image_search_probe import run_image_search_probe
+                    run_image_search_probe(phone, runner, package, device_step, Failure)
                 print(f"Done in {time.monotonic() - started:.0f}s. APK: {apk}\nLogs: {logs}", flush=True)
             except Failure as error:
                 raise Failure(f"{error}\nLogs: {logs}", error.code) from None

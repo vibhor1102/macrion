@@ -48,6 +48,18 @@ class AdvancedPythonApiTest {
         assertEquals("ta", at("# comment\nmacro.ta").prefix)
     }
 
+    @Test fun `screen searches and templates offer image resources without confusing other receivers`() {
+        for (source in listOf("macro.screen.find(\"Sta", "macro.screen.find_all(image='Sta", "macro.screen.template(resource=\"Sta")) {
+            val resource = at(source).resource
+            assertNotNull(source, resource)
+            assertEquals("imageTargets", resource!!.kind.collection)
+            assertEquals("Sta", resource.prefix)
+        }
+        for (source in listOf("other.screen.find('Sta", "object.macro.screen.find('Sta", "macro.other.find('Sta")) {
+            assertNull(source, at(source).resource)
+        }
+    }
+
     @Test fun `signature hints follow nested and multiline calls and remain during string arguments`() {
         assertEquals("tap", at("macro.tap(sum([1, 2]), ").call?.name)
         assertEquals("detect_image", at("macro.wait_for(lambda: macro.detect_image(").call?.name)

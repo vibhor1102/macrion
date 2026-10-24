@@ -96,6 +96,36 @@ extern "C" {
         env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
     }
 
+    JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_findImagesNative(
+            JNIEnv* env, jobject self, jobject conditionBitmap, jint conditionWidth, jint conditionHeight,
+            jint x, jint y, jint width, jint height, jdouble similarity, jdouble colorTolerance, jint limit) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return nullptr;
+        auto condition = loadMatFromRGBA8888Bitmap(env, conditionBitmap);
+        if (!condition) return nullptr;
+        try {
+            const auto hits = detector->findImages(std::move(condition), conditionWidth, conditionHeight,
+                cv::Rect(x, y, width, height), similarity, colorTolerance, limit);
+            std::vector<jdouble> values;
+            values.reserve(hits.size() * 5);
+            for (const auto& hit : hits) {
+                values.insert(values.end(), {static_cast<double>(hit.bounds.x), static_cast<double>(hit.bounds.y),
+                    static_cast<double>(hit.bounds.width), static_cast<double>(hit.bounds.height), hit.score});
+            }
+            releaseBitmapLock(env, conditionBitmap);
+            auto result = env->NewDoubleArray(static_cast<jsize>(values.size()));
+            if (result && !values.empty()) env->SetDoubleArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+            return result;
+        } catch (const std::exception& error) {
+            releaseBitmapLock(env, conditionBitmap);
+            throwRuntimeException(env, error.what());
+        } catch (...) {
+            releaseBitmapLock(env, conditionBitmap);
+            throwRuntimeException(env, "Image search failed in the native engine");
+        }
+        return nullptr;
+    }
+
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectImageNative(
             JNIEnv *env,
             jobject self,

@@ -33,6 +33,22 @@ class Capabilities:
     def detect_image(self, target, *, threshold=None, region=None):
         return self._detect_target("image", target, threshold=threshold, region=region)
 
+    def require_owned_target(self, target):
+        if not isinstance(target, str) or target not in self._targets:
+            raise ValueError(f"Unknown owned image target: {target}")
+
+    def find_images(self, target, *, similarity, scale, color_tolerance, region, limit, frame):
+        self.require_owned_target(target)
+        payload = dict(target=target, similarity=similarity, scale=scale, color_tolerance=color_tolerance, limit=limit)
+        if region is not None:
+            payload["region"] = region
+        if frame is not None:
+            payload["frame"] = frame
+        return self._request("find_images", payload)
+
+    def click_point(self, point, duration=None):
+        return self._runtime.action("Click image match", fn=lambda: self.tap(point.x, point.y, duration=duration))
+
     def capture_frame(self, frame_id):
         try:
             result = self._request("capture_frame", {"frame": frame_id})
