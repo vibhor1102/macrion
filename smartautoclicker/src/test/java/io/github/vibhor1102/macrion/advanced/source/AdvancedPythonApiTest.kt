@@ -49,7 +49,7 @@ class AdvancedPythonApiTest {
     }
 
     @Test fun `screen searches and templates offer image resources without confusing other receivers`() {
-        for (source in listOf("macro.screen.find(\"Sta", "macro.screen.find_all(image='Sta", "macro.screen.template(resource=\"Sta")) {
+        for (source in listOf("macro.screen.find(\"Sta", "macro.screen.find_multi(image='Sta", "macro.screen.template(resource=\"Sta")) {
             val resource = at(source).resource
             assertNotNull(source, resource)
             assertEquals("imageTargets", resource!!.kind.collection)

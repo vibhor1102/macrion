@@ -88,7 +88,7 @@ class Frame:
     def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> Match | None:
         """Search this fixed picture once. Return the best accepted match or None. Template settings take precedence; call matching options apply to resource keys. region uses actual pixels."""
         ...
-    def find_all(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
+    def find_multi(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
         """Search this picture for non-overlapping occurrences, best first, up to limit (1–256). Never waits or reacquires the screen."""
         ...
     def close(self) -> None:
@@ -106,7 +106,7 @@ class Screen:
     def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> Match | None:
         """Search a current picture once. Template settings take precedence; call matching options apply to resource keys. Defaults: similarity=0.7, scale=1, color verification off. Use macro.wait_for for live waits."""
         ...
-    def find_all(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
+    def find_multi(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
         """Search one current picture for separate occurrences, best score first, up to limit (1–256). Empty list means no accepted match. Use a Frame for dependent follow-up reads."""
         ...
 

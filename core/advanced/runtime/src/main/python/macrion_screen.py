@@ -235,11 +235,11 @@ class Frame:
 
     def find(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
         """Find the best image in this picture. Template settings take precedence."""
-        hits = self.find_all(image, region=region, similarity=similarity, scale=scale,
+        hits = self.find_multi(image, region=region, similarity=similarity, scale=scale,
                              color_tolerance=color_tolerance, limit=1)
         return hits[0] if hits else None
 
-    def find_all(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
+    def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
         """Find separate, non-overlapping image occurrences, best score first."""
         with self._lock:
             self._require_open()
@@ -274,11 +274,11 @@ class Screen:
 
     def find(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
         """Search once. Template settings take precedence; use wait_for for live waits."""
-        hits = self.find_all(image, region=region, similarity=similarity, scale=scale,
+        hits = self.find_multi(image, region=region, similarity=similarity, scale=scale,
                              color_tolerance=color_tolerance, limit=1)
         return hits[0] if hits else None
 
-    def find_all(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
+    def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
         """Search one current picture for separate occurrences, best score first."""
         return _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit)
 

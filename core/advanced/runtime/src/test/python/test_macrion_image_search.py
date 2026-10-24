@@ -56,10 +56,10 @@ class ImageSearchTests(unittest.TestCase):
         self.assertEqual(Bounds(10, 20, 20, 28), best.bounds)
         self.assertEqual((10, 8), (best.bounds.width, best.bounds.height))
         self.assertEqual(Point(15, 24), best.center)
-        self.assertEqual([1.0, 0.8], [m.score for m in self.screen.find_all("ready")])
+        self.assertEqual([1.0, 0.8], [m.score for m in self.screen.find_multi("ready")])
         self.current = []
         self.assertIsNone(self.screen.find("ready"))
-        self.assertEqual([], self.screen.find_all("ready"))
+        self.assertEqual([], self.screen.find_multi("ready"))
         self.assertEqual(Point(15, 24), best.center)
         with self.assertRaises(FrozenInstanceError):
             best.score = 0
@@ -74,7 +74,7 @@ class ImageSearchTests(unittest.TestCase):
         payload = self.bridge.requests[-1][2]
         self.assertEqual(dict(target="ready", similarity=0.85, scale=1.2, color_tolerance=8.0, limit=1,
                               region=dict(left=0, top=0, right=100, bottom=80)), payload)
-        self.screen.find_all(variant, limit=12)
+        self.screen.find_multi(variant, limit=12)
         self.assertEqual(dict(target="ready", similarity=0.8, scale=0.5, color_tolerance=8.0, limit=12),
                          self.bridge.requests[-1][2])
         self.screen.find("ready")
@@ -100,7 +100,7 @@ class ImageSearchTests(unittest.TestCase):
             self.assertIsNone(self.screen.find("ready"))
             self.assertEqual(before, frame.find("ready"))
             self.assertEqual(0x123456, frame.pixel(before.center).rgb)
-            self.assertEqual([before], frame.find_all("ready"))
+            self.assertEqual([before], frame.find_multi("ready"))
         count = len(self.bridge.requests)
         with self.assertRaisesRegex(RuntimeError, "closed"):
             frame.find("ready")
@@ -125,7 +125,7 @@ class ImageSearchTests(unittest.TestCase):
                 self.screen.find("ready", **kwargs)
         for kwargs in (dict(region={}), dict(limit=0), dict(limit=257), dict(limit=True), dict(limit=1.0)):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                self.screen.find_all("ready", **kwargs)
+                self.screen.find_multi("ready", **kwargs)
         for value in (None, [], "missing"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.screen.find(value)
@@ -144,7 +144,7 @@ class ImageSearchTests(unittest.TestCase):
         for result in malformed:
             self.bridge.reply = lambda *_, result=result: envelope(result)
             with self.subTest(result=result), self.assertRaises(CapabilityError):
-                self.screen.find_all("ready")
+                self.screen.find_multi("ready")
 
     def test_frame_dimension_mismatch_and_out_of_region_hits_are_rejected(self):
         with self.screen.capture() as frame:

@@ -2,7 +2,7 @@
   "screen.find": {
     "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
   },
-  "screen.find_all": {
+  "screen.find_multi": {
     "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
   },
   "screen.template": {
