@@ -95,9 +95,9 @@ class Match:
     def center(self):
         return self.bounds.center
 
-    def click(self, duration=None):
-        """Click the recorded center using the normal execution-turn rules."""
-        return self._click(self.center, duration)
+    def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+        """Click the recorded center; repeats/delays use the normal gesture lane."""
+        return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
 
 
 def _find(capabilities, image, region, similarity, scale, color_tolerance, limit, frame=None, dimensions=None):

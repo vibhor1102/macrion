@@ -585,7 +585,7 @@ class AuthoredProgramTests(unittest.TestCase):
         self.assertEqual("completed", results[0]["status"])
         self.assertEqual([{"name": "Operation values roundtrip", "status": "completed"}], results[0]["routines"])
         self.assertEqual([5.0, 5.0, 5.0], waits)
-        self.assertEqual([0.2], positive_sleeps)
+        self.assertEqual([0.2, 0.1, 0.1], positive_sleeps)
         self.assertEqual([
             "tap_offset", "search_seconds", "settle_seconds", "hold_seconds",
             "search_seconds", "swipe_seconds", "search_seconds",
@@ -2615,6 +2615,21 @@ macro.start_routine("Play", play)
                 self.assertEqual([], output.errors)
                 self.assertEqual(["swipe" if "swipe" in gesture else "tap"], [op for op, _ in bridge.requests])
                 self.assertEqual({}, bridge.pending)
+
+    def test_authored_repeat_options_work_without_imports_and_keep_durations_separate(self):
+        bridge = Bridge(lambda operation, payload: {"completed": True})
+        result, output, bridge = self.run_program('''
+            def play():
+                assert macro.tap(10, 20, duration=0.08, repeat=2, delay_before=0, delay_after=0)
+                assert macro.swipe(10, 20, 30, 40, duration=0.3, repeat=2, delay_after=0)
+                assert macro.gesture("collect_reward", repeat=2, delay_after=0)
+            macro.start_routine("Play", play)
+        ''', bridge)
+        self.assertEqual("completed", result["status"], output.errors)
+        self.assertEqual(["tap", "tap", "swipe", "swipe", "gesture", "gesture"],
+                         [op for op, _ in bridge.requests])
+        self.assertEqual([80, 80, 300, 300], [payload["durationMs"] for _, payload in bridge.requests[:4]])
+        self.assertEqual({}, bridge.pending)
 
     def test_syntax_error_is_reported_with_saved_filename_and_line(self):
         result, output, bridge = self.run_program("def play(:\n    pass\n")

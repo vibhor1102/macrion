@@ -46,8 +46,9 @@ class Capabilities:
             payload["frame"] = frame
         return self._request("find_images", payload)
 
-    def click_point(self, point, duration=None):
-        return self._runtime.action("Click image match", fn=lambda: self.tap(point.x, point.y, duration=duration))
+    def click_point(self, point, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+        return self.perform_tap(point.x, point.y, duration, repeat=repeat,
+                                delay_before=delay_before, delay_after=delay_after)
 
     def wait_for_scans(self, predicate, timeout=0, scan_rate=3):
         return self._runtime.wait_for_scans(predicate, timeout, scan_rate)
@@ -197,15 +198,21 @@ class Capabilities:
         return observations
 
     def tap(self, x, y, duration=None):
+        return self._gesture_completed(self._request("tap", self._tap_payload(x, y, duration)))
+
+    def _tap_payload(self, x, y, duration):
         payload = {"x": self._coordinate(x), "y": self._coordinate(y)}
         if duration is not None:
             payload["durationMs"] = self._duration_ms(duration)
         # Omission retains the host's default tap duration. All parameters are
         # validated and detached before the request's cancellation checkpoint.
-        result = self._request("tap", payload)
-        return self._gesture_completed(result)
+        return payload
 
     def swipe(self, start_x, start_y, end_x, end_y, duration=None):
+        payload = self._swipe_payload(start_x, start_y, end_x, end_y, duration)
+        return self._gesture_completed(self._request("swipe", payload))
+
+    def _swipe_payload(self, start_x, start_y, end_x, end_y, duration):
         payload = {
             "startX": self._coordinate(start_x),
             "startY": self._coordinate(start_y),
@@ -216,15 +223,17 @@ class Capabilities:
             raise ValueError("A swipe requires different start and end coordinates")
         if duration is not None:
             payload["durationMs"] = self._duration_ms(duration)
-        result = self._request("swipe", payload)
-        return self._gesture_completed(result)
+        return payload
 
     def gesture(self, strokes):
         """One faithful recorded gesture; strokes share the existing gesture lane."""
+        return self._gesture_completed(self._request("gesture", self._recorded_payload(strokes)))
+
+    def _recorded_payload(self, strokes):
         if isinstance(strokes, str):
             if not 1 <= len(strokes) <= 64 or any(not c.isascii() or not (c.isalnum() or c in "_-") for c in strokes):
                 raise ValueError("Invalid gesture resource key")
-            return self._gesture_completed(self._request("gesture", {"resource": strokes}))
+            return {"resource": strokes}
         detached = validate_recorded_strokes(strokes)
         payload = []
         for stroke in detached:
@@ -235,8 +244,51 @@ class Capabilities:
             if start < 0 or start * 1000 + duration > 60000:
                 raise ValueError("Gesture timing must fit within sixty seconds")
             payload.append({"path": stroke["path"], "durationMs": duration, "startMs": round(start * 1000)})
-        result = self._request("gesture", {"strokes": payload})
-        return self._gesture_completed(result)
+        return {"strokes": payload}
+
+    def perform_tap(self, x, y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+        return self._perform_gesture("Tap", "tap", self._tap_payload(x, y, duration),
+                                     repeat, delay_before, delay_after)
+
+    def perform_swipe(self, start_x, start_y, end_x, end_y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+        return self._perform_gesture("Swipe", "swipe", self._swipe_payload(start_x, start_y, end_x, end_y, duration),
+                                     repeat, delay_before, delay_after)
+
+    def perform_gesture(self, strokes, *, repeat=1, delay_before=0, delay_after=0.1):
+        return self._perform_gesture("Recorded gesture", "gesture", self._recorded_payload(strokes),
+                                     repeat, delay_before, delay_after)
+
+    def _perform_gesture(self, name, operation, payload, repeat, delay_before, delay_after):
+        # Detach and validate every argument before acquiring a turn or sending
+        # the first repetition. The host's request/cancel/drain path is shared
+        # with single gestures; repetitions never queue ahead of completion.
+        if type(repeat) is not int or not 0 <= repeat <= 2_147_483_647:
+            raise ValueError("Gesture repeat must be a nonnegative 32-bit integer")
+        delay_before = self._gesture_delay(delay_before)
+        delay_after = self._gesture_delay(delay_after)
+
+        def perform():
+            for _ in range(repeat):
+                self._runtime.sleep(delay_before)
+                self._gesture_completed(self._request(operation, payload))
+                self._runtime.sleep(delay_after)
+            return True
+
+        # One authored call, including its repeats and settling delays, owns
+        # one action turn. Concurrent groups still share the physical lane.
+        return self._runtime.action(name, fn=perform)
+
+    @staticmethod
+    def _gesture_delay(value):
+        if type(value) not in (int, float):
+            raise ValueError("Gesture delays must be finite nonnegative seconds")
+        try:
+            seconds = float(value)
+        except OverflowError as error:
+            raise ValueError("Gesture delays must be finite nonnegative seconds") from error
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError("Gesture delays must be finite nonnegative seconds")
+        return seconds
 
     @staticmethod
     def _gesture_completed(result):

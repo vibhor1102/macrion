@@ -89,6 +89,17 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
             intelligence.lastHint.signature?.contains("scan_rate") == true)
         source("macro.screen.wait(\"Sta")
         record("Sora disappearance target suggestions", completions().any { it.label.toString() == "Start battle" })
+        for ((name, call) in listOf(
+            "tap" to "macro.tap(1, 2, delay_before=",
+            "swipe" to "macro.swipe(1, 2, 3, 4, delay_before=",
+            "recorded gesture" to "macro.gesture('collect_reward', delay_before=",
+            "match click" to "match = macro.screen.find('image_1')\nif match is not None:\n    match.click(delay_before=",
+        )) {
+            source(call)
+            awaitEditor { intelligence.lastHint.signature?.contains("delay_after") == true }
+            val signature = intelligence.lastHint.signature.orEmpty()
+            record("Sora $name repeat and timing help", listOf("repeat", "delay_before", "delay_after").all { it in signature })
+        }
         source("macro.detect_image(\"Sta")
         val resource = completions().singleOrNull { it.label.toString() == "Start battle" }
         onEditorThread { resource?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }

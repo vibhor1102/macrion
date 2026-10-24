@@ -52,8 +52,8 @@ class Match:
     def bounds(self) -> Bounds: ...
     @property
     def center(self) -> Point: ...
-    def click(self, duration: float | None = None) -> bool:
-        """Click this observed center using ordinary action coordination. This does not re-detect; use a fresh execution-group entry check when needed."""
+    def click(self, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Click this recorded center using tap's repeat/delay rules (seconds). This does not re-detect between repeats; use a fresh search when needed."""
         ...
 
 class PixelColor:
@@ -162,14 +162,14 @@ class _Macro:
     def check_screen(self, checks: Mapping[str, Any], predicate: Callable[[dict[str, Any]], Any]) -> dict[str, Any] | None:
         """Detect aliased image/color/text/number specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None."""
         ...
-    def tap(self, x: float, y: float, duration: float | None = None) -> bool:
-        """Click at screen-pixel coordinates x/y. duration is press time in seconds. Without a group, wait for this action's execution turn. Gestures serialize even in concurrent groups; return whether Android completed the gesture."""
+    def tap(self, x: float, y: float, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Click at actual screen-pixel x/y. duration is press time; delays use seconds and apply before/after EVERY repeat, including the last after-delay (default 0.1 s). repeat=0 does nothing. One call owns one execution turn, with gestures serialized even in concurrent groups. Return true after all gestures and delays complete; cancellation/errors propagate."""
         ...
-    def swipe(self, start_x: float, start_y: float, end_x: float, end_y: float, duration: float | None = None) -> bool:
-        """Swipe between screen-pixel coordinates. duration is seconds. Return whether Android completed the gesture."""
+    def swipe(self, start_x: float, start_y: float, end_x: float, end_y: float, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Swipe between actual screen-pixel coordinates. duration is movement time in seconds; repeat/delays follow tap's rules, including a final 0.1 s after-delay by default. Return true after the whole call completes."""
         ...
-    def gesture(self, strokes: str | list[dict[str, Any]]) -> bool:
-        """Perform a named gesture resource key or an inline list of stroke definitions. Stroke duration/start are seconds; return whether Android completed the gesture."""
+    def gesture(self, strokes: str | list[dict[str, Any]], *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Perform a named gesture resource or inline stroke list. Each repeat replays the whole gesture with original paths and relative finger timing. Stroke duration/start and before/after delays use seconds. Uses tap's per-repeat timing and cancellation rules."""
         ...
     def write_text(self, text: str, validate: bool = False) -> Any:
         """Write text into the currently focused Android field. validate optionally checks the field content."""
