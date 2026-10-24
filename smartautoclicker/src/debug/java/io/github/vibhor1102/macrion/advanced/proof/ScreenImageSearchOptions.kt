@@ -12,6 +12,33 @@ internal data class ScreenImageSearchOptions(
     val similarity: Double, val colorTolerance: Double?, val limit: Int,
 )
 
+internal data class ScreenTemplateGeometry(val width: Int, val height: Int, val layout: ScreenLayoutMapping)
+
+/** Inspection and matching must use the same scaling, rounding and size limits. No pixels are captured here. */
+internal fun resolveScreenTemplateGeometry(
+    args: JSONObject, geometry: AdvancedImageGeometry?, bitmapWidth: Int, bitmapHeight: Int,
+    frameWidth: Int, frameHeight: Int, defaults: AdvancedReferenceLayout? = null,
+): ScreenTemplateGeometry {
+    val rawScale = args.get("scale")
+    require(rawScale is Number && rawScale.toDouble().isFinite()) { "Template scale must be a finite number." }
+    val scale = rawScale.toDouble().also { require(it > 0 && it <= 16) { "Template scale must be greater than 0 and at most 16." } }
+    require(frameWidth > 0 && frameHeight > 0 && bitmapWidth > 0 && bitmapHeight > 0)
+    val layout = resolveScreenLayout(args, frameWidth, frameHeight, defaults)
+    val layoutScale = layout.scale(geometry?.frameWidth ?: frameWidth, geometry?.frameHeight ?: frameHeight)
+    val width = bitmapWidth * layoutScale * scale
+    val height = bitmapHeight * layoutScale * scale
+    require(width.isFinite() && height.isFinite() && width >= 1 && height >= 1 &&
+        width <= frameWidth && height <= frameHeight && width * height <= 4L * 1024 * 1024) {
+        "The scaled image must fit inside the screen and the supported pixel budget."
+    }
+    val pixelWidth = width.roundToInt()
+    val pixelHeight = height.roundToInt()
+    require(pixelWidth.toLong() * pixelHeight <= 4L * 1024 * 1024) {
+        "The rounded image exceeds the supported pixel budget."
+    }
+    return ScreenTemplateGeometry(pixelWidth, pixelHeight, layout)
+}
+
 /** New image API: uniform shorter-edge scaling, with explicit regions in actual raster pixels. */
 internal fun resolveScreenImageSearch(
     args: JSONObject, geometry: AdvancedImageGeometry?, bitmapWidth: Int, bitmapHeight: Int,
@@ -27,7 +54,6 @@ internal fun resolveScreenImageSearch(
         return value.toDouble()
     }
     val similarity = number("similarity").also { require(it > 0 && it <= 1) { "Similarity must be greater than 0 and at most 1." } }
-    val scale = number("scale").also { require(it > 0 && it <= 16) { "Template scale must be greater than 0 and at most 16." } }
     val color = if (args.isNull("color_tolerance")) null else number("color_tolerance").also {
         require(it in 0.0..100.0) { "Color tolerance must be from 0 to 100." }
     }
@@ -37,19 +63,11 @@ internal fun resolveScreenImageSearch(
     val target = args.get("target") as? String ?: error("An image search needs a target key.")
     val frame = if (args.has("frame")) (args.get("frame") as? String ?: error("Invalid Frame ID."))
         .also(RetainedScreenFrames::validateId) else null
-    require(frameWidth > 0 && frameHeight > 0 && bitmapWidth > 0 && bitmapHeight > 0)
-    val layout = resolveScreenLayout(args, frameWidth, frameHeight, defaults)
+    val size = resolveScreenTemplateGeometry(args, geometry, bitmapWidth, bitmapHeight, frameWidth, frameHeight, defaults)
     val referenceWidth = geometry?.frameWidth ?: frameWidth
     val referenceHeight = geometry?.frameHeight ?: frameHeight
-    val layoutScale = layout.scale(referenceWidth, referenceHeight)
-    val width = bitmapWidth * layoutScale * scale
-    val height = bitmapHeight * layoutScale * scale
-    require(width.isFinite() && height.isFinite() && width >= 1 && height >= 1 &&
-        width <= frameWidth && height <= frameHeight && width * height <= 4L * 1024 * 1024) {
-        "The scaled image must fit inside the screen and the supported pixel budget."
-    }
     val region = if (args.has("region")) actualScreenRegion(args.get("region"), frameWidth, frameHeight)
-        else layout.region(geometry?.searchArea?.let { Rect(it.left, it.top, it.right, it.bottom) }, referenceWidth, referenceHeight)
+        else size.layout.region(geometry?.searchArea?.let { Rect(it.left, it.top, it.right, it.bottom) }, referenceWidth, referenceHeight)
     // A valid region too small for this template is ordinary absence, handled before native matching.
-    return ScreenImageSearchOptions(target, frame, width.roundToInt(), height.roundToInt(), region, similarity, color, limit)
+    return ScreenImageSearchOptions(target, frame, size.width, size.height, region, similarity, color, limit)
 }

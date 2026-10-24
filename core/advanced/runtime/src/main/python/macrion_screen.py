@@ -283,6 +283,20 @@ def _find(capabilities, image, region, similarity, scale, color_tolerance, limit
     return _image_matches(capabilities, result, template, region, limit, dimensions)
 
 
+def _template_size(capabilities, image, scale, layout, *, frame=None, dimensions=None, default_layout=None):
+    template = _image_template(image, _UNSET, scale, _UNSET, layout)
+    options = _image_options(capabilities, template, None, 1, dimensions, default_layout)
+    result = capabilities.template_size(options["target"], scale=options["scale"], layout=options["layout"], frame=frame)
+    if (not isinstance(result, dict) or set(result) != {"width", "height", "frameWidth", "frameHeight"}
+            or any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in result.values())):
+        raise CapabilityError("Template inspection returned invalid dimensions")
+    if (dimensions is not None and dimensions != (result["frameWidth"], result["frameHeight"])
+            or result["width"] > result["frameWidth"] or result["height"] > result["frameHeight"]
+            or result["width"] * result["height"] > 4 * 1024 * 1024):
+        raise CapabilityError("Template inspection returned inconsistent dimensions")
+    return result["width"], result["height"]
+
+
 def _image_set_options(capabilities, images, region, similarity, scale, color_tolerance, layout,
                        dimensions=None, default_layout=None):
     if not isinstance(images, (list, tuple)) or not 1 <= len(images) <= 64:
@@ -439,6 +453,14 @@ class Frame(_TextReader):
                              color_tolerance=color_tolerance, limit=1, layout=layout)
         return hits[0] if hits else None
 
+    def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
+        """Inspect matcher width/height in this Frame's actual pixels, without another capture."""
+        with self._lock:
+            self._require_open()
+            return _template_size(self._capabilities, image, scale, layout, frame=self._id,
+                dimensions=(self.width, self.height),
+                default_layout=(lambda: self.layout()) if self._reference is not None else None)
+
     def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256, layout=_UNSET):
         """Find separate, non-overlapping image occurrences, best score first."""
         with self._lock:
@@ -507,6 +529,10 @@ class Screen(_TextReader):
         """Configure reusable defaults. Scale multiplies automatic display scaling."""
         self._capabilities.require_owned_target(resource)
         return Template(resource, similarity, scale, color_tolerance, layout)
+
+    def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
+        """Inspect matcher width/height in actual pixels, including layout and scale, without capture."""
+        return _template_size(self._capabilities, image, scale, layout, default_layout=self._image_layout)
 
     def find(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
         """Find the best match, optionally waiting on current pictures. Times are seconds."""

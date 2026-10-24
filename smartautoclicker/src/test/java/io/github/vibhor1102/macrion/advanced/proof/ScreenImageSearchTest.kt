@@ -121,6 +121,25 @@ class ScreenImageSearchTest {
         catch (_: IllegalArgumentException) { }
     }
 
+    @Test fun `template inspection does not depend on the saved search region being visible`() {
+        val cropped = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(0, 0, 5, 5))
+        val options = request().put("layout", layout(100, 99))
+        val inspected = resolveScreenTemplateGeometry(options, cropped, 10, 8, 100, 99)
+        assertEquals(12, inspected.width)
+        assertEquals(10, inspected.height)
+        try { resolveScreenImageSearch(options, cropped, 10, 8, 100, 99); fail("Expected invisible search region") }
+        catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun `rounding cannot push a template past the native pixel budget`() {
+        try {
+            resolveScreenTemplateGeometry(request().put("scale", 1.00025), null, 2000, 2096, 4000, 4000)
+            fail("Rounded image exceeded the pixel budget")
+        } catch (error: IllegalArgumentException) {
+            assertTrue(error.message.orEmpty().contains("pixel budget"))
+        }
+    }
+
     @Test fun `host live search and retained searches use distinct pictures and balanced pins`() = runTest {
         val fixture = fixture()
         try {
@@ -175,6 +194,61 @@ class ScreenImageSearchTest {
             assertEquals(0, result.getJSONArray("matches").length())
             assertEquals(emptyList<Int>(), fixture.observed)
         } finally { fixture.close() }
+    }
+
+    @Test fun `template preflight reports exact matcher geometry without taking or pinning a picture`() = runTest {
+        val fixture = fixture(Point(240, 160))
+        try {
+            val options = layout(240, 160, viewport = Rect(20, 0, 220, 160))
+            val info = fixture.execute("template_size", JSONObject().put("target", "button").put("scale", 1.13).put("layout", options))
+            assertEquals(23, info.getInt("width"))
+            assertEquals(18, info.getInt("height"))
+            assertEquals(240, info.getInt("frameWidth"))
+            assertEquals(160, info.getInt("frameHeight"))
+            assertEquals(0, fixture.captures)
+            assertEquals(0, fixture.pins)
+            assertTrue(fixture.observed.isEmpty())
+
+            fixture.execute("find_images", request().put("scale", 1.13).put("layout", options))
+            assertEquals(listOf(Point(info.getInt("width"), info.getInt("height"))), fixture.templateSizes)
+            assertEquals(1, fixture.captures)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `retained template inspection rejects released frames without acquiring a replacement`() = runTest {
+        val fixture = fixture()
+        val id = "1".repeat(32)
+        val query = JSONObject().put("target", "button").put("scale", 1.0).put("frame", id)
+        try {
+            fixture.execute("capture_frame", JSONObject().put("frame", id))
+            val info = fixture.execute("template_size", query)
+            assertEquals(10, info.getInt("width"))
+            assertEquals(8, info.getInt("height"))
+            assertEquals(0, fixture.pins)
+            fixture.execute("release_frame", JSONObject().put("frame", id))
+            try { fixture.execute("template_size", query); fail("Inspected released Frame") }
+            catch (_: IllegalArgumentException) { }
+            assertEquals(1, fixture.captures)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `invalid preflight input never captures or invokes the matcher`() = runTest {
+        val fixture = fixture()
+        try {
+            for ((key, value) in listOf("target" to "unknown", "scale" to false, "scale" to 0,
+                    "scale" to 17, "frame" to "missing", "layout" to JSONObject.NULL,
+                    "region" to JSONObject(), "similarity" to 0.8)) {
+                val query = JSONObject().put("target", "button").put("scale", 1.0).put(key, value)
+                try { fixture.execute("template_size", query); fail("Accepted $key=$value") }
+                catch (_: IllegalArgumentException) { }
+            }
+            fixture.checkpoint = { throw CancellationException("Stopped before preflight") }
+            try { fixture.execute("template_size", JSONObject().put("target", "button").put("scale", 1.0)); fail("Ignored Stop") }
+            catch (_: CancellationException) { }
+            assertEquals(0, fixture.captures)
+            assertEquals(0, fixture.pins)
+            assertTrue(fixture.observed.isEmpty())
+        } finally { fixture.checkpoint = {}; fixture.close() }
     }
 
     @Test fun `multi-template host keeps null slots and uses one native picture for the whole set`() = runTest {
@@ -282,8 +356,8 @@ class ScreenImageSearchTest {
         } finally { fixture.checkpoint = {}; fixture.close() }
     }
 
-    private suspend fun TestScope.fixture(): Fixture {
-        val fixture = Fixture(Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) })
+    private suspend fun TestScope.fixture(displaySize: Point = Point(100, 80)): Fixture {
+        val fixture = Fixture(Bitmap.createBitmap(displaySize.x, displaySize.y, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) })
         val image = Bitmap.createBitmap(10, 8, Bitmap.Config.ARGB_8888)
         val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         image.recycle()
@@ -295,11 +369,15 @@ class ScreenImageSearchTest {
         whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any())).thenAnswer {
             fixture.observed.add(fixture.active!!.getPixel(0, 0))
             fixture.matchingOptions.add(it.getArgument<Double>(4) to it.getArgument<Double?>(5))
+            val size = Point(it.getArgument<Int>(1), it.getArgument<Int>(2))
+            fixture.templateSizes.add(size)
             if (fixture.failSearch || fixture.failAtSearch == fixture.observed.size) error("Synthetic engine failure")
-            fixture.results.removeFirstOrNull() ?: listOf(DetectionResult(true, 0.9, Point(15, 24), Point(10, 8)))
+            val region = it.getArgument<Rect>(3)
+            fixture.results.removeFirstOrNull() ?: listOf(DetectionResult(true, 0.9,
+                Point(region.left + size.x / 2, region.top + 10 + size.y / 2), size))
         }
         fixture.capabilities = ScreenProofCapabilities(recorder, mock<AndroidActionExecutor>(), UnconfinedTestDispatcher(testScheduler),
-            null, null, Rect(0, 0, 100, 80), Point(100, 80),
+            null, null, Rect(0, 0, displaySize.x, displaySize.y), displaySize,
             ownedImageTargets = listOf(AdvancedImageTarget("button", "Button", bytes, geometry = geometry),
                 AdvancedImageTarget("other", "Other", bytes, geometry = geometry)),
             detectorFactory = { detector }, ensureSessionUsable = { fixture.checkpoint() })
@@ -318,6 +396,7 @@ class ScreenImageSearchTest {
         var checkpoint: () -> Unit = {}
         val results = ArrayDeque<List<DetectionResult>>()
         val matchingOptions = mutableListOf<Pair<Double, Double?>>()
+        val templateSizes = mutableListOf<Point>()
         val observed = mutableListOf<Int>()
         suspend fun execute(operation: String, args: JSONObject) = JSONObject(capabilities.execute(operation, args.toString()))
         suspend fun close() { capabilities.close(); source.recycle() }

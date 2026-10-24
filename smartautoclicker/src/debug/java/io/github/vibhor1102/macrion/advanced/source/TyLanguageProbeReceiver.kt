@@ -85,6 +85,8 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         }
         completion("inferred string methods", "def label() -> str:\n    return 'ready'\nvalue = label()\nvalue.", setOf("upper", "strip"))
         completion("implicit Macrion builtins", "macro.", setOf("tap", "sleep", "detect_number"))
+        completion("screen template inspection", "macro.screen.", setOf("template", "template_size", "capture"))
+        completion("template size yields integer pixels", "width, height = macro.screen.template_size('ready')\nwidth.", setOf("bit_length"))
         completion("authored class", "class Patrol:\n    def run(self, rounds: int) -> None:\n        pass\npatrol = Patrol()\npatrol.", setOf("run"))
         completion("owned helper module", "from helper import Unit\nunit = Unit()\nunit.", setOf("move"))
 

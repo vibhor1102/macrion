@@ -157,6 +157,7 @@ internal class ScreenProofCapabilities(
             }
             "find_images" -> findImages(arguments)
             "find_image_set" -> findImageSet(arguments)
+            "template_size" -> templateSize(arguments)
             "read_text" -> readText(arguments)
             "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)
@@ -261,11 +262,37 @@ internal class ScreenProofCapabilities(
 
     private data class ScoredImageCheck(val target: Bitmap, val options: ScreenImageSearchOptions)
 
-    private fun resolveScoredImageCheck(arguments: JSONObject): ScoredImageCheck {
+    private fun ownedImage(arguments: JSONObject): Bitmap {
         val id = arguments.opt("target") as? String ?: error("An image search needs a target key.")
-        val target = targets[id] ?: throw IllegalArgumentException("Unknown owned image target: $id")
+        return targets[id] ?: throw IllegalArgumentException("Unknown owned image target: $id")
+    }
+
+    private fun resolveScoredImageCheck(arguments: JSONObject): ScoredImageCheck {
+        val target = ownedImage(arguments)
+        val id = arguments.getString("target")
         return ScoredImageCheck(target, resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height,
             dimensions.x, dimensions.y, referenceLayout))
+    }
+
+    private suspend fun templateSize(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            check(initialized) { "The screen session is not ready." }
+            val keys = arguments.keys().asSequence().toSet()
+            require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "layout", "frame") }) {
+                "Template inspection accepts a target, scale and optional layout or Frame."
+            }
+            val target = ownedImage(arguments)
+            val frame = if (arguments.has("frame")) retainedFrames.get(
+                arguments.get("frame") as? String ?: error("Invalid Frame ID.")) else null
+            val width = frame?.width ?: dimensions.x
+            val height = frame?.height ?: dimensions.y
+            val size = resolveScreenTemplateGeometry(arguments, targetGeometry[arguments.getString("target")],
+                target.width, target.height, width, height, referenceLayout)
+            detectionCheckpoint()
+            JSONObject().put("width", size.width).put("height", size.height)
+                .put("frameWidth", width).put("frameHeight", height).toString()
+        }
     }
 
     /** Individual and multi-template searches share matching and result validation. */

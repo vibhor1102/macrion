@@ -1,5 +1,6 @@
 [
   {"source": "macro.screen.find('Sta<cursor>')", "kind": "imageTargets", "prefix": "Sta", "replacement": "Sta'"},
+  {"source": "macro.screen.template_size(image='Sta<cursor>')", "kind": "imageTargets", "prefix": "Sta", "replacement": "Sta'"},
   {"source": "macro.screen.read_number(target='Go<cursor>')", "kind": "numberTargets", "prefix": "Go", "replacement": "Go'"},
   {"source": "macro.screen.find_any(['Sta<cursor>'])", "kind": "imageTargets", "prefix": "Sta", "replacement": "Sta'"},
   {"source": "macro.screen.find_all(['ready', 'don<cursor>e'])", "kind": "imageTargets", "prefix": "don", "replacement": "done'"},

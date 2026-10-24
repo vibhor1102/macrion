@@ -48,6 +48,15 @@ class Capabilities:
             payload["layout"] = layout
         return self._request("find_images", payload)
 
+    def template_size(self, target, *, scale, layout, frame):
+        self.require_owned_target(target)
+        payload = dict(target=target, scale=scale)
+        if layout is not None:
+            payload["layout"] = layout
+        if frame is not None:
+            payload["frame"] = frame
+        return self._request("template_size", payload)
+
     def click_point(self, point, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
         return self.perform_tap(point.x, point.y, duration, repeat=repeat,
                                 delay_before=delay_before, delay_after=delay_after)

@@ -145,6 +145,9 @@ class Frame:
     def layout(self, reference_width: int | None = None, reference_height: int | None = None, *, policy: str = ..., anchor: str = ..., viewport: Bounds | None = None) -> Layout:
         """Omit both reference dimensions to use the saved macro reference (or this picture's dimensions when none exists). Create a mapping without another screenshot. The mapping remains usable after Frame.close()."""
         ...
+    def template_size(self, image: str | Template, *, scale: float = ..., layout: Layout | None = ...) -> tuple[int, int]:
+        """Return the template's matcher (width, height) in actual pixels for this Frame, including automatic layout and template scale. Does not capture or search pixels. Template settings override call options, just as in find. A closed Frame or invalid asset/layout raises an error."""
+        ...
     def pixel(self, x: int | Point, y: int | None = None) -> PixelColor:
         """Read an actual raster pixel by its integer x/y indices. Return red, green, blue and rgb properties; this never captures a newer screen."""
         ...
@@ -186,6 +189,9 @@ class Screen:
         ...
     def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None) -> Template:
         """Configure an owned image. Scale multiplies layout-based display scaling. layout=None uses saved macro defaults; a custom Layout controls policy, anchor and viewport. Each image retains its own capture resolution. Similarity is >0 to 1; optional HSV mean color tolerance is 0–100 (lower is stricter)."""
+        ...
+    def template_size(self, image: str | Template, *, scale: float = ..., layout: Layout | None = ...) -> tuple[int, int]:
+        """Inspect an owned image's effective matcher (width, height) without capturing or searching the screen. Includes saved capture resolution, automatic layout scaling and the template's scale; values are actual pixels, ready to compare with match.bounds. Template settings override call options. Invalid/missing assets or incompatible layouts raise an error."""
         ...
     def read_text(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None) -> list[TextMatch]:
         """Read individual OCR blocks on a current screen without an expected string. Return actual bounds, center, recognized text, 0–1 confidence and click(). Optional owned text/number targets supply portable regions/model defaults; explicit options override them. region is actual Bounds; layout controls saved regions. Latin is the default; other alphabets must already be installed. Empty list means no text."""
