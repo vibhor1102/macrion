@@ -2,7 +2,7 @@
 from typing import Any, Callable, ContextManager, Mapping, Sequence, TypedDict
 from pathlib import Path
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "TextMatch", "NumberReading"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "TextMatch", "NumberReading"]
 
 class Point:
     """An immutable position in actual screen pixels; detection never applies reference scaling twice."""
@@ -29,6 +29,40 @@ class Bounds:
     def height(self) -> int: ...
     @property
     def center(self) -> Point: ...
+
+class Insets:
+    """Immutable edge insets in actual pixels. Reported zeros mean no cutout; unavailable metadata is None."""
+    def __init__(self, left: int, top: int, right: int, bottom: int) -> None: ...
+    @property
+    def left(self) -> int: ...
+    @property
+    def top(self) -> int: ...
+    @property
+    def right(self) -> int: ...
+    @property
+    def bottom(self) -> int: ...
+
+class ScreenInfo:
+    """An immutable display metadata observation. All sizes are actual pixels; no game viewport is inferred."""
+    def __init__(self, width: int, height: int, rotation: int | None = None, density_dpi: int | None = None, cutout_insets: Insets | None = None) -> None: ...
+    @property
+    def width(self) -> int: ...
+    @property
+    def height(self) -> int: ...
+    @property
+    def bounds(self) -> Bounds: ...
+    @property
+    def rotation(self) -> int | None:
+        """0, 90, 180 or 270 degrees relative to this device's natural orientation; None when unavailable."""
+        ...
+    @property
+    def density_dpi(self) -> int | None:
+        """Android's logical display density for dp, not physical PPI or a template scaling factor. None when unavailable."""
+        ...
+    @property
+    def cutout_insets(self) -> Insets | None:
+        """Reported left/top/right/bottom cutout-safe edge insets for the current rotation. None means unavailable (including Android 9 and older through this API); Insets(0, 0, 0, 0) means no reported cutout. These exclude system bars and do not identify the game's viewport. Authors explicitly decide whether to use them in Layout.viewport."""
+        ...
 
 class Layout:
     """Immutable reference-to-device mapping for coordinates. Prefer macro.screen.layout(...) or frame.layout(...). Pass this mapping to searches/templates to align their sizing and regions. App content/cutouts are not inferred."""
@@ -181,6 +215,9 @@ class Frame:
 
 class Screen:
     """The live screen source for this macro run."""
+    def info(self) -> ScreenInfo:
+        """Read current display width/height, bounds, rotation, logical density and reported cutout_insets without a screenshot. Metadata and inset objects are immutable. Unavailable optional fields are None; errors or a mismatched capture/display session are reported explicitly. Does not alter the macro's automatic layout."""
+        ...
     def capture(self) -> Frame:
         """Retain a current screenshot: with macro.screen.capture() as frame: ... . Leaving the block releases its pixels, including during errors or cancellation."""
         ...

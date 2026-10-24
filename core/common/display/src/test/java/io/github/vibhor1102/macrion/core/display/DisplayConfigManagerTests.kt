@@ -24,7 +24,9 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.util.DisplayMetrics
 import android.view.Display
+import android.view.DisplayCutout
 import android.view.RoundedCorner
 import android.view.Surface
 import android.view.WindowInsets
@@ -33,8 +35,11 @@ import android.view.WindowMetrics
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
+import io.github.vibhor1102.macrion.core.display.config.DisplayInsets
 
 import junit.framework.TestCase.assertEquals
+import junit.framework.TestCase.assertNull
+import junit.framework.TestCase.fail
 
 import org.junit.Before
 import org.junit.Test
@@ -115,12 +120,73 @@ class DisplayConfigManagerTests {
         mockWhen(mockRoundedCorner.radius).thenReturn(5)
     }
 
+    @Suppress("DEPRECATION")
+    private fun mockDisplayDensity(densityDpi: Int = 420) =
+        Mockito.doAnswer { invocation ->
+            (invocation.arguments[0] as DisplayMetrics).densityDpi = densityDpi
+            null
+        }.`when`(mockDisplay).getRealMetrics(any())
+
     @Before
     fun setUp() {
         MockitoAnnotations.openMocks(this)
         mockWhen(mockContext.getSystemService(DisplayManager::class.java)).thenReturn(mockDisplayManager)
         mockWhen(mockContext.getSystemService(WindowManager::class.java)).thenReturn(mockWindowManager)
         mockWhen(mockDisplayManager.getDisplay(0)).thenReturn(mockDisplay)
+    }
+
+    @Test
+    fun readDisplayInfo_reports_current_rotation_density_and_physical_cutout_edges() {
+        mockCurrentWindowMetrics(2400, 1080)
+        mockDisplayDensity()
+        val cutout = Mockito.mock(DisplayCutout::class.java)
+        mockWhen(mockDisplay.cutout).thenReturn(cutout)
+        mockWhen(cutout.safeInsetLeft).thenReturn(84)
+        displayConfigManager = DisplayConfigManager(mockContext)
+
+        for ((rotation, degrees) in listOf(Surface.ROTATION_0 to 0, Surface.ROTATION_90 to 90,
+                Surface.ROTATION_180 to 180, Surface.ROTATION_270 to 270)) {
+            mockWhen(mockDisplay.rotation).thenReturn(rotation)
+            val info = displayConfigManager.readDisplayInfo()
+            assertEquals(2400, info.widthPx)
+            assertEquals(1080, info.heightPx)
+            assertEquals(degrees, info.rotationDegrees)
+            assertEquals(420, info.densityDpi)
+            assertEquals(DisplayInsets(84, 0, 0, 0), info.cutoutInsets)
+        }
+        // This observation neither registers monitoring nor changes existing UI geometry.
+        verify(mockDisplayManager, never()).registerDisplayListener(any(), any())
+    }
+
+    @Test
+    fun readDisplayInfo_distinguishes_reported_no_cutout_from_unavailable_metadata() {
+        mockCurrentWindowMetrics()
+        mockDisplayDensity()
+        displayConfigManager = DisplayConfigManager(mockContext)
+        assertEquals(DisplayInsets(0, 0, 0, 0), displayConfigManager.readDisplayInfo().cutoutInsets)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P])
+    fun readDisplayInfo_does_not_guess_cutouts_on_platforms_without_the_display_api() {
+        mockLegacyGetDisplaySize()
+        mockDisplayDensity()
+        displayConfigManager = DisplayConfigManager(mockContext)
+        val info = displayConfigManager.readDisplayInfo()
+        assertEquals(DISPLAY_SIZE_X, info.widthPx)
+        assertNull(info.cutoutInsets)
+    }
+
+    @Test
+    fun readDisplayInfo_rejects_mixed_rotation_observations() {
+        mockCurrentWindowMetrics()
+        mockDisplayDensity()
+        displayConfigManager = DisplayConfigManager(mockContext)
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0, Surface.ROTATION_90)
+        try {
+            displayConfigManager.readDisplayInfo()
+            fail("Accepted geometry collected across a rotation")
+        } catch (_: IllegalStateException) { }
     }
 
     @Test

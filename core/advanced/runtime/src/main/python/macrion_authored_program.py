@@ -20,7 +20,7 @@ import types
 
 from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import GroupCancelled, MacroStopped, Runtime
-from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout
+from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout, Insets, ScreenInfo
 from macrion_ocr import TextMatch, NumberReading
 from macrion_project import read_project, import_project, MAX_FILE_BYTES
 from macrion_run_files import RuntimePaths, RunConsole
@@ -320,8 +320,9 @@ def _execute_source(source, snapshot, output, bridge, project_directory, paths):
         sdk.Screen, sdk.Frame, sdk.PixelColor = Screen, Frame, PixelColor
         sdk.Template, sdk.Match, sdk.Point, sdk.Bounds = Template, Match, Point, Bounds
         sdk.Layout = Layout
+        sdk.Insets, sdk.ScreenInfo = Insets, ScreenInfo
         sdk.TextMatch, sdk.NumberReading = TextMatch, NumberReading
-        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "TextMatch", "NumberReading"]
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "TextMatch", "NumberReading"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

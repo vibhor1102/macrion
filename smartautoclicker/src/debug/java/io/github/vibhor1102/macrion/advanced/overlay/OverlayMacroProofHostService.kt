@@ -846,6 +846,7 @@ internal class OverlayMacroProofHostService : Service() {
             ownedNumberTargets = document.draft.numberTargets,
             ownedGestures = document.draft.gestures,
             referenceLayout = document.draft.effectiveReferenceLayout(),
+            displayInfoProvider = { withContext(Dispatchers.Main.immediate) { displayConfig.readDisplayInfo() } },
             ocrModelsProvider = { required -> prepareScreenProofOcrModels(ocrModelsRepository, required) },
             settingReader = { key ->
                 session.store.readSetting(document.id, declarations[key] ?: error("Unknown macro setting: $key"))

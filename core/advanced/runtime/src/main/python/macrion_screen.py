@@ -59,6 +59,46 @@ class Bounds:
         return Point(self.left + self.width // 2, self.top + self.height // 2)
 
 
+@dataclass(frozen=True, slots=True)
+class Insets:
+    """Reported edge insets in actual pixels; zero is different from unavailable metadata."""
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    def __post_init__(self):
+        if any(type(value) is not int or not 0 <= value <= 2_147_483_647
+               for value in (self.left, self.top, self.right, self.bottom)):
+            raise ValueError("Insets must be nonnegative whole pixel sizes")
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenInfo:
+    """One metadata observation, without a screenshot or an inferred game viewport."""
+    width: int
+    height: int
+    rotation: int | None = None
+    density_dpi: int | None = None
+    cutout_insets: Insets | None = None
+
+    def __post_init__(self):
+        if any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in (self.width, self.height)):
+            raise ValueError("Display dimensions must be positive whole pixel sizes")
+        if self.rotation is not None and (type(self.rotation) is not int or self.rotation not in (0, 90, 180, 270)):
+            raise ValueError("Display rotation must be 0, 90, 180 or 270 degrees, or unavailable")
+        if self.density_dpi is not None and (type(self.density_dpi) is not int or not 0 < self.density_dpi <= 2_147_483_647):
+            raise ValueError("Display density must be a positive integer, or unavailable")
+        inset = self.cutout_insets
+        if inset is not None and (not isinstance(inset, Insets) or inset.left > self.width or inset.right > self.width
+                                  or inset.top > self.height or inset.bottom > self.height):
+            raise ValueError("Reported cutout insets must be inside the display")
+
+    @property
+    def bounds(self):
+        return Bounds(0, 0, self.width, self.height)
+
+
 _UNSET = object()
 
 
@@ -508,6 +548,21 @@ class Screen(_TextReader):
         self._capabilities = capabilities
         self._reference = None if reference is None else dict(reference)
         self._cached_layout = None
+
+    def info(self):
+        """Read immutable display dimensions, rotation, density and reported cutout insets, without capture."""
+        result = self._capabilities.screen_details()
+        try:
+            if not isinstance(result, dict) or set(result) != {"width", "height", "rotation", "densityDpi", "cutoutInsets"}:
+                raise ValueError("Invalid display metadata fields")
+            insets = result["cutoutInsets"]
+            if insets is not None:
+                if not isinstance(insets, dict) or set(insets) != {"left", "top", "right", "bottom"}:
+                    raise ValueError("Invalid cutout inset fields")
+                insets = Insets(**insets)
+            return ScreenInfo(result["width"], result["height"], result["rotation"], result["densityDpi"], insets)
+        except (ValueError, TypeError, OverflowError) as error:
+            raise CapabilityError("Host returned invalid display metadata") from error
 
     def layout(self, reference_width=None, reference_height=None, *, policy=_UNSET, anchor=_UNSET, viewport=None):
         """Create a mapping from the loaded display's metadata, without capturing pixels."""

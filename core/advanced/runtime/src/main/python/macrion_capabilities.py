@@ -80,6 +80,9 @@ class Capabilities:
             raise CapabilityError("Host returned invalid screen dimensions")
         return result["width"], result["height"]
 
+    def screen_details(self):
+        return self._request("screen_details", {})
+
     def capture_frame(self, frame_id):
         try:
             result = self._request("capture_frame", {"frame": frame_id})

@@ -23,6 +23,7 @@ import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.config.DisplayInfo
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -53,6 +54,7 @@ internal class ScreenProofCapabilities(
     ownedGestures: List<io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource> = emptyList(),
     private val ocrModelsProvider: (suspend (Set<OCRAlphabet>) -> ScreenProofOcrModels)? = null,
     private val referenceLayout: AdvancedReferenceLayout? = null,
+    private val displayInfoProvider: (suspend () -> DisplayInfo)? = null,
     private val ensureSessionUsable: () -> Unit,
 ) : PythonWorkerCapabilityExecutor {
     private val area = Rect(targetArea)
@@ -158,6 +160,7 @@ internal class ScreenProofCapabilities(
             "find_images" -> findImages(arguments)
             "find_image_set" -> findImageSet(arguments)
             "template_size" -> templateSize(arguments)
+            "screen_details" -> screenDetails(arguments)
             "read_text" -> readText(arguments)
             "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)
@@ -175,6 +178,26 @@ internal class ScreenProofCapabilities(
                 check(!closed) { "The macro session has ended." }
             }
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
+        }
+    }
+
+    private suspend fun screenDetails(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            require(arguments.length() == 0) { "Screen details take no arguments." }
+            detectionCheckpoint()
+            check(initialized) { "The screen session is not ready." }
+            val info = displayInfoProvider?.invoke()
+            detectionCheckpoint()
+            check(info == null || info.widthPx == dimensions.x && info.heightPx == dimensions.y) {
+                "The reported display geometry differs from this capture session."
+            }
+            val cutout = info?.cutoutInsets?.let {
+                JSONObject().put("left", it.left).put("top", it.top).put("right", it.right).put("bottom", it.bottom)
+            } ?: JSONObject.NULL
+            JSONObject().put("width", dimensions.x).put("height", dimensions.y)
+                .put("rotation", info?.rotationDegrees ?: JSONObject.NULL)
+                .put("densityDpi", info?.densityDpi ?: JSONObject.NULL)
+                .put("cutoutInsets", cutout).toString()
         }
     }
 

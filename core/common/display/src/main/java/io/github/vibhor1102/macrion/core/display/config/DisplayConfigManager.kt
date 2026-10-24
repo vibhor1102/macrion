@@ -27,6 +27,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Surface
 import android.view.WindowManager
@@ -81,6 +82,30 @@ class DisplayConfigManager @Inject constructor(
 
     var displayConfig: DisplayConfig = getCurrentDisplayConfig()
         private set
+
+    /** Read reported geometry without capturing pixels or guessing another app's viewport. */
+    fun readDisplayInfo(): DisplayInfo {
+        val rotation = display.rotation
+        val size = getCurrentDisplaySize()
+        val metrics = DisplayMetrics().also(display::getRealMetrics)
+        // Display.getCutout is available from Android 10 without a focused app
+        // window. Older devices cannot reliably distinguish no cutout from
+        // unavailable metadata here; do not invent zero insets for them.
+        val cutoutInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val cutout = display.cutout
+            DisplayInsets(cutout?.safeInsetLeft ?: 0, cutout?.safeInsetTop ?: 0,
+                cutout?.safeInsetRight ?: 0, cutout?.safeInsetBottom ?: 0)
+        } else null
+        check(display.rotation == rotation) { "The display rotated while reading its geometry; retry the observation." }
+        val degrees = when (rotation) {
+            Surface.ROTATION_0 -> 0
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> error("The display reported an unknown rotation.")
+        }
+        return DisplayInfo(size.x, size.y, degrees, metrics.densityDpi, cutoutInsets)
+    }
 
     /** Start the monitoring of the screen metrics. */
     fun startMonitoring(context: Context) {

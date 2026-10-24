@@ -9,6 +9,8 @@ import android.graphics.Rect
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.config.DisplayInfo
+import io.github.vibhor1102.macrion.core.display.config.DisplayInsets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -41,6 +43,52 @@ class ScreenFramesTest {
             expectFailure<IllegalArgumentException> { fixture.execute("screen_info", JSONObject().put("extra", true)) }
             fixture.usable = false
             expectFailure<IllegalStateException> { fixture.execute("screen_info", JSONObject()) }
+            assertEquals(0, fixture.captures)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `display details preserve provider metadata without acquiring screen pixels`() = runTest {
+        var info = DisplayInfo(2, 2, 90, 420, DisplayInsets(1, 0, 0, 0))
+        val fixture = fixture { info }
+        try {
+            val details = fixture.execute("screen_details", JSONObject())
+            assertEquals(2, details.getInt("width"))
+            assertEquals(2, details.getInt("height"))
+            assertEquals(90, details.getInt("rotation"))
+            assertEquals(420, details.getInt("densityDpi"))
+            assertEquals(1, details.getJSONObject("cutoutInsets").getInt("left"))
+            assertEquals(0, fixture.captures)
+            expectFailure<IllegalArgumentException> { fixture.execute("screen_details", JSONObject().put("extra", true)) }
+            info = info.copy(widthPx = 3)
+            expectFailure<IllegalStateException> { fixture.execute("screen_details", JSONObject()) }
+            info = info.copy(widthPx = 2)
+            fixture.usable = false
+            expectFailure<IllegalStateException> { fixture.execute("screen_details", JSONObject()) }
+            assertEquals(0, fixture.captures)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `a legacy provider reports missing details explicitly rather than inventing zero values`() = runTest {
+        val fixture = fixture()
+        try {
+            val details = fixture.execute("screen_details", JSONObject())
+            assertEquals(5, details.length())
+            assertTrue(details.isNull("rotation"))
+            assertTrue(details.isNull("densityDpi"))
+            assertTrue(details.isNull("cutoutInsets"))
+            assertEquals(0, fixture.captures)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `invalidation while display metadata is collected prevents publication`() = runTest {
+        var invalidate = {}
+        val fixture = fixture {
+            invalidate()
+            DisplayInfo(2, 2, 0, 420, null)
+        }
+        invalidate = { fixture.usable = false }
+        try {
+            expectFailure<IllegalStateException> { fixture.execute("screen_details", JSONObject()) }
             assertEquals(0, fixture.captures)
         } finally { fixture.close() }
     }
@@ -141,7 +189,7 @@ class ScreenFramesTest {
 
     private fun frame(id: String) = JSONObject().put("frame", id)
 
-    private suspend fun TestScope.fixture(): Fixture {
+    private suspend fun TestScope.fixture(displayInfoProvider: (suspend () -> DisplayInfo)? = null): Fixture {
         val fixture = Fixture(Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) })
         val recorder = mock<DisplayRecorder>()
         whenever(recorder.acquireLatestBitmap()).thenAnswer { fixture.captures++; fixture.source }
@@ -149,6 +197,7 @@ class ScreenFramesTest {
             recorder, mock<AndroidActionExecutor>(), UnconfinedTestDispatcher(testScheduler),
             null, null, Rect(0, 0, 2, 2), Point(2, 2), ownedImageTargets = emptyList(),
             detectorFactory = { mock<ImageDetector>() },
+            displayInfoProvider = displayInfoProvider,
             ensureSessionUsable = {
                 check(fixture.usable) { "Session invalidated" }
                 fixture.checkpoints++
