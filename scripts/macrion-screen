@@ -25,6 +25,8 @@ DEVICE_MODEL = "haydnin"
 CUTOUTS = {name: f"com.android.internal.display.cutout.emulation.{name}"
            for name in ("corner", "double", "hole", "tall", "waterfall")}
 NAV_OVERLAYS = {"com.android.systemui.gesture.line.overlay",
+                "com.android.internal.systemui.navbar.transparent",
+                "com.android.systemui.navigation.bar.overlay",
                 "com.android.internal.systemui.navbar.threebutton",
                 "com.android.internal.systemui.navbar.gestural",
                 *(f"com.android.internal.systemui.navbar.gestural_{name}_back"
@@ -270,6 +272,29 @@ class Session:
     def navigation_mode(self):
         return self.shell("cmd", "overlay", "lookup", "android", "android:integer/config_navBarInteractionMode")
 
+    def cutout_spec(self):
+        return self.shell("cmd", "overlay", "lookup", "android", "android:string/config_mainBuiltInDisplayCutout")
+
+    def display_settled(self, native_spec=None):
+        display = DisplayState.read(self.serial)
+        if display.size is not None or display.density is not None:
+            return False
+        spec = self.cutout_spec()
+        if native_spec is not None and spec != native_spec:
+            return False
+        # Overlay flags alone can change before DisplayManager/SystemUI apply
+        # the replacement geometry. Verify the live built-in display as well.
+        dump = self.shell("dumpsys", "display")
+        device = next((line for line in dump.splitlines() if 'DisplayDeviceInfo{"Built-in Screen"' in line), "")
+        size = re.search(r'",\s*(\d+) x (\d+),', device)
+        density = re.search(r"\bdensity (\d+),", device)
+        geometry = re.search(r"cutoutSpec=\{(.*?)\}\s*rotation=", device)
+        if not size or not density:
+            return False
+        return (f"{size[1]}x{size[2]}" == display.physical_size
+                and int(density[1]) == display.physical_density
+                and (geometry is not None and geometry[1].strip() == spec.strip()))
+
     def enabled_services(self):
         value = self.setting("secure", "enabled_accessibility_services")
         return [] if value in ("", "null") else [service for service in value.split(":") if service]
@@ -414,6 +439,10 @@ class Session:
             "overlays": {name: overlays[name] for name in NAV_OVERLAYS if name in overlays},
             "mode": self.navigation_mode(),
         }
+        if not any(overlays.get(package, False) for package in CUTOUTS.values()):
+            # Raw geometry is independent of density; never store an overridden
+            # resolution/density or treat an active simulated notch as native.
+            environment["native_cutout_spec"] = self.cutout_spec()
         self.validate_environment(environment)
         atomic_json(self.journal, environment)  # Persist before the first device change.
         self.environment = environment
@@ -438,6 +467,8 @@ class Session:
                 raise ValueError("unexpected overlays")
             if any(type(value) is not bool for value in data["overlays"].values()):
                 raise ValueError("invalid overlay states")
+            if "native_cutout_spec" in data and not isinstance(data["native_cutout_spec"], str):
+                raise ValueError("invalid native cutout geometry")
             if "app_services" in data:
                 services = data["app_services"]
                 if (not isinstance(services, list) or not services or
@@ -498,6 +529,17 @@ class Session:
             raise AppRestartFailure(str(error)) from None
 
     def reset(self):
+        # Every cleanup path (r, recovery, failures, Ctrl+C and completion) must
+        # finish its bounded attempt even if another interrupt arrives.
+        handlers = {sig: signal.signal(sig, signal.SIG_IGN)
+                    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        try:
+            self._reset()
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+
+    def _reset(self):
         if self.environment is None and self.journal.exists():
             self.recover()
             return
@@ -507,9 +549,14 @@ class Session:
             try:
                 action()
             except (Failure, OSError) as error:
+                if re.search(r"timed out|offline|disconnected|connection|device .*not found|closed", str(error), re.I):
+                    try:
+                        action()  # Cleanup actions are idempotent; retry one transport glitch.
+                        return
+                    except (Failure, OSError) as retry_error:
+                        error = retry_error
                 errors.append(str(error))
 
-        attempt(lambda: write_display(self.serial))
         # Reset each cutout independently; failure in one must not block the others.
         for package in CUTOUTS.values():
             attempt(lambda package=package: self.shell("cmd", "overlay", "disable", "--user", "0", package))
@@ -531,10 +578,24 @@ class Session:
 
             attempt(lambda: wait_for(restored, "original text/navigation preferences"))
 
+        # Recompute native display size/density only after removing synthetic
+        # geometry and restoring preferences, not while an emulated notch is active.
+        attempt(lambda: write_display(self.serial))
+
         def native_cutout():
             overlays = self.overlays()
             return not any(overlays.get(p, False) for p in CUTOUTS.values())
-        attempt(lambda: wait_for(native_cutout, "native cutout"))
+        native_spec = self.environment.get("native_cutout_spec") if self.environment else None
+        consecutive = 0
+
+        def settled():
+            nonlocal consecutive
+            ready = (native_cutout() and self.display_settled(native_spec)
+                     and (not self.environment or restored()))
+            consecutive = consecutive + 1 if ready else 0
+            return consecutive >= 3
+
+        attempt(lambda: wait_for(settled, "stable native display, cutout and preferences", timeout=15))
         if errors:
             raise Failure("; ".join(errors))
         self.journal.unlink(missing_ok=True)

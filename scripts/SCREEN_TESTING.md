@@ -110,6 +110,18 @@ and `wm density reset`. Their previous values are never saved or reapplied.
 Every added cutout simulation is disabled, returning to the physical cutout.
 The original text scale, Xiaomi navigation preferences, and navigation overlay
 states are restored and verified. This preserves gesture-indicator visibility.
+This includes Xiaomi's navigation transparency and enlarged-navigation overlays,
+which may change as a side effect of switching navigation modes.
+
+Cleanup removes simulated cutouts and restores preferences before resetting
+resolution and density. It then requires three consecutive checks of native
+display dimensions, density, cutout resource and live DisplayManager geometry,
+plus restored preferences, before reporting completion. When a session began
+without a simulated cutout, its raw native cutout geometry is recorded for this
+comparison; no previous resolution or density is saved. All cleanup paths ignore
+additional interrupts while restoration is in progress, and transient ADB
+connection failures receive one retry. A stale live cutout or incomplete restore
+keeps the recovery file rather than reporting success.
 
 Before the first device change, only those text/navigation preferences are saved
 in a per-device `*.environment.json` file in the state directory. The same baseline

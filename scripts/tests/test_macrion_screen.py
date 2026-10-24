@@ -44,6 +44,7 @@ class FakeADB:
         self.fail_overlay = None
         self.ignore_font = False
         self.ignore_navigation = False
+        self.stale_display_spec = None
         self.calls = []
 
     def __call__(self, *args):
@@ -78,7 +79,15 @@ class FakeADB:
             self.overlay_states[package] = command[2] == "enable"
             return ""
         if command[:3] == ("cmd", "overlay", "lookup"):
+            if command[-1] == "android:string/config_mainBuiltInDisplayCutout":
+                return next((name for name, package in screen.CUTOUTS.items() if self.overlay_states[package]), "native")
             return self.preferences["secure/navigation_mode"]
+        if command == ("dumpsys", "display"):
+            width, height = (self.size or self.physical_size).split("x")
+            spec = self.stale_display_spec or next((name for name, package in screen.CUTOUTS.items()
+                                                   if self.overlay_states[package]), "native")
+            return (f'DisplayDeviceInfo{{"Built-in Screen": uniqueId="local:1", {width} x {height}, '
+                    f'density {self.density or 440}, cutoutSpec={{{spec}}} rotation={{0}}}}')
         if args[-2:] == ("wm", "size"):
             return f"Physical size: {self.physical_size}\n" + (f"Override size: {self.size}" if self.size else "")
         if args[-2:] == ("wm", "density"):
@@ -106,9 +115,11 @@ class SessionTests(unittest.TestCase):
         self.adb.start()
         self.preferences = dict(self.fake.preferences)
         self.overlays = dict(self.fake.overlay_states)
-        def immediate(check, label):
-            if not check():
-                raise screen.Failure(f"Device did not apply {label}")
+        def immediate(check, label, timeout=6):
+            for _ in range(4):
+                if check():
+                    return
+            raise screen.Failure(f"Device did not apply {label}")
         self.wait = patch.object(screen, "wait_for", side_effect=immediate)
         self.wait.start()
         self.session = screen.Session("usb-123", Path(self.directory.name))
@@ -131,7 +142,7 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(any("wm" in call for call in self.fake.calls))
         self.session.apply(screen.PRESETS[0])
         recovery = json.loads(self.session.journal.read_text())
-        self.assertEqual(set(recovery), {"version", "identity_hash", "settings", "overlays", "mode"})
+        self.assertEqual(set(recovery), {"version", "identity_hash", "settings", "overlays", "mode", "native_cutout_spec"})
         self.assertFalse(hasattr(self.session, "original"))
 
     def test_final_emulator_preserves_portrait_phone_dimension_order(self):
@@ -214,6 +225,48 @@ class SessionTests(unittest.TestCase):
         self.session.apply(screen.PRESETS[-1])
         self.session.reset()
         self.assertEqual(self.fake.preferences, self.preferences)
+
+    def test_cleanup_disables_cutouts_before_resetting_display(self):
+        self.session.apply(next(p for p in screen.PRESETS if p.cutout == "tall"))
+        self.fake.calls.clear()
+        self.session.reset()
+        size_reset = self.fake.calls.index(("-s", "usb-123", "shell", "wm", "size", "reset"))
+        for package in screen.CUTOUTS.values():
+            self.assertLess(self.fake.calls.index(("-s", "usb-123", "shell", "cmd", "overlay", "disable", "--user", "0", package)), size_reset)
+
+    def test_native_overlay_flags_cannot_hide_stale_live_cutout(self):
+        self.session.apply(next(p for p in screen.PRESETS if p.cutout == "tall"))
+        self.fake.stale_display_spec = "tall"
+        with self.assertRaisesRegex(screen.Failure, "stable native display"):
+            self.session.reset()
+        self.assertFalse(any(self.fake.overlay_states[p] for p in screen.CUTOUTS.values()))
+        self.assertTrue(self.session.journal.exists())
+        self.fake.stale_display_spec = None
+        self.session.reset()
+        self.assertFalse(self.session.journal.exists())
+
+    def test_dependent_navigation_overlays_are_restored(self):
+        package = "com.android.internal.systemui.navbar.transparent"
+        self.fake.overlay_states[package] = True
+        self.session.apply(screen.PRESETS[0])
+        self.assertFalse(self.fake.overlay_states[package])
+        self.session.reset()
+        self.assertTrue(self.fake.overlay_states[package])
+
+    def test_cleanup_retries_a_transient_adb_timeout(self):
+        self.session.apply(screen.PRESETS[0])
+        failed = False
+        def transient(*args):
+            nonlocal failed
+            if args[-3:] == ("wm", "density", "reset") and not failed:
+                failed = True
+                raise screen.Failure("ADB timed out")
+            return self.fake(*args)
+        with patch.object(screen, "adb", side_effect=transient):
+            self.session.reset()
+        self.assertTrue(failed)
+        self.assertFalse(self.session.journal.exists())
+        self.assertEqual((self.fake.size, self.fake.density), (None, None))
 
     def test_restore_original_button_navigation_and_hidden_indicator(self):
         self.fake("-s", "usb-123", "shell", "settings", "put", "global", "force_fsg_nav_bar", "0")
