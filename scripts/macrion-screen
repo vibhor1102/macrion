@@ -275,6 +275,27 @@ class Session:
     def cutout_spec(self):
         return self.shell("cmd", "overlay", "lookup", "android", "android:string/config_mainBuiltInDisplayCutout")
 
+    def status_bar_settled(self, density):
+        windows = self.shell("dumpsys", "window", "displays")
+        rotation = re.search(r"mDisplayRotation=ROTATION_(0|90|180|270)\b", windows)
+        if not rotation:
+            self.cleanup_detail = "Cannot verify status-bar rotation"
+            return False
+        resource = "status_bar_height_landscape" if rotation[1] in ("90", "270") else "status_bar_height_portrait"
+        value = self.shell("cmd", "overlay", "lookup", "android", "android:dimen/" + resource)
+        dimension = re.search(r"([\d.]+)(px|dip|dp)\s*$", value)
+        frames = re.findall(r"type=statusBars frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", windows)
+        if not dimension or not frames:
+            self.cleanup_detail = "Cannot verify live status-bar inset"
+            return False
+        expected = float(dimension[1]) * (density / 160 if dimension[2] != "px" else 1)
+        heights = {int(bottom) - int(top) for _, top, _, bottom in frames}
+        if any(abs(height - expected) > 1 for height in heights):
+            self.cleanup_detail = f"SystemUI status-bar inset is {sorted(heights)}px; native is {round(expected)}px"
+            return False
+        self.cleanup_detail = ""
+        return True
+
     def display_settled(self, native_spec=None):
         display = DisplayState.read(self.serial)
         if display.size is not None or display.density is not None:
@@ -293,7 +314,8 @@ class Session:
             return False
         return (f"{size[1]}x{size[2]}" == display.physical_size
                 and int(density[1]) == display.physical_density
-                and (geometry is not None and geometry[1].strip() == spec.strip()))
+                and (geometry is not None and geometry[1].strip() == spec.strip())
+                and self.status_bar_settled(display.physical_density))
 
     def enabled_services(self):
         value = self.setting("secure", "enabled_accessibility_services")
@@ -595,8 +617,10 @@ class Session:
             consecutive = consecutive + 1 if ready else 0
             return consecutive >= 3
 
-        attempt(lambda: wait_for(settled, "stable native display, cutout and preferences", timeout=15))
+        attempt(lambda: wait_for(settled, "stable native display, cutout, status-bar inset and preferences", timeout=15))
         if errors:
+            if getattr(self, "cleanup_detail", ""):
+                errors.append(self.cleanup_detail)
             raise Failure("; ".join(errors))
         self.journal.unlink(missing_ok=True)
         self.environment = None

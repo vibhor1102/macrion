@@ -45,6 +45,7 @@ class FakeADB:
         self.ignore_font = False
         self.ignore_navigation = False
         self.stale_display_spec = None
+        self.status_bar_height = 80
         self.calls = []
 
     def __call__(self, *args):
@@ -79,9 +80,14 @@ class FakeADB:
             self.overlay_states[package] = command[2] == "enable"
             return ""
         if command[:3] == ("cmd", "overlay", "lookup"):
+            if "status_bar_height" in command[-1]:
+                return "80.0px"
             if command[-1] == "android:string/config_mainBuiltInDisplayCutout":
                 return next((name for name, package in screen.CUTOUTS.items() if self.overlay_states[package]), "native")
             return self.preferences["secure/navigation_mode"]
+        if command == ("dumpsys", "window", "displays"):
+            return ("mDisplayRotation=ROTATION_0\n"
+                    f"InsetsSource id=1 type=statusBars frame=[0,0][1080,{self.status_bar_height}] visible=true")
         if command == ("dumpsys", "display"):
             width, height = (self.size or self.physical_size).split("x")
             spec = self.stale_display_spec or next((name for name, package in screen.CUTOUTS.items()
@@ -242,6 +248,16 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(any(self.fake.overlay_states[p] for p in screen.CUTOUTS.values()))
         self.assertTrue(self.session.journal.exists())
         self.fake.stale_display_spec = None
+        self.session.reset()
+        self.assertFalse(self.session.journal.exists())
+
+    def test_native_resources_cannot_hide_stale_systemui_status_bar(self):
+        self.session.apply(screen.PRESETS[0])
+        self.fake.status_bar_height = 145
+        with self.assertRaisesRegex(screen.Failure, "145.*native is 80"):
+            self.session.reset()
+        self.assertTrue(self.session.journal.exists())
+        self.fake.status_bar_height = 80
         self.session.reset()
         self.assertFalse(self.session.journal.exists())
 

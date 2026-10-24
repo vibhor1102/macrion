@@ -115,13 +115,18 @@ which may change as a side effect of switching navigation modes.
 
 Cleanup removes simulated cutouts and restores preferences before resetting
 resolution and density. It then requires three consecutive checks of native
-display dimensions, density, cutout resource and live DisplayManager geometry,
-plus restored preferences, before reporting completion. When a session began
+display dimensions, density, cutout resource, live DisplayManager geometry and
+SystemUI's status-bar inset, plus restored preferences, before reporting completion. When a session began
 without a simulated cutout, its raw native cutout geometry is recorded for this
 comparison; no previous resolution or density is saved. All cleanup paths ignore
 additional interrupts while restoration is in progress, and transient ADB
 connection failures receive one retry. A stale live cutout or incomplete restore
 keeps the recovery file rather than reporting success.
+
+On this phone, SystemUI has retained a 145px status-bar inset after the native
+80px cutout resource was restored. A SystemUI restart cleared it; density and
+rotation refreshes did not. Cleanup detects this mismatch but does not
+automatically restart SystemUI, which can interrupt the current screen.
 
 Before the first device change, only those text/navigation preferences are saved
 in a per-device `*.environment.json` file in the state directory. The same baseline
