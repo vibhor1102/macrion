@@ -83,8 +83,6 @@ internal fun AdvancedPythonEditor(ui: AdvancedMacroEditorUiState, source: String
                 var menu by remember { mutableStateOf(false) }
                 IconButton(onClick = { menu = true }) { Icon(painterResource(UiR.drawable.ic_more), stringResource(R.string.advanced_code_tools)) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.advanced_desktop_title)) },
-                        onClick = { ui.desktopConnection = true; menu = false })
                     DropdownMenuItem(text = { Text(stringResource(if (state.wrap) R.string.advanced_code_no_wrap else R.string.advanced_code_wrap)) },
                         onClick = { state.wrap = !state.wrap; menu = false })
                     DropdownMenuItem(text = { Text(stringResource(if (state.focus) R.string.advanced_code_exit_focus else R.string.advanced_code_focus)) },
