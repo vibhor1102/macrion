@@ -31,6 +31,50 @@ using namespace smartautoclicker;
 
 extern "C" {
 
+    JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_readTextNative(
+            JNIEnv* env, jobject self, jstring modelId, jint x, jint y, jint width, jint height) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return nullptr;
+        const char* model = env->GetStringUTFChars(modelId, nullptr);
+        if (!model) return nullptr;
+        std::vector<TextRecognizerResult> blocks;
+        try {
+            blocks = detector->readText(model, cv::Rect(x, y, width, height));
+        } catch (const std::exception& error) {
+            env->ReleaseStringUTFChars(modelId, model);
+            throwRuntimeException(env, error.what());
+            return nullptr;
+        } catch (...) {
+            env->ReleaseStringUTFChars(modelId, model);
+            throwRuntimeException(env, "Raw OCR failed in the native engine");
+            return nullptr;
+        }
+        env->ReleaseStringUTFChars(modelId, model);
+        auto type = env->FindClass("io/github/vibhor1102/macrion/core/detection/NativeTextBlock");
+        if (!type) return nullptr;
+        auto constructor = env->GetMethodID(type, "<init>", "([BIIIID)V");
+        if (!constructor) { env->DeleteLocalRef(type); return nullptr; }
+        auto output = env->NewObjectArray(static_cast<jsize>(blocks.size()), type, nullptr);
+        if (!output) { env->DeleteLocalRef(type); return nullptr; }
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            const auto& block = blocks[i];
+            auto bytes = env->NewByteArray(static_cast<jsize>(block.text.size()));
+            if (!bytes) { env->DeleteLocalRef(type); return nullptr; }
+            env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(block.text.size()),
+                reinterpret_cast<const jbyte*>(block.text.data()));
+            auto item = env->NewObject(type, constructor, bytes, block.boundingBox.x, block.boundingBox.y,
+                block.boundingBox.x + block.boundingBox.width, block.boundingBox.y + block.boundingBox.height,
+                static_cast<jdouble>(block.confidence));
+            env->DeleteLocalRef(bytes);
+            if (!item) { env->DeleteLocalRef(type); return nullptr; }
+            env->SetObjectArrayElement(output, static_cast<jsize>(i), item);
+            env->DeleteLocalRef(item);
+            if (env->ExceptionCheck()) { env->DeleteLocalRef(type); return nullptr; }
+        }
+        env->DeleteLocalRef(type);
+        return output;
+    }
+
     JNIEXPORT jlong JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_newDetector(
             JNIEnv *env,
             jobject self

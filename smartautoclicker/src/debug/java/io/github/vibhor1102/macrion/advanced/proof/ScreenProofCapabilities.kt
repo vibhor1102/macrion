@@ -74,6 +74,7 @@ internal class ScreenProofCapabilities(
     private var detector: ImageDetector? = null
     private var closed = false
     private var initialized = false
+    private var loadedOcrAlphabets = emptySet<OCRAlphabet>()
 
     init {
         referenceLayout?.let(::validateAdvancedReferenceLayout)
@@ -111,6 +112,8 @@ internal class ScreenProofCapabilities(
             textTargets.values.forEach { ensureSessionUsable(); validateAdvancedTextTarget(it) }
             numberTargets.values.forEach { ensureSessionUsable(); validateAdvancedNumberTarget(it) }
             gestures.values.forEach { ensureSessionUsable(); io.github.vibhor1102.macrion.advanced.storage.validateAdvancedGesture(it) }
+            val initialAlphabets = textTargets.values.map { it.alphabet }.toSet() +
+                if (numberTargets.isEmpty()) emptySet() else setOf(OCRAlphabet.LATIN)
             val ocrModels = if (textTargets.isEmpty() && numberTargets.isEmpty()) null else {
                 val provider = checkNotNull(ocrModelsProvider) { "Text detection model preparation is unavailable." }
                 val alphabets = textTargets.values.map { it.alphabet }.toSet() +
@@ -135,6 +138,7 @@ internal class ScreenProofCapabilities(
                     "The text detection models could not be loaded."
                 }
                 detectionCheckpoint()
+                loadedOcrAlphabets = initialAlphabets
             }
             initialized = true
         }
@@ -152,6 +156,7 @@ internal class ScreenProofCapabilities(
                 }
             }
             "find_images" -> findImages(arguments)
+            "read_text" -> readText(arguments)
             "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)
             "detect_images" -> detectImages(arguments)
@@ -168,6 +173,75 @@ internal class ScreenProofCapabilities(
                 check(!closed) { "The macro session has ended." }
             }
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
+        }
+    }
+
+    /** Raw reads may be the first use of OCR in a macro with no saved text conditions. */
+    private suspend fun ensureOcrAlphabet(alphabet: OCRAlphabet) {
+        if (alphabet in loadedOcrAlphabets) return
+        val requested = loadedOcrAlphabets + alphabet
+        val prepared = checkNotNull(ocrModelsProvider) { "Text reading model preparation is unavailable." }(requested)
+        detectionCheckpoint()
+        check(prepared.detectionPath.isNotBlank() && requested.all { !prepared.recognitionPaths[it.name].isNullOrBlank() }) {
+            "The requested OCR models are unavailable."
+        }
+        check(checkNotNull(detector).loadTextDetectionModels(prepared.detectionPath,
+            requested.associate { it.name to prepared.recognitionPaths.getValue(it.name) })) {
+            "The text reading models could not be loaded."
+        }
+        detectionCheckpoint()
+        loadedOcrAlphabets = requested
+    }
+
+    private suspend fun readText(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            require(arguments.keys().asSequence().all { it in setOf("target", "region", "layout", "frame", "alphabet", "minConfidence") }) {
+                "Unsupported text reading option"
+            }
+            val target = if (arguments.has("target")) arguments.get("target") as? String
+                ?: throw IllegalArgumentException("A text reading target must be a key") else null
+            val text = target?.let(textTargets::get)
+            val number = target?.let(numberTargets::get)
+            require(target == null || text != null || number != null) { "Read a text or number target, or supply a region" }
+            val alphabet = if (arguments.has("alphabet")) OCRAlphabet.valueOf(arguments.getString("alphabet"))
+                else text?.alphabet ?: OCRAlphabet.LATIN
+            val minimum = if (arguments.has("minConfidence")) {
+                val value = arguments.get("minConfidence")
+                require(value is Number && value.toDouble().isFinite() && value.toDouble() in 0.0..1.0) { "OCR confidence must be from zero through one" }
+                value.toDouble()
+            } else number?.minConfidence?.div(100.0) ?: 0.0
+            val layout = resolveScreenLayout(arguments, dimensions.x, dimensions.y, referenceLayout)
+            val region = if (arguments.has("region")) actualScreenRegion(arguments.get("region"), dimensions.x, dimensions.y)
+                else if (text != null) layout.region(text.area?.let { Rect(it.left, it.top, it.right, it.bottom) }, text.frameWidth, text.frameHeight)
+                else if (number != null) layout.region(number.area.let { Rect(it.left, it.top, it.right, it.bottom) }, number.frameWidth, number.frameHeight)
+                else Rect(layout.viewport)
+            val retained = if (arguments.has("frame")) retainedFrames.get(arguments.getString("frame")) else null
+            check(initialized) { "The screen session is not ready" }
+            ensureOcrAlphabet(alphabet)
+            val result = withScreenFrame("advanced:read-text", retained) { engine, frame ->
+                val blocks = engine.readText(alphabet.name, region)
+                check(blocks.size <= 512) { "Too many OCR blocks; read a smaller region" }
+                val readings = JSONArray()
+                var length = 0
+                for (block in blocks) {
+                    detectionCheckpoint()
+                    check(block.confidence.isFinite() && block.confidence in 0.0..1.0 && !block.bounds.isEmpty && region.contains(block.bounds)) {
+                        "The OCR engine returned an invalid text observation"
+                    }
+                    length += block.text.length
+                    check(length <= 128_000) { "Too much OCR text; read a smaller region" }
+                    if (block.text.isBlank() || block.confidence < minimum) continue
+                    readings.put(JSONObject().put("text", block.text).put("confidence", block.confidence)
+                        .put("left", block.bounds.left).put("top", block.bounds.top)
+                        .put("right", block.bounds.right).put("bottom", block.bounds.bottom))
+                }
+                JSONObject().put("width", frame.width).put("height", frame.height).put("blocks", readings)
+                    .put("alphabet", alphabet.name.lowercase())
+                    .put("numberFormat", number?.numberFormat?.name?.lowercase() ?: "auto")
+            }
+            detectionCheckpoint()
+            result.toString()
         }
     }
 

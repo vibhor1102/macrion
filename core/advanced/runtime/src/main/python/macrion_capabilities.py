@@ -52,6 +52,9 @@ class Capabilities:
         return self.perform_tap(point.x, point.y, duration, repeat=repeat,
                                 delay_before=delay_before, delay_after=delay_after)
 
+    def read_text(self, payload):
+        return self._request("read_text", payload)
+
     def wait_for_scans(self, predicate, timeout=0, scan_rate=3):
         return self._runtime.wait_for_scans(predicate, timeout, scan_rate)
 

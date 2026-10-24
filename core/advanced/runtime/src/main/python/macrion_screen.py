@@ -285,7 +285,25 @@ class PixelColor:
         return f"#{self.rgb:06X}"
 
 
-class Frame:
+class _TextReader:
+    def read_text(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None):
+        """Read positioned OCR blocks, without an expected string or comparison."""
+        return self._ocr(target, region, alphabet, min_confidence, layout)[0]
+
+    def read_string(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None):
+        """Read a string in screen line order, or None when no text is recognized."""
+        blocks, text, _ = self._ocr(target, region, alphabet, min_confidence, layout)
+        return text if blocks else None
+
+    def read_number(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, number_format=None):
+        """Read a numeric field. An ambiguous reading retains text with value=None."""
+        from macrion_ocr import number_format as validate_format, numeric_reading
+        if number_format is not None:
+            validate_format(number_format)
+        return numeric_reading(self._ocr(target, region, alphabet, min_confidence, layout), number_format)
+
+
+class Frame(_TextReader):
     """One host-owned screenshot. Pixel indices address its actual raster.
 
     No operation on this object reacquires the screen. Retaining a Frame does
@@ -337,6 +355,13 @@ class Frame:
     def pixel(self, x, y=None):
         """Read the RGB color at an actual screenshot pixel index."""
         return self.pixels([x if isinstance(x, Point) and y is None else (x, y)])[0]
+
+    def _ocr(self, target, region, alphabet, min_confidence, layout):
+        from macrion_ocr import read
+        with self._lock:
+            self._require_open()
+            return read(self._capabilities, target, region, alphabet, min_confidence, layout,
+                        frame=self._id, dimensions=(self.width, self.height))
 
     def layout(self, reference_width=None, reference_height=None, *, policy=_UNSET, anchor=_UNSET, viewport=None):
         """Create a mapping for this picture's dimensions without another capture."""
@@ -392,7 +417,7 @@ class Frame:
             raise RuntimeError("This Frame is closed")
 
 
-class Screen:
+class Screen(_TextReader):
     """The live screen capture source for this macro run."""
 
     def __init__(self, capabilities, reference=None):
@@ -411,6 +436,10 @@ class Screen:
         if self._cached_layout is None:
             self._cached_layout = self.layout()
         return self._cached_layout
+
+    def _ocr(self, target, region, alphabet, min_confidence, layout):
+        from macrion_ocr import read
+        return read(self._capabilities, target, region, alphabet, min_confidence, layout)
 
     def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None):
         """Configure reusable defaults. Scale multiplies automatic display scaling."""

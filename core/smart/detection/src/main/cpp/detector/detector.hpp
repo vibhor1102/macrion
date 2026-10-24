@@ -72,6 +72,7 @@ namespace smartautoclicker {
                 int threshold);
 
         TextMatchingResult* detectNumber(const cv::Rect& roi, int threshold, NumberFormat numberFormat);
+        std::vector<TextRecognizerResult> readText(const std::string& modelId, const cv::Rect& roi);
     };
 }
 

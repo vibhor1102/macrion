@@ -114,6 +114,10 @@ interface ImageDetector : AutoCloseable {
         threshold: Int,
     ): DetectionResult
 
+    /** Recognize text without an expected string, preserving individual blocks and their positions. */
+    fun readText(recognitionModelId: String, detectionArea: Rect): List<OcrTextBlock> =
+        throw UnsupportedOperationException("Raw text reading is unavailable")
+
     /**
      * Detect if a number is visible in the provided area.
      * [setScreenBitmap] must have been called first with the content of the screen.

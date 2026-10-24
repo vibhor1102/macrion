@@ -7,7 +7,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.Point
 import android.util.Log
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
+import io.github.vibhor1102.macrion.advanced.overlay.ADVANCED_OCR_PROBE_TAG
+import io.github.vibhor1102.macrion.advanced.overlay.runAdvancedOcrProbe
+import java.io.File
+import kotlinx.coroutines.runBlocking
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
@@ -20,15 +30,24 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val token = intent.getStringExtra("run")?.takeIf { it.matches(Regex("[a-f0-9]{32}")) } ?: return
         if (!running.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        val ocr = intent.getBooleanExtra("ocr", false)
         val pending = goAsync()
         Thread({
             val checks = JSONArray()
             val report = JSONObject().put("scope", "generated bitmaps only; no capture or input").put("checks", checks)
             try {
-                runChecks(checks)
+                if (ocr) {
+                    val repository = EntryPointAccessors.fromApplication(app, OcrProbeEntryPoint::class.java).ocrModelsRepository()
+                    val metrics = app.resources.displayMetrics
+                    val directory = File(checkNotNull(app.getExternalFilesDir(null)), "ocr-probe/${System.currentTimeMillis()}")
+                    val passed = runBlocking { runAdvancedOcrProbe(repository, Point(metrics.widthPixels, metrics.heightPixels), directory) }
+                    checks.put(JSONObject().put("name", "native raw OCR and legacy matching").put("passed", passed))
+                } else runChecks(checks)
                 report.put("passed", (0 until checks.length()).all { checks.getJSONObject(it).getBoolean("passed") })
             } catch (error: Exception) {
                 report.put("passed", false).put("error", Log.getStackTraceString(error).take(12000))
+                if (ocr) Log.e(ADVANCED_OCR_PROBE_TAG, "SUMMARY FAIL run=$token error=${error.message}", error)
             } finally {
                 val encoded = report.toString()
                 val chunks = encoded.chunked(2500)
@@ -125,4 +144,10 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
         const val TAG = "MacrionImageProbe"
         val running = AtomicBoolean()
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface OcrProbeEntryPoint {
+    fun ocrModelsRepository(): OCRModelsRepository
 }

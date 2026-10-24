@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import wave
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -285,10 +286,10 @@ def run_ocr_probe(phone, runner, package, stop):
         previous_summaries = {line for line in baseline.splitlines() if summary_pattern.search(line)}
         print("Running generated native OCR probe…", flush=True)
         launched = device_step(phone, runner, "ocr-probe-launch", [
-            "shell", "am", "start", "-W", "-f", "0x10008000",  # NEW_TASK | CLEAR_TASK
-            "-n", f"{package}/io.github.vibhor1102.macrion.advanced.overlay.TextScreenPlaygroundActivity",
-            "--ez", "io.github.vibhor1102.macrion.advanced.extra.OCR_PROBE", "true",
-        ], 20, lambda output: re.search(r"(?m)^Status: ok\s*$", output) is not None)
+            "shell", "am", "broadcast",
+            "-n", f"{package}/io.github.vibhor1102.macrion.advanced.proof.ImageSearchProbeReceiver",
+            "--es", "run", uuid.uuid4().hex, "--ez", "ocr", "true",
+        ], 20, lambda output: "Broadcast completed" in output)
         record(launched)
         deadline = time.monotonic() + 60
         summary = None

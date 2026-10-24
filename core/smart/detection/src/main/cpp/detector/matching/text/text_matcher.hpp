@@ -135,6 +135,9 @@ namespace smartautoclicker {
 
         bool isInitialized() const;
 
+        std::vector<TextRecognizerResult> readText(const ScreenImage& screenImage,
+            const cv::Rect& area, const std::string& modelId);
+
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
 
         /**

@@ -20,6 +20,7 @@
 #include <cctype>
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 #include "text_matcher.hpp"
 #include "text_line_candidates.hpp"
@@ -40,6 +41,27 @@ bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std
 
 bool TextMatcher::isInitialized() const {
     return textLocator->isInitialized && textRecognizer->isInitialized;
+}
+
+std::vector<TextRecognizerResult> TextMatcher::readText(const ScreenImage& screenImage,
+        const cv::Rect& area, const std::string& modelId) {
+    if (!isInitialized() || !isRoiValidForMatching(screenImage.getRoi(), area)) {
+        throw std::invalid_argument("Raw OCR requires initialized models and an area inside the screen");
+    }
+    auto results = recognizeText(screenImage, area, modelId);
+    if (results.size() > 512) throw std::runtime_error("Too many OCR blocks; read a smaller screen region");
+    size_t textBytes = 0;
+    for (auto& result : results) {
+        textBytes += result.text.size();
+        if (textBytes > 128 * 1024) throw std::runtime_error("Too much OCR text; read a smaller screen region");
+        result.boundingBox &= cv::Rect(0, 0, area.width, area.height);
+        result.boundingBox.x += area.x;
+        result.boundingBox.y += area.y;
+    }
+    results.erase(std::remove_if(results.begin(), results.end(), [](const TextRecognizerResult& result) {
+        return result.text.empty() || result.boundingBox.empty();
+    }), results.end());
+    return results;
 }
 
 void TextMatcher::clearResults() {

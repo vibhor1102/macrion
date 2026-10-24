@@ -28,10 +28,10 @@ internal suspend fun runAdvancedOcrProbe(
     repository: OCRModelsRepository,
     dimensions: Point,
     outputDirectory: File,
-) {
+): Boolean {
     val models = prepareScreenProofOcrModels(repository, setOf(OCRAlphabet.LATIN))
     currentCoroutineContext().ensureActive()
-    withContext(Dispatchers.Default) {
+    return withContext(Dispatchers.Default) {
         // No suspension occurs after initialization: ImageDetector requires one native thread.
         val context = currentCoroutineContext()
         context.ensureActive()
@@ -66,6 +66,17 @@ internal suspend fun runAdvancedOcrProbe(
                         val fittedTextSize = renderer.draw(canvas, label, fontSize)
                         try {
                             detector.setScreenBitmap(bitmap, "AdvancedOcrProbe/$variant/$state")
+                            val raw = detector.readText(OCRAlphabet.LATIN.name, region)
+                            // The detector exposes independent blocks, not reading order.
+                            // These generated fixtures contain one left-to-right line.
+                            val rawText = raw.sortedBy { it.bounds.left }.joinToString(" ") { it.text }
+                            val rawSuccess = raw.isNotEmpty() && raw.all { region.contains(it.bounds) &&
+                                it.confidence.isFinite() && it.confidence in 0.0..1.0 } &&
+                                rawText.replace(" ", "").contains(label.replace(" ", ""))
+                            checks++
+                            if (rawSuccess) passed++
+                            Log.i(ADVANCED_OCR_PROBE_TAG, "CHECK ${if (rawSuccess) "PASS" else "FAIL"} " +
+                                "variant=$variant state=$state case=raw-text text='$rawText' blocks=${raw.size}")
                             for ((expectPresent, expected) in listOf(true to label,
                                 false to if (state == "ready") TEXT_SCREEN_PROOF_DONE_TEXT else TEXT_SCREEN_PROOF_READY_TEXT)) {
                                 context.ensureActive()
@@ -101,6 +112,7 @@ internal suspend fun runAdvancedOcrProbe(
             }
             Log.i(ADVANCED_OCR_PROBE_TAG, "SUMMARY ${if (checks == passed) "PASS" else "FAIL"} " +
                 "checks=$checks passed=$passed failed=${checks - passed} output=${outputDirectory.absolutePath}")
+            checks == passed
         } finally {
             detector.close()
         }

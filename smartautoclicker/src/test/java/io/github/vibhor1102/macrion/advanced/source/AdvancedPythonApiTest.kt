@@ -38,6 +38,15 @@ class AdvancedPythonApiTest {
         }
     }
 
+    @Test fun `raw screen readers suggest the corresponding owned targets`() {
+        for ((name, kind) in listOf("read_text" to "textTargets", "read_string" to "textTargets", "read_number" to "numberTargets")) {
+            val resource = at("macro.screen.$name(target='Gol").resource
+            assertNotNull(resource)
+            assertEquals(kind, resource!!.kind.collection)
+            assertEquals("Gol", resource.prefix)
+        }
+    }
+
     @Test fun `comments and quoted text do not suggest API members`() {
         listOf("# macro.ta", "'macro.ta", "\"macro.ta", "'''doc\nmacro.ta", "\"\"\"doc\nmacro.ta").forEach {
             assertNull(it, at(it).prefix)

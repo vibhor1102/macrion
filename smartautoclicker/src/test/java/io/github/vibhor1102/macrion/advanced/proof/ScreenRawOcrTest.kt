@@ -1,0 +1,165 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.proof
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Point
+import android.graphics.Rect
+import io.github.vibhor1102.macrion.advanced.storage.*
+import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
+import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.OcrTextBlock
+import io.github.vibhor1102.macrion.core.detection.NumberFormatType
+import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class ScreenRawOcrTest {
+    @Test fun `target-free reads lazily prepare OCR once and expose raw recognized text`() = runTest {
+        val f = fixture()
+        try {
+            assertTrue(f.requested.isEmpty())
+            f.blocks = { listOf(OcrTextBlock("Hello 🌱", Rect(10, 20, 60, 40), .9)) }
+            val first = f.read()
+            assertEquals("Hello 🌱", first.getJSONArray("blocks").getJSONObject(0).getString("text"))
+            assertEquals(.9, first.getJSONArray("blocks").getJSONObject(0).getDouble("confidence"), 0.0)
+            f.read()
+            assertEquals(listOf(setOf(OCRAlphabet.LATIN)), f.requested)
+            assertEquals(2, f.captures)
+            assertEquals(2, f.releases)
+        } finally { f.close() }
+    }
+
+    @Test fun `retained OCR reads use the original picture while live reads observe newer pixels`() = runTest {
+        val f = fixture()
+        try {
+            val id = "a".repeat(32)
+            f.image.eraseColor(Color.RED)
+            f.capabilities.execute("capture_frame", """{"frame":"$id"}""")
+            f.image.eraseColor(Color.BLUE)
+            f.blocks = { listOf(OcrTextBlock(if (f.pinned!!.getPixel(0, 0) == Color.RED) "old" else "new", Rect(10, 20, 60, 40), .9)) }
+            assertEquals("old", f.read(JSONObject().put("frame", id)).getJSONArray("blocks").getJSONObject(0).getString("text"))
+            assertEquals(1, f.captures)
+            assertEquals("new", f.read().getJSONArray("blocks").getJSONObject(0).getString("text"))
+            assertEquals(2, f.captures)
+            f.capabilities.execute("release_frame", """{"frame":"$id"}""")
+            assertTrue(runCatching { f.read(JSONObject().put("frame", id)) }.isFailure)
+            assertEquals(2, f.captures)
+        } finally { f.close() }
+    }
+
+    @Test fun `numeric targets supply portable area format and confidence but no comparison`() = runTest {
+        val target = AdvancedNumberTarget("gold", "Gold", 100, 100, AdvancedScreenRect(10, 20, 60, 70),
+            ComparisonOperation.EQUALS, 999.0, NumberFormatType.COMMA_DECIMAL, 85)
+        val f = fixture(numbers = listOf(target), size = Point(400, 200), reference = AdvancedReferenceLayout(100, 100, anchor = "right"))
+        try {
+            f.blocks = { area -> listOf(OcrTextBlock("0", Rect(area.left, area.top, area.left + 20, area.top + 10), .9),
+                OcrTextBlock("low confidence", Rect(area.left, area.top + 20, area.left + 40, area.top + 30), .5)) }
+            val read = f.read(JSONObject().put("target", "gold"))
+            assertEquals(Rect(220, 40, 320, 140), f.areas.single())
+            assertEquals("comma_decimal", read.getString("numberFormat"))
+            assertEquals(1, read.getJSONArray("blocks").length())
+            assertEquals("0", read.getJSONArray("blocks").getJSONObject(0).getString("text"))
+            assertEquals(2, f.read(JSONObject().put("target", "gold").put("minConfidence", 0)).getJSONArray("blocks").length())
+        } finally { f.close() }
+    }
+
+    @Test fun `alphabet expansion keeps previously loaded models available`() = runTest {
+        val f = fixture()
+        try {
+            f.read()
+            f.read(JSONObject().put("alphabet", "ARABIC"))
+            f.read()
+            assertEquals(listOf(setOf(OCRAlphabet.LATIN), setOf(OCRAlphabet.LATIN, OCRAlphabet.ARABIC)), f.requested)
+            assertEquals(listOf("LATIN", "ARABIC", "LATIN"), f.alphabets)
+        } finally { f.close() }
+    }
+
+    @Test fun `bad options and unknown targets fail before capture or model preparation`() = runTest {
+        val f = fixture()
+        try {
+            for (args in listOf(JSONObject().put("target", "missing"), JSONObject().put("alphabet", "unknown"),
+                JSONObject().put("minConfidence", true), JSONObject().put("minConfidence", 1.1),
+                JSONObject().put("extra", 1), JSONObject().put("region", JSONObject().put("left", -1)))) {
+                assertTrue(args.toString(), runCatching { f.read(args) }.isFailure)
+            }
+            assertEquals(0, f.captures)
+            assertTrue(f.requested.isEmpty())
+            f.modelAvailable = false
+            assertTrue(runCatching { f.read() }.isFailure)
+            assertEquals(0, f.captures)
+        } finally { f.close() }
+    }
+
+    @Test fun `native errors and malformed observations release the pinned bitmap`() = runTest {
+        val f = fixture()
+        try {
+            f.blocks = { error("engine failure") }
+            assertTrue(runCatching { f.read() }.isFailure)
+            assertEquals(1, f.releases)
+            f.blocks = { listOf(OcrTextBlock("bad", Rect(0, 0, 200, 200), .9)) }
+            assertTrue(runCatching { f.read() }.isFailure)
+            assertEquals(2, f.releases)
+            f.blocks = { emptyList() }
+            assertEquals(0, f.read().getJSONArray("blocks").length())
+            f.blocks = { listOf(OcrTextBlock(" \n\t", Rect(10, 20, 60, 40), .9)) }
+            assertEquals(0, f.read().getJSONArray("blocks").length())
+        } finally { f.close() }
+    }
+
+    private suspend fun TestScope.fixture(numbers: List<AdvancedNumberTarget> = emptyList(), size: Point = Point(100, 100),
+        reference: AdvancedReferenceLayout? = null): Fixture {
+        val f = Fixture(Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888))
+        val recorder = mock<DisplayRecorder>()
+        val engine = mock<ImageDetector>()
+        whenever(recorder.acquireLatestBitmap()).thenAnswer { f.captures++; f.image }
+        whenever(engine.loadTextDetectionModels(any(), any())).thenReturn(true)
+        doAnswer { f.pinned = it.getArgument(0); null }.whenever(engine).setScreenBitmap(any(), any())
+        doAnswer { f.releases++; null }.whenever(engine).releaseScreenBitmap(any())
+        whenever(engine.readText(any(), any())).thenAnswer { invocation ->
+            f.alphabets += invocation.getArgument<String>(0)
+            val area = Rect(invocation.getArgument<Rect>(1)); f.areas += area
+            f.blocks(area)
+        }
+        f.capabilities = ScreenProofCapabilities(recorder, mock<AndroidActionExecutor>(), UnconfinedTestDispatcher(testScheduler),
+            null, null, Rect(0, 0, size.x, size.y), size, ownedImageTargets = emptyList(), detectorFactory = { engine },
+            ownedNumberTargets = numbers, referenceLayout = reference,
+            ocrModelsProvider = { requested -> f.requested += requested
+                ScreenProofOcrModels(if (f.modelAvailable) "detection" else "", requested.associate { it.name to "recognition-${it.name}" }) },
+            ensureSessionUsable = {})
+        f.capabilities.initialize()
+        return f
+    }
+
+    private class Fixture(val image: Bitmap) {
+        lateinit var capabilities: ScreenProofCapabilities
+        var captures = 0
+        var releases = 0
+        var pinned: Bitmap? = null
+        var modelAvailable = true
+        val requested = mutableListOf<Set<OCRAlphabet>>()
+        val areas = mutableListOf<Rect>()
+        val alphabets = mutableListOf<String>()
+        var blocks: (Rect) -> List<OcrTextBlock> = { emptyList() }
+        suspend fun read(args: JSONObject = JSONObject()) = JSONObject(capabilities.execute("read_text", args.toString()))
+        suspend fun close() { capabilities.close(); image.recycle() }
+    }
+}

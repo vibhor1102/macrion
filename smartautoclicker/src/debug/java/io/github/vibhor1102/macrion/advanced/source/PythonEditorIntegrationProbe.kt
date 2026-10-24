@@ -116,6 +116,23 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("macro.gesture('collect_reward', layout=")
         awaitEditor { intelligence.lastHint.signature?.contains("layout") == true }
         record("Sora recorded gesture layout argument help", intelligence.lastHint.signature?.contains("layout") == true)
+        source("reading = macro.screen.read_number('number_1')\nif reading is not None:\n    reading.")
+        record("Sora raw NumberReading properties", completions().map { it.label.toString() }
+            .containsAll(listOf("value", "text", "confidence", "bounds", "blocks")))
+        source("with macro.screen.capture() as frame:\n    for text in frame.read_text():\n        text.")
+        record("Sora raw TextMatch properties and input", completions().map { it.label.toString() }
+            .containsAll(listOf("text", "confidence", "bounds", "center", "click")))
+        source("macro.screen.read_number(number_format=")
+        awaitEditor { intelligence.lastHint.signature?.contains("number_format") == true }
+        record("Sora number reading format help", intelligence.lastHint.signature?.contains("number_format") == true)
+        source("from macrion import NumberReading, TextMatch\n" +
+            "with macro.screen.capture() as frame:\n    reading = frame.read_number(region=frame.layout().bounds(0, 0, 50, 50))\n" +
+            "    if reading is not None and reading.value is not None:\n        amount = reading.value + 10\n")
+        record("Sora typed raw OCR and numeric arithmetic have no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("with macro.screen.capture() as frame:\n    frame.pi")
         record("Sora context-managed Frame completion", completions().any { it.label.toString() == "pixel" })
         source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")

@@ -1,0 +1,146 @@
+# Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
+from macrion_capabilities import Capabilities, CapabilityError
+from macrion_runtime import Runtime, MacroStopped
+from macrion_screen import Bounds, Frame, Layout, Screen
+from macrion_ocr import parse_number
+from test_macrion_capabilities import Bridge, envelope
+
+
+def block(text="1,234", left=10, top=20, confidence=0.9):
+    return dict(text=text, left=left, top=top, right=left + 20, bottom=top + 10, confidence=confidence)
+
+
+class OcrTests(unittest.TestCase):
+    def setUp(self):
+        self.runtime = Runtime()
+        self.addCleanup(lambda: (self.runtime.stop_macro(), self.runtime.run(timeout=3)))
+        self.blocks = [block()]
+        self.saved_format = "auto"
+        self.alphabet = "latin"
+        self.bridge = Bridge(self.reply)
+        self.capabilities = Capabilities(self.runtime, self.bridge)
+        self.screen = Screen(self.capabilities)
+
+    def reply(self, operation, payload):
+        if operation == "read_text":
+            return envelope(dict(width=100, height=100, blocks=self.blocks,
+                                 numberFormat=self.saved_format, alphabet=self.alphabet))
+        if operation == "gesture" or operation == "tap":
+            return envelope(dict(completed=True))
+        if operation == "release_frame":
+            return envelope(dict(released=True))
+        self.fail(operation)
+
+    def test_raw_blocks_are_typed_fixed_actual_observations_and_clicks_use_normal_input(self):
+        found = self.screen.read_text()[0]
+        self.assertEqual("1,234", found.text)
+        self.assertEqual(0.9, found.confidence)
+        self.assertEqual(Bounds(10, 20, 30, 30), found.bounds)
+        with self.assertRaises(FrozenInstanceError):
+            found.text = "changed"
+        self.blocks[0]["text"] = "999"
+        self.assertEqual("1,234", found.text)
+        self.runtime.start_routine("Observed text", lambda: found.click(delay_after=0))
+        self.assertEqual("completed", self.runtime.run(timeout=3)["status"])
+        self.assertEqual((20, 25), (self.bridge.requests[-1][2]["x"], self.bridge.requests[-1][2]["y"]))
+
+    def test_absence_ambiguous_text_and_zero_are_distinct(self):
+        reading = self.screen.read_number()
+        self.assertEqual("1,234", reading.text)
+        self.assertIsNone(reading.value)
+        self.assertEqual(1234.0, self.screen.read_number(number_format="dot_decimal").value)
+        self.assertEqual(1.234, self.screen.read_number(number_format="comma_decimal").value)
+        self.blocks = [block("0")]
+        self.assertEqual(0.0, self.screen.read_number().value)
+        self.blocks = [block("Gold: 100")]
+        self.assertIsNone(self.screen.read_number().value)
+        self.assertEqual("Gold: 100", self.screen.read_string())
+        self.blocks = []
+        self.assertEqual([], self.screen.read_text())
+        self.assertIsNone(self.screen.read_string())
+        self.assertIsNone(self.screen.read_number())
+
+    def test_saved_format_and_override_are_applied_without_changing_recognized_text(self):
+        self.saved_format = "dot_decimal"
+        reading = self.screen.read_number("gold")
+        self.assertEqual(1234.0, reading.value)
+        self.assertEqual("1,234", reading.text)
+        self.assertEqual("gold", self.bridge.requests[-1][2]["target"])
+        self.assertEqual(1.234, self.screen.read_number("gold", number_format="comma_decimal").value)
+
+    def test_screen_lines_are_sorted_without_merging_separate_numeric_fields(self):
+        # Native DB detection can deliver the right-hand word first.
+        self.blocks = [block("OVER", 60, 20), block("ROUND", 10, 21)]
+        self.assertEqual("ROUND OVER", self.screen.read_string())
+        self.blocks = [block("third", 10, 60), block("second", 40, 21), block("first", 10, 20)]
+        self.assertEqual("first second\nthird", self.screen.read_string())
+        self.blocks = [block("12", 10, 20), block("34", 40, 20)]
+        self.assertIsNone(self.screen.read_number().value)
+        self.alphabet = "arabic"
+        self.assertEqual("34 12", self.screen.read_string())
+
+    def test_frame_reads_keep_the_owned_picture_id_and_reject_reads_after_close(self):
+        frame_id = "a" * 32
+        frame = Frame(self.capabilities, frame_id, 100, 100)
+        area = Bounds(0, 0, 60, 60)
+        layout = Layout(50, 50, 100, 100)
+        with frame:
+            self.assertEqual("1,234", frame.read_string(region=area, layout=layout, alphabet="latin", min_confidence=.8))
+            self.assertEqual("read_text", self.bridge.requests[-1][1])
+            payload = self.bridge.requests[-1][2]
+            self.assertEqual(frame_id, payload["frame"])
+            self.assertEqual("LATIN", payload["alphabet"])
+            self.assertEqual(layout._screen_options(), payload["layout"])
+        count = len(self.bridge.requests)
+        for operation in (frame.read_text, frame.read_string, frame.read_number):
+            with self.assertRaises(RuntimeError):
+                operation()
+        self.assertEqual(count, len(self.bridge.requests))
+
+    def test_bad_arguments_fail_before_any_host_request(self):
+        for kwargs in (dict(target="../bad"), dict(alphabet="unknown"), dict(alphabet=True),
+                       dict(min_confidence=True), dict(min_confidence=1.01), dict(min_confidence=float("nan")),
+                       dict(layout="fit"), dict(region={"left": 0})):
+            with self.subTest(kwargs=kwargs), self.assertRaises((ValueError, KeyError)):
+                self.screen.read_text(**kwargs)
+        with self.assertRaises(ValueError):
+            self.screen.read_number(number_format="guess")
+        self.assertEqual([], self.bridge.requests)
+
+    def test_bad_host_results_are_errors_instead_of_false_absence(self):
+        for item in (block(confidence=float("nan")), block(confidence=2), block(left=95), block(text=""), block(text=" \n\t"),
+                     dict(block(), left=True)):
+            self.blocks = [item]
+            with self.subTest(item=item), self.assertRaises(CapabilityError):
+                self.screen.read_text()
+        self.blocks = [block()]
+        frame = Frame(self.capabilities, "a" * 32, 101, 100)
+        with self.assertRaises(CapabilityError):
+            frame.read_text()
+        with self.assertRaises(CapabilityError):
+            self.screen.read_text(region=Bounds(0, 0, 15, 30))
+
+    def test_stopped_runtime_prevents_ocr_work(self):
+        self.runtime.stop_macro()
+        with self.assertRaises(MacroStopped):
+            self.screen.read_text()
+        self.assertEqual([], self.bridge.requests)
+
+    def test_number_formats_handle_grouping_signs_unicode_and_ambiguity(self):
+        for text, expected in {"0": 0, "-12.5": -12.5, "1,234.50": 1234.5, "1.234,50": 1234.5,
+                               "1 234": 1234, "1\u202f234,50": 1234.5, "1,234,567": 1234567,
+                               "０.５": .5, "−12": -12, ".25": .25, "1234.567": 1234.567}.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, parse_number(text, "auto"))
+        for text in ("1,234", "1.234", "12 34", "1\n234", "gold 12", "1,23,456", "1,234.5.6", "--1", "12%", "NaN", "", "9" * 400):
+            with self.subTest(text=text):
+                self.assertIsNone(parse_number(text, "auto"))
+        self.assertEqual(1234, parse_number("1,234", "dot_decimal"))
+        self.assertEqual(1.234, parse_number("1,234", "comma_decimal"))
+        self.assertIsNone(parse_number("12,34", "dot_decimal"))

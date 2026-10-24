@@ -1,4 +1,13 @@
 {
+  "screen.read_text": {
+    "collection": "textTargets", "key": "id", "parameter": "target", "label": "Text"
+  },
+  "screen.read_string": {
+    "collection": "textTargets", "key": "id", "parameter": "target", "label": "Text"
+  },
+  "screen.read_number": {
+    "collection": "numberTargets", "key": "id", "parameter": "target", "label": "Number"
+  },
   "screen.find": {
     "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
   },

@@ -112,3 +112,7 @@ TextMatchingResult* Detector::detectText(const char* textCondition, const char* 
 TextMatchingResult* Detector::detectNumber(const cv::Rect& roi, int threshold, NumberFormat numberFormat) {
     return textMatcher->matchNumber(*screenImage, roi, threshold, numberFormat);
 }
+
+std::vector<TextRecognizerResult> Detector::readText(const std::string& modelId, const cv::Rect& roi) {
+    return textMatcher->readText(*screenImage, roi, modelId);
+}
