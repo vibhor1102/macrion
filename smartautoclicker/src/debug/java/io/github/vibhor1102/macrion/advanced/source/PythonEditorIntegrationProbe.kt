@@ -66,6 +66,17 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
 
         source("macro.")
         record("Sora implicit macro completion", completions().any { it.label.toString() == "tap" })
+        source("macro.data_dir.")
+        record("Sora persistent Path completion", completions().map { it.label.toString() }
+            .containsAll(listOf("read_text", "write_text", "mkdir", "exists")))
+        source("import json, logging\nstate = macro.data_dir / 'state.json'\n" +
+            "state.write_text(json.dumps({'count': 1}))\n" +
+            "logging.basicConfig(filename=macro.log_dir / 'custom.log', level=logging.INFO)\n")
+        record("Sora runtime paths work with standard JSON and logging types", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         val helperCode = "def fight(rounds: int) -> str:\n    return str(rounds)\n"
         val programCode = "from army import fight\nvalue = fight(1)\nvalue."
         onEditorThread { intelligence.setProject("program.py", mapOf("program.py" to programCode, "army.py" to helperCode)) }

@@ -1,7 +1,8 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
 from typing import Any, Callable, ContextManager, Mapping, Sequence, TypedDict
+from pathlib import Path
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "TextMatch", "NumberReading"]
 
 class Point:
     """An immutable position in actual screen pixels; detection never applies reference scaling twice."""
@@ -223,6 +224,18 @@ class _Region(TypedDict):
 class _GroupCancelled(Exception): ...
 class _Macro:
     GroupCancelled: type[_GroupCancelled]
+    @property
+    def data_dir(self) -> Path:
+        """This macro's private persistent data directory. Use ordinary Path/open/JSON operations, e.g. (macro.data_dir / 'state.json').write_text(...). Files survive Stop/Play and source saves; different macros have separate directories. Python variables are not automatically persisted."""
+        ...
+    @property
+    def log_dir(self) -> Path:
+        """This run's private log directory, retained after Stop. Use Python logging/FileHandler or ordinary file operations for your own diagnostics. Each Play gets a new directory; it is separate from authored source and persistent data."""
+        ...
+    @property
+    def log_file(self) -> Path:
+        """The automatic console.log for this run: report(), print(), stderr and standard console logging. Flushed on every write; rotates at 1 MiB with two backups (console.log.1/.2). The overlay shows a bounded preview. Use other filenames in log_dir for custom logs."""
+        ...
     @property
     def screen(self) -> Screen:
         """The live screen source. Capture a Frame to inspect one fixed picture."""

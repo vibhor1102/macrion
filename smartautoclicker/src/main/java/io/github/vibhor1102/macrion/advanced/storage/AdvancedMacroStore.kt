@@ -148,6 +148,30 @@ class AdvancedMacroStore internal constructor(
     /** A separate disk read gives each Play its own source and byte arrays. */
     fun snapshot(id: String): AdvancedMacroDocument = operation { readDocument(id) }
 
+    /** Stable macro data plus a new diagnostic directory, independent of revision saves. */
+    fun prepareRunFiles(id: String, revision: Long, startedAtMs: Long = System.currentTimeMillis()): AdvancedMacroRunFiles = operation {
+        require(revision > 0 && startedAtMs >= 0) { "Invalid run metadata" }
+        val directory = macroDirectory(id).canonicalFile
+        require(directory.parentFile == rootDirectory.canonicalFile && directory.name == id) { "Invalid macro runtime directory" }
+        readRevision(directory) // Do not recreate runtime files for a deleted macro.
+        fun ownedDirectory(parent: File, name: String): File {
+            val child = File(parent, name)
+            require(child.canonicalFile == child.absoluteFile) { "Runtime directories cannot be symbolic links" }
+            ensureDirectory(child)
+            return child
+        }
+        val data = ownedDirectory(directory, "data")
+        val logs = ownedDirectory(directory, "logs")
+        val runId = UUID.randomUUID().toString()
+        val runDirectory = ownedDirectory(logs, runId)
+        try {
+            AdvancedMacroRunFiles(id, revision, runId, data, runDirectory, startedAtMs).also { it.start() }
+        } catch (failure: Exception) {
+            runDirectory.deleteRecursively()
+            throw failure
+        }
+    }
+
     fun duplicate(id: String, name: String): AdvancedMacroDocument = operation {
         val original = readDocument(id)
         // Rewrites owned bytes into a new macro directory. No shared paths are retained.

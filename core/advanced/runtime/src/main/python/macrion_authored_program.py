@@ -10,6 +10,7 @@ execution groups and calls to host-owned Android capabilities.
 
 import inspect
 import builtins
+from contextlib import nullcontext
 import json
 import math
 import sys
@@ -22,6 +23,7 @@ from macrion_runtime import GroupCancelled, MacroStopped, Runtime
 from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout
 from macrion_ocr import TextMatch, NumberReading
 from macrion_project import read_project, import_project, MAX_FILE_BYTES
+from macrion_run_files import RuntimePaths, RunConsole
 
 
 _MAX_SOURCE_LENGTH = 128_000
@@ -76,12 +78,30 @@ class _Macro:
 
     GroupCancelled = GroupCancelled
 
-    def __init__(self, runtime, capabilities, settings, output, reference=None):
+    def __init__(self, runtime, capabilities, settings, output, reference=None, paths=None):
         self._runtime = runtime
         self._capabilities = capabilities
         self._settings = dict(settings)
         self._output = output
         self._screen = Screen(capabilities, reference=reference)
+        self._paths = paths
+
+    def _runtime_paths(self):
+        if self._paths is None:
+            raise RuntimeError("Runtime file paths are available in a saved macro run")
+        return self._paths
+
+    @property
+    def data_dir(self):
+        return self._runtime_paths().data_dir
+
+    @property
+    def log_dir(self):
+        return self._runtime_paths().log_dir
+
+    @property
+    def log_file(self):
+        return self._runtime_paths().log_file
 
     @property
     def screen(self):
@@ -225,16 +245,33 @@ class _Macro:
 
 def run_project(directory, snapshot_json, output, bridge):
     """Run the complete staged project; only program.py starts automatically."""
+    return _run_program(None, snapshot_json, output, bridge, directory)
+
+
+def run_source(source, snapshot_json, output, bridge):
+    return _run_program(source, snapshot_json, output, bridge)
+
+
+def _run_program(source, snapshot_json, output, bridge, directory=None):
     try:
-        root, source = read_project(directory)
-    except Exception:
+        snapshot = _snapshot(snapshot_json)
+        paths = RuntimePaths.from_metadata(snapshot["runtimeFiles"]) if "runtimeFiles" in snapshot else None
+        with (RunConsole(paths, output) if paths is not None else nullcontext(output)) as run_output:
+            try:
+                root = None
+                if directory is not None:
+                    root, source = read_project(directory)
+                with (import_project(root) if root is not None else nullcontext()):
+                    return _execute_source(source, snapshot, run_output, bridge, root, paths)
+            except BaseException:
+                run_output.error(traceback.format_exc())
+                return {"status": "error"}
+    except BaseException:
         output.error(traceback.format_exc())
         return {"status": "error"}
-    with import_project(root):
-        return run_source(source, snapshot_json, output, bridge, project_directory=root)
 
 
-def run_source(source, snapshot_json, output, bridge, *, project_directory=None):
+def _execute_source(source, snapshot, output, bridge, project_directory, paths):
     """Compile/execute once, then join explicit macro-owned peers.
 
     A first clear failure is reported before joining so Android can invalidate
@@ -269,11 +306,10 @@ def run_source(source, snapshot_json, output, bridge, *, project_directory=None)
         if not isinstance(source, str) or (len(source) > _MAX_SOURCE_LENGTH if project_directory is None else
                                           len(source.encode("utf-8")) > MAX_FILE_BYTES):
             raise ValueError("Missing or oversized saved Python source")
-        snapshot = _snapshot(snapshot_json)
         filename = f"macro://{snapshot['id']}/{snapshot['revision']}" if project_directory is None else str(project_directory / "program.py")
         code = compile(source, filename, "exec", dont_inherit=True)
         capabilities = Capabilities(runtime, bridge, targets=snapshot["targets"])
-        macro = _Macro(runtime, capabilities, snapshot["settings"], output, snapshot.get("referenceLayout"))
+        macro = _Macro(runtime, capabilities, snapshot["settings"], output, snapshot.get("referenceLayout"), paths)
         # Every ordinary imported helper sees the same run-scoped built-in.
         builtins.macro = macro
         module = types.ModuleType(module_name)

@@ -24,7 +24,7 @@ internal interface OverlayMacroProofRun {
     suspend fun start()
     fun stop()
     suspend fun stopAndDrain()
-    suspend fun close()
+    suspend fun close(outcome: PythonWorkerProofStatus)
 }
 
 internal data class OverlayMacroProofRunState(
@@ -125,7 +125,7 @@ internal class OverlayMacroProofRunCoordinator(
                     run.preparation?.cancelAndJoin()
                     run.runner?.stopAndDrain()
                     run.observation?.cancelAndJoin()
-                    run.runner?.close()
+                    run.runner?.close(run.outcome)
                     if (active === run) {
                         active = null
                         updateWorker(run.outcome, "Run resources released; the loaded overlay is ready for another Play.")

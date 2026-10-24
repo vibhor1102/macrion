@@ -115,6 +115,7 @@ class OverlayMacroProofRunCoordinatorTest {
         runCurrent()
         assertEquals(PythonWorkerProofStatus.COMPLETED, proof.state.worker.status)
         assertEquals(1, firstRunner.closeCalls)
+        assertEquals(PythonWorkerProofStatus.COMPLETED, firstRunner.closedOutcome)
 
         assertTrue(proof.coordinator.play())
         runCurrent()
@@ -124,6 +125,19 @@ class OverlayMacroProofRunCoordinatorTest {
         assertEquals("proof_revision = 2\n", proof.runners.last().document.draft.source)
         assertFalse(firstRunner.isAllowed())
         assertTrue(proof.runners.last().isAllowed())
+        proof.coordinator.close()
+    }
+
+    @Test fun `known execution failures pass their error outcome into final run cleanup`() = runTest {
+        val proof = Proof(this)
+        assertTrue(proof.coordinator.play())
+        runCurrent()
+        val runner = proof.runners.single()
+        runner.mutableState.value = PythonWorkerProofState(status = PythonWorkerProofStatus.ERROR,
+            events = listOf("Known Python error"))
+        runCurrent()
+        assertEquals(PythonWorkerProofStatus.ERROR, runner.closedOutcome)
+        assertEquals(PythonWorkerProofStatus.ERROR, proof.state.worker.status)
         proof.coordinator.close()
     }
 
@@ -198,6 +212,7 @@ class OverlayMacroProofRunCoordinatorTest {
         val oldRunner = proof.runners.single()
         proof.coordinator.stopAndDrain()
         assertEquals(1, oldRunner.closeCalls)
+        assertEquals(PythonWorkerProofStatus.STOPPED, oldRunner.closedOutcome)
         assertFalse(oldRunner.isAllowed())
 
         saved = document(2)
@@ -274,6 +289,7 @@ class OverlayMacroProofRunCoordinatorTest {
         var hostWorkStarted = false
         var drainCalls = 0
         var closeCalls = 0
+        var closedOutcome: PythonWorkerProofStatus? = null
 
         override suspend fun start() {
             withContext(NonCancellable) {
@@ -296,8 +312,9 @@ class OverlayMacroProofRunCoordinatorTest {
             drainGate.await()
         }
 
-        override suspend fun close() {
+        override suspend fun close(outcome: PythonWorkerProofStatus) {
             closeCalls++
+            closedOutcome = outcome
             closeGate.await()
         }
     }

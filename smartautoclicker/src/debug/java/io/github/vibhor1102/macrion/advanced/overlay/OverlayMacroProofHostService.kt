@@ -862,8 +862,11 @@ internal class OverlayMacroProofHostService : Service() {
         val controller = PythonWorkerProofController(this, capabilityExecutor = capabilities)
         return object : OverlayMacroProofRun {
             private var project: io.github.vibhor1102.macrion.advanced.project.PythonRunProject? = null
+            private var runFiles: io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroRunFiles? = null
             override val state: StateFlow<PythonWorkerProofState> = controller.state
             override suspend fun start() {
+                withContext(Dispatchers.IO) { runFiles = session.store.prepareRunFiles(document.id, document.revision) }
+                check(runAllowed()) { "The macro run stopped during file preparation." }
                 capabilities.initialize()
                 check(runAllowed()) { "The macro run stopped during preparation." }
                 try {
@@ -881,7 +884,7 @@ internal class OverlayMacroProofHostService : Service() {
                         document.draft.pythonFiles())
                 }
                 check(runAllowed()) { "The macro run stopped during source preparation." }
-                controller.runProject(checkNotNull(project).directory, document.screenProofWorkerMetadataJson())
+                controller.runProject(checkNotNull(project).directory, document.screenProofWorkerMetadataJson(runFiles))
             }
             override fun stop() = controller.stop()
             override suspend fun stopAndDrain() {
@@ -890,10 +893,17 @@ internal class OverlayMacroProofHostService : Service() {
                     "The Python worker has not confirmed shutdown."
                 }
             }
-            override suspend fun close() {
+            override suspend fun close(outcome: PythonWorkerProofStatus) {
                 controller.close()
                 capabilities.close()
-                withContext(Dispatchers.IO) { project?.close(); project = null }
+                val logFailure = withContext(Dispatchers.IO) {
+                    val failure = try { runFiles?.finish(outcome.name.lowercase(java.util.Locale.ROOT)); null }
+                        catch (error: Exception) { "Unable to save the run outcome: ${error.message}" }
+                    project?.close()
+                    project = null
+                    failure
+                }
+                logFailure?.let(::event)
             }
         }
     }

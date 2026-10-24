@@ -24,6 +24,12 @@ class AdvancedPythonApiTest {
         assertFalse(api.members.single { it.name == "GroupCancelled" }.callable)
         val screen = api.members.single { it.name == "screen" }
         assertFalse(screen.callable)
+        for (name in listOf("data_dir", "log_dir", "log_file")) {
+            val path = api.members.single { it.name == name }
+            assertFalse(path.callable)
+            assertEquals("Path", path.signature)
+            assertTrue(path.documentation.isNotBlank())
+        }
         assertEquals("Screen", screen.signature)
         assertEquals(PythonApiCompletionEdit(6, 8, "screen", 12), screen.completion("macro.sc", 8, 2))
         assertFalse(api.members.any { it.name == "_Macro" })
