@@ -273,6 +273,7 @@ class AdvancedMacroStore internal constructor(
             numberTargets = numbers,
             gestures = AdvancedMacroFormat.decodeGestures(manifest),
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
+            referenceLayout = AdvancedMacroFormat.decodeReferenceLayout(manifest),
         )
         validateDraft(draft)
         return AdvancedMacroDocument(id, revision, draft, readValues(directory))

@@ -6,6 +6,7 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedColorTarget
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.advanced.storage.putAdvancedColorTarget
+import io.github.vibhor1102.macrion.advanced.storage.withReferenceDisplay
 
 /** Merge only the sampled target into the latest draft, without encoding or retaining its crop. */
 internal fun AdvancedMacroDraft.withCapturedColorTarget(
@@ -25,7 +26,7 @@ internal fun AdvancedMacroDraft.withCapturedColorTarget(
         frameWidth = frameWidth, frameHeight = frameHeight, area = area,
         threshold = colorTargets.find { it.id == id }?.threshold ?: AdvancedColorTarget.DEFAULT_THRESHOLD,
     )
-    return copy(colorTargets = putAdvancedColorTarget(colorTargets, target))
+    return withReferenceDisplay(frameWidth, frameHeight).copy(colorTargets = putAdvancedColorTarget(colorTargets, target))
 }
 
 /** Check the current saved namespace again: another editor may have changed it during capture. */

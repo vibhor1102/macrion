@@ -109,7 +109,7 @@ internal fun AdvancedDraftScreenTools(
     val capture: ((Boolean, (String) -> Unit) -> Unit)? = tools?.let { dispatch -> { color, picked ->
         dispatch(AdvancedScreenTool.Capture(color) { area, bitmap, width, height ->
             try {
-                val current = draft()
+                val current = draft().withReferenceDisplay(width, height)
                 val id = "target_" + UUID.randomUUID().toString().replace("-", "")
                 val rect = AdvancedScreenRect(area.left, area.top, area.right, area.bottom)
                 val updated = if (color) {

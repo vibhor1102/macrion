@@ -108,6 +108,7 @@ internal object AdvancedMacroPackage {
             numberTargets = numbers,
             gestures = AdvancedMacroFormat.decodeGestures(manifest),
             showInputs = AdvancedMacroFormat.decodeShowInputs(manifest),
+            referenceLayout = AdvancedMacroFormat.decodeReferenceLayout(manifest),
         )
         AdvancedMacroFormat.validateDraft(draft)
         val values = AdvancedMacroFormat.decodeValues(manifest.getJSONObject("chosenValues"))

@@ -59,6 +59,12 @@ def _snapshot(snapshot_json):
         for key, value in settings.items()
     ):
         raise ValueError("Setting defaults must be named finite JSON primitives")
+    if "referenceLayout" in snapshot:
+        reference = snapshot["referenceLayout"]
+        if not isinstance(reference, dict) or set(reference) != {"width", "height", "policy", "anchor"}:
+            raise ValueError("Invalid saved reference layout")
+        Layout(reference["width"], reference["height"], reference["width"], reference["height"],
+               reference["policy"], reference["anchor"])
     return snapshot
 
 
@@ -67,12 +73,12 @@ class _Macro:
 
     GroupCancelled = GroupCancelled
 
-    def __init__(self, runtime, capabilities, settings, output):
+    def __init__(self, runtime, capabilities, settings, output, reference=None):
         self._runtime = runtime
         self._capabilities = capabilities
         self._settings = dict(settings)
         self._output = output
-        self._screen = Screen(capabilities)
+        self._screen = Screen(capabilities, reference=reference)
 
     @property
     def screen(self):
@@ -250,7 +256,7 @@ def run_source(source, snapshot_json, output, bridge):
         filename = f"macro://{snapshot['id']}/{snapshot['revision']}"
         code = compile(source, filename, "exec", dont_inherit=True)
         capabilities = Capabilities(runtime, bridge, targets=snapshot["targets"])
-        macro = _Macro(runtime, capabilities, snapshot["settings"], output)
+        macro = _Macro(runtime, capabilities, snapshot["settings"], output, snapshot.get("referenceLayout"))
         module = types.ModuleType(module_name)
         module.__file__ = filename
         module.macro = macro

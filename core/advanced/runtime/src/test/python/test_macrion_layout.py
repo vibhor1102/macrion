@@ -203,6 +203,80 @@ macro.start_routine("Play", play)
         self.assertEqual(["screen_info", "tap"], [op for op, _ in bridge.requests])
         self.assertEqual(dict(x=120.0, y=40.0), bridge.requests[1][1])
 
+    def test_saved_defaults_support_no_argument_layout_and_apply_to_simple_live_searches(self):
+        reference = dict(width=200, height=100, policy="fit", anchor="right")
+        macro = _Macro(self.runtime, self.capabilities, {}, Output(), reference)
+        reference["width"] = 1  # The saved revision is detached from external mutation.
+        layout = macro.screen.layout()
+        self.assertEqual(Point(220, 40), layout.point(10, 20))
+        macro.screen.find("ready")
+        macro.screen.find("ready")
+        searches = [payload for _, op, payload in self.bridge.requests if op == "find_images"]
+        self.assertEqual(["fit", "fit"], [payload["layout"]["policy"] for payload in searches])
+        self.assertEqual(["right", "right"], [payload["layout"]["anchor"] for payload in searches])
+        self.assertEqual(2, sum(op == "screen_info" for _, op, _ in self.bridge.requests),
+                         "Default searches share one loaded-display mapping; explicit layout() reads once separately")
+        self.assertFalse(any(op == "capture_frame" for _, op, _ in self.bridge.requests))
+
+    def test_custom_template_layout_wins_and_none_restores_saved_macro_defaults(self):
+        macro = _Macro(self.runtime, self.capabilities, {}, Output(), dict(width=200, height=100, policy="fit", anchor="right"))
+        panel = Layout(200, 100, 600, 200, anchor="left")
+        other = panel.with_options(anchor="right")
+        template = macro.screen.template("ready", layout=panel)
+        macro.screen.find(template, layout=other)
+        macro.screen.find("ready", layout=other)
+        macro.screen.find(template.with_options(layout=None))
+        searches = [payload["layout"] for _, op, payload in self.bridge.requests if op == "find_images"]
+        self.assertEqual(["left", "right", "right"], [value["anchor"] for value in searches])
+        self.assertEqual(["shorter_edge", "shorter_edge", "fit"], [value["policy"] for value in searches])
+        self.assertEqual("left", template.layout.anchor)
+
+    def test_retained_frame_search_uses_saved_defaults_without_querying_or_recapturing(self):
+        macro = _Macro(self.runtime, self.capabilities, {}, Output(), dict(width=200, height=100, policy="fit", anchor="right"))
+        with macro.screen.capture() as frame:
+            self.assertEqual(Point(220, 40), frame.layout().point(10, 20))
+            frame.find("ready")
+            before = len(self.bridge.requests)
+            with self.assertRaisesRegex(ValueError, "different Frame"):
+                frame.find("ready", layout=Layout(100, 50, 200, 100))
+            self.assertEqual(before, len(self.bridge.requests))
+        self.assertEqual(["capture_frame", "find_images", "release_frame"], [op for _, op, _ in self.bridge.requests])
+        self.assertEqual("fit", self.bridge.requests[1][2]["layout"]["policy"])
+
+    def test_no_saved_reference_uses_current_display_for_no_argument_layout(self):
+        layout = self.macro.screen.layout()
+        self.assertEqual((600, 200), (layout.reference_width, layout.reference_height))
+        self.assertEqual(Point(10, 20), layout.point(10, 20))
+        with self.assertRaisesRegex(ValueError, "both reference"):
+            self.macro.screen.layout(200)
+
+    def test_invalid_saved_reference_is_reported_before_any_host_work(self):
+        valid = dict(width=200, height=100, policy="fit", anchor="right")
+        for reference in (None, {}, dict(valid, width=True), dict(valid, height=0),
+                          dict(valid, policy="stretch"), dict(valid, extra=1)):
+            output, bridge = Output(), ProgramBridge()
+            snapshot = dict(id="mapped", revision=1, name="Mapped", targets=[], settings={}, referenceLayout=reference)
+            result = run_source("pass\n", json.dumps(snapshot), output, bridge)
+            with self.subTest(reference=reference):
+                self.assertEqual("error", result["status"])
+                self.assertEqual([], bridge.requests)
+                self.assertTrue(output.errors)
+
+    def test_authored_source_receives_saved_reference_and_automatic_template_mapping(self):
+        def reply(operation, payload):
+            if operation == "screen_info":
+                return dict(width=600, height=200)
+            self.assertEqual("find_images", operation)
+            return dict(width=600, height=200, matches=[])
+
+        output, bridge = Output(), ProgramBridge(reply)
+        snapshot = dict(id="mapped", revision=1, name="Mapped", targets=["ready"], settings={},
+                        referenceLayout=dict(width=200, height=100, policy="fit", anchor="right"))
+        source = 'layout = macro.screen.layout()\nassert layout.reference_width == 200\nassert macro.screen.find("ready") is None\n'
+        result = run_source(source, json.dumps(snapshot), output, bridge)
+        self.assertEqual("completed", result["status"], output.errors)
+        self.assertEqual("fit", bridge.requests[-1][1]["layout"]["policy"])
+
 
 if __name__ == "__main__":
     unittest.main()

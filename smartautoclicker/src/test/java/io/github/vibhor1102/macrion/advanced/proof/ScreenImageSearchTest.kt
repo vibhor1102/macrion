@@ -37,6 +37,48 @@ class ScreenImageSearchTest {
         .put("color_tolerance", JSONObject.NULL).put("limit", 256)
     private val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 10, 60, 60))
 
+    private fun layout(width: Int, height: Int, policy: String = "shorter_edge", anchor: String = "center",
+                       viewport: Rect = Rect(0, 0, width, height)) = JSONObject()
+        .put("deviceWidth", width).put("deviceHeight", height).put("policy", policy).put("anchor", anchor)
+        .put("viewport", JSONObject().put("left", viewport.left).put("top", viewport.top)
+            .put("right", viewport.right).put("bottom", viewport.bottom))
+
+    @Test fun `fit policy maps template pixels and saved search region together`() {
+        val mapped = resolveScreenImageSearch(request().put("layout", layout(240, 240, "fit")), geometry, 10, 8, 240, 240)
+        assertEquals(24, mapped.width)
+        assertEquals(19, mapped.height)
+        assertEquals(Rect(24, 48, 144, 168), mapped.region)
+        val secondDevice = AdvancedImageGeometry(200, 160, AdvancedScreenRect(0, 0, 20, 16), AdvancedScreenRect(20, 20, 120, 120))
+        val rebased = resolveScreenImageSearch(request().put("layout", layout(240, 240, "fit")), secondDevice, 20, 16, 240, 240)
+        assertEquals(mapped.width, rebased.width)
+        assertEquals(mapped.height, rebased.height)
+        assertEquals(mapped.region, rebased.region)
+    }
+
+    @Test fun `anchors and explicit viewport apply to both template size and default region`() {
+        val left = resolveScreenImageSearch(request().put("layout", layout(240, 160, anchor = "left")), geometry, 10, 8, 240, 160)
+        val right = resolveScreenImageSearch(request().put("layout", layout(240, 160, anchor = "right")), geometry, 10, 8, 240, 160)
+        assertEquals(Rect(20, 20, 120, 120), left.region)
+        assertEquals(Rect(60, 20, 160, 120), right.region)
+        val viewport = layout(400, 300, viewport = Rect(100, 100, 340, 260))
+        val mapped = resolveScreenImageSearch(request().put("layout", viewport), geometry, 10, 8, 400, 300)
+        assertEquals(20, mapped.width)
+        assertEquals(Rect(140, 120, 240, 220), mapped.region)
+        val explicit = request().put("layout", viewport).put("region", JSONObject()
+            .put("left", 0).put("top", 0).put("right", 100).put("bottom", 100))
+        assertEquals(Rect(0, 0, 100, 100), resolveScreenImageSearch(explicit, geometry, 10, 8, 400, 300).region)
+    }
+
+    @Test fun `malformed and stale layouts fail before they can affect a search`() {
+        for ((key, value) in listOf("deviceWidth" to 1, "deviceHeight" to true, "policy" to "stretch", "anchor" to "middle",
+            "viewport" to JSONObject.NULL, "extra" to 1)) {
+            try {
+                resolveScreenImageSearch(request().put("layout", layout(240, 160).put(key, value)), geometry, 10, 8, 240, 160)
+                fail("Accepted invalid layout $key")
+            } catch (_: RuntimeException) { }
+        }
+    }
+
     @Test fun `shorter edge scaling maps template size and centered search geometry together`() {
         val mapped = resolveScreenImageSearch(request(), geometry, 10, 8, 240, 160)
         assertEquals(20, mapped.width)

@@ -30,7 +30,7 @@ class Bounds:
     def center(self) -> Point: ...
 
 class Layout:
-    """Immutable reference-to-device mapping for coordinates. Prefer macro.screen.layout(...) or frame.layout(...). This does not change image-template sizing or infer app content/cutouts."""
+    """Immutable reference-to-device mapping for coordinates. Prefer macro.screen.layout(...) or frame.layout(...). Pass this mapping to searches/templates to align their sizing and regions. App content/cutouts are not inferred."""
     def __init__(self, reference_width: int, reference_height: int, device_width: int, device_height: int, policy: str = "shorter_edge", anchor: str = "center", viewport: Bounds | None = None) -> None: ...
     @property
     def reference_width(self) -> int: ...
@@ -62,7 +62,7 @@ class Layout:
 
 class Template:
     """Immutable reusable image settings. Like Macrorify, these take precedence over call-level matching options, including defaults; use with_options to change them."""
-    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None) -> None: ...
+    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None) -> None: ...
     @property
     def resource(self) -> str: ...
     @property
@@ -71,8 +71,10 @@ class Template:
     def scale(self) -> float: ...
     @property
     def color_tolerance(self) -> float | None: ...
-    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> Template:
-        """Return an independent variant. color_tolerance=None disables verification; omitted options stay unchanged."""
+    @property
+    def layout(self) -> Layout | None: ...
+    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> Template:
+        """Return an independent variant. color_tolerance=None disables verification; layout=None uses the macro default. Omitted options stay unchanged."""
         ...
 
 class Match:
@@ -110,8 +112,8 @@ class Frame:
     def closed(self) -> bool: ...
     def __enter__(self) -> Frame: ...
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool: ...
-    def layout(self, reference_width: int, reference_height: int, *, policy: str = "shorter_edge", anchor: str = "center", viewport: Bounds | None = None) -> Layout:
-        """Create a reusable coordinate mapping for this picture's dimensions without acquiring another screenshot. The mapping remains usable after Frame.close()."""
+    def layout(self, reference_width: int | None = None, reference_height: int | None = None, *, policy: str = ..., anchor: str = ..., viewport: Bounds | None = None) -> Layout:
+        """Omit both reference dimensions to use the saved macro reference (or this picture's dimensions when none exists). Create a mapping without another screenshot. The mapping remains usable after Frame.close()."""
         ...
     def pixel(self, x: int | Point, y: int | None = None) -> PixelColor:
         """Read an actual raster pixel by its integer x/y indices. Return red, green, blue and rgb properties; this never captures a newer screen."""
@@ -119,10 +121,10 @@ class Frame:
     def pixels(self, points: Sequence[tuple[int, int] | Point]) -> list[PixelColor]:
         """Read 1–1024 actual raster positions from the same picture in one request."""
         ...
-    def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> Match | None:
-        """Search this fixed picture once. Return the best accepted match or None. Template settings take precedence; call matching options apply to resource keys. region uses actual pixels."""
+    def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> Match | None:
+        """Search this fixed picture once. Return the best accepted match or None. Template settings take precedence; call matching options apply to resource keys. region uses actual pixels. layout controls template size and the saved default search area, rebased from each image's capture resolution."""
         ...
-    def find_multi(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
+    def find_multi(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256, layout: Layout | None = ...) -> list[Match]:
         """Search this picture for non-overlapping occurrences, best first, up to limit (1–256). Never waits or reacquires the screen."""
         ...
     def close(self) -> None:
@@ -134,19 +136,19 @@ class Screen:
     def capture(self) -> Frame:
         """Retain a current screenshot: with macro.screen.capture() as frame: ... . Leaving the block releases its pixels, including during errors or cancellation."""
         ...
-    def layout(self, reference_width: int, reference_height: int, *, policy: str = "shorter_edge", anchor: str = "center", viewport: Bounds | None = None) -> Layout:
-        """Map from the reference size to this loaded screen. Default uniform shorter-edge scaling, centered; fit preserves the whole reference. Reads display metadata without capturing pixels. Results from point()/bounds() are actual pixels, ready for input/searches."""
+    def layout(self, reference_width: int | None = None, reference_height: int | None = None, *, policy: str = ..., anchor: str = ..., viewport: Bounds | None = None) -> Layout:
+        """Omit both reference dimensions to use the saved macro reference, or the current display when none exists. Saved policy/anchor apply unless overridden; explicit dimensions default to shorter_edge/center. Reads display metadata without capturing pixels. Results from point()/bounds() are actual pixels, ready for input/searches."""
         ...
-    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None) -> Template:
-        """Configure an owned image. Scale multiplies uniform shorter-edge display scaling. Similarity is >0 to 1; optional HSV mean color tolerance is 0–100 (lower is stricter)."""
+    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None) -> Template:
+        """Configure an owned image. Scale multiplies layout-based display scaling. layout=None uses saved macro defaults; a custom Layout controls policy, anchor and viewport. Each image retains its own capture resolution. Similarity is >0 to 1; optional HSV mean color tolerance is 0–100 (lower is stricter)."""
         ...
-    def find(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> Match | None:
-        """Find the best current match, optionally waiting for appearance. timeout is seconds (0: one check; negative: until found or stopped); scan_rate is scans per second. A scheduled final retry may start after timeout, matching Macrorify. Template matching settings take precedence."""
+    def find(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> Match | None:
+        """Find the best current match, optionally waiting for appearance. timeout is seconds (0: one check; negative: until found or stopped); scan_rate is scans per second. A scheduled final retry may start after timeout, matching Macrorify. Template matching settings, including its layout, take precedence. layout=None uses saved macro defaults; explicit actual regions override mapped default regions."""
         ...
-    def find_multi(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256) -> list[Match]:
+    def find_multi(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256, layout: Layout | None = ...) -> list[Match]:
         """Return separate occurrences from the first successful current picture, best score first, up to limit (1–256); empty list on timeout. Uses find's timing rules. Use a Frame for dependent reads of one picture."""
         ...
-    def wait(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ...) -> bool:
+    def wait(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> bool:
         """Wait for disappearance, like Macrorify Region.wait: true when absent, false on timeout. Already absent succeeds immediately. timeout is seconds; scan_rate defaults to 3/s. Errors and cancellation propagate."""
         ...
 

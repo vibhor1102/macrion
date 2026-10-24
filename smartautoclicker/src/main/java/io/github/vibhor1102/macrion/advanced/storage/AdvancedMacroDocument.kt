@@ -17,7 +17,32 @@ data class AdvancedMacroDraft(
     val showInputs: Boolean = false,
     val numberTargets: List<AdvancedNumberTarget> = emptyList(),
     val gestures: List<AdvancedGestureResource> = emptyList(),
+    val referenceLayout: AdvancedReferenceLayout? = null,
 )
+
+/** Saved reference geometry; current-device viewports belong to runtime Layout objects. */
+data class AdvancedReferenceLayout(
+    val width: Int, val height: Int, val policy: String = "shorter_edge", val anchor: String = "center",
+)
+
+fun validateAdvancedReferenceLayout(layout: AdvancedReferenceLayout) {
+    require(layout.width > 0 && layout.height > 0) { "Reference dimensions must be positive" }
+    require(layout.policy in setOf("shorter_edge", "fit")) { "Invalid reference scaling policy" }
+    require(layout.anchor in setOf("center", "left", "right", "top", "bottom",
+        "top_left", "top_right", "bottom_left", "bottom_right")) { "Invalid reference anchor" }
+}
+
+/** Old alpha documents can derive their reference from existing captured resources. */
+fun AdvancedMacroDraft.effectiveReferenceLayout(): AdvancedReferenceLayout? = referenceLayout
+    ?: imageTargets.firstNotNullOfOrNull { it.geometry }?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
+    ?: colorTargets.firstOrNull()?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
+    ?: textTargets.firstOrNull()?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
+    ?: numberTargets.firstOrNull()?.let { AdvancedReferenceLayout(it.frameWidth, it.frameHeight) }
+
+/** Establish once from screen tools; later captures never silently redefine authored coordinates. */
+fun AdvancedMacroDraft.withReferenceDisplay(width: Int, height: Int): AdvancedMacroDraft =
+    if (referenceLayout != null) this else copy(referenceLayout = effectiveReferenceLayout()
+        ?: AdvancedReferenceLayout(width, height).also(::validateAdvancedReferenceLayout))
 
 /** Image bytes belong to this macro, rather than a shared or externally referenced file. */
 data class AdvancedImageTarget(

@@ -84,6 +84,17 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
             editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
             diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
         })
+        source("macro.screen.template('image_1', layout=")
+        awaitEditor { intelligence.lastHint.signature?.contains("layout") == true }
+        record("Sora template mapping argument help", intelligence.lastHint.signature?.contains("layout") == true)
+        source("layout = macro.screen.layout()\n" +
+            "template = macro.screen.template('image_1', layout=layout.with_options(anchor='bottom'))\n" +
+            "macro.screen.find(template)\nwith macro.screen.capture() as frame:\n    frame.find(template, region=frame.layout().bounds(0, 0, 50, 50))\n")
+        record("Sora saved default layouts and template mapping have no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("with macro.screen.capture() as frame:\n    frame.pi")
         record("Sora context-managed Frame completion", completions().any { it.label.toString() == "pixel" })
         source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")

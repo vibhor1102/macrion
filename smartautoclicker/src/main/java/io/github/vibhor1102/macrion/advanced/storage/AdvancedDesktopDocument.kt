@@ -35,6 +35,7 @@ internal object AdvancedDesktopDocument {
             colorTargets = AdvancedMacroFormat.decodeColorTargets(resources), textTargets = AdvancedMacroFormat.decodeTextTargets(resources),
             numberTargets = AdvancedMacroFormat.decodeNumberTargets(resources), gestures = AdvancedMacroFormat.decodeGestures(resources),
             showInputs = AdvancedMacroFormat.decodeShowInputs(resources),
+            referenceLayout = AdvancedMacroFormat.decodeReferenceLayout(resources),
         ).also(AdvancedMacroFormat::validateDraft)
     }
 }

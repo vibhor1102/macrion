@@ -227,6 +227,7 @@ private fun AdvancedMacroDraft.detached(): AdvancedMacroDraft = copy(
 /** ByteArray identity must not mark independently loaded or copied assets as edited. */
 private fun AdvancedMacroDraft.sameContentAs(other: AdvancedMacroDraft): Boolean =
     name == other.name && source == other.source && showInputs == other.showInputs && settings == other.settings &&
+        referenceLayout == other.referenceLayout &&
         colorTargets == other.colorTargets && textTargets == other.textTargets && numberTargets == other.numberTargets &&
         gestures.size == other.gestures.size && gestures.zip(other.gestures).all { (left, right) ->
             left.id == right.id && left.name == right.name &&

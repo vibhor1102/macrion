@@ -27,6 +27,7 @@ import io.github.vibhor1102.macrion.advanced.proof.ScreenProofCapabilities
 import io.github.vibhor1102.macrion.advanced.proof.ScreenProofReservation
 import io.github.vibhor1102.macrion.advanced.proof.prepareScreenProofOcrModels
 import io.github.vibhor1102.macrion.advanced.proof.screenProofWorkerMetadataJson
+import io.github.vibhor1102.macrion.advanced.storage.withReferenceDisplay
 import io.github.vibhor1102.macrion.advanced.source.AdvancedMacroEditorSession
 import io.github.vibhor1102.macrion.advanced.source.PythonSourceAnalyzer
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
@@ -770,7 +771,7 @@ internal class OverlayMacroProofHostService : Service() {
                             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "Unable to encode the selected image." }
                             output.toByteArray()
                         }
-                        current.draft.copy(imageTargets = putAdvancedCapturedImageTarget(
+                        current.draft.withReferenceDisplay(session.dimensions.x, session.dimensions.y).copy(imageTargets = putAdvancedCapturedImageTarget(
                             current.draft.imageTargets, id, name, bytes,
                             AdvancedImageGeometry(session.dimensions.x, session.dimensions.y, selectedArea),
                         ))

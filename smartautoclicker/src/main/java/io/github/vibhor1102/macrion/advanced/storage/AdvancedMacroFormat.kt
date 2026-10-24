@@ -26,6 +26,7 @@ internal object AdvancedMacroFormat {
 
     fun encodeDraftMetadata(draft: AdvancedMacroDraft): JSONObject =
         JSONObject().put("name", draft.name).put("showInputs", draft.showInputs)
+            .also { metadata -> draft.referenceLayout?.let { metadata.put("referenceLayout", encodeReferenceLayout(it)) } }
             .put("imageTargets", JSONArray().also { images ->
                 draft.imageTargets.forEach { target ->
                     images.put(JSONObject().put("id", target.id).put("name", target.name)
@@ -66,6 +67,17 @@ internal object AdvancedMacroFormat {
                         .put("minConfidence", target.minConfidence))
                 }
             })
+
+    fun encodeReferenceLayout(layout: AdvancedReferenceLayout): JSONObject = JSONObject()
+        .put("width", layout.width).put("height", layout.height).put("policy", layout.policy).put("anchor", layout.anchor)
+
+    fun decodeReferenceLayout(metadata: JSONObject): AdvancedReferenceLayout? {
+        if (!metadata.has("referenceLayout")) return null
+        val value = metadata.get("referenceLayout") as? JSONObject ?: error("Invalid reference layout")
+        require(value.keys().asSequence().toSet() == setOf("width", "height", "policy", "anchor")) { "Invalid reference layout fields" }
+        return AdvancedReferenceLayout(geometryInteger(value, "width"), geometryInteger(value, "height"),
+            string(value, "policy"), string(value, "anchor")).also(::validateAdvancedReferenceLayout)
+    }
 
     fun decodeGestures(metadata: JSONObject): List<AdvancedGestureResource> {
         if (!metadata.has("gestures")) return emptyList()
@@ -297,6 +309,7 @@ internal object AdvancedMacroFormat {
     }
 
     fun validateDraft(draft: AdvancedMacroDraft) {
+        draft.referenceLayout?.let(::validateAdvancedReferenceLayout)
         require(draft.name.isNotBlank() && draft.name.length <= 160) { "A macro needs a name of at most 160 characters" }
         require(draft.source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Macro source is too large" }
         validateImageTargets(draft.imageTargets)

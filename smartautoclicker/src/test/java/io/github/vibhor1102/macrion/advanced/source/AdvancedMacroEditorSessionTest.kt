@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedGestureResource
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDocument
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroDraft
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedMacroStore
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingDeclaration
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedSettingValue
@@ -51,6 +52,24 @@ class AdvancedMacroEditorSessionTest {
     private val recordedStrokes = """[
         {"start": 0.0, "duration": 0.08, "path": {"nodes": [{"position": {"y": 20.0, "x": 10.0}}]}}
     ]"""
+
+    @Test fun `reference only edits are dirty and save as a clean fixed revision`() = runTest {
+        val store = AdvancedMacroStore(temporaryFolder.newFolder())
+        val original = store.create(draft())
+        val session = AdvancedMacroEditorSession(store, original.id, AnalysisService(), this,
+            StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            val reference = AdvancedReferenceLayout(100, 100, "fit", "bottom")
+            assertTrue(session.updateDraft(session.state.value.generation) { it.copy(referenceLayout = reference) })
+            assertTrue(session.dirty)
+            session.save()
+            runCurrent()
+            assertFalse(session.dirty)
+            assertEquals(reference, store.load(original.id).draft.referenceLayout)
+            assertEquals(original.revision + 1, store.load(original.id).revision)
+        } finally { session.closeAndDrain() }
+    }
 
     @Test
     fun `save completion is clean and idle despite gesture JSON serialization`() = runTest {

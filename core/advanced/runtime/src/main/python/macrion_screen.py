@@ -148,12 +148,32 @@ class Layout:
         return replace(self, **{key: value for key, value in (
             ("policy", policy), ("anchor", anchor), ("viewport", viewport)) if value is not _UNSET})
 
+    def _image_options(self):
+        # Each image retains its own capture resolution. Rebase this policy
+        # and anchor onto that image's geometry in the host; do not pretend
+        # every bitmap was captured at this layout's reference dimensions.
+        area = self.area
+        return dict(policy=self.policy, anchor=self.anchor, deviceWidth=self.device_width,
+                    deviceHeight=self.device_height, viewport=dict(left=area.left, top=area.top,
+                    right=area.right, bottom=area.bottom))
+
 
 _LAYOUT_ANCHORS = {
     "top_left": (0, 0), "top": (0.5, 0), "top_right": (1, 0),
     "left": (0, 0.5), "center": (0.5, 0.5), "right": (1, 0.5),
     "bottom_left": (0, 1), "bottom": (0.5, 1), "bottom_right": (1, 1),
 }
+
+
+def _make_layout(reference, width, height, reference_width, reference_height, policy, anchor, viewport):
+    use_saved = reference_width is None and reference_height is None
+    if (reference_width is None) != (reference_height is None):
+        raise ValueError("Supply both reference width and height, or omit both")
+    saved = reference if use_saved and reference is not None else {}
+    return Layout(saved.get("width", width) if use_saved else reference_width,
+                  saved.get("height", height) if use_saved else reference_height, width, height,
+                  saved.get("policy", "shorter_edge") if policy is _UNSET else policy,
+                  saved.get("anchor", "center") if anchor is _UNSET else anchor, viewport)
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +183,7 @@ class Template:
     similarity: float = 0.7
     scale: float = 1.0
     color_tolerance: float | None = None
+    layout: Layout | None = None
 
     def __post_init__(self):
         if not isinstance(self.resource, str) or not self.resource:
@@ -171,10 +192,12 @@ class Template:
         _finite(self.scale, "Template scale", 0, 16, exclusive_minimum=True)
         if self.color_tolerance is not None:
             _finite(self.color_tolerance, "Color tolerance", 0, 100)
+        if self.layout is not None and not isinstance(self.layout, Layout):
+            raise ValueError("Use a Layout for template coordinate mapping")
 
-    def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
+    def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
         values = {key: value for key, value in (
-            ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance)) if value is not _UNSET}
+            ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance), ("layout", layout)) if value is not _UNSET}
         return replace(self, **values)
 
 
@@ -194,20 +217,26 @@ class Match:
         return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
 
 
-def _find(capabilities, image, region, similarity, scale, color_tolerance, limit, frame=None, dimensions=None):
+def _find(capabilities, image, region, similarity, scale, color_tolerance, limit, frame=None, dimensions=None,
+          layout=_UNSET, default_layout=None):
     # Match Macrorify: a configured Template's settings take precedence over
     # per-search matching options, including its defaults. Regions/limits still
     # belong to the search. Use with_options() to create a changed Template.
     template = image if isinstance(image, Template) else Template(image).with_options(
-        similarity=similarity, scale=scale, color_tolerance=color_tolerance)
+        similarity=similarity, scale=scale, color_tolerance=color_tolerance, layout=layout)
     if region is not None and not isinstance(region, Bounds):
         raise ValueError("Use Bounds for an explicit region in actual screen pixels")
     if type(limit) is not int or not 1 <= limit <= 256:
         raise ValueError("Image result limit must be an integer from 1 to 256")
+    mapping = template.layout
+    if mapping is None and default_layout is not None:
+        mapping = default_layout()
+    if mapping is not None and dimensions is not None and (mapping.device_width, mapping.device_height) != dimensions:
+        raise ValueError("This Layout was created for different Frame dimensions")
     result = capabilities.find_images(template.resource, similarity=float(template.similarity), scale=float(template.scale),
         color_tolerance=None if template.color_tolerance is None else float(template.color_tolerance),
         region=None if region is None else dict(left=region.left, top=region.top, right=region.right, bottom=region.bottom),
-        limit=limit, frame=frame)
+        limit=limit, frame=frame, layout=None if mapping is None else mapping._image_options())
     if not isinstance(result, dict) or set(result) != {"width", "height", "matches"}:
         raise CapabilityError("Image search returned invalid observation metadata")
     width, height = result["width"], result["height"]
@@ -263,13 +292,14 @@ class Frame:
     not reserve an execution turn or stop other routines from capturing.
     """
 
-    def __init__(self, capabilities, frame_id, width, height):
+    def __init__(self, capabilities, frame_id, width, height, reference=None):
         self._capabilities = capabilities
         self._id = frame_id
         self._width, self._height = width, height
         self._lock = threading.RLock()
         self._closed = False
         self._entered = False
+        self._reference = None if reference is None else dict(reference)
 
     @property
     def width(self):
@@ -308,11 +338,11 @@ class Frame:
         """Read the RGB color at an actual screenshot pixel index."""
         return self.pixels([x if isinstance(x, Point) and y is None else (x, y)])[0]
 
-    def layout(self, reference_width, reference_height, *, policy="shorter_edge", anchor="center", viewport=None):
+    def layout(self, reference_width=None, reference_height=None, *, policy=_UNSET, anchor=_UNSET, viewport=None):
         """Create a mapping for this picture's dimensions without another capture."""
         with self._lock:
             self._require_open()
-            return Layout(reference_width, reference_height, self.width, self.height, policy, anchor, viewport)
+            return _make_layout(self._reference, self.width, self.height, reference_width, reference_height, policy, anchor, viewport)
 
     def pixels(self, points):
         """Read 1–1024 actual pixel positions from this same captured picture."""
@@ -333,18 +363,19 @@ class Frame:
             colors = self._capabilities.frame_pixels(self._id, detached)
             return [PixelColor((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) for rgb in colors]
 
-    def find(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
+    def find(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
         """Find the best image in this picture. Template settings take precedence."""
         hits = self.find_multi(image, region=region, similarity=similarity, scale=scale,
-                             color_tolerance=color_tolerance, limit=1)
+                             color_tolerance=color_tolerance, limit=1, layout=layout)
         return hits[0] if hits else None
 
-    def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
+    def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256, layout=_UNSET):
         """Find separate, non-overlapping image occurrences, best score first."""
         with self._lock:
             self._require_open()
             return _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit,
-                         frame=self._id, dimensions=(self.width, self.height))
+                         frame=self._id, dimensions=(self.width, self.height), layout=layout,
+                         default_layout=(lambda: self.layout()) if self._reference is not None else None)
 
     def close(self):
         """Release captured pixels, including after Stop or group cancellation."""
@@ -364,35 +395,46 @@ class Frame:
 class Screen:
     """The live screen capture source for this macro run."""
 
-    def __init__(self, capabilities):
+    def __init__(self, capabilities, reference=None):
         self._capabilities = capabilities
+        self._reference = None if reference is None else dict(reference)
+        self._cached_layout = None
 
-    def layout(self, reference_width, reference_height, *, policy="shorter_edge", anchor="center", viewport=None):
+    def layout(self, reference_width=None, reference_height=None, *, policy=_UNSET, anchor=_UNSET, viewport=None):
         """Create a mapping from the loaded display's metadata, without capturing pixels."""
         width, height = self._capabilities.screen_dimensions()
-        return Layout(reference_width, reference_height, width, height, policy, anchor, viewport)
+        return _make_layout(self._reference, width, height, reference_width, reference_height, policy, anchor, viewport)
 
-    def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None):
+    def _image_layout(self):
+        if self._reference is None:
+            return None
+        if self._cached_layout is None:
+            self._cached_layout = self.layout()
+        return self._cached_layout
+
+    def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None):
         """Configure reusable defaults. Scale multiplies automatic display scaling."""
         self._capabilities.require_owned_target(resource)
-        return Template(resource, similarity, scale, color_tolerance)
+        return Template(resource, similarity, scale, color_tolerance, layout)
 
-    def find(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
+    def find(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
         """Find the best match, optionally waiting on current pictures. Times are seconds."""
         hits = self.find_multi(image, region=region, similarity=similarity, scale=scale,
-                             color_tolerance=color_tolerance, limit=1, timeout=timeout, scan_rate=scan_rate)
+                             color_tolerance=color_tolerance, limit=1, timeout=timeout, scan_rate=scan_rate, layout=layout)
         return hits[0] if hits else None
 
-    def find_multi(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256):
+    def find_multi(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256, layout=_UNSET):
         """Return separate occurrences from the first successful current picture."""
         return self._capabilities.wait_for_scans(
-            lambda: _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit),
+            lambda: _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit,
+                          layout=layout, default_layout=self._image_layout),
             timeout, scan_rate) or []
 
-    def wait(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET):
+    def wait(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
         """Wait for disappearance, matching Macrorify Region.wait; return a boolean."""
         return bool(self._capabilities.wait_for_scans(
-            lambda: not _find(self._capabilities, image, region, similarity, scale, color_tolerance, 1),
+            lambda: not _find(self._capabilities, image, region, similarity, scale, color_tolerance, 1,
+                              layout=layout, default_layout=self._image_layout),
             timeout, scan_rate))
 
     def capture(self):
@@ -401,4 +443,4 @@ class Screen:
         # wins over the host's successful capture reply.
         frame_id = uuid.uuid4().hex
         width, height = self._capabilities.capture_frame(frame_id)
-        return Frame(self._capabilities, frame_id, width, height)
+        return Frame(self._capabilities, frame_id, width, height, self._reference)

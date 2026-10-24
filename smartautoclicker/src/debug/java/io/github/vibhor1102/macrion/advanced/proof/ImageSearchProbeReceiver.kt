@@ -9,6 +9,8 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.util.Log
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
+import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
@@ -95,6 +97,23 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
                     val hit = search(width = 20, height = 16).single()
                     record("scaled template dimensions and center", hit.size.x == 20 && hit.size.y == 16 &&
                         hit.position.x == 32 && hit.position.y == 29)
+                    val geometry = AdvancedImageGeometry(48, 24, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 5, 30, 20))
+                    fun mapped(anchor: String): ScreenImageSearchOptions {
+                        val layout = JSONObject().put("deviceWidth", 96).put("deviceHeight", 64)
+                            .put("policy", "fit").put("anchor", anchor).put("viewport", JSONObject()
+                                .put("left", 0).put("top", 0).put("right", 96).put("bottom", 64))
+                        val request = JSONObject().put("target", "synthetic").put("similarity", 0.99).put("scale", 1.0)
+                            .put("color_tolerance", JSONObject.NULL).put("limit", 1).put("layout", layout)
+                        return resolveScreenImageSearch(request, geometry, 10, 8, 96, 64)
+                    }
+                    val centered = mapped("center")
+                    val centeredHits = detector.findImages(pattern, centered.width, centered.height, centered.region, 0.99, null, 1)
+                    record("fit layout aligns template scaling and saved search region", centeredHits.singleOrNull()?.position?.let {
+                        it.x == 32 && it.y == 29
+                    } == true)
+                    val bottom = mapped("bottom")
+                    record("anchored search region keeps actual global coordinates", detector.findImages(pattern, bottom.width,
+                        bottom.height, bottom.region, 0.99, null, 1).isEmpty())
                 } finally { detector.releaseScreenBitmap(screen) }
             } finally { scaled.recycle() }
         } finally {
