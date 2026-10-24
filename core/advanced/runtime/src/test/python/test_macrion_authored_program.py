@@ -129,6 +129,33 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_screen_frame_and_pixel_types_work_from_the_implicit_macro_and_sdk_imports(self):
+        def reply(operation, payload):
+            if operation == "capture_frame":
+                return {"frame": payload["frame"], "width": 10, "height": 20}
+            if operation == "frame_pixels":
+                return {"colors": [0x123456]}
+            self.assertEqual("release_frame", operation)
+            return {"released": True}
+
+        result, output, bridge = self.run_program('''
+            from macrion import Screen, Frame, PixelColor
+            def inspect():
+                assert isinstance(macro.screen, Screen)
+                with macro.screen.capture() as frame:
+                    assert isinstance(frame, Frame)
+                    color = frame.pixel(1, 2)
+                    assert isinstance(color, PixelColor)
+                    assert color.red == 18 and color.green == 52 and color.blue == 86
+                    macro.report(str(color))
+                assert frame.closed
+            macro.start_routine("Inspect", inspect)
+        ''', Bridge(reply))
+        self.assertEqual("completed", result["status"], output.errors)
+        self.assertEqual(["#123456"], output.messages)
+        self.assertEqual(["capture_frame", "frame_pixels", "release_frame"], [op for op, _ in bridge.requests])
+        self.assertEqual({}, bridge.pending)
+
     def test_real_import_works_in_peers_and_sdk_module_is_restored_after_drain(self):
         previous = object()
         with patch.dict(sys.modules, {"macrion": previous}):

@@ -21,6 +21,10 @@ class AdvancedPythonApiTest {
         assertEquals("check_images(images, predicate) → dict[str, Any] | None",
             api.members.single { it.name == "check_images" }.signature)
         assertFalse(api.members.single { it.name == "GroupCancelled" }.callable)
+        val screen = api.members.single { it.name == "screen" }
+        assertFalse(screen.callable)
+        assertEquals("Screen", screen.signature)
+        assertEquals(PythonApiCompletionEdit(6, 8, "screen", 12), screen.completion("macro.sc", 8, 2))
         assertFalse(api.members.any { it.name == "_Macro" })
     }
 

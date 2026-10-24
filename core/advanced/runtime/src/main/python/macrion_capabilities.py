@@ -33,6 +33,37 @@ class Capabilities:
     def detect_image(self, target, *, threshold=None, region=None):
         return self._detect_target("image", target, threshold=threshold, region=region)
 
+    def capture_frame(self, frame_id):
+        try:
+            result = self._request("capture_frame", {"frame": frame_id})
+            if (not isinstance(result, dict) or set(result) != {"frame", "width", "height"}
+                    or result["frame"] != frame_id
+                    or any(type(result[key]) is not int or not 0 < result[key] <= _MAX_REGION_COORDINATE
+                           for key in ("width", "height"))):
+                raise CapabilityError("Host capture returned invalid Frame metadata")
+            return result["width"], result["height"]
+        except BaseException:
+            try:
+                self.release_frame(frame_id)
+            except Exception:
+                pass  # Preserve the primary error; session teardown releases all retained frames.
+            raise
+
+    def release_frame(self, frame_id):
+        result = self._request("release_frame", {"frame": frame_id}, cleanup=True)
+        if not isinstance(result, dict) or result != {"released": True} or result["released"] is not True:
+            raise CapabilityError("Host did not release the Frame")
+
+    def frame_pixels(self, frame_id, points):
+        result = self._request("frame_pixels", {"frame": frame_id, "points": points})
+        if not isinstance(result, dict) or set(result) != {"colors"}:
+            raise CapabilityError("Host pixel read did not return colors")
+        colors = result["colors"]
+        if (not isinstance(colors, list) or len(colors) != len(points)
+                or any(type(rgb) is not int or not 0 <= rgb <= 0xFFFFFF for rgb in colors)):
+            raise CapabilityError("Host pixel read returned invalid RGB values")
+        return colors
+
     def detect_color(self, target, *, threshold=None, region=None):
         return self._detect_target("color", target, threshold=threshold, region=region)
 
@@ -328,21 +359,27 @@ class Capabilities:
         # original region dictionary changes before the host request completes.
         return dict(region)
 
-    def _request(self, operation, payload):
+    def _request(self, operation, payload, *, cleanup=False):
         runtime = self._runtime
         bridge = self._bridge
-        runtime.checkpoint()
+        if not cleanup:
+            runtime.checkpoint()
         request_id = bridge.submit(operation, json.dumps(payload, allow_nan=False))
         try:
             while True:
-                runtime.checkpoint()
+                if not cleanup:
+                    runtime.checkpoint()
                 envelope_text = bridge.poll(request_id, 20)
                 if envelope_text is not None:
                     # Cancellation takes precedence over a concurrently delivered success.
-                    runtime.checkpoint()
+                    if not cleanup:
+                        runtime.checkpoint()
                     return self._decode(envelope_text)
                 # Also yield Python execution if the Java polling bridge returned immediately.
-                runtime.sleep(0.002)
+                if cleanup:
+                    time.sleep(0.002)
+                else:
+                    runtime.sleep(0.002)
         except (GroupCancelled, MacroStopped):
             bridge.cancel(request_id)
             # Rechecking the cancelled token here would bypass the host drain.

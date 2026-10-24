@@ -1,7 +1,46 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
-from typing import Any, Callable, ContextManager, Mapping, TypedDict
+from typing import Any, Callable, ContextManager, Mapping, Sequence, TypedDict
 
-__all__ = ["macro"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor"]
+
+class PixelColor:
+    """An RGB sample with separate integer channels from 0 to 255."""
+    def __init__(self, red: int, green: int, blue: int) -> None: ...
+    @property
+    def red(self) -> int: ...
+    @property
+    def green(self) -> int: ...
+    @property
+    def blue(self) -> int: ...
+    @property
+    def rgb(self) -> int: ...
+    def __str__(self) -> str: ...
+
+class Frame:
+    """One fixed screenshot, independent of later captures. Close it or use a with block."""
+    @property
+    def width(self) -> int: ...
+    @property
+    def height(self) -> int: ...
+    @property
+    def closed(self) -> bool: ...
+    def __enter__(self) -> Frame: ...
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool: ...
+    def pixel(self, x: int, y: int) -> PixelColor:
+        """Read an actual raster pixel by its integer x/y indices. Return red, green, blue and rgb properties; this never captures a newer screen."""
+        ...
+    def pixels(self, points: Sequence[tuple[int, int]]) -> list[PixelColor]:
+        """Read 1–1024 actual raster positions from the same picture in one request."""
+        ...
+    def close(self) -> None:
+        """Release the captured pixels. Safe to call again; later reads fail instead of recapturing."""
+        ...
+
+class Screen:
+    """The live screen source for this macro run."""
+    def capture(self) -> Frame:
+        """Retain a current screenshot: with macro.screen.capture() as frame: ... . Leaving the block releases its pixels, including during errors or cancellation."""
+        ...
 
 class _Region(TypedDict):
     left: int
@@ -12,6 +51,10 @@ class _Region(TypedDict):
 class _GroupCancelled(Exception): ...
 class _Macro:
     GroupCancelled: type[_GroupCancelled]
+    @property
+    def screen(self) -> Screen:
+        """The live screen source. Capture a Frame to inspect one fixed picture."""
+        ...
     def start_routine(self, name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
         """Start an independent parallel routine. It survives the calling group and ends with this macro run. Extra arguments are passed to function."""
         ...

@@ -65,6 +65,13 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
 
         source("macro.")
         record("Sora implicit macro completion", completions().any { it.label.toString() == "tap" })
+        source("macro.screen.")
+        record("Sora typed Screen completion", completions().any { it.label.toString() == "capture" })
+        source("with macro.screen.capture() as frame:\n    frame.pi")
+        record("Sora context-managed Frame completion", completions().any { it.label.toString() == "pixel" })
+        source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")
+        val colorMembers = completions().map { it.label.toString() }
+        record("Sora typed pixel channel completion", colorMembers.containsAll(listOf("red", "rgb")))
         source("macro.detect_image(\"Sta")
         val resource = completions().singleOrNull { it.label.toString() == "Start battle" }
         onEditorThread { resource?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }

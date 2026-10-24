@@ -68,6 +68,27 @@ class PythonWorkerCapabilitiesTest {
     }
 
     @Test
+    fun `retained frame operations cross the worker boundary with exact ownership and pixel values`() {
+        val submitted = ConcurrentLinkedQueue<Triple<Long, String, String>>()
+        val bridge = bridge(submitRequest = { id, operation, payload -> submitted.add(Triple(id, operation, payload)) })
+        val frame = "1".repeat(32)
+        val operations = listOf(
+            Triple("capture_frame", "{\"frame\":\"$frame\"}", "{\"frame\":\"$frame\",\"width\":100,\"height\":200}"),
+            Triple("frame_pixels", "{\"frame\":\"$frame\",\"points\":[[12,34]]}", "{\"colors\":[16711680]}"),
+            Triple("release_frame", "{\"frame\":\"$frame\"}", "{\"released\":true}"),
+        )
+        operations.forEach { (operation, payload, result) ->
+            val id = offMain { bridge.submit(operation, payload) }
+            assertEquals(Triple(id, operation, payload), submitted.last())
+            complete(bridge, id, "ok", result)
+            val reply = JSONObject(offMain { bridge.poll(id, 0) }!!)
+            assertEquals("ok", reply.getString("status"))
+            assertEquals(result, reply.getString("message"))
+            offMain { bridge.forget(id) }
+        }
+    }
+
+    @Test
     fun `all device action payloads cross the actual worker boundary and return their outcomes`() {
         val submitted = ConcurrentLinkedQueue<Triple<Long, String, String>>()
         val bridge = bridge(submitRequest = { id, operation, payload -> submitted.add(Triple(id, operation, payload)) })

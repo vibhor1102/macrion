@@ -25,7 +25,9 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                     }
                 val documentation = lines.getOrNull(index + 1)?.trim()?.takeIf { it.startsWith("\"\"\"") }
                     ?.removeSurrounding("\"\"\"").orEmpty()
-                add(PythonApiMember(name, "$name($parameters) → ${match.groupValues[3]}", true, documentation))
+                val property = lines.getOrNull(index - 1)?.trim() == "@property"
+                val signature = if (property) match.groupValues[3] else "$name($parameters) → ${match.groupValues[3]}"
+                add(PythonApiMember(name, signature, !property, documentation))
             }
             ATTRIBUTE.matchEntire(line)?.let { match ->
                 add(PythonApiMember(match.groupValues[1], match.groupValues[2], false))

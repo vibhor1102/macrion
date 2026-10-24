@@ -18,6 +18,7 @@ import types
 
 from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import GroupCancelled, MacroStopped, Runtime
+from macrion_screen import Screen, Frame, PixelColor
 
 
 _MAX_SOURCE_LENGTH = 128_000
@@ -71,6 +72,11 @@ class _Macro:
         self._capabilities = capabilities
         self._settings = dict(settings)
         self._output = output
+        self._screen = Screen(capabilities)
+
+    @property
+    def screen(self):
+        return self._screen
 
     def start_routine(self, name, function, /, *args, **kwargs):
         return self._runtime.start_routine(name, self._body(function), *args, **kwargs)
@@ -241,7 +247,8 @@ def run_source(source, snapshot_json, output, bridge):
         module.macro = macro
         sdk = types.ModuleType("macrion")
         sdk.macro = macro
-        sdk.__all__ = ["macro"]
+        sdk.Screen, sdk.Frame, sdk.PixelColor = Screen, Frame, PixelColor
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 
 /** Screen operations share one capture lane and one gesture lane for the loaded macro. */
 internal class ScreenProofCapabilities(
@@ -63,6 +64,7 @@ internal class ScreenProofCapabilities(
     private val gestures = ownedGestures.associateBy { it.id }
     private val deviceActions = AdvancedDeviceActions(actions)
     private val nativeMutex = Mutex()
+    private val retainedFrames = RetainedScreenFrames()
     private val gestureMutex = Mutex()
     private var detector: ImageDetector? = null
     private var closed = false
@@ -140,6 +142,7 @@ internal class ScreenProofCapabilities(
     override suspend fun execute(operation: String, payload: String): String {
         val arguments = JSONObject(payload)
         return when (operation) {
+            "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)
             "detect_images" -> detectImages(arguments)
             "detect_color" -> detectColor(arguments)
@@ -165,6 +168,56 @@ internal class ScreenProofCapabilities(
                 check(!closed) { "The macro session has ended." }
             }
             else -> throw IllegalArgumentException("Unsupported diagnostic operation: $operation")
+        }
+    }
+
+    /** Retained copies never hold the recorder or detector while the author inspects them. */
+    private suspend fun frameOperation(operation: String, arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            val keys = if (operation == "frame_pixels") setOf("frame", "points") else setOf("frame")
+            require(arguments.keys().asSequence().toSet() == keys) { "Unsupported Frame request options." }
+            val id = arguments.get("frame") as? String ?: error("A Frame request needs a frame ID.")
+            RetainedScreenFrames.validateId(id)
+            // Release must remain available during cancellation cleanup. Session close
+            // also releases everything if the worker/transport is no longer available.
+            if (operation == "release_frame") {
+                retainedFrames.release(id)
+                return@withLock JSONObject().put("released", true).toString()
+            }
+            detectionCheckpoint()
+            check(initialized) { "The screen session is not ready." }
+            if (operation == "capture_frame") {
+                val source = acquireScreenFrame()
+                val copy = retainedFrames.retain(id, source)
+                try {
+                    detectionCheckpoint()
+                    return@withLock JSONObject().put("frame", id).put("width", copy.width).put("height", copy.height).toString()
+                } catch (error: Throwable) {
+                    retainedFrames.release(id)
+                    throw error
+                }
+            }
+            val frame = retainedFrames.get(id)
+            val points = arguments.get("points") as? JSONArray ?: error("Frame points must be a list.")
+            require(points.length() in 1..1024) { "Read from 1 to 1024 pixels at a time." }
+            val positions = (0 until points.length()).map { index ->
+                val point = points.get(index) as? JSONArray ?: error("A pixel position needs x and y.")
+                require(point.length() == 2) { "A pixel position needs exactly x and y." }
+                fun coordinate(axis: Int, limit: Int): Int {
+                    val value = point.get(axis)
+                    require(value is Int || value is Long) { "Pixel indices must be whole numbers." }
+                    val number = (value as Number).toLong()
+                    require(number in 0 until limit.toLong()) { "Pixel indices must be inside this Frame." }
+                    return number.toInt()
+                }
+                coordinate(0, frame.width) to coordinate(1, frame.height)
+            }
+            val colors = JSONArray()
+            for ((x, y) in positions) {
+                detectionCheckpoint()
+                colors.put(frame.getPixel(x, y) and 0x00FFFFFF)
+            }
+            JSONObject().put("colors", colors).toString()
         }
     }
 
@@ -424,11 +477,7 @@ internal class ScreenProofCapabilities(
     ): T {
         check(initialized) { "The image detection engine is not ready." }
         val activeDetector = checkNotNull(detector) { "The image detection engine is not ready." }
-        val frame = checkNotNull(recorder.acquireLatestBitmap()) { "Screen capture did not provide a frame." }
-        check(frame.width == dimensions.x && frame.height == dimensions.y) {
-            "Capture geometry changed; start the screen proof again."
-        }
-        detectionCheckpoint()
+        val frame = acquireScreenFrame()
         return try {
             // The native implementation pins the bitmap during setup. Attempt its release
             // even if setup itself throws after obtaining that pin.
@@ -437,6 +486,16 @@ internal class ScreenProofCapabilities(
         } finally {
             activeDetector.releaseScreenBitmap(frame)
         }
+    }
+
+    /** Only use while holding nativeMutex; the recorder may reuse this bitmap next time. */
+    private suspend fun acquireScreenFrame(): Bitmap {
+        val frame = checkNotNull(recorder.acquireLatestBitmap()) { "Screen capture did not provide a frame." }
+        check(frame.width == dimensions.x && frame.height == dimensions.y) {
+            "Capture geometry changed; start the macro again."
+        }
+        detectionCheckpoint()
+        return frame
     }
 
     private fun imageMatch(result: DetectionResult, frame: Bitmap, image: ImageCheck): Any {
@@ -531,6 +590,7 @@ internal class ScreenProofCapabilities(
         nativeMutex.withLock {
             if (closed) return@withLock
             closed = true
+            retainedFrames.close()
             detector?.close()
             detector = null
             targets.values.forEach(Bitmap::recycle)
