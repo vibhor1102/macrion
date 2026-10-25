@@ -519,21 +519,21 @@ class _Macro:
         ...
     @overload
     def execution_group(self, name: str, policy: Literal["wait", "cancel", "concurrent"] = "wait", entry_check: None = None) -> ExecutionGroup[None]:
-        """Coordinate a screen-action sequence: wait (default), cancel, or concurrent. Standalone actions automatically take their own Wait turn; use a group to keep a sequence together. An optional entry_check runs once after admission; guard actions with allowed or entry_result. Without a check, allowed is True and entry_result is None."""
+        """Coordinate a screen-action sequence: wait (default), cancel, or concurrent. Standalone actions automatically take their own Wait turn; use a group to keep a sequence together. An optional synchronous entry_check runs once after admission; guard actions with allowed or entry_result. Async/generator entry functions are rejected before scheduling. Without a check, allowed is True and entry_result is None."""
         ...
     @overload
     def execution_group(self, name: str, policy: Literal["wait", "cancel", "concurrent"] = "wait", *, entry_check: Callable[[], _Result]) -> ExecutionGroup[_Result]:
-        """Recheck on admission and retain the predicate's original return value in entry_result. Check entry_result is not None before accessing a match; allowed alone cannot narrow another field's type. Cancelled groups raise macro.GroupCancelled after owned children drain."""
+        """Recheck on admission and retain the synchronous predicate's original return value in entry_result. Check entry_result is not None before accessing a match; allowed alone cannot narrow another field's type. Async/generator entry functions are rejected before scheduling or cancellation of active work; returned deferred work is an error, never a successful condition. Cancelled groups raise macro.GroupCancelled after owned children drain."""
         ...
     @overload
     def execution_group(self, name: str, policy: Literal["wait", "cancel", "concurrent"], entry_check: Callable[[], _Result]) -> ExecutionGroup[_Result]:
         """The entry check can also be passed as the third positional argument; it retains the same result type and cancellation behavior."""
         ...
     def check(self, predicate: Callable[[], _Result]) -> _Result:
-        """Evaluate a synchronous predicate once and return its value, with cancellation checks."""
+        """Evaluate a synchronous predicate once and return its unchanged value, with cancellation checks. Use an ordinary def or lambda. Async/generator functions and returned awaitables/generators raise TypeError rather than being treated as successful conditions; their deferred work is not executed."""
         ...
     def wait_for(self, predicate: Callable[[], _Result], timeout: float, poll_interval: float = 0.02) -> _Result | None:
-        """Check immediately, then poll until predicate returns a truthy value or timeout expires. Durations are seconds; return the successful value or None."""
+        """Check immediately, then poll a synchronous predicate until it returns a truthy value or timeout expires. Durations are seconds; return the successful value or None. Async/generator callbacks or returned deferred work raise TypeError, not a successful observation or ordinary timeout. Stop/cancellation remains distinct."""
         ...
     def sleep(self, seconds: float) -> None:
         """Wait for seconds without blocking other routines. Stop and group cancellation interrupt this wait."""

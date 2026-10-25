@@ -2313,13 +2313,13 @@ macro.start_routine("Observe", observe)
 
     def test_combined_predicate_cannot_return_unexecuted_async_or_generator_work(self):
         definitions = (
-            'async def condition(found):\n    return True',
-            'def condition(found):\n    yield True',
-            'async def condition(found):\n    yield True',
-            'class Deferred:\n    def __await__(self):\n        yield True\n'
-            'def condition(found):\n    return Deferred()',
+            ('async def condition(found):\n    return True', 0),
+            ('def condition(found):\n    yield True', 0),
+            ('async def condition(found):\n    yield True', 0),
+            ('class Deferred:\n    def __await__(self):\n        yield True\n'
+             'def condition(found):\n    return Deferred()', 1),
         )
-        for definition in definitions:
+        for definition, expected_requests in definitions:
             with self.subTest(definition=definition):
                 source = definition + '''
 def play():
@@ -2334,7 +2334,34 @@ macro.start_routine("Play", play)
                 self.assertEqual([], output.messages)
                 self.assertEqual(1, len(output.errors))
                 self.assertIn("synchronously", output.errors[0])
-                self.assertEqual(1, len(bridge.requests))
+                self.assertEqual(expected_requests, len(bridge.requests))
+
+    def test_checks_waits_and_entry_checks_never_accept_unexecuted_deferred_conditions(self):
+        definitions = (
+            'async def condition():\n    macro.report("Deferred body ran")\n    return True',
+            'def condition():\n    macro.report("Deferred body ran")\n    yield True',
+            'async def condition():\n    macro.report("Deferred body ran")\n    yield True',
+            'class Deferred:\n    def __await__(self):\n        macro.report("Deferred body ran")\n        yield True\n'
+            'def condition():\n    return Deferred()',
+            'async def deferred():\n    macro.report("Deferred body ran")\n    return True\n'
+            'def condition():\n    return deferred()',
+        )
+        operations = (
+            'macro.check(condition)',
+            'macro.wait_for(condition, timeout=0)',
+            'with macro.execution_group("Entry", entry_check=condition):\n        macro.tap(10, 20)',
+        )
+        for definition in definitions:
+            for operation in operations:
+                with self.subTest(definition=definition, operation=operation):
+                    source = definition + '\ndef play():\n    ' + operation + '\n    macro.report("Invalid condition accepted")\n'
+                    source += 'macro.start_routine("Play", play)\n'
+                    result, output, bridge = self.run_program(source)
+                    self.assertEqual("error", result["status"])
+                    self.assertEqual([], output.messages)
+                    self.assertEqual([], bridge.requests)
+                    self.assertEqual(1, len(output.errors))
+                    self.assertIn("synchronously", output.errors[0])
 
     def test_prepared_fresh_match_proof_taps_the_entry_match_and_observes_done(self):
         ready_checks = 0

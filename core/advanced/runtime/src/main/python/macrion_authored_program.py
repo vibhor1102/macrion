@@ -8,7 +8,6 @@ alpha. Ordinary Python remains ordinary Python; the facade owns explicit peers,
 execution groups and calls to host-owned Android capabilities.
 """
 
-import inspect
 import builtins
 from contextlib import nullcontext
 import json
@@ -20,6 +19,7 @@ import types
 
 from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import ExecutionGroup, GroupCancelled, MacroStopped, Runtime, WorkHandle
+from macrion_runtime import _require_synchronous_result, _validate_condition
 from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout, Insets, ScreenInfo
 from macrion_touch import SwipePoint, swipe_paths
 from macrion_clipboard import Clipboard
@@ -147,28 +147,19 @@ class _Macro:
 
     def check_images(self, images, predicate):
         """Return one current image batch when an ordinary Python condition holds."""
-        if not callable(predicate):
-            raise TypeError("A screen condition predicate must be callable")
+        _validate_condition(predicate)
         matches = self._capabilities.detect_images(images)
         return self._check_matches(matches, predicate)
 
     def check_screen(self, checks, predicate):
         """Evaluate an ordinary condition over one current image/color/text/number batch."""
-        if not callable(predicate):
-            raise TypeError("A screen condition predicate must be callable")
-        if inspect.iscoroutinefunction(predicate) or inspect.isgeneratorfunction(predicate) or inspect.isasyncgenfunction(predicate):
-            raise TypeError("Screen condition predicates must execute synchronously")
+        _validate_condition(predicate)
         matches = self._capabilities.detect_screen(checks)
         return self._check_matches(matches, predicate)
 
     def _check_matches(self, matches, predicate):
         def evaluate():
-            result = predicate(matches)
-            if inspect.isawaitable(result) or inspect.isgenerator(result) or inspect.isasyncgen(result):
-                if inspect.iscoroutine(result) or inspect.isgenerator(result):
-                    result.close()
-                raise TypeError("Screen condition predicates must execute synchronously; returned asynchronous/generator work was not run")
-            return bool(result)
+            return bool(_require_synchronous_result(predicate(matches), "Screen condition predicates"))
 
         return matches if self._runtime.check(evaluate) else None
 
@@ -249,12 +240,7 @@ class _Macro:
             raise TypeError("A routine body must be callable")
 
         def call(*args, **kwargs):
-            result = function(*args, **kwargs)
-            if inspect.isawaitable(result) or inspect.isgenerator(result) or inspect.isasyncgen(result):
-                if inspect.iscoroutine(result) or inspect.isgenerator(result):
-                    result.close()
-                raise TypeError("Managed routine bodies must execute synchronously; returned asynchronous/generator work was not run")
-            return result
+            return _require_synchronous_result(function(*args, **kwargs), "Managed routine bodies")
 
         return call
 

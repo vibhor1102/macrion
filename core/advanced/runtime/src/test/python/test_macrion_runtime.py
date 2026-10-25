@@ -9,6 +9,7 @@ thread; hard Stop of the separate worker belongs to the existing host proof.
 """
 
 from pathlib import Path
+import inspect
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ from unittest.mock import patch
 
 # Gradle launches this file in isolated mode. Import only checked-in trusted code.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
-from macrion_runtime import GroupCancelled, Runtime
+from macrion_runtime import GroupCancelled, MacroStopped, Runtime
 from macrion_routine_proof import run_sample
 
 
@@ -835,6 +836,140 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertIs(fresh, runtime.wait_for(condition, timeout=0.2, poll_interval=0.005))
         self.assertEqual(3, len(attempts))
+
+    def test_conditions_reject_direct_and_wrapped_deferred_work_without_running_it(self):
+        runtime = self.runtime()
+        executed, created = [], []
+
+        async def coroutine():
+            executed.append("coroutine")
+            return True
+
+        def generator():
+            executed.append("generator")
+            yield True
+
+        async def async_generator():
+            executed.append("async generator")
+            yield True
+
+        class Awaitable:
+            def __await__(self):
+                executed.append("awaitable")
+                yield True
+
+        def wrapped(factory):
+            def condition():
+                value = factory()
+                created.append(value)
+                return value
+            return condition
+
+        callbacks = (coroutine, generator, async_generator, wrapped(coroutine), wrapped(generator),
+                     wrapped(async_generator), wrapped(Awaitable))
+        checks = (runtime.check, lambda predicate: runtime.wait_for(predicate, timeout=0),
+                  lambda predicate: runtime.wait_for_scans(predicate, timeout=0))
+        for callback in callbacks:
+            for check in checks:
+                with self.subTest(callback=callback, check=check), self.assertRaisesRegex(TypeError, "synchronously"):
+                    check(callback)
+        self.assertEqual([], executed)
+        for value in created:
+            if inspect.iscoroutine(value):
+                self.assertIsNone(value.cr_frame, "A rejected coroutine was left unclosed")
+            elif inspect.isgenerator(value):
+                self.assertIsNone(value.gi_frame, "A rejected generator was left unclosed")
+        observation = object()
+        self.assertIs(observation, runtime.check(lambda: observation))
+
+    def test_known_async_entry_is_rejected_before_it_can_cancel_an_active_group(self):
+        runtime = self.runtime()
+        entered, release = threading.Event(), threading.Event()
+        operations = []
+
+        def holder():
+            with runtime.execution_group("Valid work"):
+                entered.set()
+                self.await_signal(runtime, release, "Valid work was never released")
+                operations.append("valid work finished")
+
+        async def invalid_entry():
+            operations.append("async entry executed")
+            return True
+
+        def recovery():
+            with self.assertRaisesRegex(TypeError, "synchronously"):
+                with runtime.execution_group("Invalid recovery", policy="cancel", entry_check=invalid_entry):
+                    runtime.action("Must never run", fn=lambda: operations.append("invalid action"))
+            operations.append("invalid recovery refused")
+            release.set()
+            with runtime.execution_group("Later valid turn"):
+                runtime.action("Allowed", fn=lambda: operations.append("later input"))
+
+        holder_handle = runtime.start_routine("Holder", holder)
+        self.assertTrue(entered.wait(2))
+        runtime.start_routine("Recovery", recovery)
+        self.finish(runtime)
+        self.assertEqual("completed", holder_handle.status)
+        self.assertEqual(["invalid recovery refused", "valid work finished", "later input"], operations)
+
+    def test_stop_takes_precedence_while_rejected_coroutine_results_are_still_closed(self):
+        runtime = self.runtime()
+
+        async def deferred():
+            self.fail("Deferred condition executed")
+
+        returned = deferred()
+
+        def stop_then_return():
+            runtime.stop_macro()
+            return returned
+
+        with self.assertRaises(MacroStopped):
+            runtime.check(stop_then_return)
+        self.assertIsNone(returned.cr_frame)
+        self.finish(runtime, "stopped")
+
+    def test_cancelled_deferred_entry_releases_its_turn_without_publishing_a_result(self):
+        runtime = self.runtime()
+        contexts, deferred_results, operations = [], [], []
+
+        async def deferred():
+            self.fail("Deferred condition executed")
+
+        def entry():
+            contexts[0].token.cancel()
+            value = deferred()
+            deferred_results.append(value)
+            return value
+
+        def routine():
+            context = runtime.execution_group("Invalid entry", entry_check=entry)
+            contexts.append(context)
+            with self.assertRaises(GroupCancelled):
+                with context:
+                    self.fail("An invalid cancelled entry admitted its body")
+            with runtime.execution_group("Later"):
+                runtime.action("Input", fn=lambda: operations.append("later input"))
+
+        runtime.start_routine("Observe", routine)
+        self.finish(runtime)
+        self.assertFalse(contexts[0].allowed)
+        self.assertIsNone(contexts[0].entry_result)
+        self.assertTrue(contexts[0].closed)
+        self.assertIsNone(deferred_results[0].cr_frame)
+        self.assertEqual(["later input"], operations)
+
+    def test_stop_during_a_predicate_does_not_become_a_secondary_validation_error(self):
+        runtime = self.runtime()
+
+        def stopped_validation():
+            runtime.stop_macro()
+            raise TypeError("A nested condition validator rejected its result")
+
+        with self.assertRaises(MacroStopped):
+            runtime.check(stopped_validation)
+        self.finish(runtime, "stopped")
 
     def test_scan_rate_counts_work_time_and_does_not_add_an_extra_full_interval(self):
         runtime = self.runtime()

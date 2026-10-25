@@ -11,6 +11,7 @@ not the final public authoring API.
 
 from contextlib import AbstractContextManager
 from typing import Generic, TypeVar
+import inspect
 import math
 import threading
 import time
@@ -18,6 +19,21 @@ import traceback
 
 
 _Result = TypeVar("_Result")
+
+
+def _validate_condition(predicate):
+    if not callable(predicate):
+        raise TypeError("A condition must be callable")
+    if inspect.iscoroutinefunction(predicate) or inspect.isgeneratorfunction(predicate) or inspect.isasyncgenfunction(predicate):
+        raise TypeError("Condition callbacks must execute synchronously")
+
+
+def _require_synchronous_result(result, description):
+    if inspect.isawaitable(result) or inspect.isgenerator(result) or inspect.isasyncgen(result):
+        if inspect.iscoroutine(result) or inspect.isgenerator(result):
+            result.close()
+        raise TypeError(f"{description} must execute synchronously; returned asynchronous/generator work was not run")
+    return result
 
 
 class GroupCancelled(BaseException):
@@ -86,8 +102,8 @@ class ExecutionGroup(AbstractContextManager, Generic[_Result]):
     def __init__(self, runtime, name, policy, entry_check):
         if policy not in ("wait", "cancel", "concurrent"):
             raise ValueError(f"Unknown execution policy: {policy}")
-        if entry_check is not None and not callable(entry_check):
-            raise TypeError("An entry check must be callable")
+        if entry_check is not None:
+            _validate_condition(entry_check)
         self.runtime = runtime
         self.name = name
         self.policy = policy
@@ -305,12 +321,16 @@ class Runtime:
             self._macro_token.event.wait(min(remaining, 0.02))
 
     def check(self, predicate):
-        if not callable(predicate):
-            raise TypeError("A condition must be callable")
         self.checkpoint()
-        result = predicate()
-        self.checkpoint()
-        return result
+        _validate_condition(predicate)
+        try:
+            result = predicate()
+            return _require_synchronous_result(result, "Condition callbacks")
+        finally:
+            # Validation disposes native coroutine/generator results before
+            # checking the token. Cancellation also takes precedence if a
+            # predicate or a nested screen-condition validator raised.
+            self.checkpoint()
 
     def wait_for(self, predicate, timeout, poll_interval=0.02):
         """Immediate check plus bounded polling, returning a fresh match or None."""
