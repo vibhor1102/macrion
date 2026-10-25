@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
@@ -24,12 +25,14 @@ class GameHost:
     def __init__(self, width, height, *, popup=False, crop_error=False, reward="1234", capture_error=False,
                  interrupt_battle=False, ignore_exit=False, copy_report=True, clipboard_success=True,
                  ready_after=0, ready_color=0x00CC00, results_title="Round Battle complete",
-                 change_results_after_observation=False, change_results_during_observation=False):
+                 change_results_after_observation=False, change_results_during_observation=False, watch_popups=False):
         self.width, self.height = width, height
         self.scale = min(width, height) / 720
         self.dx, self.dy = (width - 1280 * self.scale) / 2, (height - 720 * self.scale) / 2
         self.scene = "home"
         self.frames = {}
+        self.frame_owners = {}
+        self.lock = threading.RLock()
         self.captures = 0
         self.pending_popup = popup
         self.crop_error, self.reward, self.capture_error = crop_error, reward, capture_error
@@ -47,6 +50,7 @@ class GameHost:
         self.change_results_during_observation = change_results_during_observation
         self.readings = []
         self.input_observations = []
+        self.watch_popups = watch_popups
 
     def point(self, x, y):
         return int(self.dx + x * self.scale + .5), int(self.dy + y * self.scale + .5)
@@ -107,6 +111,10 @@ class GameHost:
                 region["top"] <= block["top"] < block["bottom"] <= region["bottom"]]
 
     def execute(self, operation, args):
+        with self.lock:
+            return self._execute(operation, args)
+
+    def _execute(self, operation, args):
         dimensions = dict(width=self.width, height=self.height)
         if operation == "screen_info":
             return envelope(dimensions)
@@ -120,9 +128,11 @@ class GameHost:
             if self.scene == "battle":
                 self.battle_captures += 1
             self.frames[args["frame"]] = self.current_picture()
+            self.frame_owners[args["frame"]] = threading.get_ident()
             return envelope(dict(dimensions, frame=args["frame"]))
         if operation == "release_frame":
             old = self.frames.pop(args["frame"], None)
+            self.frame_owners.pop(args["frame"], None)
             if old is not None and old["scene"] == "home" and self.pending_popup:
                 self.pending_popup = False
                 self.scene = "popup"
@@ -153,8 +163,8 @@ class GameHost:
             return envelope(dict(dimensions, blocks=blocks, alphabet="latin", numberFormat="auto"))
         if operation == "tap":
             x, y = args["x"], args["y"]
-            if self.frames:
-                raise AssertionError("An action used a retained screen instead of releasing its observation first")
+            if threading.get_ident() in self.frame_owners.values():
+                raise AssertionError("This routine used a retained screen instead of releasing its observation first")
             if self.scene == "popup":
                 assert (x, y) == self.point(550, 320), "Stale Home match was clicked through a popup"
                 self.scene = "home"
@@ -185,6 +195,9 @@ class GameHost:
             self.input_observations.append((action, self.battle_captures))
             return envelope(dict(completed=True))
         if operation == "read_setting":
+            if args["key"] == "watch_popups":
+                return envelope(dict(value=self.watch_popups))
+            assert args["key"] == "copy_report", "Unknown authored setting"
             return envelope(dict(value=self.copy_report))
         if operation == "clipboard_copy":
             if self.clipboard_success:
@@ -193,7 +206,7 @@ class GameHost:
         raise AssertionError(f"Unexpected capability: {operation}")
 
 
-class GameplayWorkflowTests(unittest.TestCase):
+class GameplayWorkflowCase(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -204,20 +217,24 @@ class GameplayWorkflowTests(unittest.TestCase):
         self.data.mkdir()
         self.runs = 0
 
-    def play(self, host):
+    def play(self, host, bridge=None):
         self.runs += 1
         logs = self.root / "logs" / str(self.runs)
         logs.mkdir(parents=True)
         metadata = dict(id="gameplay", name="Gameplay workflow", revision=self.runs,
-            targets=["home", "popup", "results", "return_home", "unit"], settings=dict(copy_report=True),
+            targets=["home", "popup", "results", "return_home", "unit"], settings=dict(copy_report=True, watch_popups=False),
             referenceLayout=dict(width=1280, height=720, policy="shorter_edge", anchor="center"),
             runtimeFiles=dict(dataDir=str(self.data), logDir=str(logs)))
-        bridge, output = Bridge(host.execute), Output()
+        bridge = Bridge(host.execute) if bridge is None else bridge
+        output = Output()
         result = run_project(str(self.sources), json.dumps(metadata), output, bridge)
         self.assertEqual({}, bridge._pending)
         self.assertEqual({}, host.frames)
+        self.assertEqual({}, host.frame_owners)
         return result, output, logs, bridge
 
+
+class GameplayWorkflowTests(GameplayWorkflowCase):
     def test_a_complete_cycle_composes_portable_matches_pixels_ocr_helpers_and_durable_reporting(self):
         for width, height in ((1280, 720), (2560, 1440), (1600, 720)):
             with self.subTest(display=(width, height)):

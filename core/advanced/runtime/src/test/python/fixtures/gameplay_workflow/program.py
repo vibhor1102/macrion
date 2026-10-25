@@ -2,11 +2,23 @@
 """Representative gameplay architecture, using synthetic resources rather than a user's game."""
 import json
 from pathlib import Path
+import threading
 import controls
 from observe import observe
 
 
-def play():
+watch_popups = macro.setting("watch_popups")
+finished = threading.Event()
+
+
+def popup_watcher():
+    while not finished.is_set():
+        if macro.screen.find("popup") is not None:
+            controls.close_popup()
+        macro.sleep(.01)
+
+
+def play_cycle():
     layout = macro.screen.layout()
     expected = int(20 * layout.scale + .5)
     if macro.screen.template_size("unit") != (expected, expected):
@@ -18,7 +30,12 @@ def play():
     for _ in range(12):
         view = observe()
         if view.popup is not None:
-            controls.close_popup()
+            if watch_popups:
+                # The independent watcher owns recovery. Keep observing while
+                # it drains the cancelled gesture and obtains its action turn.
+                macro.screen.wait("popup", timeout=1, scan_rate=100)
+            else:
+                controls.close_popup()
         elif view.home is not None:
             controls.start_battle()
         elif view.results is not None:
@@ -38,10 +55,22 @@ def play():
                     macro.report("Report is saved; clipboard request was rejected")
             return
         elif view.units and view.ready:
-            controls.deploy_units()
+            try:
+                controls.deploy_units()
+            except macro.GroupCancelled:
+                macro.report("Deploy cancelled; returning to detection")
         else:
             macro.sleep(.01)
     raise ValueError("Workflow made no progress within its observation budget")
 
 
+def play():
+    try:
+        play_cycle()
+    finally:
+        finished.set()
+
+
+if watch_popups:
+    macro.start_routine("Popup watcher", popup_watcher)
 macro.start_routine("Battle", play)
