@@ -19,6 +19,10 @@ import io.github.vibhor1102.macrion.advanced.overlay.runAdvancedOcrProbe
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
+import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.ImageMatchMethod
+import kotlin.math.abs
+import kotlin.math.sqrt
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import org.json.JSONArray
@@ -103,7 +107,7 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
                 record("ordinary absence", search(Rect(0, 50, 20, 64)).isEmpty())
                 var flatRejected = false
                 try { detector.findImages(flat, 5, 5, Rect(0, 0, 96, 64), 0.7, null, 1) }
-                catch (error: RuntimeException) { flatRejected = error.message?.contains("no grayscale detail") == true }
+                catch (error: RuntimeException) { flatRejected = error.message?.contains("CCOEFF requires image detail") == true }
                 record("flat templates cannot match the whole screen", flatRejected)
                 record("engine recovers after rejected template", search(color = 1.0).size == 2)
                 screen.eraseColor(Color.BLACK)
@@ -141,9 +145,92 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
                         bottom.height, bottom.region, 0.99, null, 1).isEmpty())
                 } finally { detector.releaseScreenBitmap(screen) }
             } finally { scaled.recycle() }
+            runMatchingMethodChecks(detector, ::record)
         } finally {
             frames.close(); detector.close(); pattern.recycle(); flat.recycle(); screen.recycle()
         }
+    }
+
+    /** Independent synthetic fixtures for the native method, channel and score contracts. */
+    private fun runMatchingMethodChecks(detector: ImageDetector, record: (String, Boolean) -> Unit) {
+        val pattern = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(100, 100, 100)) }
+        val sample = Bitmap.createBitmap(3, 1, Bitmap.Config.ARGB_8888).apply {
+            setPixel(0, 0, Color.rgb(100, 100, 100))
+            setPixel(1, 0, Color.rgb(120, 120, 120))
+            setPixel(2, 0, Color.rgb(180, 180, 180))
+        }
+        try {
+            detector.setScreenBitmap(sample, "synthetic:matching-methods")
+            try {
+                val templateEnergy = 3.0 * 100 * 100 + 255.0 * 255
+                val observedEnergy = 3.0 * 120 * 120 + 255.0 * 255
+                val normalization = sqrt(templateEnergy * observedEnergy)
+                val expectedCorr = (3.0 * 100 * 120 + 255.0 * 255) / normalization
+                val base = 1.0 - 3.0 * 20 * 20 / normalization
+                val expectedDiff = base * base * base
+                for ((method, expected) in listOf(ImageMatchMethod.CCORR to expectedCorr, ImageMatchMethod.SQDIFF to expectedDiff)) {
+                    val hit = detector.findImages(pattern, 1, 1, Rect(1, 0, 2, 1), 0.1, null, 1, method, false).single()
+                    record("${method.key} normalized color score", abs(hit.confidenceRate - expected) < 0.00002)
+                    record("${method.key} rejects above score cutoff", detector.findImages(pattern, 1, 1,
+                        Rect(1, 0, 2, 1), expected + 0.0001, null, 1, method, false).isEmpty())
+                    val hits = detector.findImages(pattern, 1, 1, Rect(0, 0, 3, 1), 0.1, null, 3, method, false)
+                    record("${method.key} ranks stronger occurrences first", hits.size == 3 &&
+                        hits.map { it.position.x } == listOf(0, 1, 2) &&
+                        hits.zipWithNext().all { (a, b) -> a.confidenceRate >= b.confidenceRate })
+                }
+            } finally { detector.releaseScreenBitmap(sample) }
+            pattern.eraseColor(Color.BLACK)
+            sample.eraseColor(Color.BLACK)
+            detector.setScreenBitmap(sample, "synthetic:opaque-black")
+            try {
+                for (method in listOf(ImageMatchMethod.CCORR, ImageMatchMethod.SQDIFF)) {
+                    val hits = detector.findImages(pattern, 1, 1, Rect(0, 0, 3, 1), 0.99, null, 3, method, false)
+                    record("${method.key} accepts identical opaque black pixels", hits.size == 3 &&
+                        hits.all { abs(it.confidenceRate - 1.0) < 0.00002 })
+                }
+            } finally { detector.releaseScreenBitmap(sample) }
+        } finally { pattern.recycle(); sample.recycle() }
+
+        val colors = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        val swapped = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        val darkRed = Color.rgb(255, 0, 0)
+        val darkGreen = Color.rgb(0, 130, 0)
+        for (y in 0..1) for (x in 0..1) {
+            val first = (x + y) % 2 == 0
+            colors.setPixel(x, y, if (first) darkRed else darkGreen)
+            swapped.setPixel(x, y, if (first) darkGreen else darkRed)
+        }
+        try {
+            detector.setScreenBitmap(swapped, "synthetic:equal-luminance-colors")
+            try {
+                record("default color channels distinguish equal-luminance colors", detector.findImages(colors, 2, 2,
+                    Rect(0, 0, 2, 2), 0.99, null, 1, ImageMatchMethod.CCORR, false).isEmpty())
+                record("explicit grayscale ignores those color differences", detector.findImages(colors, 2, 2,
+                    Rect(0, 0, 2, 2), 0.99, null, 1, ImageMatchMethod.CCORR, true).size == 1)
+            } finally { detector.releaseScreenBitmap(swapped) }
+            detector.setScreenBitmap(colors, "synthetic:color-only-template-detail")
+            try {
+                record("default CCOEFF accepts color detail lost by grayscale", detector.findImages(colors, 2, 2,
+                    Rect(0, 0, 2, 2), 0.99, null, 1).size == 1)
+                var rejected = false
+                try { detector.findImages(colors, 2, 2, Rect(0, 0, 2, 2), 0.99, null, 1, ImageMatchMethod.CCOEFF, true) }
+                catch (error: RuntimeException) { rejected = error.message?.contains("CCOEFF requires image detail") == true }
+                record("grayscale CCOEFF retains flat-template protection", rejected)
+            } finally { detector.releaseScreenBitmap(colors) }
+        } finally { colors.recycle(); swapped.recycle() }
+
+        val flat = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+        val adjacent = Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+        try {
+            detector.setScreenBitmap(adjacent, "synthetic:touching-occurrences")
+            try {
+                for (method in listOf(ImageMatchMethod.CCORR, ImageMatchMethod.SQDIFF)) {
+                    val hits = detector.findImages(flat, 2, 2, Rect(0, 0, 4, 2), 0.99, null, 4, method, false)
+                    record("${method.key} removes overlaps but keeps touching occurrences", hits.size == 2 &&
+                        hits.map { it.position.x }.toSet() == setOf(1, 3))
+                }
+            } finally { detector.releaseScreenBitmap(adjacent) }
+        } finally { flat.recycle(); adjacent.recycle() }
     }
 
     private companion object {

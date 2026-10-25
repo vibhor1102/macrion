@@ -65,7 +65,7 @@ namespace smartautoclicker {
         // HSV verification, returning non-overlapping occurrences best first.
         static std::vector<ImageSearchHit> findImages(
                 const ScreenImage& screen, const ConditionImage& condition,
-                const cv::Rect& area, double similarity, double colorTolerance, int limit);
+                const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale);
 
     };
 }

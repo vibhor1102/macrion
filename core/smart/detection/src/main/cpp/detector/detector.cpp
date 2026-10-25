@@ -92,12 +92,12 @@ ColorMatchingResult* Detector::detectColor(int colorCondition, const cv::Rect& r
 
 std::vector<ImageSearchHit> Detector::findImages(
         std::unique_ptr<cv::Mat> conditionMat, int width, int height,
-        const cv::Rect& area, double similarity, double colorTolerance, int limit) {
+        const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale) {
     if (!conditionMat || conditionMat->empty() || width <= 0 || height <= 0) {
         throw std::invalid_argument("Invalid image template dimensions");
     }
     conditionImage->processNewData(std::move(conditionMat), width, height);
-    return TemplateMatcher::findImages(*screenImage, *conditionImage, area, similarity, colorTolerance, limit);
+    return TemplateMatcher::findImages(*screenImage, *conditionImage, area, similarity, colorTolerance, limit, method, grayscale);
 }
 
 TextMatchingResult* Detector::detectText(const char* textCondition, const char* recognitionModelId, const cv::Rect& roi, int threshold) {

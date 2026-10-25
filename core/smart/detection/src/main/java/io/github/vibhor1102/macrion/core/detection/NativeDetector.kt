@@ -114,6 +114,7 @@ class NativeDetector private constructor() : ImageDetector {
     override fun findImages(
         conditionBitmap: Bitmap, conditionWidth: Int, conditionHeight: Int, detectionArea: Rect,
         similarity: Double, colorTolerance: Double?, limit: Int,
+        method: ImageMatchMethod, grayscale: Boolean,
     ): List<DetectionResult> {
         check(!isClosed) { "The image detector is closed" }
         require(conditionWidth > 0 && conditionHeight > 0 && conditionWidth.toLong() * conditionHeight <= 4L * 1024 * 1024)
@@ -122,7 +123,7 @@ class NativeDetector private constructor() : ImageDetector {
         require(limit in 1..256)
         val values = checkNotNull(findImagesNative(conditionBitmap, conditionWidth, conditionHeight,
             detectionArea.left, detectionArea.top, detectionArea.width(), detectionArea.height(),
-            similarity, colorTolerance ?: -1.0, limit)) { "The image engine did not return search results" }
+            similarity, colorTolerance ?: -1.0, limit, method.nativeId, grayscale)) { "The image engine did not return search results" }
         check(values.size % 5 == 0) { "Invalid native image search results" }
         return (values.indices step 5).map { offset ->
             val left = values[offset].toInt()
@@ -271,6 +272,7 @@ class NativeDetector private constructor() : ImageDetector {
         conditionBitmap: Bitmap, conditionWidth: Int, conditionHeight: Int,
         x: Int, y: Int, width: Int, height: Int,
         similarity: Double, colorTolerance: Double, limit: Int,
+        method: Int, grayscale: Boolean,
     ): DoubleArray?
 
     /**

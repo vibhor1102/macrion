@@ -218,12 +218,18 @@ def _make_layout(reference, width, height, reference_width, reference_height, po
 
 @dataclass(frozen=True, slots=True)
 class Template:
-    """Reusable image defaults. Variants never change this object or its resource."""
+    """Reusable image defaults, color-preserving CCOEFF unless configured otherwise.
+
+    method selects ccoeff, ccorr or sqdiff; grayscale explicitly ignores color.
+    Variants never change this object or its resource.
+    """
     resource: str
     similarity: float = 0.7
     scale: float = 1.0
     color_tolerance: float | None = None
     layout: Layout | None = None
+    method: str = "ccoeff"
+    grayscale: bool = False
 
     def __post_init__(self):
         if not isinstance(self.resource, str) or not self.resource:
@@ -234,10 +240,15 @@ class Template:
             _finite(self.color_tolerance, "Color tolerance", 0, 100)
         if self.layout is not None and not isinstance(self.layout, Layout):
             raise ValueError("Use a Layout for template coordinate mapping")
+        if not isinstance(self.method, str) or self.method not in ("ccoeff", "ccorr", "sqdiff"):
+            raise ValueError("Choose ccoeff, ccorr or sqdiff for image matching")
+        if type(self.grayscale) is not bool:
+            raise ValueError("Grayscale must be a boolean")
 
-    def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         values = {key: value for key, value in (
-            ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance), ("layout", layout)) if value is not _UNSET}
+            ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance), ("layout", layout),
+            ("method", method), ("grayscale", grayscale)) if value is not _UNSET}
         return replace(self, **values)
 
 
@@ -257,12 +268,12 @@ class Match:
         return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
 
 
-def _image_template(image, similarity, scale, color_tolerance, layout):
+def _image_template(image, similarity, scale, color_tolerance, layout, method=_UNSET, grayscale=_UNSET):
     # Match Macrorify: a configured Template's settings take precedence over
     # per-search matching options, including its defaults. Regions/limits still
     # belong to the search. Use with_options() to create a changed Template.
     return image if isinstance(image, Template) else Template(image).with_options(
-        similarity=similarity, scale=scale, color_tolerance=color_tolerance, layout=layout)
+        similarity=similarity, scale=scale, color_tolerance=color_tolerance, layout=layout, method=method, grayscale=grayscale)
 
 
 def _image_options(capabilities, template, region, limit, dimensions, default_layout):
@@ -277,6 +288,7 @@ def _image_options(capabilities, template, region, limit, dimensions, default_la
     if mapping is not None and dimensions is not None and (mapping.device_width, mapping.device_height) != dimensions:
         raise ValueError("This Layout was created for different Frame dimensions")
     return dict(target=template.resource, similarity=float(template.similarity), scale=float(template.scale),
+        method=template.method, grayscale=template.grayscale,
         color_tolerance=None if template.color_tolerance is None else float(template.color_tolerance),
         region=None if region is None else dict(left=region.left, top=region.top, right=region.right, bottom=region.bottom),
         limit=limit, layout=None if mapping is None else mapping._screen_options())
@@ -316,8 +328,8 @@ def _image_matches(capabilities, result, template, region, limit, dimensions):
 
 
 def _find(capabilities, image, region, similarity, scale, color_tolerance, limit, frame=None, dimensions=None,
-          layout=_UNSET, default_layout=None):
-    template = _image_template(image, similarity, scale, color_tolerance, layout)
+          layout=_UNSET, default_layout=None, method=_UNSET, grayscale=_UNSET):
+    template = _image_template(image, similarity, scale, color_tolerance, layout, method, grayscale)
     options = _image_options(capabilities, template, region, limit, dimensions, default_layout)
     result = capabilities.find_images(**options, frame=frame)
     return _image_matches(capabilities, result, template, region, limit, dimensions)
@@ -338,12 +350,12 @@ def _template_size(capabilities, image, scale, layout, *, frame=None, dimensions
 
 
 def _image_set_options(capabilities, images, region, similarity, scale, color_tolerance, layout,
-                       dimensions=None, default_layout=None):
+                       dimensions=None, default_layout=None, method=_UNSET, grayscale=_UNSET):
     if not isinstance(images, (list, tuple)) or not 1 <= len(images) <= 64:
         raise ValueError("Search from 1 to 64 image keys or Templates in a list or tuple")
     # Freeze the whole query before waiting: no mutable author list or partial
     # key validation can change a later scan or cause an early screen capture.
-    templates = tuple(_image_template(image, similarity, scale, color_tolerance, layout) for image in images)
+    templates = tuple(_image_template(image, similarity, scale, color_tolerance, layout, method, grayscale) for image in images)
     for template in templates:
         capabilities.require_owned_target(template.resource)
     specifications = tuple({key: value for key, value in _image_options(
@@ -487,10 +499,10 @@ class Frame(_TextReader):
             colors = self._capabilities.frame_pixels(self._id, detached)
             return [PixelColor((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) for rgb in colors]
 
-    def find(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def find(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Find the best image in this picture. Template settings take precedence."""
         hits = self.find_multi(image, region=region, similarity=similarity, scale=scale,
-                             color_tolerance=color_tolerance, limit=1, layout=layout)
+                             color_tolerance=color_tolerance, limit=1, layout=layout, method=method, grayscale=grayscale)
         return hits[0] if hits else None
 
     def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
@@ -501,29 +513,31 @@ class Frame(_TextReader):
                 dimensions=(self.width, self.height),
                 default_layout=(lambda: self.layout()) if self._reference is not None else None)
 
-    def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256, layout=_UNSET):
+    def find_multi(self, image, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Find separate, non-overlapping image occurrences, best score first."""
         with self._lock:
             self._require_open()
             return _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit,
                          frame=self._id, dimensions=(self.width, self.height), layout=layout,
-                         default_layout=(lambda: self.layout()) if self._reference is not None else None)
+                         default_layout=(lambda: self.layout()) if self._reference is not None else None,
+                         method=method, grayscale=grayscale)
 
-    def _image_set(self, images, region, similarity, scale, color_tolerance, layout):
+    def _image_set(self, images, region, similarity, scale, color_tolerance, layout, method=_UNSET, grayscale=_UNSET):
         with self._lock:
             self._require_open()
             query = _image_set_options(self._capabilities, images, region, similarity, scale, color_tolerance, layout,
-                dimensions=(self.width, self.height), default_layout=(lambda: self.layout()) if self._reference is not None else None)
+                dimensions=(self.width, self.height), default_layout=(lambda: self.layout()) if self._reference is not None else None,
+                method=method, grayscale=grayscale)
             return _find_set(self._capabilities, query, region, frame=self._id, dimensions=(self.width, self.height))
 
-    def find_all(self, images, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def find_all(self, images, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Return one match per input when all images occur in this picture, otherwise None."""
-        hits = self._image_set(images, region, similarity, scale, color_tolerance, layout)
+        hits = self._image_set(images, region, similarity, scale, color_tolerance, layout, method, grayscale)
         return hits if all(hit is not None for hit in hits) else None
 
-    def find_any(self, images, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def find_any(self, images, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Return input-aligned matches/None when any image occurs in this picture."""
-        hits = self._image_set(images, region, similarity, scale, color_tolerance, layout)
+        hits = self._image_set(images, region, similarity, scale, color_tolerance, layout, method, grayscale)
         return hits if any(hit is not None for hit in hits) else None
 
     def close(self):
@@ -580,38 +594,49 @@ class Screen(_TextReader):
         from macrion_ocr import read
         return read(self._capabilities, target, region, alphabet, min_confidence, layout)
 
-    def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None):
-        """Configure reusable defaults. Scale multiplies automatic display scaling."""
+    def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None, method="ccoeff", grayscale=False):
+        """Configure reusable image defaults: ccoeff/ccorr/sqdiff and optional grayscale.
+
+        Color-preserving CCOEFF is the default. Every accepted score is higher
+        for better matches; SQDIFF uses (1 - normalized difference)**3.
+        Scale multiplies automatic display scaling.
+        """
         self._capabilities.require_owned_target(resource)
-        return Template(resource, similarity, scale, color_tolerance, layout)
+        return Template(resource, similarity, scale, color_tolerance, layout, method, grayscale)
 
     def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
         """Inspect matcher width/height in actual pixels, including layout and scale, without capture."""
         return _template_size(self._capabilities, image, scale, layout, default_layout=self._image_layout)
 
-    def find(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
-        """Find the best match, optionally waiting on current pictures. Times are seconds."""
+    def find(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
+        """Find the best current match using color-preserving CCOEFF by default.
+
+        method can be ccoeff, ccorr or sqdiff; grayscale=True ignores color.
+        A configured Template takes precedence. Waiting times are seconds.
+        """
         hits = self.find_multi(image, region=region, similarity=similarity, scale=scale,
-                             color_tolerance=color_tolerance, limit=1, timeout=timeout, scan_rate=scan_rate, layout=layout)
+                             color_tolerance=color_tolerance, limit=1, timeout=timeout, scan_rate=scan_rate, layout=layout,
+                             method=method, grayscale=grayscale)
         return hits[0] if hits else None
 
-    def find_multi(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256, layout=_UNSET):
+    def find_multi(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, limit=256, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Return separate occurrences from the first successful current picture."""
         return self._capabilities.wait_for_scans(
             lambda: _find(self._capabilities, image, region, similarity, scale, color_tolerance, limit,
-                          layout=layout, default_layout=self._image_layout),
+                          layout=layout, default_layout=self._image_layout, method=method, grayscale=grayscale),
             timeout, scan_rate) or []
 
-    def wait(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def wait(self, image, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Wait for disappearance, matching Macrorify Region.wait; return a boolean."""
         return bool(self._capabilities.wait_for_scans(
             lambda: not _find(self._capabilities, image, region, similarity, scale, color_tolerance, 1,
-                              layout=layout, default_layout=self._image_layout),
+                              layout=layout, default_layout=self._image_layout, method=method, grayscale=grayscale),
             timeout, scan_rate))
 
-    def _scan_image_set(self, images, timeout, scan_rate, region, similarity, scale, color_tolerance, layout, accept):
+    def _scan_image_set(self, images, timeout, scan_rate, region, similarity, scale, color_tolerance, layout, accept,
+                        method=_UNSET, grayscale=_UNSET):
         query = _image_set_options(self._capabilities, images, region, similarity, scale, color_tolerance, layout,
-                                   default_layout=self._image_layout)
+                                   default_layout=self._image_layout, method=method, grayscale=grayscale)
 
         def scan():
             hits = _find_set(self._capabilities, query, region)
@@ -619,20 +644,20 @@ class Screen(_TextReader):
 
         return self._capabilities.wait_for_scans(scan, timeout, scan_rate)
 
-    def find_all(self, images, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def find_all(self, images, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Wait for all templates together; a single timeout bounds the whole search."""
         return self._scan_image_set(images, timeout, scan_rate, region, similarity, scale, color_tolerance, layout,
-            lambda hits: hits if all(hit is not None for hit in hits) else None)
+            lambda hits: hits if all(hit is not None for hit in hits) else None, method, grayscale)
 
-    def find_any(self, images, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def find_any(self, images, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Wait for one or more templates; keep None slots for missing inputs."""
         return self._scan_image_set(images, timeout, scan_rate, region, similarity, scale, color_tolerance, layout,
-            lambda hits: hits if any(hit is not None for hit in hits) else None)
+            lambda hits: hits if any(hit is not None for hit in hits) else None, method, grayscale)
 
-    def wait_all(self, images, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET):
+    def wait_all(self, images, *, timeout=0, scan_rate=3, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Wait until all input images are absent from the same current picture."""
         return bool(self._scan_image_set(images, timeout, scan_rate, region, similarity, scale, color_tolerance, layout,
-            lambda hits: all(hit is None for hit in hits)))
+            lambda hits: all(hit is None for hit in hits), method, grayscale))
 
     def capture(self):
         """Retain a current screenshot. Prefer `with macro.screen.capture() as frame:`."""

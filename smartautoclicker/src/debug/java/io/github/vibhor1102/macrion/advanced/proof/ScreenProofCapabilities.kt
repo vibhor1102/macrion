@@ -328,7 +328,7 @@ internal class ScreenProofCapabilities(
         val options = search.options
         val results = if (options.region.width() < options.width || options.region.height() < options.height) emptyList()
             else engine.findImages(search.target, options.width, options.height, options.region,
-                options.similarity, options.colorTolerance, options.limit)
+                options.similarity, options.colorTolerance, options.limit, options.method, options.grayscale)
         check(results.size <= options.limit) { "The engine returned too many image results." }
         val hits = JSONArray()
         for (result in results) {

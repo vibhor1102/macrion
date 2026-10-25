@@ -87,6 +87,25 @@ class MultiTemplateTests(unittest.TestCase):
         self.screen.find_all([Template("ready", layout=top), "ready"], layout=bottom)
         self.assertEqual(["top", "bottom"], [s["layout"]["anchor"] for s in self.bridge.requests[-1][2]["images"]])
 
+    def test_methods_and_color_mode_are_per_input_and_work_on_retained_frames_and_waits(self):
+        configured = Template("done", method="ccorr")
+        inputs = ["ready", configured]
+        self.screen.find_any(inputs, method="sqdiff", grayscale=True)
+        specs = self.bridge.requests[-1][2]["images"]
+        self.assertEqual([("sqdiff", True), ("ccorr", False)], [(s["method"], s["grayscale"]) for s in specs])
+        with self.screen.capture() as frame:
+            before = len(self.bridge.requests)
+            frame.find_all(inputs, method="ccoeff", grayscale=True)
+            payload = self.bridge.requests[-1][2]
+            self.assertIn("frame", payload)
+            self.assertEqual([("ccoeff", True), ("ccorr", False)],
+                             [(s["method"], s["grayscale"]) for s in payload["images"]])
+            self.assertEqual(before + 1, len(self.bridge.requests))
+        self.current = dict(ready=None, done=None)
+        self.assertTrue(self.screen.wait_all(inputs, method="sqdiff", grayscale=True))
+        self.assertEqual([("sqdiff", True), ("ccorr", False)],
+                         [(s["method"], s["grayscale"]) for s in self.bridge.requests[-1][2]["images"]])
+
     def test_all_and_disappearance_never_accumulate_different_pictures(self):
         for name in ("find_all", "wait_all"):
             attempts = []

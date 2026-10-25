@@ -8,6 +8,7 @@ __all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point
 
 _Result = TypeVar("_Result")
 _Params = ParamSpec("_Params")
+_ImageMethod = Literal["ccoeff", "ccorr", "sqdiff"]
 
 class WorkHandle:
     """Managed routine or child work, returned by start_routine/parallel. Function return values are not collected. Read status for progress and join() to wait cooperatively."""
@@ -143,7 +144,7 @@ class Layout:
 
 class Template:
     """Immutable reusable image settings. Like Macrorify, these take precedence over call-level matching options, including defaults; use with_options to change them."""
-    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None) -> None: ...
+    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False) -> None: ...
     @property
     def resource(self) -> str: ...
     @property
@@ -154,8 +155,12 @@ class Template:
     def color_tolerance(self) -> float | None: ...
     @property
     def layout(self) -> Layout | None: ...
-    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> Template:
-        """Return an independent variant. color_tolerance=None disables verification; layout=None uses the macro default. Omitted options stay unchanged."""
+    @property
+    def method(self) -> _ImageMethod: ...
+    @property
+    def grayscale(self) -> bool: ...
+    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> Template:
+        """Return an independent variant. Choose ccoeff (default), ccorr or sqdiff; color is preserved unless grayscale=True. color_tolerance=None disables additional HSV verification; layout=None uses the macro default. Omitted options stay unchanged."""
         ...
 
 class Match:
@@ -243,16 +248,16 @@ class Frame:
     def read_number(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, number_format: str | None = None) -> NumberReading | None:
         """Read one numeric field from this picture, ignoring any saved target comparison. None means no OCR text; value=None means recognized but ambiguous/unparseable text. Zero is valid. Formats: auto (saved default), dot_decimal, comma_decimal. Auto refuses ambiguous 1,234/1.234; choose a format. Inspect text/confidence/bounds/blocks for diagnostics."""
         ...
-    def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> Match | None:
+    def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> Match | None:
         """Search this fixed picture once. Return the best accepted match or None. Template settings take precedence; call matching options apply to resource keys. region uses actual pixels. layout controls template size and the saved default search area, rebased from each image's capture resolution."""
         ...
-    def find_multi(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256, layout: Layout | None = ...) -> list[Match]:
+    def find_multi(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256, layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> list[Match]:
         """Search this picture for non-overlapping occurrences, best first, up to limit (1–256). Never waits or reacquires the screen."""
         ...
-    def find_all(self, images: list[str | Template] | tuple[str | Template, ...], *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> list[Match] | None:
+    def find_all(self, images: list[str | Template] | tuple[str | Template, ...], *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> list[Match] | None:
         """Search 1–64 images together in this fixed picture. Return one best match per input, in input order, only when all are present; otherwise None. Template matching settings take precedence over call options. Different inputs may overlap. Use find_multi for several occurrences of one image."""
         ...
-    def find_any(self, images: list[str | Template] | tuple[str | Template, ...], *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> list[Match | None] | None:
+    def find_any(self, images: list[str | Template] | tuple[str | Template, ...], *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> list[Match | None] | None:
         """Search 1–64 images together in this fixed picture. Return one best match or None per input, preserving every input position; return None if none are present. Never waits or recaptures. Template matching settings take precedence over call options."""
         ...
     def close(self) -> None:
@@ -270,8 +275,8 @@ class Screen:
     def layout(self, reference_width: int | None = None, reference_height: int | None = None, *, policy: str = ..., anchor: str = ..., viewport: Bounds | None = None) -> Layout:
         """Omit both reference dimensions to use the saved macro reference, or the current display when none exists. Saved policy/anchor apply unless overridden; explicit dimensions default to shorter_edge/center. Reads display metadata without capturing pixels. Results from point()/bounds() are actual pixels, ready for input/searches."""
         ...
-    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None) -> Template:
-        """Configure an owned image. Scale multiplies layout-based display scaling. layout=None uses saved macro defaults; a custom Layout controls policy, anchor and viewport. Each image retains its own capture resolution. Similarity is >0 to 1; optional HSV mean color tolerance is 0–100 (lower is stricter)."""
+    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False) -> Template:
+        """Configure an owned image. Color-preserving ccoeff is the default; ccorr and sqdiff are also available. grayscale=True explicitly ignores color. Every score is higher-is-better; sqdiff uses (1 - normalized distance)**3, like Macrorify. Flat ccoeff templates raise an error instead of false-perfect hits; use another method or a color reading. Scale multiplies layout-based scaling; layout=None uses macro defaults. Optional extra HSV verification uses color_tolerance=0–100 (lower is stricter)."""
         ...
     def template_size(self, image: str | Template, *, scale: float = ..., layout: Layout | None = ...) -> tuple[int, int]:
         """Inspect an owned image's effective matcher (width, height) without capturing or searching the screen. Includes saved capture resolution, automatic layout scaling and the template's scale; values are actual pixels, ready to compare with match.bounds. Template settings override call options. Invalid/missing assets or incompatible layouts raise an error."""
@@ -285,22 +290,22 @@ class Screen:
     def read_number(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, number_format: str | None = None) -> NumberReading | None:
         """Read a current numeric field without applying a saved comparison. None means no text; a reading with value=None preserves ambiguous/unparseable text. Formats: auto, dot_decimal, comma_decimal; omitted uses the number target's saved format or auto. Auto refuses ambiguous 1,234 and 1.234. Zero is valid; inspect reading.value is not None before arithmetic. Confidence is the lowest block confidence."""
         ...
-    def find(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> Match | None:
+    def find(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> Match | None:
         """Find the best current match, optionally waiting for appearance. timeout is seconds (0: one check; negative: until found or stopped); scan_rate is scans per second. A scheduled final retry may start after timeout, matching Macrorify. Template matching settings, including its layout, take precedence. layout=None uses saved macro defaults; explicit actual regions override mapped default regions."""
         ...
-    def find_multi(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256, layout: Layout | None = ...) -> list[Match]:
+    def find_multi(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., limit: int = 256, layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> list[Match]:
         """Return separate occurrences from the first successful current picture, best score first, up to limit (1–256); empty list on timeout. Uses find's timing rules. Use a Frame for dependent reads of one picture."""
         ...
-    def find_all(self, images: list[str | Template] | tuple[str | Template, ...], *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> list[Match] | None:
+    def find_all(self, images: list[str | Template] | tuple[str | Template, ...], *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> list[Match] | None:
         """Wait for all 1–64 images to appear in the same current picture. Return one best match per input, in input order; None on timeout. One timeout and scan_rate govern the whole query, using find's timing rules. Never accumulates hits across scans. Template settings win over call options; use find_multi for occurrences of one image."""
         ...
-    def find_any(self, images: list[str | Template] | tuple[str | Template, ...], *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> list[Match | None] | None:
+    def find_any(self, images: list[str | Template] | tuple[str | Template, ...], *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> list[Match | None] | None:
         """Wait for any of 1–64 images in one current picture. Return an input-aligned list with None for missing images, or None on timeout when none were found. One timeout/scan_rate governs the whole query. Each input returns its best match; Template matching settings take precedence. Different inputs may overlap."""
         ...
-    def wait_all(self, images: list[str | Template] | tuple[str | Template, ...], *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> bool:
+    def wait_all(self, images: list[str | Template] | tuple[str | Template, ...], *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> bool:
         """Wait until all 1–64 images are absent together from one current picture. True on disappearance, false on timeout; already absent succeeds immediately. Uses find's timing and Template precedence. Errors/cancellation propagate; absence across different scans does not count."""
         ...
-    def wait(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ...) -> bool:
+    def wait(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> bool:
         """Wait for disappearance, like Macrorify Region.wait: true when absent, false on timeout. Already absent succeeds immediately. timeout is seconds; scan_rate defaults to 3/s. Errors and cancellation propagate."""
         ...
 

@@ -4,12 +4,14 @@ package io.github.vibhor1102.macrion.advanced.proof
 import android.graphics.Rect
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
+import io.github.vibhor1102.macrion.core.detection.ImageMatchMethod
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
 internal data class ScreenImageSearchOptions(
     val target: String, val frameId: String?, val width: Int, val height: Int, val region: Rect,
     val similarity: Double, val colorTolerance: Double?, val limit: Int,
+    val method: ImageMatchMethod = ImageMatchMethod.CCOEFF, val grayscale: Boolean = false,
 )
 
 internal data class ScreenTemplateGeometry(val width: Int, val height: Int, val layout: ScreenLayoutMapping)
@@ -46,7 +48,7 @@ internal fun resolveScreenImageSearch(
 ): ScreenImageSearchOptions {
     require(args.keys().asSequence().toSet().let { keys ->
         setOf("target", "similarity", "scale", "color_tolerance", "limit").all { it in keys } &&
-            keys.all { it in setOf("target", "similarity", "scale", "color_tolerance", "limit", "frame", "region", "layout") }
+            keys.all { it in setOf("target", "similarity", "scale", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale") }
     }) { "Unsupported image search options." }
     fun number(key: String): Double {
         val value = args.get(key)
@@ -57,6 +59,12 @@ internal fun resolveScreenImageSearch(
     val color = if (args.isNull("color_tolerance")) null else number("color_tolerance").also {
         require(it in 0.0..100.0) { "Color tolerance must be from 0 to 100." }
     }
+    val method = if (args.has("method")) ImageMatchMethod.fromKey(
+        args.get("method") as? String ?: throw IllegalArgumentException("Image matching method must be a name"))
+        else ImageMatchMethod.CCOEFF
+    val grayscale = if (args.has("grayscale")) {
+        args.get("grayscale") as? Boolean ?: throw IllegalArgumentException("Grayscale must be a boolean")
+    } else false
     val rawLimit = args.get("limit")
     require(rawLimit is Int || rawLimit is Long) { "Image result limit must be a whole number." }
     val limit = (rawLimit as Number).toLong().also { require(it in 1..256) }.toInt()
@@ -69,5 +77,5 @@ internal fun resolveScreenImageSearch(
     val region = if (args.has("region")) actualScreenRegion(args.get("region"), frameWidth, frameHeight)
         else size.layout.region(geometry?.searchArea?.let { Rect(it.left, it.top, it.right, it.bottom) }, referenceWidth, referenceHeight)
     // A valid region too small for this template is ordinary absence, handled before native matching.
-    return ScreenImageSearchOptions(target, frame, size.width, size.height, region, similarity, color, limit)
+    return ScreenImageSearchOptions(target, frame, size.width, size.height, region, similarity, color, limit, method, grayscale)
 }

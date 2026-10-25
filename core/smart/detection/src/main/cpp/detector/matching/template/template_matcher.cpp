@@ -161,37 +161,47 @@ double TemplateMatcher::getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& 
 
 std::vector<ImageSearchHit> TemplateMatcher::findImages(
         const ScreenImage& screen, const ConditionImage& condition,
-        const cv::Rect& area, double similarity, double colorTolerance, int limit) {
+        const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale) {
     if (!std::isfinite(similarity) || similarity <= 0 || similarity > 1 ||
         !std::isfinite(colorTolerance) || (colorTolerance != -1 && (colorTolerance < 0 || colorTolerance > 100)) ||
-        limit < 1 || limit > 256) {
+        limit < 1 || limit > 256 || method < 0 || method > 2) {
         throw std::invalid_argument("Invalid image search acceptance options");
     }
     if (!isRoiValidForMatching(screen.getRoi(), condition.getRoi(), area)) {
         return {};
     }
-    const auto& pattern = condition.getGrayMat();
+    const auto& pattern = grayscale ? condition.getGrayMat() : condition.getColorMat();
     cv::Scalar mean, deviation;
     cv::meanStdDev(pattern, mean, deviation);
-    if (deviation[0] < 1e-6) {
-        throw std::invalid_argument("This image has no grayscale detail; use a color reading or capture a larger target");
+    double variation = 0;
+    for (int channel = 0; channel < pattern.channels(); ++channel) variation += deviation[channel] * deviation[channel];
+    if (method == 0 && variation < 1e-12) {
+        throw std::invalid_argument("CCOEFF requires image detail; use ccorr, sqdiff, a color reading or a larger target");
     }
     cv::Mat scores;
-    cv::matchTemplate(screen.cropGray(area), pattern, scores, cv::TM_CCOEFF_NORMED);
+    const int cvMethod = method == 0 ? cv::TM_CCOEFF_NORMED : method == 1 ? cv::TM_CCORR_NORMED : cv::TM_SQDIFF_NORMED;
+    cv::matchTemplate(grayscale ? screen.cropGray(area) : screen.cropColor(area), pattern, scores, cvMethod);
+    const float excludedScore = method == 2 ? 2.0f : -2.0f;
     std::vector<ImageSearchHit> hits;
     const auto conditionColor = colorTolerance >= 0 ? condition.getHsvMean() : cv::Scalar();
     int reviewed = 0;
     while (static_cast<int>(hits.size()) < limit) {
-        double score;
+        double rawScore;
         cv::Point location;
-        cv::minMaxLoc(scores, nullptr, &score, nullptr, &location);
-        if (!std::isfinite(score) || score < similarity) break;
+        cv::minMaxLoc(scores, method == 2 ? &rawScore : nullptr, method == 2 ? nullptr : &rawScore,
+                      method == 2 ? &location : nullptr, method == 2 ? nullptr : &location);
+        if (!std::isfinite(rawScore)) break;
+        // Preserve the public higher-is-better score for every method. The
+        // SQDIFF conversion follows Macrorify's observable score contract.
+        const double resemblance = 1.0 - std::max(0.0, std::min(rawScore, 1.0));
+        const double score = method == 2 ? resemblance * resemblance * resemblance : rawScore;
+        if (score < similarity) break;
         if (++reviewed > 10000) {
             throw std::runtime_error("Too many image candidates; narrow the region or increase similarity");
         }
         const cv::Rect bounds(area.x + location.x, area.y + location.y, pattern.cols, pattern.rows);
         if (colorTolerance >= 0 && getColorDiff(screen.cropHsv(bounds), conditionColor) > colorTolerance) {
-            scores.at<float>(location) = -2;
+            scores.at<float>(location) = excludedScore;
             continue;
         }
         hits.push_back({bounds, std::max(0.0, std::min(score, 1.0))});
@@ -199,7 +209,7 @@ std::vector<ImageSearchHit> TemplateMatcher::findImages(
         // including candidates above/left of the peak. Adjacent instances remain.
         const cv::Rect excluded(location.x - pattern.cols + 1, location.y - pattern.rows + 1,
                                 2 * pattern.cols - 1, 2 * pattern.rows - 1);
-        scores(excluded & cv::Rect(0, 0, scores.cols, scores.rows)).setTo(-2);
+        scores(excluded & cv::Rect(0, 0, scores.cols, scores.rows)).setTo(excludedScore);
     }
     return hits;
 }

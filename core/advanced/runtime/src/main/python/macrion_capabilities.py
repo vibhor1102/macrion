@@ -38,9 +38,11 @@ class Capabilities:
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned image target: {target}")
 
-    def find_images(self, target, *, similarity, scale, color_tolerance, region, limit, frame, layout=None):
+    def find_images(self, target, *, similarity, scale, color_tolerance, region, limit, frame, layout=None,
+                    method="ccoeff", grayscale=False):
         self.require_owned_target(target)
-        payload = dict(target=target, similarity=similarity, scale=scale, color_tolerance=color_tolerance, limit=limit)
+        payload = dict(target=target, similarity=similarity, scale=scale, color_tolerance=color_tolerance, limit=limit,
+                       method=method, grayscale=grayscale)
         if region is not None:
             payload["region"] = region
         if frame is not None:

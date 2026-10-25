@@ -69,7 +69,11 @@ interface ImageDetector : AutoCloseable {
         threshold: Int,
     ): DetectionResult
 
-    /** Advanced image acceptance: resemblance [0,1], independent optional color tolerance [0,100]. */
+    /**
+     * Scored image search, color-preserving by default. All methods report
+     * higher-is-better scores; SQDIFF uses (1 - normalized distance)^3.
+     * Optional HSV verification is independent of method and grayscale.
+     */
     fun findImages(
         conditionBitmap: Bitmap,
         conditionWidth: Int,
@@ -78,6 +82,8 @@ interface ImageDetector : AutoCloseable {
         similarity: Double,
         colorTolerance: Double?,
         limit: Int,
+        method: ImageMatchMethod = ImageMatchMethod.CCOEFF,
+        grayscale: Boolean = false,
     ): List<DetectionResult> = throw UnsupportedOperationException("Scored image search is unavailable")
 
     /**

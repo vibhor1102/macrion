@@ -142,14 +142,15 @@ extern "C" {
 
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_findImagesNative(
             JNIEnv* env, jobject self, jobject conditionBitmap, jint conditionWidth, jint conditionHeight,
-            jint x, jint y, jint width, jint height, jdouble similarity, jdouble colorTolerance, jint limit) {
+            jint x, jint y, jint width, jint height, jdouble similarity, jdouble colorTolerance, jint limit,
+            jint method, jboolean grayscale) {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector) return nullptr;
         auto condition = loadMatFromRGBA8888Bitmap(env, conditionBitmap);
         if (!condition) return nullptr;
         try {
             const auto hits = detector->findImages(std::move(condition), conditionWidth, conditionHeight,
-                cv::Rect(x, y, width, height), similarity, colorTolerance, limit);
+                cv::Rect(x, y, width, height), similarity, colorTolerance, limit, method, grayscale == JNI_TRUE);
             std::vector<jdouble> values;
             values.reserve(hits.size() * 5);
             for (const auto& hit : hits) {

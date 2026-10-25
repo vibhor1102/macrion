@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.advanced.storage.AdvancedScreenRect
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.ImageMatchMethod
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,6 +41,44 @@ class ScreenImageSearchTest {
     private fun imageSet(vararg requests: JSONObject) = JSONObject().put("images", JSONArray(requests.toList()))
     private fun oneImage() = request().put("limit", 1)
     private val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 10, 60, 60))
+
+    @Test fun `matching controls reach individual multi-template and retained searches independently`() = runTest {
+        val fixture = fixture()
+        try {
+            fixture.execute("find_images", request())
+            assertEquals(listOf(ImageMatchMethod.CCOEFF to false), fixture.methods)
+            fixture.execute("find_image_set", imageSet(
+                oneImage().put("method", "ccorr").put("grayscale", true),
+                oneImage().put("method", "sqdiff").put("grayscale", false)))
+            assertEquals(listOf(ImageMatchMethod.CCOEFF to false, ImageMatchMethod.CCORR to true,
+                ImageMatchMethod.SQDIFF to false), fixture.methods)
+            assertEquals(2, fixture.captures)
+            val id = "3".repeat(32)
+            fixture.execute("capture_frame", JSONObject().put("frame", id))
+            fixture.execute("find_images", request().put("frame", id).put("method", "sqdiff").put("grayscale", true))
+            assertEquals(ImageMatchMethod.SQDIFF to true, fixture.methods.last())
+            assertEquals(3, fixture.captures)
+            fixture.execute("release_frame", JSONObject().put("frame", id))
+        } finally { fixture.close() }
+    }
+
+    @Test fun `invalid method and color controls reject an entire query before capturing pixels`() = runTest {
+        val fixture = fixture()
+        try {
+            val invalid = listOf(request().put("method", "unknown"), request().put("method", 1),
+                request().put("method", JSONObject.NULL), request().put("grayscale", 1),
+                request().put("grayscale", "false"), request().put("grayscale", JSONObject.NULL))
+            for (options in invalid) {
+                for ((operation, query) in listOf("find_images" to options, "find_image_set" to imageSet(oneImage(), options))) {
+                    try { fixture.execute(operation, query); fail("Accepted $query") }
+                    catch (_: IllegalArgumentException) { }
+                }
+            }
+            assertEquals(0, fixture.captures)
+            assertEquals(0, fixture.pins)
+            assertTrue(fixture.methods.isEmpty())
+        } finally { fixture.close() }
+    }
 
     private fun layout(width: Int, height: Int, policy: String = "shorter_edge", anchor: String = "center",
                        viewport: Rect = Rect(0, 0, width, height)) = JSONObject()
@@ -417,10 +456,11 @@ class ScreenImageSearchTest {
             assertFalse(it.getArgument<Bitmap>(0).isRecycled)
             fixture.releases++; Unit
         }
-        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any())).thenAnswer {
+        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any(), any(), any())).thenAnswer {
             fixture.beforeRead()
             fixture.observed.add(fixture.active!!.getPixel(0, 0))
             fixture.matchingOptions.add(it.getArgument<Double>(4) to it.getArgument<Double?>(5))
+            fixture.methods.add(it.getArgument<ImageMatchMethod>(7) to it.getArgument<Boolean>(8))
             val size = Point(it.getArgument<Int>(1), it.getArgument<Int>(2))
             fixture.templateSizes.add(size)
             if (fixture.failSearch || fixture.failAtSearch == fixture.observed.size) error("Synthetic engine failure")
@@ -451,6 +491,7 @@ class ScreenImageSearchTest {
         val copies = mutableListOf<Bitmap>()
         val results = ArrayDeque<List<DetectionResult>>()
         val matchingOptions = mutableListOf<Pair<Double, Double?>>()
+        val methods = mutableListOf<Pair<ImageMatchMethod, Boolean>>()
         val templateSizes = mutableListOf<Point>()
         val observed = mutableListOf<Int>()
         suspend fun execute(operation: String, args: JSONObject) = JSONObject(capabilities.execute(operation, args.toString()))

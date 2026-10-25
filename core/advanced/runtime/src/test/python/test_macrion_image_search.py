@@ -86,10 +86,10 @@ class ImageSearchTests(unittest.TestCase):
         self.assertEqual((0.8, 0.5, 8), (variant.similarity, variant.scale, variant.color_tolerance))
         self.screen.find(template, similarity=0.9, color_tolerance=None, region=Bounds(0, 0, 100, 80))
         payload = self.bridge.requests[-1][2]
-        self.assertEqual(dict(target="ready", similarity=0.85, scale=1.2, color_tolerance=8.0, limit=1,
+        self.assertEqual(dict(target="ready", similarity=0.85, scale=1.2, color_tolerance=8.0, limit=1, method="ccoeff", grayscale=False,
                               region=dict(left=0, top=0, right=100, bottom=80)), payload)
         self.screen.find_multi(variant, limit=12)
-        self.assertEqual(dict(target="ready", similarity=0.8, scale=0.5, color_tolerance=8.0, limit=12),
+        self.assertEqual(dict(target="ready", similarity=0.8, scale=0.5, color_tolerance=8.0, limit=12, method="ccoeff", grayscale=False),
                          self.bridge.requests[-1][2])
         self.screen.find("ready")
         self.assertEqual((0.7, 1.0, None), tuple(self.bridge.requests[-1][2][key] for key in
@@ -97,15 +97,46 @@ class ImageSearchTests(unittest.TestCase):
 
     def test_template_defaults_win_over_call_options_while_resource_keys_use_call_options(self):
         self.screen.find(Template("ready"), similarity=0.99, scale=0.5, color_tolerance=1)
-        self.assertEqual(dict(target="ready", similarity=0.7, scale=1.0, color_tolerance=None, limit=1),
+        self.assertEqual(dict(target="ready", similarity=0.7, scale=1.0, color_tolerance=None, limit=1, method="ccoeff", grayscale=False),
                          self.bridge.requests[-1][2])
         self.screen.find("ready", similarity=0.8, scale=0.5, color_tolerance=1)
-        self.assertEqual(dict(target="ready", similarity=0.8, scale=0.5, color_tolerance=1.0, limit=1),
+        self.assertEqual(dict(target="ready", similarity=0.8, scale=0.5, color_tolerance=1.0, limit=1, method="ccoeff", grayscale=False),
                          self.bridge.requests[-1][2])
         changed = self.screen.template("ready").with_options(similarity=0.8, color_tolerance=2)
         self.screen.find(changed, similarity=0.99, scale=0.5, color_tolerance=None)
-        self.assertEqual(dict(target="ready", similarity=0.8, scale=1.0, color_tolerance=2.0, limit=1),
+        self.assertEqual(dict(target="ready", similarity=0.8, scale=1.0, color_tolerance=2.0, limit=1, method="ccoeff", grayscale=False),
                          self.bridge.requests[-1][2])
+
+    def test_matching_methods_and_color_mode_preserve_template_precedence_and_fixed_frames(self):
+        template = self.screen.template("ready", method="ccorr", grayscale=True)
+        variant = template.with_options(method="sqdiff", grayscale=False)
+        self.assertEqual(("ccorr", True), (template.method, template.grayscale))
+        self.assertEqual(("sqdiff", False), (variant.method, variant.grayscale))
+        self.screen.find(template, method="sqdiff", grayscale=False)
+        self.assertEqual(("ccorr", True), tuple(self.bridge.requests[-1][2][key] for key in ("method", "grayscale")))
+        self.screen.find("ready", method="sqdiff", grayscale=True)
+        self.assertEqual(("sqdiff", True), tuple(self.bridge.requests[-1][2][key] for key in ("method", "grayscale")))
+        with self.screen.capture() as frame:
+            self.current = []
+            self.assertIsInstance(frame.find(variant, method="ccoeff", grayscale=True), Match)
+            payload = self.bridge.requests[-1][2]
+            self.assertEqual(("sqdiff", False), (payload["method"], payload["grayscale"]))
+            self.assertIn("frame", payload)
+        self.assertTrue(self.screen.wait("ready", method="ccorr", grayscale=True))
+        self.assertEqual(("ccorr", True), tuple(self.bridge.requests[-1][2][key] for key in ("method", "grayscale")))
+        self.screen.find(Template("ready"), method="sqdiff", grayscale=True)
+        self.assertEqual(("ccoeff", False), tuple(self.bridge.requests[-1][2][key] for key in ("method", "grayscale")))
+
+    def test_invalid_matching_controls_fail_before_capture_or_host_work(self):
+        for options in (dict(method="unknown"), dict(method=0), dict(method=None), dict(method=False),
+                        dict(grayscale=1), dict(grayscale="false"), dict(grayscale=None)):
+            with self.subTest(options=options):
+                before = len(self.bridge.requests)
+                with self.assertRaises(ValueError):
+                    self.screen.find("ready", **options)
+                with self.assertRaises(ValueError):
+                    self.screen.template("ready", **options)
+                self.assertEqual(before, len(self.bridge.requests))
 
     def test_retained_searches_and_follow_up_pixels_do_not_observe_a_later_screen(self):
         with self.screen.capture() as frame:

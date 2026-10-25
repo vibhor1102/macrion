@@ -92,6 +92,8 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("saved screenshot result type", "saved = macro.capture_screenshot()\nsaved.", setOf("bit_length"))
         completion("clipboard operations", "macro.clipboard.", setOf("copy", "clear", "paste"))
         completion("screen template inspection", "macro.screen.", setOf("template", "template_size", "capture"))
+        completion("typed template matching controls", "template = macro.screen.template('ready', method='sqdiff')\ntemplate.",
+            setOf("method", "grayscale", "with_options"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))
         completion("template size yields integer pixels", "width, height = macro.screen.template_size('ready')\nwidth.", setOf("bit_length"))
         completion("authored class", "class Patrol:\n    def run(self, rounds: int) -> None:\n        pass\npatrol = Patrol()\npatrol.", setOf("run"))
@@ -166,6 +168,27 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
             .put("passed", workErrorLines.containsAll(setOf(2, 3, 4, 5, 6, 8, 9, 10)))
             .put("errorLines", JSONArray(workErrorLines.sorted()))
             .put("messages", JSONArray((0 until invalidWorkErrors.length()).map { invalidWorkErrors.getJSONObject(it).optString("message").take(240) })))
+
+        val validMatching = """
+            template = macro.screen.template('ready', method='sqdiff', grayscale=True)
+            variant = template.with_options(method='ccorr', grayscale=False)
+            macro.screen.find('ready', method='ccoeff', grayscale=False)
+            macro.screen.find_all([template, variant], method='sqdiff')
+            with macro.screen.capture() as frame:
+                frame.find_any(['ready'], method='ccorr', grayscale=True)
+        """.trimIndent() + "\n"
+        server.document(validMatching)
+        val matchingErrors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "matching controls accept valid literal options")
+            .put("passed", (0 until matchingErrors.length()).none { matchingErrors.getJSONObject(it).optInt("severity") == 1 }))
+        server.document("macro.screen.find('ready', method='unknown')\nmacro.screen.template('ready', grayscale=1)\n")
+        val invalidMatching = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val matchingErrorLines = (0 until invalidMatching.length()).mapNotNull { index ->
+            invalidMatching.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "matching controls reject unknown methods and nonboolean grayscale")
+            .put("passed", matchingErrorLines.containsAll(setOf(0, 1))))
 
         val call = "macro.tap("
         server.document(call)
