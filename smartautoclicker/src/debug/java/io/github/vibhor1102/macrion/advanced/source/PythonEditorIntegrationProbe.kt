@@ -206,6 +206,12 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
             intelligence.lastHint.signature?.contains("timeout") == true)
         source("macro.screen.find_text(\"Sta")
         record("Sora literal text does not suggest image resource keys", completions().none { it.label.toString() == "Start battle" })
+        for (call in listOf("macro.screen.find_text('Continue', scale=", "macro.screen.read_text(scale=",
+                "with macro.screen.capture() as frame:\n    frame.read_number(scale=")) {
+            source(call)
+            awaitEditor { intelligence.lastHint.signature?.contains("scale") == true }
+            record("Sora OCR input scale help: $call", intelligence.lastHint.signature?.contains("scale") == true)
+        }
         source("macro.screen.read_number(number_format=")
         awaitEditor { intelligence.lastHint.signature?.contains("number_format") == true }
         record("Sora number reading format help", intelligence.lastHint.signature?.contains("number_format") == true)

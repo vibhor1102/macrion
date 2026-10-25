@@ -37,10 +37,11 @@ class _Query:
     layout: Layout | None
     whitelist: frozenset[str] | None
     blacklist: frozenset[str]
+    scale: float
 
 
 def query(mode, values, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-          region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+          region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
     if mode in ("all", "any", "absent_all"):
         if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 64:
             raise ValueError("A text set needs 1–64 strings or TextTemplates")
@@ -58,8 +59,9 @@ def query(mode, values, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UN
         raise ValueError("Use an installed OCR alphabet such as latin or arabic")
     if any(value is not None and not isinstance(value, str) for value in (whitelist, blacklist)):
         raise ValueError("Text character filters must be strings or None")
+    scale = _finite(scale, "OCR scale", 0, float("inf"), exclusive_minimum=True)
     return _Query(mode, templates, region, alphabet, layout,
-                  None if whitelist is None else frozenset(whitelist), frozenset(blacklist or ""))
+                  None if whitelist is None else frozenset(whitelist), frozenset(blacklist or ""), scale)
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +177,7 @@ def _similarity(actual, expected, checkpoint):
 
 def scan(capabilities, request, *, frame=None, dimensions=None):
     blocks, _, _ = read(capabilities, None, request.region, request.alphabet, None, request.layout,
-                        frame=frame, dimensions=dimensions, reading_order=False)
+                        frame=frame, dimensions=dimensions, reading_order=False, scale=request.scale)
     checkpoint = capabilities.checkpoint
     units = {}
     matches = []

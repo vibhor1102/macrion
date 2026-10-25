@@ -36,7 +36,7 @@ extern "C" {
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectColorNative(JNIEnv *env, jobject self, jint conditionColor, jint x, jint y, jint width, jint height, jint threshold);
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectTextNative(JNIEnv *env, jobject self, jstring conditionText, jstring recognitionModelId, jint x, jint y, jint width, jint height, jint threshold);
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectNumberNative(JNIEnv *env, jobject self, jint x, jint y, jint width, jint height, jint threshold, jint numberFormat);
-    JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_readTextNative(JNIEnv*, jobject, jstring, jint, jint, jint, jint);
+    JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_readTextNative(JNIEnv*, jobject, jstring, jint, jint, jint, jint, jdouble);
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage(JNIEnv *env, jobject self, jobject screenBitmap);
 }
 
@@ -51,7 +51,7 @@ static const JNINativeMethod methods[] = {
         {"detectColorNative", "(IIIIII)[D", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectColorNative},
         {"detectTextNative", "(Ljava/lang/String;Ljava/lang/String;IIIII)[D", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectTextNative},
         {"detectNumberNative", "(IIIIII)[D", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectNumberNative},
-        {"readTextNative", "(Ljava/lang/String;IIII)[Lio/github/vibhor1102/macrion/core/detection/NativeTextBlock;", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_readTextNative},
+        {"readTextNative", "(Ljava/lang/String;IIIID)[Lio/github/vibhor1102/macrion/core/detection/NativeTextBlock;", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_readTextNative},
         {"releaseScreenImage", "(Landroid/graphics/Bitmap;)V", (void*)Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage}
 };
 

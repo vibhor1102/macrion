@@ -258,6 +258,22 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         checks.put(JSONObject().put("name", "text search rejects invalid segment and case types")
             .put("passed", textErrorLines.containsAll(setOf(0, 1))))
 
+        server.document("template = macro.screen.text_template('Continue')\n" +
+            "macro.screen.find_text(template, scale=2)\nmacro.screen.read_text(scale=.75)\n" +
+            "with macro.screen.capture() as frame:\n    frame.read_number(scale=1.5)\n" +
+            "    frame.find_all_text([template, 'Ready'], scale=.5)\n")
+        val scaledText = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "OCR scaling accepts typed live and retained reads")
+            .put("passed", (0 until scaledText.length()).none { scaledText.getJSONObject(it).optInt("severity") == 1 }))
+        server.document("macro.screen.find_text('Continue', scale='large')\nmacro.screen.read_text(scale='large')\n")
+        val invalidScale = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val scaleErrorLines = (0 until invalidScale.length()).mapNotNull { index ->
+            invalidScale.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "OCR scaling rejects nonnumeric argument types")
+            .put("passed", scaleErrorLines.containsAll(setOf(0, 1))))
+
         val call = "macro.tap("
         server.document(call)
         var requestStart = SystemClock.elapsedRealtimeNanos()

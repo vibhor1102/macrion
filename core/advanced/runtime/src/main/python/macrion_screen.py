@@ -493,44 +493,44 @@ def _pixel_positions(points, dimensions=None):
 
 class _TextReader:
     def find_text(self, text, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                  region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                  region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Return the highest-scoring text match from this picture, or None."""
         return self._text_search("best", text, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist))
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale))
 
     def find_multi_text(self, text, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                        region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                        region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Return accepted occurrences in OCR traversal order, without another picture."""
         return self._text_search("multi", text, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist))
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale))
 
     def find_all_text(self, texts, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Return input-aligned best matches only when every text is present together."""
         return self._text_search("all", texts, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist))
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale))
 
     def find_any_text(self, texts, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Return input-aligned best matches with None slots, or None if all are absent."""
         return self._text_search("any", texts, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist))
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale))
 
-    def read_text(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None):
+    def read_text(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, scale=1):
         """Read positioned OCR blocks, without an expected string or comparison."""
-        return self._ocr(target, region, alphabet, min_confidence, layout)[0]
+        return self._ocr(target, region, alphabet, min_confidence, layout, scale)[0]
 
-    def read_string(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None):
+    def read_string(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, scale=1):
         """Read a string in screen line order, or None when no text is recognized."""
-        blocks, text, _ = self._ocr(target, region, alphabet, min_confidence, layout)
+        blocks, text, _ = self._ocr(target, region, alphabet, min_confidence, layout, scale)
         return text if blocks else None
 
-    def read_number(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, number_format=None):
+    def read_number(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, number_format=None, scale=1):
         """Read a numeric field. An ambiguous reading retains text with value=None."""
         from macrion_ocr import number_format as validate_format, numeric_reading
         if number_format is not None:
             validate_format(number_format)
-        return numeric_reading(self._ocr(target, region, alphabet, min_confidence, layout), number_format)
+        return numeric_reading(self._ocr(target, region, alphabet, min_confidence, layout, scale), number_format)
 
 
 class Frame(_TextReader):
@@ -586,12 +586,12 @@ class Frame(_TextReader):
         """Read the RGB color at an actual screenshot pixel index."""
         return self.pixels([x if isinstance(x, Point) and y is None else (x, y)])[0]
 
-    def _ocr(self, target, region, alphabet, min_confidence, layout):
+    def _ocr(self, target, region, alphabet, min_confidence, layout, scale=1):
         from macrion_ocr import read
         with self._lock:
             self._require_open()
             return read(self._capabilities, target, region, alphabet, min_confidence, layout,
-                        frame=self._id, dimensions=(self.width, self.height))
+                        frame=self._id, dimensions=(self.width, self.height), scale=scale)
 
     def _text_search(self, mode, values, options):
         from macrion_text_search import query, scan
@@ -715,9 +715,9 @@ class Screen(_TextReader):
             self._cached_layout = self.layout()
         return self._cached_layout
 
-    def _ocr(self, target, region, alphabet, min_confidence, layout):
+    def _ocr(self, target, region, alphabet, min_confidence, layout, scale=1):
         from macrion_ocr import read
-        return read(self._capabilities, target, region, alphabet, min_confidence, layout)
+        return read(self._capabilities, target, region, alphabet, min_confidence, layout, scale=scale)
 
     def text_template(self, text, *, similarity=0.7, segment="word", case_sensitive=False):
         """Configure reusable expected text; word segmentation and case-insensitive comparison are defaults."""
@@ -731,40 +731,40 @@ class Screen(_TextReader):
         return (result or []) if mode == "multi" else result
 
     def find_text(self, text, *, timeout=0, scan_rate=3, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                  region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                  region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Find the highest-scoring current text match. Template matching settings take precedence."""
         return self._text_search("best", text, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist), timeout, scan_rate)
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale), timeout, scan_rate)
 
     def find_multi_text(self, text, *, timeout=0, scan_rate=3, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                        region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                        region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Return all accepted occurrences from the first successful picture, in OCR traversal order."""
         return self._text_search("multi", text, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist), timeout, scan_rate)
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale), timeout, scan_rate)
 
     def find_all_text(self, texts, *, timeout=0, scan_rate=3, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Wait for every input text on one picture. One timeout bounds the whole set."""
         return self._text_search("all", texts, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist), timeout, scan_rate)
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale), timeout, scan_rate)
 
     def find_any_text(self, texts, *, timeout=0, scan_rate=3, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Wait for one or more input texts; retain None slots for missing inputs."""
         return self._text_search("any", texts, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist), timeout, scan_rate)
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale), timeout, scan_rate)
 
     def wait_text(self, text, *, timeout=0, scan_rate=3, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                  region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                  region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Wait for text to disappear. Successful OCR with no text means absence; engine failures remain errors."""
         return bool(self._text_search("absent", text, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist), timeout, scan_rate))
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale), timeout, scan_rate))
 
     def wait_all_text(self, texts, *, timeout=0, scan_rate=3, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
-                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None):
+                      region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):
         """Wait until every input text is absent together; a negative timeout waits until Stop."""
         return bool(self._text_search("absent_all", texts, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
-            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist), timeout, scan_rate))
+            region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale), timeout, scan_rate))
 
     def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None, method="ccoeff",
                  grayscale=False, mask=None, scale_x=None, scale_y=None, offset=None, offset_in_pixels=False, threshold=0, rotation=0):

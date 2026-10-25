@@ -90,7 +90,8 @@ namespace smartautoclicker {
                 const ScreenImage& screenImage,
                 const cv::Rect& detectionArea,
                 const std::string& recognitionModelId,
-                bool includeWordPositions = false);
+                bool includeWordPositions = false,
+                double inputScale = 1);
 
         /**
          * Calculates the similarity between two strings.
@@ -137,7 +138,7 @@ namespace smartautoclicker {
         bool isInitialized() const;
 
         std::vector<TextRecognizerResult> readText(const ScreenImage& screenImage,
-            const cv::Rect& area, const std::string& modelId);
+            const cv::Rect& area, const std::string& modelId, double inputScale = 1);
 
         static bool isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rect& roi);
 

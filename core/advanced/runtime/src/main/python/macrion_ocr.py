@@ -113,8 +113,11 @@ def _lines(blocks, rtl=False):
     return [sorted(line, key=lambda b: b.bounds.left, reverse=rtl) for line in lines]
 
 
-def read(capabilities, target, region, alphabet, min_confidence, layout, *, frame=None, dimensions=None, reading_order=True):
+def read(capabilities, target, region, alphabet, min_confidence, layout, *, frame=None, dimensions=None, reading_order=True, scale=1):
     payload = {}
+    scale = _finite(scale, "OCR scale", 0, float("inf"), exclusive_minimum=True)
+    if scale != 1:
+        payload["scale"] = scale
     if target is not None:
         if not isinstance(target, str) or len(target) > 64 or not target or not all(c.isascii() and (c.isalnum() or c in "_-") for c in target):
             raise ValueError("A reading target must be an owned text or number key")

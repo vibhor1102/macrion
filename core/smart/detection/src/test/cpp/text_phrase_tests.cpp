@@ -4,6 +4,7 @@
 #include "detector/matching/text/recognition/paddle_ctc_dictionary.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_input.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_words.hpp"
+#include "detector/matching/text/ocr_input_geometry.hpp"
 #include "detector/matching/text/detection/paddle_db_crop.hpp"
 
 #include <cmath>
@@ -551,6 +552,46 @@ void wordPixelExtentsAccountForClockwiseVerticalCrops() {
     }
 }
 
+void ocrInputScalingUsesRoundedRasterSizesAndPreservesLargeDefaultRegions() {
+    const auto up = smartautoclicker::ocrInputSize(101, 51, 1.5);
+    require(up.width == 152 && up.height == 77, "OCR input dimensions round independently");
+    const auto down = smartautoclicker::ocrInputSize(201, 101, .5);
+    require(down.width == 101 && down.height == 51, "Fractional OCR scale remains meaningful");
+    const auto large = smartautoclicker::ocrInputSize(3840, 2160, 1);
+    require(large.width == 3840 && large.height == 2160, "Unscaled large display reads must not regress");
+    const auto smaller = smartautoclicker::ocrInputSize(3840, 2160, .9);
+    require(smaller.width == 3456 && smaller.height == 1944, "Downscaling a large region remains available");
+}
+
+void scaledOcrBoxesRestoreOriginalPixelsAndClipAtRoiEdges() {
+    const auto input = smartautoclicker::ocrInputSize(101, 51, 1.5);
+    requireBox(smartautoclicker::restoreOcrBounds(Box{15, 7, 31, 20}, 101, 51, input),
+        Box{9, 4, 22, 14}, "Outward bounds use actual rounded input ratios");
+    requireBox(smartautoclicker::restoreOcrBounds(Box{-10, -20, 200, 120}, 101, 51, input),
+        Box{0, 0, 101, 51}, "Restored boxes stay inside the original ROI");
+    const auto down = smartautoclicker::ocrInputSize(201, 101, .5);
+    requireBox(smartautoclicker::restoreOcrBounds(Box{100, 50, 1, 1}, 201, 101, down),
+        Box{199, 99, 2, 2}, "The final downscaled pixel includes the source's final row and column");
+    requireBox(smartautoclicker::restoreOcrBounds(Box{200, 200, 20, 20}, 101, 51, input),
+        Box{}, "Completely outside observations remain empty");
+    requireBox(smartautoclicker::restoreOcrBounds(Box{10, 20, 30, 40}, 100, 100, {100, 100}),
+        Box{10, 20, 30, 40}, "Scale one preserves existing coordinates exactly");
+}
+
+void ocrInputScalingRejectsUnsafeDimensionsBeforeAllocatingPixels() {
+    for (double scale : {0.0, -1.0, 1e-300, 1e300, std::numeric_limits<double>::infinity(),
+            std::numeric_limits<double>::quiet_NaN(), 100.0}) {
+        bool rejected = false;
+        try { smartautoclicker::ocrInputSize(100, 100, scale); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "Invalid or excessive OCR scale must fail before resize");
+    }
+    bool rejected = false;
+    try { smartautoclicker::ocrInputSize(3840, 2160, 1.1); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected, "Upscaling a large ROI must not exceed its existing pixel allocation budget");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -574,6 +615,9 @@ int main(int argc, char** argv) {
         {"CTC aligned word extents", wordPositionsUseCtcTimeRatherThanEqualCharacterWidths},
         {"CTC word padding and RTL", wordPositionsExcludePaddingAndPreserveLogicalRtlOrder},
         {"CTC vertical word mapping and invalid intervals", wordPixelExtentsAccountForClockwiseVerticalCrops},
+        {"OCR input scaling and large defaults", ocrInputScalingUsesRoundedRasterSizesAndPreservesLargeDefaultRegions},
+        {"OCR original-pixel bounds after input scaling", scaledOcrBoxesRestoreOriginalPixelsAndClipAtRoiEdges},
+        {"OCR invalid scale and allocation limits", ocrInputScalingRejectsUnsafeDimensionsBeforeAllocatingPixels},
         {"CTC resize ceiling and fixed tensor bounds", resizedWidthUsesCeilingAndFixedTensorBounds},
         {"CTC resize dimension overflow", resizedWidthDoesNotOverflowForLargeDimensions},
         {"CTC resize invalid dimensions", resizedWidthRejectsEmptyOrNegativeDimensions},

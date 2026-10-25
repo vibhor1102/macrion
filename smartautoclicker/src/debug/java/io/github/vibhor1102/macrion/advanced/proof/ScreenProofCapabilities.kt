@@ -227,7 +227,7 @@ internal class ScreenProofCapabilities(
     private suspend fun readText(arguments: JSONObject): String = withContext(nativeDispatcher) {
         nativeMutex.withLock {
             detectionCheckpoint()
-            require(arguments.keys().asSequence().all { it in setOf("target", "region", "layout", "frame", "alphabet", "minConfidence") }) {
+            require(arguments.keys().asSequence().all { it in setOf("target", "region", "layout", "frame", "alphabet", "minConfidence", "scale") }) {
                 "Unsupported text reading option"
             }
             val target = if (arguments.has("target")) arguments.get("target") as? String
@@ -247,11 +247,13 @@ internal class ScreenProofCapabilities(
                 else if (text != null) layout.region(text.area?.let { Rect(it.left, it.top, it.right, it.bottom) }, text.frameWidth, text.frameHeight)
                 else if (number != null) layout.region(number.area.let { Rect(it.left, it.top, it.right, it.bottom) }, number.frameWidth, number.frameHeight)
                 else Rect(layout.viewport)
+            val inputScale = resolveScreenOcrInputScale(arguments, region.width(), region.height())
             val retained = if (arguments.has("frame")) retainedFrames.get(arguments.getString("frame")) else null
             check(initialized) { "The screen session is not ready" }
             ensureOcrAlphabet(alphabet)
             val result = withScreenFrame("advanced:read-text", retained) { engine, frame ->
-                val blocks = engine.readText(alphabet.name, region)
+                val blocks = if (inputScale == 1.0) engine.readText(alphabet.name, region)
+                    else engine.readText(alphabet.name, region, inputScale)
                 check(blocks.size <= 512) { "Too many OCR blocks; read a smaller region" }
                 val readings = JSONArray()
                 var length = 0

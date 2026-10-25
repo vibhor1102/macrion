@@ -200,17 +200,20 @@ class NativeDetector private constructor() : ImageDetector {
         }
     }
 
-    override fun readText(recognitionModelId: String, detectionArea: Rect): List<OcrTextBlock> {
+    override fun readText(recognitionModelId: String, detectionArea: Rect): List<OcrTextBlock> =
+        readText(recognitionModelId, detectionArea, 1.0)
+
+    override fun readText(recognitionModelId: String, detectionArea: Rect, inputScale: Double): List<OcrTextBlock> {
         check(!isClosed) { "The OCR engine is closed" }
         return try {
             readTextNative(recognitionModelId, detectionArea.left, detectionArea.top,
-                detectionArea.width(), detectionArea.height()).map { it.decoded() }
+                detectionArea.width(), detectionArea.height(), inputScale).map { it.decoded() }
         } catch (ex: Exception) {
             ex.throwWithContext(crashContext(DetectionCrashContext.Operation.TEXT, detectionArea, 0).copy(modelId = recognitionModelId))
         }
     }
 
-    private external fun readTextNative(modelId: String, x: Int, y: Int, width: Int, height: Int): Array<NativeTextBlock>
+    private external fun readTextNative(modelId: String, x: Int, y: Int, width: Int, height: Int, inputScale: Double): Array<NativeTextBlock>
 
     override fun detectNumber(detectionArea: Rect, threshold: Int, numberFormatType: NumberFormatType): DetectionResult {
         if (isClosed) return DetectionResult()

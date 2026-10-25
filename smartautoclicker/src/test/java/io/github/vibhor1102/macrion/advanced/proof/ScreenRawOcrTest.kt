@@ -48,6 +48,47 @@ class ScreenRawOcrTest {
         } finally { f.close() }
     }
 
+    @Test fun `OCR scale is passed independently of source geometry including retained reads`() = runTest {
+        val f = fixture()
+        try {
+            f.blocks = { area -> listOf(OcrTextBlock("word", Rect(area), .9,
+                listOf(OcrTextBlock("word", Rect(area), .9)))) }
+            val region = JSONObject().put("left", 10).put("top", 20).put("right", 60).put("bottom", 40)
+            val result = f.read(JSONObject().put("scale", 2.5).put("region", region))
+            assertEquals(listOf(2.5), f.scales)
+            assertEquals(Rect(10, 20, 60, 40), f.areas.single())
+            assertEquals(100, result.getInt("width"))
+            assertEquals(100, result.getInt("height"))
+            val word = result.getJSONArray("blocks").getJSONObject(0).getJSONArray("words").getJSONObject(0)
+            assertEquals(10, word.getInt("left"))
+            assertEquals(60, word.getInt("right"))
+            val id = "c".repeat(32)
+            f.capabilities.execute("capture_frame", """{"frame":"$id"}""")
+            f.read(JSONObject().put("frame", id).put("scale", .75))
+            assertEquals(2, f.captures)
+            assertEquals(listOf(2.5, .75), f.scales)
+            f.capabilities.execute("release_frame", """{"frame":"$id"}""")
+            f.read()
+            assertEquals(listOf(2.5, .75, 1.0), f.scales)
+        } finally { f.close() }
+    }
+
+    @Test fun `invalid OCR scale rejects before capture and model preparation`() = runTest {
+        val f = fixture()
+        try {
+            for (scale in listOf<Any>(true, "2", JSONObject.NULL, 0, -1, 1e-300, 1e300, 100)) {
+                assertTrue(scale.toString(), runCatching { f.read(JSONObject().put("scale", scale)) }.isFailure)
+            }
+            assertTrue(f.requested.isEmpty())
+            assertEquals(0, f.captures)
+            assertEquals(1.0, resolveScreenOcrInputScale(JSONObject(), 3840, 2160), 0.0)
+            assertEquals(.9, resolveScreenOcrInputScale(JSONObject().put("scale", .9), 3840, 2160), 0.0)
+            assertTrue(runCatching { resolveScreenOcrInputScale(JSONObject().put("scale", 1.1), 3840, 2160) }.isFailure)
+            f.read(JSONObject().put("scale", 2))
+            assertEquals(listOf(2.0), f.scales)
+        } finally { f.close() }
+    }
+
     @Test fun `raw OCR preserves aligned word bounds and word confidence independently of the parent`() = runTest {
         val f = fixture()
         try {
@@ -188,6 +229,13 @@ class ScreenRawOcrTest {
         doAnswer { f.pinned = it.getArgument(0); null }.whenever(engine).setScreenBitmap(any(), any())
         doAnswer { f.releases++; null }.whenever(engine).releaseScreenBitmap(any())
         whenever(engine.readText(any(), any())).thenAnswer { invocation ->
+            f.scales += 1.0
+            f.alphabets += invocation.getArgument<String>(0)
+            val area = Rect(invocation.getArgument<Rect>(1)); f.areas += area
+            f.blocks(area)
+        }
+        whenever(engine.readText(any(), any(), any())).thenAnswer { invocation ->
+            f.scales += invocation.getArgument<Double>(2)
             f.alphabets += invocation.getArgument<String>(0)
             val area = Rect(invocation.getArgument<Rect>(1)); f.areas += area
             f.blocks(area)
@@ -211,6 +259,7 @@ class ScreenRawOcrTest {
         val requested = mutableListOf<Set<OCRAlphabet>>()
         val areas = mutableListOf<Rect>()
         val alphabets = mutableListOf<String>()
+        val scales = mutableListOf<Double>()
         var blocks: (Rect) -> List<OcrTextBlock> = { emptyList() }
         suspend fun read(args: JSONObject = JSONObject()) = JSONObject(capabilities.execute("read_text", args.toString()))
         suspend fun close() { capabilities.close(); image.recycle() }

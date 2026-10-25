@@ -140,6 +140,12 @@ interface ImageDetector : AutoCloseable {
     fun readText(recognitionModelId: String, detectionArea: Rect): List<OcrTextBlock> =
         throw UnsupportedOperationException("Raw text reading is unavailable")
 
+    /** Scale only the OCR input; returned block/word positions still use the original screenshot. */
+    fun readText(recognitionModelId: String, detectionArea: Rect, inputScale: Double): List<OcrTextBlock> {
+        require(inputScale == 1.0) { "Scaled text reading is unavailable" }
+        return readText(recognitionModelId, detectionArea)
+    }
+
     /**
      * Detect if a number is visible in the provided area.
      * [setScreenBitmap] must have been called first with the content of the screen.

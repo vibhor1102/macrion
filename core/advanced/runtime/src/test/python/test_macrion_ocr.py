@@ -144,6 +144,34 @@ class OcrTests(unittest.TestCase):
             self.screen.read_number(number_format="guess")
         self.assertEqual([], self.bridge.requests)
 
+    def test_ocr_input_scaling_preserves_observed_coordinates_and_default_payloads(self):
+        reading = self.screen.read_text(scale=2.5)[0]
+        self.assertEqual(Bounds(10, 20, 30, 30), reading.bounds)
+        self.assertEqual(2.5, self.bridge.requests[-1][2]["scale"])
+        self.assertEqual("1,234", self.screen.read_string(scale=.5))
+        self.assertEqual(.5, self.bridge.requests[-1][2]["scale"])
+        self.blocks = [block("0")]
+        self.assertEqual(0, self.screen.read_number(scale=3).value)
+        self.assertEqual(3, self.bridge.requests[-1][2]["scale"])
+        with Frame(self.capabilities, "c" * 32, 100, 100) as frame:
+            fixed = frame.read_text(scale=.75)[0]
+            self.assertEqual(reading.bounds, fixed.bounds)
+            self.assertEqual("c" * 32, self.bridge.requests[-1][2]["frame"])
+            self.assertEqual(.75, self.bridge.requests[-1][2]["scale"])
+        self.screen.read_text(scale=1)
+        self.assertNotIn("scale", self.bridge.requests[-1][2])
+        self.assertNotIn("capture_frame", [op for _, op, _ in self.bridge.requests])
+        self.runtime.start_routine("Click text found with scaled OCR", lambda: reading.click(delay_after=0))
+        self.assertEqual("completed", self.runtime.run(timeout=3)["status"])
+        self.assertEqual((20, 25), (self.bridge.requests[-1][2]["x"], self.bridge.requests[-1][2]["y"]))
+
+    def test_invalid_ocr_scales_fail_before_host_requests(self):
+        for reader in (self.screen.read_text, self.screen.read_string, self.screen.read_number):
+            for scale in (True, False, None, "2", 0, -1, float("inf"), float("nan"), 10 ** 400):
+                with self.subTest(reader=reader.__name__, scale=scale), self.assertRaises(ValueError):
+                    reader(scale=scale)
+        self.assertEqual([], self.bridge.requests)
+
     def test_bad_host_results_are_errors_instead_of_false_absence(self):
         for item in (block(confidence=float("nan")), block(confidence=2), block(left=95), block(text=""), block(text=" \n\t"),
                      dict(block(), left=True)):

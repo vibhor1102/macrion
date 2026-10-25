@@ -13,6 +13,14 @@ import org.junit.runner.RunWith
 class NativeDetectorLifecycleTests {
 
     @Test
+    fun rawOcrInputScaleHasTheRegisteredNativeSignature() {
+        val method = NativeDetector::class.java.getDeclaredMethod("readTextNative", String::class.java,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Double::class.javaPrimitiveType)
+        assertEquals(Array<NativeTextBlock>::class.java, method.returnType)
+    }
+
+    @Test
     fun rawOcrWordTransportPreservesUtf8AndItsJniConstructor() {
         val words = arrayOf(NativeTextBlock("🌱".toByteArray(Charsets.UTF_8), 10, 20, 30, 40, .75))
         val constructor = NativeTextBlock::class.java.getDeclaredConstructor(ByteArray::class.java,

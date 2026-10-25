@@ -108,6 +108,24 @@ class TextSearchTests(unittest.TestCase):
         self.assertIsNone(self.screen.find_text("cat", whitelist=""))
         self.assertEqual("cA1t!", self.screen.read_string())
 
+    def test_ocr_scale_is_a_shared_search_control_instead_of_a_template_transform(self):
+        template = self.screen.text_template("Continue", similarity=1)
+        matches = self.screen.find_all_text([template, "CONTINUE"], scale=2.5)
+        self.assertEqual([Bounds(10, 20, 30, 30)] * 2, [match.bounds for match in matches])
+        self.assertEqual(1, len(self.bridge.requests))
+        self.assertEqual(2.5, self.bridge.requests[-1][2]["scale"])
+        with Frame(self.capabilities, "d" * 32, 100, 100) as frame:
+            self.assertEqual(matches[0].bounds, frame.find_text(template, scale=.5).bounds)
+            self.assertEqual("d" * 32, self.bridge.requests[-1][2]["frame"])
+            self.assertEqual(.5, self.bridge.requests[-1][2]["scale"])
+        with self.assertRaises(TypeError):
+            template.with_options(scale=2)
+        count = len(self.bridge.requests)
+        for scale in (True, None, "2", 0, -1, float("inf"), float("nan"), 10 ** 400):
+            with self.subTest(scale=scale), self.assertRaises(ValueError):
+                self.screen.find_text(template, scale=scale)
+        self.assertEqual(count, len(self.bridge.requests))
+
     def test_line_and_paragraph_candidates_respect_rows_and_column_gaps(self):
         self.blocks = [block("Start", right=30), block("battle", left=35, right=65),
                        block("Now", top=35, bottom=45), block("Cancel", left=80, right=100)]

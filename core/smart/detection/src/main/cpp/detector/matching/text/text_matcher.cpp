@@ -20,9 +20,11 @@
 #include <cctype>
 #include <algorithm>
 #include <limits>
+#include <utility>
 #include <stdexcept>
 
 #include "text_matcher.hpp"
+#include "ocr_input_geometry.hpp"
 #include "text_line_candidates.hpp"
 #include "ocr_probe_debug.hpp"
 #include "../../../logs/log.h"
@@ -44,21 +46,23 @@ bool TextMatcher::isInitialized() const {
 }
 
 std::vector<TextRecognizerResult> TextMatcher::readText(const ScreenImage& screenImage,
-        const cv::Rect& area, const std::string& modelId) {
+        const cv::Rect& area, const std::string& modelId, double inputScale) {
     if (!isInitialized() || !isRoiValidForMatching(screenImage.getRoi(), area)) {
         throw std::invalid_argument("Raw OCR requires initialized models and an area inside the screen");
     }
-    auto results = recognizeText(screenImage, area, modelId, true);
+    const auto input = ocrInputSize(area.width, area.height, inputScale);
+    auto results = recognizeText(screenImage, area, modelId, true, inputScale);
     if (results.size() > 512) throw std::runtime_error("Too many OCR blocks; read a smaller screen region");
     size_t textBytes = 0;
     size_t wordCount = 0;
     for (auto& result : results) {
         textBytes += result.text.size();
         if (textBytes > 128 * 1024) throw std::runtime_error("Too much OCR text; read a smaller screen region");
-        result.boundingBox &= cv::Rect(0, 0, area.width, area.height);
+        result.boundingBox = restoreOcrBounds(result.boundingBox, area.width, area.height, input);
         wordCount += result.words.size();
         if (wordCount > 4096) throw std::runtime_error("Too many OCR words; read a smaller screen region");
         for (auto& word : result.words) {
+            word.boundingBox = restoreOcrBounds(word.boundingBox, area.width, area.height, input);
             word.boundingBox &= result.boundingBox;
             word.boundingBox.x += area.x;
             word.boundingBox.y += area.y;
@@ -183,7 +187,8 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         const ScreenImage& screenImage,
         const cv::Rect& detectionArea,
         const std::string& recognitionModelId,
-        bool includeWordPositions
+        bool includeWordPositions,
+        double inputScale
 ) {
     // Get the region of interest within the screen image and convert to RGB
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);
@@ -192,6 +197,12 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
     if (rgbScreenCrop.empty()) {
         LOGE("TextMatcher", "Can't get rgb screen crop");
         return {};
+    }
+    const auto input = ocrInputSize(detectionArea.width, detectionArea.height, inputScale);
+    if (input.width != rgbScreenCrop.cols || input.height != rgbScreenCrop.rows) {
+        cv::Mat scaled;
+        cv::resize(rgbScreenCrop, scaled, cv::Size(input.width, input.height), 0, 0, cv::INTER_LINEAR);
+        rgbScreenCrop = std::move(scaled);
     }
     saveOcrProbeImage("roi", rgbScreenCrop);
 

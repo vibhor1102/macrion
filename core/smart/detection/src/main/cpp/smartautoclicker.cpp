@@ -58,14 +58,14 @@ namespace {
 extern "C" {
 
     JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_readTextNative(
-            JNIEnv* env, jobject self, jstring modelId, jint x, jint y, jint width, jint height) {
+            JNIEnv* env, jobject self, jstring modelId, jint x, jint y, jint width, jint height, jdouble inputScale) {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector) return nullptr;
         const char* model = env->GetStringUTFChars(modelId, nullptr);
         if (!model) return nullptr;
         std::vector<TextRecognizerResult> blocks;
         try {
-            blocks = detector->readText(model, cv::Rect(x, y, width, height));
+            blocks = detector->readText(model, cv::Rect(x, y, width, height), inputScale);
         } catch (const std::exception& error) {
             env->ReleaseStringUTFChars(modelId, model);
             throwRuntimeException(env, error.what());
