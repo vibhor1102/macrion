@@ -9,7 +9,7 @@ __all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate",
 _Result = TypeVar("_Result")
 _Params = ParamSpec("_Params")
 _ImageMethod = Literal["ccoeff", "ccorr", "sqdiff"]
-_TextSegment = Literal["word", "line", "paragraph"]
+_TextSegment = Literal["word", "line", "paragraph", "auto", "regex"]
 
 class WorkHandle:
     """Managed routine or child work, returned by start_routine/parallel. Function return values are not collected. Read status for progress and join() to wait cooperatively."""
@@ -193,7 +193,7 @@ class Template:
         ...
 
 class TextTemplate:
-    """Immutable expected text with reusable matching defaults. Plain strings work without constructing one."""
+    """Immutable expected text with reusable matching defaults. Plain strings need no template. Segments: word (default), line, paragraph, auto for word-aligned phrases within lines, or regex for Python re patterns. Regex successes score 1; invalid patterns and zero-length occurrences have no match. Prefix/suffix occurrences use the whole observed word box; middle-only substrings may have no bounds. All modes apply character filters; regex uses Python's case-insensitive matching unless case_sensitive=True."""
     def __init__(self, text: str, similarity: float = 0.7, segment: _TextSegment = "word", case_sensitive: bool = False) -> None: ...
     @property
     def text(self) -> str: ...
@@ -292,10 +292,10 @@ class Frame:
         """Read 1–1024 actual raster positions from the same picture in one request."""
         ...
     def find_text(self, text: str | TextTemplate, *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None, scale: float = 1) -> Match | None:
-        """Find the highest text-similarity match in this fixed picture, or None. Defaults: similarity=0.7, word segmentation, case-insensitive. Compare whole selected units rather than arbitrary substrings; Unicode edit similarity is independent of OCR confidence. Templates own matching defaults. Character filters apply after OCR, before comparison; blacklist wins, and filtering is case-sensitive. Never waits or recaptures. scale resizes only the selected OCR input region; bounds remain in original screenshot pixels. Word searches use aligned words or already single-word blocks; unaligned multiword blocks do not invent word positions."""
+        """Find the best text match in this fixed picture, or None. Defaults: similarity=0.7, word segmentation, case-insensitive. Other segments: line, paragraph, auto phrases, regex patterns. Literal modes use Unicode edit similarity independently of OCR confidence; regex uses Python re and scores successes as 1. Templates own matching defaults. Character filters apply after OCR in every mode; blacklist wins, and filtering is case-sensitive. Never waits or recaptures. scale resizes only OCR input; bounds remain original screenshot pixels. Searches require usable observed geometry and do not invent word positions."""
         ...
     def find_multi_text(self, text: str | TextTemplate, *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None, scale: float = 1) -> list[Match]:
-        """Return every accepted occurrence from this picture in OCR traversal order, without ranking by score. Empty list means no match. Matching options follow find_text; returned bounds/centers use actual pixels."""
+        """Return accepted occurrences from this picture; an empty list means no match. Ordinary modes keep OCR order. AUTO retains line order, then stronger phrases without reusing words within a line. REGEX retains line and nonoverlapping pattern-occurrence order; returned whole-word boxes can repeat. Options follow find_text; bounds/centers use actual pixels."""
         ...
     def find_all_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None, scale: float = 1) -> list[Match] | None:
         """Read OCR once and return one best match per input only when all 1–64 texts are present together. Input order is retained; different queries can match the same box. Return None if any text is absent. Never waits or recaptures."""
@@ -331,13 +331,13 @@ class Frame:
 class Screen:
     """The live screen source for this macro run."""
     def text_template(self, text: str, *, similarity: float = 0.7, segment: _TextSegment = "word", case_sensitive: bool = False) -> TextTemplate:
-        """Configure reusable literal text, separate from image resource keys. Matching defaults are word segmentation, minimum similarity 0.7 and case-insensitive comparison. Variants use with_options; region, OCR alphabet, character filters and waits remain per-search options."""
+        """Configure reusable text or a regex pattern, separate from image resource keys. Defaults: word segmentation, similarity 0.7, case-insensitive. Other segments are line, paragraph, auto and regex; see TextTemplate for specialist behavior. Variants use with_options; region, alphabet, input scale, character filters and waits remain per-search controls."""
         ...
     def find_text(self, text: str | TextTemplate, *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None, scale: float = 1) -> Match | None:
-        """Find the best current text match, or None. Compare whole words (default), nearby text lines, or geometrically grouped paragraphs. Paragraph lines are joined by newlines. Defaults: minimum similarity 0.7, case-insensitive, one immediate scan; retries use 3 scans/s. Unicode edit similarity measures text agreement, independently of OCR confidence. A configured TextTemplate owns matching defaults. Region uses actual Bounds; a Layout can choose a panel viewport. Return actual match bounds, center and click(), as for image searches. Whitelist/blacklist filter recognized characters literally before comparison; blacklist wins, and filters are case-sensitive. scale resizes only the selected OCR input region; returned bounds/centers stay in original screenshot pixels. It must be positive, finite and fit the processing pixel budget. Errors remain distinct from absence."""
+        """Find the best current text match, or None. Segments: whole word (default), line, paragraph, auto word-aligned phrases, regex Python re patterns. Paragraphs retain newlines; AUTO/REGEX stay within individual lines. Defaults: similarity 0.7, case-insensitive, one immediate scan; retries use 3 scans/s. Literal modes use Unicode edit similarity independently of OCR confidence. Regex successes score 1; invalid patterns/zero-length occurrences have no match. Its single-result path considers the first occurrence per line. Templates own matching defaults. Region uses actual Bounds; Layout selects a panel viewport. Character filters apply after OCR in every mode; blacklist wins and filters are case-sensitive. scale resizes only OCR input; bounds and clicks stay in original screenshot pixels. Errors remain distinct from absence."""
         ...
     def find_multi_text(self, text: str | TextTemplate, *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None, scale: float = 1) -> list[Match]:
-        """Return all accepted occurrences from the first successful picture, in OCR traversal order rather than global score order. Empty list means timeout/no match. Shares find_text's options; a negative timeout waits until success, Stop or a real error."""
+        """Return accepted occurrences from the first successful picture. Ordinary modes keep OCR traversal order. AUTO retains line order, then stronger phrases without reusing words within each line. REGEX keeps line/pattern order; occurrences do not overlap in text, but word boxes can repeat. Empty list means timeout/no match. Uses find_text's options; negative timeout waits until success, Stop or a real error."""
         ...
     def find_all_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None, scale: float = 1) -> list[Match] | None:
         """Wait for all 1–64 expected texts in the same OCR observation. Return input-aligned best matches, or None on timeout. Different queries may match the same box. One shared timeout and scan cadence bounds the set; never accumulate results from different pictures."""

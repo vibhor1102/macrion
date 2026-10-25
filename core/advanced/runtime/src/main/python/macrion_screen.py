@@ -720,7 +720,7 @@ class Screen(_TextReader):
         return read(self._capabilities, target, region, alphabet, min_confidence, layout, scale=scale)
 
     def text_template(self, text, *, similarity=0.7, segment="word", case_sensitive=False):
-        """Configure reusable expected text; word segmentation and case-insensitive comparison are defaults."""
+        """Configure expected text; optional auto phrases or Python regex patterns share the same searches."""
         from macrion_text_search import TextTemplate
         return TextTemplate(text, similarity, segment, case_sensitive)
 

@@ -204,6 +204,18 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         awaitEditor { intelligence.lastHint.signature?.contains("case_sensitive") == true }
         record("Sora text search comparison and filter help", intelligence.lastHint.signature?.contains("whitelist") == true &&
             intelligence.lastHint.signature?.contains("timeout") == true)
+        source("macro.screen.find_text('Continue', segment=")
+        record("Sora text segment literal suggestions", completions().map {
+            it.label.toString().removeSurrounding("\"").removeSurrounding("'")
+        }.containsAll(listOf("word", "line", "paragraph", "auto", "regex")))
+        source("phrase = macro.screen.text_template('Start battle', segment='auto')\n" +
+            "pattern = macro.screen.text_template(r'\\d+', segment='regex')\n" +
+            "with macro.screen.capture() as frame:\n    frame.find_all_text([phrase, pattern])\n")
+        record("Sora AUTO and REGEX templates have no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("macro.screen.find_text(\"Sta")
         record("Sora literal text does not suggest image resource keys", completions().none { it.label.toString() == "Start battle" })
         for (call in listOf("macro.screen.find_text('Continue', scale=", "macro.screen.read_text(scale=",

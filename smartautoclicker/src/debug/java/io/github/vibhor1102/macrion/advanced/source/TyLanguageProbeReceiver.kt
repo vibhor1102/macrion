@@ -258,6 +258,15 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         checks.put(JSONObject().put("name", "text search rejects invalid segment and case types")
             .put("passed", textErrorLines.containsAll(setOf(0, 1))))
 
+        server.document("from macrion import TextTemplate\n" +
+            "phrase = macro.screen.text_template('Start battle', segment='auto')\n" +
+            "pattern = TextTemplate(r'\\d+', segment='regex')\n" +
+            "macro.screen.find_multi_text(pattern)\nmacro.screen.wait_text(phrase)\n" +
+            "with macro.screen.capture() as frame:\n    frame.find_all_text([phrase, pattern])\n")
+        val specialistText = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "AUTO phrases and Python regex templates have no false errors")
+            .put("passed", (0 until specialistText.length()).none { specialistText.getJSONObject(it).optInt("severity") == 1 }))
+
         server.document("template = macro.screen.text_template('Continue')\n" +
             "macro.screen.find_text(template, scale=2)\nmacro.screen.read_text(scale=.75)\n" +
             "with macro.screen.capture() as frame:\n    frame.read_number(scale=1.5)\n" +
