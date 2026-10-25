@@ -2,7 +2,7 @@
 from typing import Any, Callable, ContextManager, Mapping, Sequence, TypedDict
 from pathlib import Path
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "TextMatch", "NumberReading"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "TextMatch", "NumberReading"]
 
 class Point:
     """An immutable position in actual screen pixels; detection never applies reference scaling twice."""
@@ -29,6 +29,16 @@ class Bounds:
     def height(self) -> int: ...
     @property
     def center(self) -> Point: ...
+
+class SwipePoint:
+    """Immutable authored waypoint. position is an actual Point; use Layout.point for portable inputs. hold is seconds with the finger down before moving onward. speed is reference pixels per 12 ms, normalized to a 720-pixel shorter screen edge; higher is faster. The final speed has no outgoing segment."""
+    def __init__(self, position: Point, hold: float = 0, speed: float = 20) -> None: ...
+    @property
+    def position(self) -> Point: ...
+    @property
+    def hold(self) -> float: ...
+    @property
+    def speed(self) -> float: ...
 
 class Insets:
     """Immutable edge insets in actual pixels. Reported zeros mean no cutout; unavailable metadata is None."""
@@ -327,6 +337,12 @@ class _Macro:
         ...
     def gesture(self, strokes: str | list[dict[str, Any]], *, layout: Layout | None = None, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
         """Replay a named recording with automatic reference scaling, or inline actual-pixel strokes. layout overrides policy/anchor/viewport; named recordings retain their own capture reference, while inline strokes use the supplied Layout's reference sizes. Old recordings without geometry stay in actual pixels unless a Layout is explicit. All curve controls scale together; an offscreen path fails before dispatch. Finger duration/start stay unchanged in seconds. Uses tap's per-repeat delays and cancellation rules."""
+        ...
+    def swipe_path(self, points: Sequence[Point | SwipePoint], *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Swipe through 2–256 actual Points/SwipePoints, preserving each waypoint's finger-down hold and outgoing speed. Bare Points use hold=0 and speed=20. Use Layout.point for portable coordinates; points are never scaled twice. Total travel plus holds must fit within 60 seconds. Requires Android 8+; older versions fail before input. Uses tap's per-repeat delays and cancellation rules. Android scheduling adds latency; this is not a real-time clock."""
+        ...
+    def multi_swipe(self, paths: Sequence[Sequence[Point | SwipePoint]], *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Run 2–10 finger paths with synchronized starts and independent waypoint holds/speeds. Shorter paths remain down at their final point until every path finishes, then all fingers release together. At most 1024 waypoints total; requires Android 8+. Each submitted segment drains before Stop/cancellation releases continued touches and frees the input lane. Uses the same per-repeat delays as other gestures."""
         ...
     def write_text(self, text: str, validate: bool = False) -> Any:
         """Write text into the currently focused Android field. validate optionally checks the field content."""

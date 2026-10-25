@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -325,6 +326,85 @@ class ScreenProofGesturesTest {
         } finally { fixture.close() }
     }
 
+    @Test fun `a cancelled waypoint swipe keeps the shared input lane until held fingers are released`() = runTest {
+        val fixture = fixture(allowDisplayGestures = true)
+        try {
+            val run = async { fixture.execute("timed_swipe", timedSwipe()) }
+            val next = async { fixture.execute("tap", tap()) }
+            runCurrent()
+            assertEquals(1, fixture.submissions.size)
+            assertTrue(fixture.submissions[0].gesture.getStroke(0).willContinue())
+            run.cancel()
+            fixture.submissions[0].finish(true)
+            runCurrent()
+            assertEquals(2, fixture.submissions.size)
+            assertEquals(1L, fixture.submissions[1].gesture.getStroke(0).duration)
+            assertFalse(fixture.submissions[1].gesture.getStroke(0).willContinue())
+            assertFalse(run.isCompleted)
+            assertFalse(next.isCompleted)
+            fixture.submissions[1].finish(true)
+            runCurrent()
+            run.join()
+            assertEquals(3, fixture.submissions.size)
+            fixture.submissions[2].finish(true)
+            assertTrue(JSONObject(next.await()).getBoolean("completed"))
+            assertEquals(0, fixture.captureCount)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `two waypoint paths start together and the host waits through their shared final release`() = runTest {
+        val fixture = fixture(allowDisplayGestures = true)
+        try {
+            val query = timedSwipe()
+            val paths = query.getJSONArray("paths")
+            paths.put(JSONArray(paths.getJSONArray(0).toString()))
+            val run = async { fixture.execute("timed_swipe", query) }
+            runCurrent()
+            assertFalse(run.isCompleted)
+            // Initial hold, movement, final hold: three submitted intervals.
+            repeat(3) { index ->
+                assertEquals(index + 1, fixture.submissions.size)
+                val gesture = fixture.submissions[index].gesture
+                assertEquals(2, gesture.strokeCount)
+                repeat(2) { finger ->
+                    assertEquals(0L, gesture.getStroke(finger).startTime)
+                    assertEquals(index < 2, gesture.getStroke(finger).willContinue())
+                }
+                fixture.submissions[index].finish(true)
+                runCurrent()
+            }
+            assertTrue(JSONObject(run.await()).getBoolean("completed"))
+            assertEquals(3, fixture.submissions.size)
+            assertEquals(0, fixture.captureCount)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `unconfirmed waypoint release blocks later input until the run is reloaded`() = runTest {
+        val fixture = fixture(allowDisplayGestures = true)
+        try {
+            val run = async { fixture.execute("timed_swipe", timedSwipe()) }
+            runCurrent()
+            run.cancel()
+            fixture.submissions[0].finish(true)
+            runCurrent()
+            fixture.submissions[1].finish(false)
+            run.join()
+            assertTrue(runCatching { fixture.execute("tap", tap()) }.exceptionOrNull() is IllegalStateException)
+            assertEquals(2, fixture.submissions.size)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `invalid waypoint geometry is rejected before any Android input`() = runTest {
+        val fixture = fixture()
+        try {
+            for (query in listOf(timedSwipe(x = 1000), timedSwipe(hold = -1), timedSwipe(hold = 60_000), timedSwipe(speed = 0))) {
+                assertTrue(runCatching { fixture.execute("timed_swipe", query) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            assertTrue(fixture.submissions.isEmpty())
+            assertEquals(0, fixture.captureCount)
+        } finally { fixture.close() }
+    }
+
     private suspend fun TestScope.fixture(allowDisplayGestures: Boolean = false,
         ownedGestures: List<AdvancedGestureResource> = emptyList()): Fixture {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -373,4 +453,8 @@ class ScreenProofGesturesTest {
         .put("startX", 15).put("startY", 25).put("endX", 25).put("endY", 35).apply {
             if (duration != null) put("durationMs", duration)
         }
+
+    private fun timedSwipe(x: Int = 15, hold: Long = 20, speed: Int = 20) = JSONObject().put("paths", JSONArray().put(JSONArray()
+        .put(JSONObject().put("x", x).put("y", 25).put("holdMs", hold).put("speed", speed))
+        .put(JSONObject().put("x", 25).put("y", 25).put("holdMs", 30).put("speed", speed))))
 }

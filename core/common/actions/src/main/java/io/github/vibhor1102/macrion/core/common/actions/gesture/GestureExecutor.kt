@@ -52,7 +52,7 @@ internal class GestureExecutor @Inject constructor() : Dumpable {
         val result = withTimeoutOrNull(gesture.timeoutDurationMs().milliseconds) {
             suspendCancellableCoroutine { continuation ->
                 try {
-                    service.dispatchGesture(
+                    val accepted = service.dispatchGesture(
                         /* gesture = */ gesture,
                         /* callback = */ object : GestureResultCallback() {
                             override fun onCompleted(g: GestureDescription?) = continuation.safeResume(true)
@@ -60,6 +60,7 @@ internal class GestureExecutor @Inject constructor() : Dumpable {
                         },
                         /* handler = */ null,
                     )
+                    if (!accepted) continuation.safeResume(false)
                 } catch (rEx: RuntimeException) {
                     Log.w(TAG, "System is not responsive, the user might be spamming gesture too quickly", rEx)
                     continuation.safeResume(false)

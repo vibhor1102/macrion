@@ -85,6 +85,9 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         }
         completion("inferred string methods", "def label() -> str:\n    return 'ready'\nvalue = label()\nvalue.", setOf("upper", "strip"))
         completion("implicit Macrion builtins", "macro.", setOf("tap", "sleep", "detect_number"))
+        completion("waypoint input operations", "macro.", setOf("swipe_path", "multi_swipe"))
+        completion("typed waypoint fields", "from macrion import Point, SwipePoint\npoint = SwipePoint(Point(10, 20), hold=0.08)\npoint.",
+            setOf("position", "hold", "speed"))
         completion("screen template inspection", "macro.screen.", setOf("template", "template_size", "capture"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))
         completion("template size yields integer pixels", "width, height = macro.screen.template_size('ready')\nwidth.", setOf("bit_length"))

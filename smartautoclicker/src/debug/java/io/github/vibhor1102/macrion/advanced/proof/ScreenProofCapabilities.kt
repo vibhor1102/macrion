@@ -19,6 +19,8 @@ import io.github.vibhor1102.macrion.advanced.storage.validateAdvancedNumberTarge
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedTextTarget
 import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.gesture.dispatchTimedSwipe
+import io.github.vibhor1102.macrion.core.common.actions.gesture.TimedSwipePlan
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
@@ -73,6 +75,7 @@ internal class ScreenProofCapabilities(
     private val nativeMutex = Mutex()
     private val retainedFrames = RetainedScreenFrames()
     private val gestureMutex = Mutex()
+    private var gestureReleaseFailed = false
     private var detector: ImageDetector? = null
     private var closed = false
     private var initialized = false
@@ -172,6 +175,7 @@ internal class ScreenProofCapabilities(
             "gesture" -> dispatchRecordedGesture(resolveAdvancedRecordedGesture(
                 resolveAdvancedGesturePayload(arguments, dimensions, gestures, referenceLayout), gestureArea))
             "tap", "swipe" -> gesture(resolveScreenProofGestureOptions(operation, arguments, gestureArea))
+            "timed_swipe" -> timedSwipe(resolveAdvancedTimedSwipe(arguments, dimensions, gestureArea))
             "read_setting" -> readSetting(arguments.getString("key"))
             in AdvancedDeviceActions.operations -> deviceActions.execute(operation, arguments) {
                 ensureSessionUsable()
@@ -738,6 +742,7 @@ internal class ScreenProofCapabilities(
 
     private suspend fun gesture(options: ScreenProofGestureOptions): String = gestureMutex.withLock {
         withContext(Dispatchers.Main.immediate) {
+            check(!gestureReleaseFailed) { "A continued gesture could not be released; reload the macro before more input." }
             val submittingContext = currentCoroutineContext()
             submittingContext.ensureActive()
             ensureSessionUsable()
@@ -766,6 +771,7 @@ internal class ScreenProofCapabilities(
 
     private suspend fun dispatchRecordedGesture(gesture: GestureDescription): String = gestureMutex.withLock {
         withContext(Dispatchers.Main.immediate) {
+            check(!gestureReleaseFailed) { "A continued gesture could not be released; reload the macro before more input." }
             val submittingContext = currentCoroutineContext()
             submittingContext.ensureActive()
             ensureSessionUsable()
@@ -778,6 +784,17 @@ internal class ScreenProofCapabilities(
             submittingContext.ensureActive()
             ensureSessionUsable()
             check(completed) { "Android did not complete the recorded gesture." }
+            JSONObject().put("completed", true).toString()
+        }
+    }
+
+    private suspend fun timedSwipe(plan: TimedSwipePlan): String = gestureMutex.withLock {
+        withContext(Dispatchers.Main.immediate) {
+            check(!gestureReleaseFailed) { "A continued gesture could not be released; reload the macro before more input." }
+            dispatchTimedSwipe(plan, actions::dispatchGestureResult, checkpoint = {
+                ensureSessionUsable()
+                check(!closed) { "The macro session has ended." }
+            }, releaseFailed = { gestureReleaseFailed = true })
             JSONObject().put("completed", true).toString()
         }
     }

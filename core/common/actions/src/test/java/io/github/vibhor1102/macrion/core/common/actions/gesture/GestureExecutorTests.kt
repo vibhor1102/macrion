@@ -38,6 +38,7 @@ import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when` as mockWhen
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.milliseconds
@@ -52,6 +53,7 @@ class GestureExecutorTests {
         val service = mock(AccessibilityService::class.java)
         val executor = GestureExecutor()
         val callbackCaptor = ArgumentCaptor.forClass(GestureResultCallback::class.java)
+        mockWhen(service.dispatchGesture(any(), any(), any())).thenReturn(true)
 
         val result = async { executor.dispatchGesture(service, gesture()) }
         runCurrent()
@@ -65,6 +67,7 @@ class GestureExecutorTests {
     @Test
     fun dispatchGesture_missingCallback_timesOut_andReturnsFalse() = runTest {
         val service = mock(AccessibilityService::class.java)
+        mockWhen(service.dispatchGesture(any(), any(), any())).thenReturn(true)
         val executor = GestureExecutor()
 
         val result = async { executor.dispatchGesture(service, gesture()) }
@@ -87,6 +90,7 @@ class GestureExecutorTests {
     @Test
     fun dispatchGesture_lateCallbackAfterTimeout_doesNotCompleteNextGesture() = runTest {
         val service = mock(AccessibilityService::class.java)
+        mockWhen(service.dispatchGesture(any(), any(), any())).thenReturn(true)
         val executor = GestureExecutor()
         val callbackCaptor = ArgumentCaptor.forClass(GestureResultCallback::class.java)
 
@@ -109,6 +113,16 @@ class GestureExecutorTests {
         callbackCaptor.allValues.last().onCompleted(null)
 
         assertTrue(nextResult.await())
+    }
+
+    @Test
+    fun dispatchGesture_rejectedWithoutCallback_returnsFalseImmediately() = runTest {
+        val service = mock(AccessibilityService::class.java)
+        mockWhen(service.dispatchGesture(any(), any(), any())).thenReturn(false)
+        val result = async { GestureExecutor().dispatchGesture(service, gesture()) }
+        runCurrent()
+        assertTrue(result.isCompleted)
+        assertFalse(result.await())
     }
 
     private fun gesture(): GestureDescription = GestureDescription.Builder()

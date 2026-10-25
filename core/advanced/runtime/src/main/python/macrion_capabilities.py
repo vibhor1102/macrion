@@ -298,6 +298,10 @@ class Capabilities:
         return self._perform_gesture("Recorded gesture", "gesture", self._recorded_payload(strokes, layout),
                                      repeat, delay_before, delay_after)
 
+    def perform_timed_swipe(self, paths, *, repeat=1, delay_before=0, delay_after=0.1):
+        return self._perform_gesture("Waypoint swipe", "timed_swipe", dict(paths=paths),
+                                     repeat, delay_before, delay_after)
+
     def _perform_gesture(self, name, operation, payload, repeat, delay_before, delay_after):
         # Detach and validate every argument before acquiring a turn or sending
         # the first repetition. The host's request/cancel/drain path is shared
