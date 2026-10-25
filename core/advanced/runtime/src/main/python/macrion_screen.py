@@ -222,6 +222,7 @@ class Template:
 
     method selects ccoeff, ccorr or sqdiff; grayscale explicitly ignores color.
     Optional scale_x/scale_y replace scale on that axis, before layout scaling.
+    offset changes only the click destination, leaving the detected center intact.
     An optional mask selects nonblack pixels independently of mask alpha.
     Mask Templates use their own geometry/preprocessing; matching controls and
     nested mask metadata are ignored in that role. Variants change no resources.
@@ -236,6 +237,8 @@ class Template:
     mask: "str | Template | None" = None
     scale_x: float | None = None
     scale_y: float | None = None
+    offset: tuple[float, float] | None = None
+    offset_in_pixels: bool = False
 
     def __post_init__(self):
         if not isinstance(self.resource, str) or not self.resource:
@@ -255,14 +258,21 @@ class Template:
             raise ValueError("Grayscale must be a boolean")
         if self.mask is not None and not (isinstance(self.mask, Template) or isinstance(self.mask, str) and self.mask):
             raise ValueError("Use an owned image key or configured Template for a mask")
+        if self.offset is not None:
+            if not isinstance(self.offset, (tuple, list)) or len(self.offset) != 2:
+                raise ValueError("A click offset needs (dx, dy)")
+            object.__setattr__(self, "offset", tuple(_finite(value, "Click offset", -math.inf, math.inf) for value in self.offset))
+        if type(self.offset_in_pixels) is not bool:
+            raise ValueError("offset_in_pixels must be a boolean")
 
     def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET,
-                     grayscale=_UNSET, mask=_UNSET, scale_x=_UNSET, scale_y=_UNSET):
+                     grayscale=_UNSET, mask=_UNSET, scale_x=_UNSET, scale_y=_UNSET, offset=_UNSET, offset_in_pixels=_UNSET):
         """Create a variant; scale resets both axes unless explicitly overridden here."""
         values = {key: value for key, value in (
             ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance), ("layout", layout),
             ("method", method), ("grayscale", grayscale), ("mask", mask),
-            ("scale_x", scale_x), ("scale_y", scale_y)) if value is not _UNSET}
+            ("scale_x", scale_x), ("scale_y", scale_y), ("offset", offset),
+            ("offset_in_pixels", offset_in_pixels)) if value is not _UNSET}
         if scale is not _UNSET:
             # Like Macrorify's scale(s), setting uniform scale resets both axes.
             # Explicit axes in this same call override the uniform value.
@@ -277,14 +287,39 @@ class Match:
     score: float
     bounds: Bounds
     _click: object = field(repr=False, compare=False)
+    _click_point: Point | None = field(default=None, repr=False)
 
     @property
     def center(self):
         return self.bounds.center
 
+    @property
+    def click_point(self):
+        """The frozen actual-pixel destination, including the Template's click offset."""
+        return self.center if self._click_point is None else self._click_point
+
     def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
-        """Click the recorded center; repeats/delays use the normal gesture lane."""
-        return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
+        """Click the recorded destination; repeats/delays use the normal gesture lane."""
+        return self._click(self.click_point, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
+
+
+def _match_click_point(template, bounds, width, height, default_layout):
+    if template.offset is None or template.offset == (0, 0):
+        return None
+    mapping = None
+    if not template.offset_in_pixels:
+        mapping = template.layout
+        if mapping is None and default_layout is not None:
+            mapping = default_layout()
+    if mapping is not None and (mapping.device_width, mapping.device_height) != (width, height):
+        raise CapabilityError("Click offset Layout differs from the observed screen dimensions")
+    factor = mapping.scale if mapping is not None else 1.0
+    # The vector is independent of template axis scaling. Saturate before
+    # rounding so even huge finite authored offsets clamp without overflow.
+    dx, dy = (math.floor(max(-limit, min(limit, amount * factor)) + 0.5)
+              for amount, limit in zip(template.offset, (width, height)))
+    center = bounds.center
+    return Point(max(0, min(width - 1, center.x + dx)), max(0, min(height - 1, center.y + dy)))
 
 
 def _image_template(image, similarity, scale, color_tolerance, layout, method=_UNSET, grayscale=_UNSET):
@@ -324,7 +359,7 @@ def _image_options(capabilities, template, region, limit, dimensions, default_la
     return options
 
 
-def _image_matches(capabilities, result, template, region, limit, dimensions):
+def _image_matches(capabilities, result, template, region, limit, dimensions, default_layout=None):
     if not isinstance(result, dict) or set(result) != {"width", "height", "matches"}:
         raise CapabilityError("Image search returned invalid observation metadata")
     width, height = result["width"], result["height"]
@@ -353,7 +388,8 @@ def _image_matches(capabilities, result, template, region, limit, dimensions):
                 raise ValueError("Duplicate overlapping image occurrences")
         except (ValueError, TypeError, OverflowError) as error:
             raise CapabilityError("Image search returned invalid match data") from error
-        matches.append(Match(score, bounds, capabilities.click_point))
+        matches.append(Match(score, bounds, capabilities.click_point,
+                             _match_click_point(template, bounds, width, height, default_layout)))
     return matches
 
 
@@ -362,7 +398,7 @@ def _find(capabilities, image, region, similarity, scale, color_tolerance, limit
     template = _image_template(image, similarity, scale, color_tolerance, layout, method, grayscale)
     options = _image_options(capabilities, template, region, limit, dimensions, default_layout)
     result = capabilities.find_images(**options, frame=frame)
-    return _image_matches(capabilities, result, template, region, limit, dimensions)
+    return _image_matches(capabilities, result, template, region, limit, dimensions, default_layout)
 
 
 def _template_size(capabilities, image, scale, layout, *, frame=None, dimensions=None, default_layout=None):
@@ -395,7 +431,7 @@ def _image_set_options(capabilities, images, region, similarity, scale, color_to
     return templates, specifications
 
 
-def _find_set(capabilities, query, region, *, frame=None, dimensions=None):
+def _find_set(capabilities, query, region, *, frame=None, dimensions=None, default_layout=None):
     templates, specifications = query
     result = capabilities.find_image_set(specifications, frame)
     if not isinstance(result, dict) or set(result) != {"width", "height", "matches"}:
@@ -406,7 +442,7 @@ def _find_set(capabilities, query, region, *, frame=None, dimensions=None):
     matches = []
     for template, entry in zip(templates, entries):
         parsed = _image_matches(capabilities, dict(width=result["width"], height=result["height"],
-            matches=[] if entry is None else [entry]), template, region, 1, dimensions)
+            matches=[] if entry is None else [entry]), template, region, 1, dimensions, default_layout)
         matches.append(parsed[0] if parsed else None)
     return matches
 
@@ -559,7 +595,8 @@ class Frame(_TextReader):
             query = _image_set_options(self._capabilities, images, region, similarity, scale, color_tolerance, layout,
                 dimensions=(self.width, self.height), default_layout=(lambda: self.layout()) if self._reference is not None else None,
                 method=method, grayscale=grayscale)
-            return _find_set(self._capabilities, query, region, frame=self._id, dimensions=(self.width, self.height))
+            return _find_set(self._capabilities, query, region, frame=self._id, dimensions=(self.width, self.height),
+                default_layout=(lambda: self.layout()) if self._reference is not None else None)
 
     def find_all(self, images, *, region=None, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
         """Return one match per input when all images occur in this picture, otherwise None."""
@@ -626,7 +663,7 @@ class Screen(_TextReader):
         return read(self._capabilities, target, region, alphabet, min_confidence, layout)
 
     def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None, method="ccoeff",
-                 grayscale=False, mask=None, scale_x=None, scale_y=None):
+                 grayscale=False, mask=None, scale_x=None, scale_y=None, offset=None, offset_in_pixels=False):
         """Configure reusable image defaults: ccoeff/ccorr/sqdiff and optional grayscale.
 
         Color-preserving CCOEFF is the default. Every accepted score is higher
@@ -635,9 +672,12 @@ class Screen(_TextReader):
         scale on that axis; they do not multiply it. mask accepts an image key
         or a separately configured Template of matching final dimensions.
         Black mask pixels are fully ignored, including during HSV verification.
+        offset=(dx, dy) changes only the result's click_point; distances use the
+        chosen Layout or macro reference unless offset_in_pixels=True.
         """
         self._capabilities.require_owned_target(resource)
-        return Template(resource, similarity, scale, color_tolerance, layout, method, grayscale, mask, scale_x, scale_y)
+        return Template(resource, similarity, scale, color_tolerance, layout, method, grayscale, mask, scale_x, scale_y,
+                        offset, offset_in_pixels)
 
     def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
         """Inspect matcher width/height in actual pixels, including layout and scale, without capture."""
@@ -674,7 +714,7 @@ class Screen(_TextReader):
                                    default_layout=self._image_layout, method=method, grayscale=grayscale)
 
         def scan():
-            hits = _find_set(self._capabilities, query, region)
+            hits = _find_set(self._capabilities, query, region, default_layout=self._image_layout)
             return accept(hits)
 
         return self._capabilities.wait_for_scans(scan, timeout, scan_rate)

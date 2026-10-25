@@ -144,7 +144,7 @@ class Layout:
 
 class Template:
     """Immutable reusable image settings. Like Macrorify, these take precedence over call-level matching options, including defaults; use with_options to change them."""
-    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None, scale_x: float | None = None, scale_y: float | None = None) -> None: ...
+    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None, scale_x: float | None = None, scale_y: float | None = None, offset: tuple[float, float] | list[float] | None = None, offset_in_pixels: bool = False) -> None: ...
     @property
     def resource(self) -> str: ...
     @property
@@ -160,6 +160,14 @@ class Template:
         """Vertical replacement for scale; None uses uniform scale. Layout scaling still applies."""
         ...
     @property
+    def offset(self) -> tuple[float, float] | None:
+        """Click displacement (dx, dy) from the match center. Positive values move right/down. None leaves the center unchanged. Uses the Template's Layout or macro reference unless offset_in_pixels=True; image scaling does not multiply it."""
+        ...
+    @property
+    def offset_in_pixels(self) -> bool:
+        """True interprets offset as actual-pixel distances instead of reference distances."""
+        ...
+    @property
     def color_tolerance(self) -> float | None: ...
     @property
     def layout(self) -> Layout | None: ...
@@ -171,8 +179,8 @@ class Template:
     def mask(self) -> str | Template | None:
         """Optional selection image: black pixels ignore all similarity channels and HSV verification, regardless of mask alpha. Mask geometry/preprocessing is independent; its matching settings and nested mask are ignored. An all-black mask is an error."""
         ...
-    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ..., mask: str | Template | None = ..., scale_x: float | None = ..., scale_y: float | None = ...) -> Template:
-        """Return an independent variant. Setting scale resets both axes; scale_x/scale_y supplied in the same call override it on that axis. An axis set to None uses scale again. These values replace rather than multiply uniform scale; automatic layout scaling still applies. Choose ccoeff (default), ccorr or sqdiff; color is preserved unless grayscale=True. mask accepts an image key or a separately configured Template; mask=None removes it. Black mask pixels are fully ignored. A mask's own scale/layout must produce the same dimensions as this image. color_tolerance=None disables additional HSV verification; layout=None uses the macro default. Omitted options stay unchanged."""
+    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ..., mask: str | Template | None = ..., scale_x: float | None = ..., scale_y: float | None = ..., offset: tuple[float, float] | list[float] | None = ..., offset_in_pixels: bool = ...) -> Template:
+        """Return an independent variant. offset=(dx, dy) changes only the click destination; offset=None clears it, and offset_in_pixels=True disables reference scaling. Setting scale resets both axes; scale_x/scale_y supplied in the same call override it on that axis. An axis set to None uses scale again. These values replace rather than multiply uniform scale; automatic layout scaling still applies. Choose ccoeff (default), ccorr or sqdiff; color is preserved unless grayscale=True. mask accepts an image key or a separately configured Template; mask=None removes it. Black mask pixels are fully ignored. A mask's own scale/layout must produce the same dimensions as this image. color_tolerance=None disables additional HSV verification; layout=None uses the macro default. Omitted options stay unchanged."""
         ...
 
 class Match:
@@ -183,8 +191,12 @@ class Match:
     def bounds(self) -> Bounds: ...
     @property
     def center(self) -> Point: ...
+    @property
+    def click_point(self) -> Point:
+        """The resolved actual-pixel click destination, frozen with this observation. Includes the Template's offset, rounded to pixels and clamped to the captured display. Does not change bounds/center or reacquire pixels. Remains usable after its Frame closes."""
+        ...
     def click(self, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
-        """Click this recorded center using tap's repeat/delay rules (seconds). This does not re-detect between repeats; use a fresh search when needed."""
+        """Click this recorded click_point using tap's repeat/delay rules (seconds). Defaults to the center; Template offsets change only this destination. This does not re-detect between repeats; use a fresh search when needed."""
         ...
 
 class PixelColor:
@@ -287,8 +299,8 @@ class Screen:
     def layout(self, reference_width: int | None = None, reference_height: int | None = None, *, policy: str = ..., anchor: str = ..., viewport: Bounds | None = None) -> Layout:
         """Omit both reference dimensions to use the saved macro reference, or the current display when none exists. Saved policy/anchor apply unless overridden; explicit dimensions default to shorter_edge/center. Reads display metadata without capturing pixels. Results from point()/bounds() are actual pixels, ready for input/searches."""
         ...
-    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None, scale_x: float | None = None, scale_y: float | None = None) -> Template:
-        """Configure an owned image. scale_x/scale_y replace uniform scale on their axis; None uses scale. For example scale=2, scale_x=3 means 3x width and 2x height, before automatic layout scaling. Color-preserving ccoeff is the default; ccorr and sqdiff are also available. grayscale=True explicitly ignores color. Every score is higher-is-better; sqdiff uses (1 - normalized distance)**3. Flat ccoeff templates raise an error. mask accepts an image key or an independently configured Template of matching final dimensions; black pixels are fully excluded. layout=None uses macro defaults. Optional extra HSV verification uses color_tolerance=0–100 (lower is stricter)."""
+    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None, scale_x: float | None = None, scale_y: float | None = None, offset: tuple[float, float] | list[float] | None = None, offset_in_pixels: bool = False) -> Template:
+        """Configure an owned image. offset=(dx, dy) changes only click_point, using reference distances from this Layout or the macro default; offset_in_pixels=True uses pixel distances. Offsets do not multiply with template scale. scale_x/scale_y replace uniform scale on their axis; None uses scale. For example scale=2, scale_x=3 means 3x width and 2x height, before automatic layout scaling. Color-preserving ccoeff is the default; ccorr and sqdiff are also available. grayscale=True explicitly ignores color. Every score is higher-is-better; sqdiff uses (1 - normalized distance)**3. Flat ccoeff templates raise an error. mask accepts an image key or an independently configured Template of matching final dimensions; black pixels are fully excluded. layout=None uses macro defaults. Optional extra HSV verification uses color_tolerance=0–100 (lower is stricter)."""
         ...
     def template_size(self, image: str | Template, *, scale: float = ..., layout: Layout | None = ...) -> tuple[int, int]:
         """Inspect an owned image's effective matcher (width, height) without capturing or searching the screen. Includes saved capture resolution, automatic layout scaling and the template's scale; values are actual pixels, ready to compare with match.bounds. Template settings override call options. A configured mask is checked for matching dimensions. Invalid/missing assets or incompatible layouts raise an error."""

@@ -93,7 +93,7 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("clipboard operations", "macro.clipboard.", setOf("copy", "clear", "paste"))
         completion("screen template inspection", "macro.screen.", setOf("template", "template_size", "capture"))
         completion("typed template matching controls", "template = macro.screen.template('ready', method='sqdiff')\ntemplate.",
-            setOf("method", "grayscale", "mask", "scale_x", "scale_y", "with_options"))
+            setOf("method", "grayscale", "mask", "scale_x", "scale_y", "offset", "offset_in_pixels", "with_options"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))
         completion("template size yields integer pixels", "width, height = macro.screen.template_size('ready')\nwidth.", setOf("bit_length"))
         completion("authored class", "class Patrol:\n    def run(self, rounds: int) -> None:\n        pass\npatrol = Patrol()\npatrol.", setOf("run"))
@@ -107,7 +107,7 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         val observation = "from macrion import Match\ndef observe() -> Match | None:\n    return macro.screen.find('ready')\n"
         completion("entry match retains predicate type", observation +
             "with macro.execution_group('Battle', entry_check=observe) as group:\n    match = group.entry_result\n    if match is not None:\n        match.",
-            setOf("score", "bounds", "center", "click"))
+            setOf("score", "bounds", "center", "click_point", "click"))
         completion("positional entry match retains predicate type", observation +
             "with macro.execution_group('Battle', 'wait', observe) as group:\n    match = group.entry_result\n    if match is not None:\n        match.",
             setOf("score", "bounds", "click"))
@@ -177,6 +177,12 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
             stretched = macro.screen.template('ready', scale=2, scale_x=3, scale_y=0.5)
             uniform = stretched.with_options(scale=2)
             axis_reset = stretched.with_options(scale_x=None)
+            offset = template.with_options(offset=(4, -3))
+            pixels = macro.screen.template('ready', offset=[2, -1], offset_in_pixels=True)
+            cleared_offset = offset.with_options(offset=None)
+            observed = macro.screen.find(pixels)
+            if observed is not None:
+                macro.tap(observed.click_point)
             macro.screen.find('ready', method='ccoeff', grayscale=False)
             macro.screen.find_all([template, variant], method='sqdiff')
             with macro.screen.capture() as frame:
@@ -186,14 +192,14 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         val matchingErrors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
         checks.put(JSONObject().put("name", "matching controls accept valid literal options")
             .put("passed", (0 until matchingErrors.length()).none { matchingErrors.getJSONObject(it).optInt("severity") == 1 }))
-        server.document("macro.screen.find('ready', method='unknown')\nmacro.screen.template('ready', grayscale=1)\nmacro.screen.template('ready', mask=12)\nmacro.screen.template('ready', scale_x='2')\nmacro.screen.template('ready').with_options(scale_y='2')\n")
+        server.document("macro.screen.find('ready', method='unknown')\nmacro.screen.template('ready', grayscale=1)\nmacro.screen.template('ready', mask=12)\nmacro.screen.template('ready', scale_x='2')\nmacro.screen.template('ready').with_options(scale_y='2')\nmacro.screen.template('ready', offset=('far', 0))\nmacro.screen.template('ready', offset_in_pixels=1)\n")
         val invalidMatching = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
         val matchingErrorLines = (0 until invalidMatching.length()).mapNotNull { index ->
             invalidMatching.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
                 ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
         }.toSet()
-        checks.put(JSONObject().put("name", "matching controls reject invalid methods, grayscale, masks and axes")
-            .put("passed", matchingErrorLines.containsAll(setOf(0, 1, 2, 3, 4))))
+        checks.put(JSONObject().put("name", "matching controls reject invalid methods, grayscale, masks, axes and offsets")
+            .put("passed", matchingErrorLines.containsAll(setOf(0, 1, 2, 3, 4, 5, 6))))
 
         val call = "macro.tap("
         server.document(call)
