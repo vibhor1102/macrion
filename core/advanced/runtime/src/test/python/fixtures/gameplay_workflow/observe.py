@@ -13,6 +13,7 @@ class View:
     units: tuple[Match, ...]
     ready: bool
     reward: NumberReading | None
+    result_label: Match | None
 
 
 def observe():
@@ -20,6 +21,9 @@ def observe():
         layout = frame.layout()
         scenes = frame.find_any(["home", "popup", "results"]) or [None] * 3
         units = tuple(frame.find_multi("unit", region=layout.bounds(0, 600, 1280, 720)))
-        ready = frame.pixel(layout.point(100, 640)).green > 150 if units else False
-        reward = frame.read_number(region=layout.bounds(900, 40, 1200, 100)) if scenes[2] else None
-        return View(layout, *scenes, units, ready, reward)
+        ready = frame.pixel(layout.point(100, 640)).is_same("#00CC00") if units else False
+        result_label = frame.find_text("Battle complete", segment="auto", similarity=1,
+            region=layout.bounds(400, 250, 900, 400), scale=1.5) if scenes[2] else None
+        reward = frame.read_number(region=layout.bounds(900, 40, 1200, 100),
+            whitelist="0123456789.,+-", scale=2) if scenes[2] else None
+        return View(layout, *scenes, units, ready, reward, result_label)

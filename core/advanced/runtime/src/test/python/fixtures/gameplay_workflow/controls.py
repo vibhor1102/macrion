@@ -40,5 +40,11 @@ def deploy_units():
 
 
 def return_home():
-    with macro.execution_group("Return", entry_check=lambda: macro.screen.find("return_home")) as group:
-        return group.entry_result.click(delay_after=0) if group.entry_result is not None else False
+    def results_now():
+        view = observe()
+        return view.results if view.popup is None and view.result_label is not None else None
+
+    with macro.execution_group("Return", entry_check=results_now) as group:
+        if group.entry_result is None:
+            return False
+        return macro.screen.click("return_home", delay_after=0) is not None

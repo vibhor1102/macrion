@@ -22,6 +22,8 @@ def play():
         elif view.home is not None:
             controls.start_battle()
         elif view.results is not None:
+            if view.result_label is None:
+                raise ValueError("Results text was not confirmed; preserving previous progress")
             if view.reward is None or view.reward.value is None:
                 raise ValueError("Reward is unreadable or ambiguous; preserving previous progress")
             if not controls.return_home() or macro.screen.find("home") is None:
@@ -35,7 +37,7 @@ def play():
                 if not macro.clipboard.copy(report):
                     macro.report("Report is saved; clipboard request was rejected")
             return
-        elif view.units:
+        elif view.units and view.ready:
             controls.deploy_units()
         else:
             macro.sleep(.01)

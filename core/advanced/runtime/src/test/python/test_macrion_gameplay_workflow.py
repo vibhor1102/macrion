@@ -22,7 +22,9 @@ FIXTURE = Path(__file__).parent / "fixtures" / "gameplay_workflow"
 
 class GameHost:
     def __init__(self, width, height, *, popup=False, crop_error=False, reward="1234", capture_error=False,
-                 interrupt_battle=False, ignore_exit=False, copy_report=True, clipboard_success=True):
+                 interrupt_battle=False, ignore_exit=False, copy_report=True, clipboard_success=True,
+                 ready_after=0, ready_color=0x00CC00, results_title="Round Battle complete",
+                 change_results_after_observation=False, change_results_during_observation=False):
         self.width, self.height = width, height
         self.scale = min(width, height) / 720
         self.dx, self.dy = (width - 1280 * self.scale) / 2, (height - 720 * self.scale) / 2
@@ -38,6 +40,13 @@ class GameHost:
         self.clipboard = None
         self.deployed = 0
         self.selected = False
+        self.ready_after, self.battle_captures = ready_after, 0
+        self.ready_color = ready_color
+        self.results_title = results_title
+        self.change_results_after_observation = change_results_after_observation
+        self.change_results_during_observation = change_results_during_observation
+        self.readings = []
+        self.input_observations = []
 
     def point(self, x, y):
         return int(self.dx + x * self.scale + .5), int(self.dy + y * self.scale + .5)
@@ -60,11 +69,42 @@ class GameHost:
             return [self.match(600, 600, 100, 40)]
         return []
 
-    def observe(self, args):
+    def picture(self, args):
         frame = args.get("frame")
-        scene = self.scene if frame is None else self.frames[frame]
-        self.frame_reads.append((frame, scene))
-        return scene
+        picture = self.current_picture() if frame is None else self.frames[frame]
+        self.frame_reads.append((frame, picture["scene"]))
+        return picture
+
+    def current_picture(self):
+        return dict(scene=self.scene, color=0 if self.battle_captures <= self.ready_after else self.ready_color,
+                    title=self.results_title, reward=self.reward)
+
+    def observe(self, args):
+        return self.picture(args)["scene"]
+
+    def text_blocks(self, picture, region):
+        if picture["scene"] != "results":
+            return []
+        blocks = []
+        if picture["title"] is not None:
+            line = dict(self.match(500, 300, 200, 30), text=picture["title"], confidence=.95)
+            line.pop("score")
+            values = picture["title"].split()
+            words = []
+            for index, value in enumerate(values):
+                word = dict(self.match(500 + index * 200 / len(values), 300, 200 / len(values), 30),
+                            text=value, confidence=.95)
+                word.pop("score")
+                word["right"] = min(word["right"], line["right"])
+                words.append(word)
+            line["words"] = words
+            blocks.append(line)
+        if picture["reward"] is not None:
+            reward = dict(self.match(950, 50, 100, 30), text="Reward:" + picture["reward"] + "!", confidence=.95)
+            reward.pop("score")
+            blocks.append(reward)
+        return [block for block in blocks if region["left"] <= block["left"] < block["right"] <= region["right"] and
+                region["top"] <= block["top"] < block["bottom"] <= region["bottom"]]
 
     def execute(self, operation, args):
         dimensions = dict(width=self.width, height=self.height)
@@ -77,13 +117,18 @@ class GameHost:
             if self.capture_error:
                 return envelope(status="error", message="No screenshot frame available")
             self.captures += 1
-            self.frames[args["frame"]] = self.scene
+            if self.scene == "battle":
+                self.battle_captures += 1
+            self.frames[args["frame"]] = self.current_picture()
             return envelope(dict(dimensions, frame=args["frame"]))
         if operation == "release_frame":
             old = self.frames.pop(args["frame"], None)
-            if old == "home" and self.pending_popup:
+            if old is not None and old["scene"] == "home" and self.pending_popup:
                 self.pending_popup = False
                 self.scene = "popup"
+            if old is not None and old["scene"] == "results" and self.change_results_after_observation:
+                self.results_title = "Round incomplete"
+                self.change_results_after_observation = False
             return envelope(dict(released=True))
         if operation == "find_image_set":
             scene = self.observe(args)
@@ -91,17 +136,20 @@ class GameHost:
             if scene == "battle" and self.interrupt_battle:
                 self.interrupt_battle = False
                 self.scene = "popup"
+            if scene == "results" and self.change_results_during_observation:
+                self.results_title = "Round incomplete"
+                self.change_results_during_observation = False
             return envelope(dict(dimensions, matches=[items[0] if items else None for items in hits]))
         if operation == "find_images":
             return envelope(dict(dimensions, matches=self.matches(args["target"], self.observe(args))))
         if operation == "frame_pixels":
-            self.observe(args)
-            return envelope(dict(colors=[0x00CC00] * len(args["points"])))
+            picture = self.picture(args)
+            return envelope(dict(colors=[picture["color"]] * len(args["points"])))
         if operation == "read_text":
-            self.observe(args)
-            block = dict(self.match(950, 50, 100, 30), text=self.reward, confidence=.95)
-            block.pop("score")
-            return envelope(dict(dimensions, blocks=[block], alphabet="latin", numberFormat="auto"))
+            picture = self.picture(args)
+            blocks = self.text_blocks(picture, args["region"])
+            self.readings.append((args["frame"], args["scale"], [block["text"] for block in blocks]))
+            return envelope(dict(dimensions, blocks=blocks, alphabet="latin", numberFormat="auto"))
         if operation == "tap":
             x, y = args["x"], args["y"]
             if self.frames:
@@ -133,6 +181,7 @@ class GameHost:
             else:
                 raise AssertionError("Input on an unknown scene")
             self.inputs.append((action, x, y))
+            self.input_observations.append((action, self.battle_captures))
             return envelope(dict(completed=True))
         if operation == "read_setting":
             return envelope(dict(value=self.copy_report))
@@ -189,6 +238,13 @@ class GameplayWorkflowTests(unittest.TestCase):
                     if frame is not None:
                         self.assertEqual(scene, retained.setdefault(frame, scene))
                 self.assertEqual(1, sum(operation == "template_size" for _, operation, _ in bridge.requests))
+                readings = {}
+                for frame, scale, texts in host.readings:
+                    readings.setdefault(frame, {})[scale] = texts
+                self.assertTrue(readings)
+                for observed in readings.values():
+                    self.assertEqual({1.5: ["Round Battle complete"], 2.0: ["Reward:1234!"]}, observed)
+                self.assertTrue(all("frame" in payload for _, operation, payload in bridge.requests if operation == "read_text"))
                 self.assertEqual("completed", next(routine for routine in result["routines"] if routine["name"] == "Battle")["status"])
 
     def test_a_popup_invalidates_the_earlier_home_observation_before_any_start_click(self):
@@ -216,6 +272,53 @@ class GameplayWorkflowTests(unittest.TestCase):
         self.assertEqual(previous, json.loads((self.data / "state.json").read_text()))
         self.assertFalse((logs / "summary.txt").exists())
         self.assertIsNone(host.clipboard)
+
+    def test_army_readiness_can_arrive_on_a_later_frame_without_premature_input(self):
+        host = GameHost(1600, 720, ready_after=2)
+        result, output, _, _ = self.play(host)
+        self.assertEqual("completed", result["status"], output.errors)
+        self.assertGreater(host.battle_captures, 2)
+        self.assertTrue(all(captures > 2 for action, captures in host.input_observations if action in ("select", "deploy")))
+        self.assertEqual(["start", "select", "deploy", "select", "deploy", "return"], [row[0] for row in host.inputs])
+        self.assertEqual(2, host.deployed)
+
+    def test_bright_unready_color_does_not_pass_only_because_its_green_channel_is_high(self):
+        host = GameHost(1280, 720, ready_color=0xFFFFFF)
+        result, output, logs, _ = self.play(host)
+        self.assertEqual("error", result["status"])
+        self.assertTrue(any("no progress" in message for message in output.errors))
+        self.assertEqual(["start"], [row[0] for row in host.inputs])
+        self.assertFalse((self.data / "state.json").exists())
+        self.assertFalse((logs / "summary.txt").exists())
+
+    def test_missing_results_text_and_stale_results_rechecks_preserve_saved_progress(self):
+        previous = {"cycles": 7, "reward": 50}
+        for options, message in ((dict(results_title=None), "Results text was not confirmed"),
+                                 (dict(results_title="Round incomplete"), "Results text was not confirmed"),
+                                 (dict(change_results_after_observation=True), "exit was not confirmed")):
+            with self.subTest(options=options):
+                (self.data / "state.json").write_text(json.dumps(previous))
+                host = GameHost(1280, 720, **options)
+                result, output, logs, _ = self.play(host)
+                self.assertEqual("error", result["status"])
+                self.assertTrue(any(message in error for error in output.errors))
+                self.assertEqual(previous, json.loads((self.data / "state.json").read_text()))
+                self.assertNotIn("return", [row[0] for row in host.inputs])
+                self.assertFalse((logs / "summary.txt").exists())
+                self.assertIsNone(host.clipboard)
+
+    def test_missing_and_filtered_empty_rewards_do_not_commit_progress(self):
+        previous = {"cycles": 7, "reward": 50}
+        for reward in (None, "", "unknown"):
+            with self.subTest(reward=reward):
+                (self.data / "state.json").write_text(json.dumps(previous))
+                host = GameHost(1280, 720, reward=reward)
+                result, output, logs, _ = self.play(host)
+                self.assertEqual("error", result["status"])
+                self.assertTrue(any("unreadable or ambiguous" in message for message in output.errors))
+                self.assertEqual(previous, json.loads((self.data / "state.json").read_text()))
+                self.assertNotIn("return", [row[0] for row in host.inputs])
+                self.assertFalse((logs / "summary.txt").exists())
 
     def test_report_settings_are_read_live_and_clipboard_rejection_does_not_discard_saved_results(self):
         for options in (dict(copy_report=False), dict(clipboard_success=False)):
@@ -252,6 +355,20 @@ class GameplayWorkflowTests(unittest.TestCase):
         self.assertEqual(state, json.loads((self.data / "state.json").read_text()))
         self.assertNotIn("return", [row[0] for row in host.inputs])
         self.assertIsNone(host.clipboard)
+        self.assertFalse((logs / "summary.txt").exists())
+
+    def test_results_text_stays_on_the_frame_when_the_live_title_changes_mid_observation(self):
+        previous = {"cycles": 7, "reward": 50}
+        (self.data / "state.json").write_text(json.dumps(previous))
+        host = GameHost(1600, 720, change_results_during_observation=True)
+        result, output, logs, _ = self.play(host)
+        self.assertEqual("error", result["status"])
+        self.assertTrue(any("exit was not confirmed" in message for message in output.errors))
+        labels = [(frame, texts) for frame, scale, texts in host.readings if scale == 1.5]
+        self.assertEqual([["Round Battle complete"], ["Round incomplete"]], [texts for frame, texts in labels])
+        self.assertNotEqual(labels[0][0], labels[1][0])
+        self.assertEqual(previous, json.loads((self.data / "state.json").read_text()))
+        self.assertNotIn("return", [row[0] for row in host.inputs])
         self.assertFalse((logs / "summary.txt").exists())
 
 
