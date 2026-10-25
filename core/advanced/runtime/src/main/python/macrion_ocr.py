@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
 """Raw OCR observations and explicit, conservative number interpretation."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 import re
 import unicodedata
@@ -27,7 +27,7 @@ class TextMatch:
 
 @dataclass(frozen=True, slots=True)
 class NumberReading:
-    """value=None preserves a recognized but ambiguous/unparseable string."""
+    """Parse filtered text while preserving original OCR blocks; value=None means unparseable."""
     text: str
     value: float | None
     confidence: float
@@ -42,6 +42,39 @@ class NumberReading:
 _ALPHABETS = frozenset(("arabic", "chinese_simplified", "chinese_traditional", "cyrillic", "devanagari",
                        "japanese", "kannada", "korean", "latin", "tamil", "telugu"))
 _FORMATS = frozenset(("auto", "dot_decimal", "comma_decimal"))
+
+
+def _character_filters(whitelist, blacklist):
+    if any(value is not None and not isinstance(value, str) for value in (whitelist, blacklist)):
+        raise ValueError("Text character filters must be strings or None")
+    return None if whitelist is None else frozenset(whitelist), frozenset(blacklist or "")
+
+
+def _filter_characters(text, whitelist, blacklist):
+    if whitelist is None and not blacklist:
+        return text
+    return "".join(char for char in text if char not in blacklist and (whitelist is None or char in whitelist))
+
+
+def _filtered_blocks(blocks, whitelist, blacklist, checkpoint):
+    whitelist, blacklist = _character_filters(whitelist, blacklist)
+    if whitelist is None and not blacklist:
+        return blocks
+    filtered = []
+    for block in blocks:
+        checkpoint()
+        text = _filter_characters(block.text, whitelist, blacklist)
+        if not text.strip():
+            continue
+        words = []
+        for word in block.words:
+            checkpoint()
+            word_text = _filter_characters(word.text, whitelist, blacklist)
+            if word_text.strip():
+                words.append(replace(word, text=word_text))
+        filtered.append(replace(block, text=text, words=tuple(words)))
+    checkpoint()
+    return filtered
 
 
 def number_format(value):
@@ -113,7 +146,9 @@ def _lines(blocks, rtl=False):
     return [sorted(line, key=lambda b: b.bounds.left, reverse=rtl) for line in lines]
 
 
-def read(capabilities, target, region, alphabet, min_confidence, layout, *, frame=None, dimensions=None, reading_order=True, scale=1):
+def read(capabilities, target, region, alphabet, min_confidence, layout, *, frame=None, dimensions=None, reading_order=True,
+         scale=1, whitelist=None, blacklist=None):
+    whitelist, blacklist = _character_filters(whitelist, blacklist)
     payload = {}
     scale = _finite(scale, "OCR scale", 0, float("inf"), exclusive_minimum=True)
     if scale != 1:
@@ -152,6 +187,7 @@ def read(capabilities, target, region, alphabet, min_confidence, layout, *, fram
             raise ValueError("Invalid OCR block list")
         blocks, length, word_count, word_length = [], 0, 0, 0
         for item in raw:
+            capabilities.checkpoint()
             text = item["text"]
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("Invalid OCR text")
@@ -177,6 +213,7 @@ def read(capabilities, target, region, alphabet, min_confidence, layout, *, fram
                 raise ValueError("Too many OCR words")
             words = []
             for word in raw_words:
+                capabilities.checkpoint()
                 word_text = word["text"]
                 if not isinstance(word_text, str) or not word_text.strip() or word.get("words", []) != []:
                     raise ValueError("Invalid OCR word")
@@ -192,7 +229,13 @@ def read(capabilities, target, region, alphabet, min_confidence, layout, *, fram
             blocks.append(TextMatch(text, confidence, bounds, capabilities.click_point, tuple(words)))
         lines = _lines(blocks, recognized_alphabet == "arabic")
         ordered = [block for line in lines for block in line] if reading_order else blocks
-        return ordered, "\n".join(" ".join(b.text for b in line) for line in lines), saved_format
+        text = "\n".join(" ".join(b.text for b in line) for line in lines)
+        text = _filter_characters(text, whitelist, blacklist)
+        capabilities.checkpoint()
+        # Keep original observations for numeric bounds/confidence/diagnostics.
+        # read_text filters its returned blocks independently; string/number
+        # filters also cover the combined text's inserted spaces and newlines.
+        return ordered, text, saved_format
     except (KeyError, TypeError, ValueError, OverflowError) as error:
         raise CapabilityError("Host returned invalid OCR observations") from error
 

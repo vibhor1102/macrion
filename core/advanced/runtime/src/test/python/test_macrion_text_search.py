@@ -313,45 +313,46 @@ class TextSearchTests(unittest.TestCase):
         self.assertEqual([], self.bridge.requests)
 
     def test_stop_interrupts_python_similarity_work_and_releases_the_frame(self):
+        from macrion_text_search import _similarity
+
         self.blocks = [block("a" * 200 + "x")]
-        original = self.capabilities.checkpoint
-        checks = 0
 
-        def stop_during_matching():
-            nonlocal checks
-            checks += 1
-            if checks == 4:
+        def stop_during_matching(actual, expected, checkpoint):
+            def stop_on_row():
                 self.runtime.stop_macro()
-            original()
+                checkpoint()
+            return _similarity(actual, expected, stop_on_row)
 
-        with patch.object(self.capabilities, "checkpoint", side_effect=stop_during_matching):
+        with patch("macrion_text_search._similarity", side_effect=stop_during_matching):
             with self.assertRaises(MacroStopped), Frame(self.capabilities, "b" * 32, 100, 100) as frame:
                 frame.find_text("a" * 201)
         self.assertEqual(["read_text", "release_frame"], [op for _, op, _ in self.bridge.requests])
         self.assertEqual({}, self.bridge._pending)
 
     def _assert_specialist_search_stop_releases_frame(self, text, segment):
+        from macrion_text_search import _auto_matches, _regex_matches
+
         self.blocks = [aligned_line(*(["Start", "battle"] * 4))]
         original = self.capabilities.checkpoint
-        received, checks = False, 0
-
-        def reply(operation, payload):
-            nonlocal received
-            result = self.reply(operation, payload)
-            if operation == "read_text":
-                received = True
-            return result
+        matching, checks = False, 0
 
         def stop_during_search():
             nonlocal checks
-            if received:
+            if matching:
                 checks += 1
-                if checks == 6:
+                if checks == 3:
                     self.runtime.stop_macro()
             original()
 
-        self.bridge.reply = reply
-        with patch.object(self.capabilities, "checkpoint", side_effect=stop_during_search):
+        operation = _auto_matches if segment == "auto" else _regex_matches
+
+        def begin_matching(*args):
+            nonlocal matching
+            matching = True
+            return operation(*args)
+
+        with patch("macrion_text_search." + operation.__name__, side_effect=begin_matching), \
+                patch.object(self.capabilities, "checkpoint", side_effect=stop_during_search):
             with self.assertRaises(MacroStopped), Frame(self.capabilities, "f" * 32, 100, 100) as frame:
                 frame.find_multi_text(text, segment=segment)
         self.assertEqual(["read_text", "release_frame"], [op for _, op, _ in self.bridge.requests])

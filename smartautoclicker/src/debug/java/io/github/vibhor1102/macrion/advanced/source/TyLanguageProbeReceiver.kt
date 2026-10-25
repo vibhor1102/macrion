@@ -283,6 +283,25 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         checks.put(JSONObject().put("name", "OCR scaling rejects nonnumeric argument types")
             .put("passed", scaleErrorLines.containsAll(setOf(0, 1))))
 
+        server.document("macro.screen.read_text(whitelist='0123456789')\n" +
+            "macro.screen.read_string(blacklist='!')\n" +
+            "with macro.screen.capture() as frame:\n" +
+            "    frame.read_text(blacklist='!')\n    frame.read_string(whitelist='abc')\n" +
+            "    reading = frame.read_number(whitelist='0123456789', scale=2)\n" +
+            "    if reading is not None:\n        original: str = reading.blocks[0].text\n")
+        val filteredOcr = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "raw OCR filters accept typed live and retained reads")
+            .put("passed", (0 until filteredOcr.length()).none { filteredOcr.getJSONObject(it).optInt("severity") == 1 }))
+        server.document("macro.screen.read_text(whitelist=1)\nmacro.screen.read_string(blacklist=['!'])\n" +
+            "macro.screen.read_number(whitelist=True)\n")
+        val invalidOcrFilters = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val ocrFilterErrorLines = (0 until invalidOcrFilters.length()).mapNotNull { index ->
+            invalidOcrFilters.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "raw OCR filters reject non-string argument types")
+            .put("passed", ocrFilterErrorLines.containsAll(setOf(0, 1, 2))))
+
         val call = "macro.tap("
         server.document(call)
         var requestStart = SystemClock.elapsedRealtimeNanos()

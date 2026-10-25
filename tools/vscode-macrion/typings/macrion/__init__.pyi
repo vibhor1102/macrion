@@ -237,10 +237,10 @@ class PixelColor:
     def __str__(self) -> str: ...
 
 class TextMatch:
-    """One OCR block from a fixed observation. Confidence is recognition confidence, not string similarity."""
+    """One positioned OCR block from a fixed observation, optionally character-filtered. Filtering preserves bounds and recognition confidence; it does not re-run OCR. Confidence is separate from string similarity."""
     @property
     def words(self) -> tuple[TextMatch, ...]:
-        """Immutable recognized words in this block, in logical text order. Bounds estimate word extents from the model's character alignment, including padding, RTL and rotated vertical crops. Empty when no usable alignment exists. Word confidence is independent of its parent block's confidence; raw reading filters apply to the parent blocks."""
+        """Immutable words in logical text order, with model-aligned estimated bounds including padding, RTL and rotated vertical crops. Empty when no usable alignment exists. Character filters also apply to words and omit emptied words; confidence/bounds remain unchanged. min_confidence selects parent blocks; child confidence is independently inspectable."""
         ...
     @property
     def text(self) -> str: ...
@@ -255,7 +255,7 @@ class TextMatch:
         ...
 
 class NumberReading:
-    """A recognized field, retaining its original text when numeric interpretation fails."""
+    """A recognized field with parsed value or None. text contains the string after optional character filters. blocks retain the original unfiltered OCR observations for diagnosis, including when filtering removes everything. Bounds and confidence come from those original observations."""
     @property
     def text(self) -> str: ...
     @property
@@ -303,14 +303,14 @@ class Frame:
     def find_any_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None, scale: float = 1) -> list[Match | None] | None:
         """Read OCR once for 1–64 texts. Return input-aligned best matches with None slots for missing queries, or None if none match. Retains this Frame's original picture."""
         ...
-    def read_text(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1) -> list[TextMatch]:
-        """Read OCR blocks from this same picture, with actual bounds, center, text, confidence and click(). No expected string is needed. scale changes OCR input size without changing block/word coordinates. An optional text/number target supplies portable region/alphabet defaults; explicit options override them. Confidence uses 0–1; default accepts all blocks, or the saved number target's minimum. Empty list means no text."""
+    def read_text(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1, whitelist: str | None = None, blacklist: str | None = None) -> list[TextMatch]:
+        """Read positioned blocks from this same picture with text, confidence, words and click(). Optional whitelist/blacklist restrict literal characters after OCR; filtering is case-sensitive and blacklist wins. Omit emptied/whitespace-only blocks and words; preserve confidence/bounds. Empty list means no surviving text. scale affects OCR input only. Owned text/number targets supply portable region/model defaults; explicit options override them. min_confidence selects parent blocks, defaulting to zero or the saved number target's minimum."""
         ...
-    def read_string(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1) -> str | None:
-        """Read this picture as a string: spaces between blocks on a line and newlines between lines; Arabic lines run right to left. Return None if no text. Uses read_text's region/model options without acquiring another screen."""
+    def read_string(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1, whitelist: str | None = None, blacklist: str | None = None) -> str | None:
+        """Read this picture in line order, joining blocks with spaces and lines with newlines; Arabic lines run right to left. Apply literal character filters to the complete joined string, including separators. None means no OCR text; an empty string means recognized text was removed by filters. No screen recapture."""
         ...
-    def read_number(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, number_format: str | None = None, scale: float = 1) -> NumberReading | None:
-        """Read one numeric field from this picture, ignoring any saved target comparison. None means no OCR text; value=None means recognized but ambiguous/unparseable text. Zero is valid. Formats: auto (saved default), dot_decimal, comma_decimal. Auto refuses ambiguous 1,234/1.234; choose a format. Inspect text/confidence/bounds/blocks for diagnostics."""
+    def read_number(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, number_format: str | None = None, scale: float = 1, whitelist: str | None = None, blacklist: str | None = None) -> NumberReading | None:
+        """Read one numeric field from this picture, ignoring saved comparisons. Apply character filters to the joined string before parsing; original blocks remain available in the reading. None means no OCR; value=None means ambiguous, invalid or filtered-empty text. Zero is valid. Formats: auto (saved default), dot_decimal, comma_decimal. Auto refuses ambiguous 1,234/1.234; choose a format. Filters can remove separators explicitly, including spaces/newlines."""
         ...
     def find(self, image: str | Template, *, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> Match | None:
         """Search this fixed picture once. Return the best accepted match or None. Template settings take precedence; call matching options apply to resource keys. region uses actual pixels. layout controls template size and the saved default search area, rebased from each image's capture resolution."""
@@ -372,14 +372,14 @@ class Screen:
     def template_size(self, image: str | Template, *, scale: float = ..., layout: Layout | None = ...) -> tuple[int, int]:
         """Inspect an owned image's effective matcher (width, height) without capturing or searching the screen. Includes saved capture resolution, automatic layout scaling, template scale and the native rotation canvas; values are actual pixels, ready to compare with match.bounds. Quarter turns can retain padding rather than merely swapping dimensions. Template settings override call options. A configured mask is checked for matching final dimensions. Invalid/missing assets or incompatible layouts raise an error."""
         ...
-    def read_text(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1) -> list[TextMatch]:
-        """Read individual OCR blocks on a current screen without an expected string. Return actual bounds, center, recognized text, 0–1 confidence and click(). scale changes OCR input size without changing output coordinates. Optional owned text/number targets supply portable regions/model defaults; explicit options override them. region is actual Bounds; layout controls saved regions. Latin is the default; other alphabets must already be installed. Empty list means no text."""
+    def read_text(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1, whitelist: str | None = None, blacklist: str | None = None) -> list[TextMatch]:
+        """Read positioned blocks on a current screen with text, confidence, words and click(). Optional whitelist/blacklist restrict literal characters after OCR; filtering is case-sensitive and blacklist wins. Omit emptied/whitespace-only blocks and words; preserve confidence/bounds. Empty list means no surviving text. scale affects OCR input only. Owned text/number targets supply portable region/model defaults; explicit options override them. region uses actual Bounds. Latin is the default; other alphabets must already be installed."""
         ...
-    def read_string(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1) -> str | None:
-        """Read current text as one string, or None for no text. Spaces join blocks on each line; newlines separate lines. Uses read_text options. Use a retained Frame for dependent reads of the same picture."""
+    def read_string(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, scale: float = 1, whitelist: str | None = None, blacklist: str | None = None) -> str | None:
+        """Read current text in line order, joining blocks with spaces and lines with newlines. Apply literal character filters to the complete joined string, including separators. None means no OCR text; an empty string means recognized text was removed by filters. Use a retained Frame for dependent reads of one picture."""
         ...
-    def read_number(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, number_format: str | None = None, scale: float = 1) -> NumberReading | None:
-        """Read a current numeric field without applying a saved comparison. None means no text; a reading with value=None preserves ambiguous/unparseable text. Formats: auto, dot_decimal, comma_decimal; omitted uses the number target's saved format or auto. Auto refuses ambiguous 1,234 and 1.234. Zero is valid; inspect reading.value is not None before arithmetic. Confidence is the lowest block confidence."""
+    def read_number(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None, number_format: str | None = None, scale: float = 1, whitelist: str | None = None, blacklist: str | None = None) -> NumberReading | None:
+        """Read a current numeric field without applying saved comparisons. Apply character filters to the joined string before parsing; retain original blocks for diagnosis. None means no OCR; value=None means ambiguous, invalid or filtered-empty text. Formats: auto, dot_decimal, comma_decimal; omitted uses the target default or auto. Auto refuses ambiguous 1,234/1.234. Zero is valid; inspect value is not None before arithmetic. Filters can remove separators explicitly, including spaces/newlines."""
         ...
     def find(self, image: str | Template, *, timeout: float = 0, scan_rate: float = 3, region: Bounds | None = None, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ...) -> Match | None:
         """Find the best current match, optionally waiting for appearance. timeout is seconds (0: one check; negative: until found or stopped); scan_rate is scans per second. A scheduled final retry may start after timeout, matching Macrorify. Template matching settings, including its layout, take precedence. layout=None uses saved macro defaults; explicit actual regions override mapped default regions."""

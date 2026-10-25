@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 import re
 
-from macrion_ocr import _ALPHABETS, read
+from macrion_ocr import _ALPHABETS, _character_filters, _filter_characters, read
 from macrion_screen import Bounds, Layout, Match, _UNSET, _finite
 
 
@@ -59,8 +59,7 @@ def query(mode, values, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UN
     alphabet = "latin" if alphabet is None else alphabet
     if not isinstance(alphabet, str) or alphabet not in _ALPHABETS:
         raise ValueError("Use an installed OCR alphabet such as latin or arabic")
-    if any(value is not None and not isinstance(value, str) for value in (whitelist, blacklist)):
-        raise ValueError("Text character filters must be strings or None")
+    whitelist, blacklist = _character_filters(whitelist, blacklist)
     scale = _finite(scale, "OCR scale", 0, float("inf"), exclusive_minimum=True)
     patterns = []
     for template in templates:
@@ -71,8 +70,7 @@ def query(mode, values, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UN
             except (re.error, OverflowError, RecursionError):
                 pass  # An invalid pattern is an unsuccessful search, as in Macrorify.
         patterns.append(pattern)
-    return _Query(mode, templates, region, alphabet, layout,
-                  None if whitelist is None else frozenset(whitelist), frozenset(blacklist or ""), scale, tuple(patterns))
+    return _Query(mode, templates, region, alphabet, layout, whitelist, blacklist, scale, tuple(patterns))
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,8 +227,7 @@ def _similarity(actual, expected, checkpoint):
 
 
 def _filtered(text, request):
-    return "".join(char for char in text if char not in request.blacklist and
-                   (request.whitelist is None or char in request.whitelist))
+    return _filter_characters(text, request.whitelist, request.blacklist)
 
 
 def _text_lines(units):

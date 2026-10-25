@@ -224,6 +224,21 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
             awaitEditor { intelligence.lastHint.signature?.contains("scale") == true }
             record("Sora OCR input scale help: $call", intelligence.lastHint.signature?.contains("scale") == true)
         }
+        for (call in listOf("macro.screen.read_text(whitelist=", "macro.screen.read_string(blacklist=",
+                "with macro.screen.capture() as frame:\n    frame.read_number(whitelist=")) {
+            source(call)
+            awaitEditor { intelligence.lastHint.signature?.contains("whitelist") == true }
+            record("Sora raw OCR character filter help: $call", intelligence.lastHint.signature?.contains("blacklist") == true)
+        }
+        source("with macro.screen.capture() as frame:\n" +
+            "    text = frame.read_string(whitelist='0123456789')\n" +
+            "    reading = frame.read_number(blacklist='!', scale=2)\n" +
+            "    if reading is not None:\n        original = reading.blocks[0].text\n")
+        record("Sora raw OCR filters and original numeric observations have no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("macro.screen.read_number(number_format=")
         awaitEditor { intelligence.lastHint.signature?.contains("number_format") == true }
         record("Sora number reading format help", intelligence.lastHint.signature?.contains("number_format") == true)

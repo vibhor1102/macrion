@@ -3,6 +3,7 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from macrion_capabilities import Capabilities, CapabilityError
@@ -96,6 +97,107 @@ class OcrTests(unittest.TestCase):
         self.assertEqual([], self.screen.read_text())
         self.assertIsNone(self.screen.read_string())
         self.assertIsNone(self.screen.read_number())
+
+    def test_raw_character_filters_are_literal_case_sensitive_and_blacklist_wins(self):
+        self.blocks = [block("A.a1!b[]")]
+        self.assertEqual("Aab", self.screen.read_text(blacklist=".1![]")[0].text)
+        self.assertEqual("ab", self.screen.read_text(whitelist="Aab1", blacklist="A1")[0].text)
+        self.assertEqual("Aa", self.screen.read_string(whitelist="Aa"))
+        self.assertEqual("A.a1!b[]", self.screen.read_string())
+        self.blocks = [block("٣,٤٥٦")]
+        self.assertEqual("٣٤٥٦", self.screen.read_string(whitelist="٣٤٥٦"))
+
+    def test_filters_preserve_word_geometry_confidence_and_observation_ownership(self):
+        words = [dict(text="Gold:", left=10, top=20, right=18, bottom=30, confidence=.4),
+                 dict(text="100!", left=19, top=20, right=30, bottom=30, confidence=.95)]
+        self.blocks = [dict(block("Gold: 100!", confidence=.9), words=words)]
+        with Frame(self.capabilities, "d" * 32, 100, 100) as frame:
+            filtered = frame.read_text(whitelist="0123456789", scale=2)[0]
+            self.assertEqual("100", filtered.text)
+            self.assertEqual(Bounds(10, 20, 30, 30), filtered.bounds)
+            self.assertEqual(.9, filtered.confidence)
+            self.assertEqual(1, len(filtered.words))
+            self.assertEqual("100", filtered.words[0].text)
+            self.assertEqual(Bounds(19, 20, 30, 30), filtered.words[0].bounds)
+            self.assertEqual(.95, filtered.words[0].confidence)
+            self.assertEqual(dict(frame="d" * 32, scale=2), self.bridge.requests[-1][2])
+            with self.assertRaises(FrozenInstanceError):
+                filtered.text = "changed"
+        self.assertEqual("Gold: 100!", self.blocks[0]["text"])
+        self.assertEqual("100!", words[1]["text"])
+        words[1]["text"] = "changed"
+        self.assertEqual("100", filtered.words[0].text)
+        self.runtime.start_routine("Click the surviving OCR word", lambda: filtered.words[0].click(delay_after=0))
+        self.assertEqual("completed", self.runtime.run(timeout=3)["status"])
+        self.assertEqual((24, 25), (self.bridge.requests[-1][2]["x"], self.bridge.requests[-1][2]["y"]))
+        self.assertEqual(["read_text", "release_frame", "tap"], [op for _, op, _ in self.bridge.requests])
+
+    def test_string_filters_cover_joined_separators_and_distinguish_filtered_empty_from_no_ocr(self):
+        self.blocks = [block("34", left=40), block("12"), block("56", top=50)]
+        self.assertEqual("12 34\n56", self.screen.read_string())
+        self.assertEqual("123456", self.screen.read_string(whitelist="0123456789"))
+        self.assertEqual("12 3456", self.screen.read_string(blacklist="\n"))
+        self.assertEqual(["12", "34", "56"], [b.text for b in self.screen.read_text(whitelist="0123456789")])
+        self.assertEqual("", self.screen.read_string(whitelist=""))
+        self.assertEqual([], self.screen.read_text(whitelist=""))
+        self.assertEqual(" \n", self.screen.read_string(whitelist=" \n"))
+        self.assertEqual([], self.screen.read_text(whitelist=" \n"))
+        self.blocks = []
+        self.assertIsNone(self.screen.read_string(whitelist=""))
+        self.assertEqual([], self.screen.read_text(whitelist=""))
+
+    def test_numeric_filters_parse_cleaned_text_but_retain_original_diagnostics(self):
+        self.blocks = [block("Gold:", confidence=.8), block("1,234!", left=40, confidence=.95)]
+        self.assertIsNone(self.screen.read_number().value)
+        reading = self.screen.read_number(whitelist="0123456789,")
+        self.assertEqual("1,234", reading.text)
+        self.assertIsNone(reading.value)
+        self.assertEqual(["Gold:", "1,234!"], [b.text for b in reading.blocks])
+        self.assertEqual(Bounds(10, 20, 60, 30), reading.bounds)
+        self.assertEqual(.8, reading.confidence)
+        self.assertEqual(1234, self.screen.read_number(whitelist="0123456789,", number_format="dot_decimal").value)
+        self.assertEqual(1234, self.screen.read_number(whitelist="0123456789").value)
+        empty = self.screen.read_number(whitelist="")
+        self.assertEqual("", empty.text)
+        self.assertIsNone(empty.value)
+        self.assertEqual(reading.blocks, empty.blocks)
+        self.blocks = [block("0!")]
+        self.assertEqual(0, self.screen.read_number(whitelist="0123456789").value)
+        self.blocks = []
+        self.assertIsNone(self.screen.read_number(whitelist=""))
+
+    def test_invalid_raw_filters_fail_before_requests_and_never_hide_malformed_observations(self):
+        for reader in (self.screen.read_text, self.screen.read_string, self.screen.read_number):
+            for option in ("whitelist", "blacklist"):
+                for value in (True, 1, ["a"], {"a"}, b"a"):
+                    with self.subTest(reader=reader.__name__, option=option, value=value), self.assertRaises(ValueError):
+                        reader(**{option: value})
+        self.assertEqual([], self.bridge.requests)
+        self.blocks = [dict(block(), words=[dict(text="bad", left=0, top=20, right=30, bottom=30, confidence=.9)])]
+        with self.assertRaises(CapabilityError):
+            self.screen.read_text(whitelist="")
+        self.bridge.reply = lambda operation, payload: envelope(status="error", message="OCR unavailable")
+        with self.assertRaisesRegex(CapabilityError, "OCR unavailable"):
+            self.screen.read_string(whitelist="")
+
+    def test_stop_during_raw_filtering_releases_the_retained_frame(self):
+        from macrion_ocr import _filter_characters
+
+        self.blocks = [dict(block("Gold: 100!"), words=[
+            dict(text="Gold:", left=10, top=20, right=18, bottom=30, confidence=.9),
+            dict(text="100!", left=19, top=20, right=30, bottom=30, confidence=.9)])]
+
+        def stop_on_word(text, whitelist, blacklist):
+            result = _filter_characters(text, whitelist, blacklist)
+            if text == "Gold:":
+                self.runtime.stop_macro()
+            return result
+
+        with patch("macrion_ocr._filter_characters", side_effect=stop_on_word):
+            with self.assertRaises(MacroStopped), Frame(self.capabilities, "e" * 32, 100, 100) as frame:
+                frame.read_text(whitelist="0123456789")
+        self.assertEqual(["read_text", "release_frame"], [op for _, op, _ in self.bridge.requests])
+        self.assertEqual({}, self.bridge._pending)
 
     def test_saved_format_and_override_are_applied_without_changing_recognized_text(self):
         self.saved_format = "dot_decimal"

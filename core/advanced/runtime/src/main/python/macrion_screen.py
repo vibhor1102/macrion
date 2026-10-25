@@ -516,21 +516,29 @@ class _TextReader:
         return self._text_search("any", texts, dict(similarity=similarity, segment=segment, case_sensitive=case_sensitive,
             region=region, alphabet=alphabet, layout=layout, whitelist=whitelist, blacklist=blacklist, scale=scale))
 
-    def read_text(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, scale=1):
-        """Read positioned OCR blocks, without an expected string or comparison."""
-        return self._ocr(target, region, alphabet, min_confidence, layout, scale)[0]
+    def read_text(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, scale=1,
+                  whitelist=None, blacklist=None):
+        """Read positioned OCR blocks. Optional literal filters retain bounds and omit emptied blocks."""
+        from macrion_ocr import _filtered_blocks
+        blocks, _, _ = self._ocr(target, region, alphabet, min_confidence, layout, scale,
+                                 whitelist=whitelist, blacklist=blacklist)
+        return _filtered_blocks(blocks, whitelist, blacklist, self._capabilities.checkpoint)
 
-    def read_string(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, scale=1):
-        """Read a string in screen line order, or None when no text is recognized."""
-        blocks, text, _ = self._ocr(target, region, alphabet, min_confidence, layout, scale)
+    def read_string(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, scale=1,
+                    whitelist=None, blacklist=None):
+        """Read a filtered string: None means no OCR, while an empty string can mean all text was removed."""
+        blocks, text, _ = self._ocr(target, region, alphabet, min_confidence, layout, scale,
+                                   whitelist=whitelist, blacklist=blacklist)
         return text if blocks else None
 
-    def read_number(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, number_format=None, scale=1):
+    def read_number(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None, number_format=None,
+                    scale=1, whitelist=None, blacklist=None):
         """Read a numeric field. An ambiguous reading retains text with value=None."""
         from macrion_ocr import number_format as validate_format, numeric_reading
         if number_format is not None:
             validate_format(number_format)
-        return numeric_reading(self._ocr(target, region, alphabet, min_confidence, layout, scale), number_format)
+        return numeric_reading(self._ocr(target, region, alphabet, min_confidence, layout, scale,
+                                        whitelist=whitelist, blacklist=blacklist), number_format)
 
 
 class Frame(_TextReader):
@@ -586,12 +594,13 @@ class Frame(_TextReader):
         """Read the RGB color at an actual screenshot pixel index."""
         return self.pixels([x if isinstance(x, Point) and y is None else (x, y)])[0]
 
-    def _ocr(self, target, region, alphabet, min_confidence, layout, scale=1):
+    def _ocr(self, target, region, alphabet, min_confidence, layout, scale=1, *, whitelist=None, blacklist=None):
         from macrion_ocr import read
         with self._lock:
             self._require_open()
             return read(self._capabilities, target, region, alphabet, min_confidence, layout,
-                        frame=self._id, dimensions=(self.width, self.height), scale=scale)
+                        frame=self._id, dimensions=(self.width, self.height), scale=scale,
+                        whitelist=whitelist, blacklist=blacklist)
 
     def _text_search(self, mode, values, options):
         from macrion_text_search import query, scan
@@ -715,9 +724,10 @@ class Screen(_TextReader):
             self._cached_layout = self.layout()
         return self._cached_layout
 
-    def _ocr(self, target, region, alphabet, min_confidence, layout, scale=1):
+    def _ocr(self, target, region, alphabet, min_confidence, layout, scale=1, *, whitelist=None, blacklist=None):
         from macrion_ocr import read
-        return read(self._capabilities, target, region, alphabet, min_confidence, layout, scale=scale)
+        return read(self._capabilities, target, region, alphabet, min_confidence, layout, scale=scale,
+                    whitelist=whitelist, blacklist=blacklist)
 
     def text_template(self, text, *, similarity=0.7, segment="word", case_sensitive=False):
         """Configure expected text; optional auto phrases or Python regex patterns share the same searches."""
