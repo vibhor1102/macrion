@@ -153,7 +153,8 @@ interface ImageDetector : AutoCloseable {
      * @param detectionArea the area to search for the number.
      * @param threshold the allowed error threshold allowed for the condition.
      *
-     * @return the numeric value detected, or Double.MIN_VALUE if none.
+     * @return a positive result with its numeric value, including zero, or an undetected result.
+     * Ambiguous Auto separators, malformed grouping and nonfinite values are not detections.
      */
     fun detectNumber(
         detectionArea: Rect,

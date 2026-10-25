@@ -5,6 +5,7 @@
 #include "detector/matching/text/recognition/paddle_ctc_input.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_words.hpp"
 #include "detector/matching/text/ocr_input_geometry.hpp"
+#include "detector/matching/text/ocr_number_parser.hpp"
 #include "detector/matching/text/detection/paddle_db_crop.hpp"
 #include "detector/matching/text/detection/paddle_db_input.hpp"
 
@@ -651,11 +652,79 @@ void ocrInputScalingRejectsUnsafeDimensionsBeforeAllocatingPixels() {
     require(rejected, "Upscaling a large ROI must not exceed its existing pixel allocation budget");
 }
 
+void nativeNumberParsingFollowsTheSharedFormatCases(const std::string& path) {
+    std::ifstream input(path);
+    require(input.is_open(), "The shared numeric grammar fixture is missing");
+    std::string row;
+    size_t cases = 0;
+    while (std::getline(input, row)) {
+        if (!row.empty() && row.back() == '\r') row.pop_back();
+        if (row.empty() || row.front() == '#') continue;
+        const auto first = row.find('\t');
+        const auto second = row.find('\t', first == std::string::npos ? first : first + 1);
+        require(first != std::string::npos && second != std::string::npos && row.find('\t', second + 1) == std::string::npos,
+                "Numeric fixture rows must have exactly three fields");
+        const auto formatName = row.substr(0, first);
+        smartautoclicker::NumberFormat format;
+        if (formatName == "auto") format = smartautoclicker::NumberFormat::AUTO;
+        else if (formatName == "dot_decimal") format = smartautoclicker::NumberFormat::DOT_DECIMAL;
+        else if (formatName == "comma_decimal") format = smartautoclicker::NumberFormat::COMMA_DECIMAL;
+        else throw std::runtime_error("Unknown numeric fixture format");
+        const auto encoded = row.substr(first + 1, second - first - 1);
+        std::string text;
+        for (size_t i = 0; i < encoded.size(); ++i) {
+            if (encoded[i] != '\\') text += encoded[i];
+            else {
+                require(++i < encoded.size(), "Unfinished numeric fixture escape");
+                if (encoded[i] == 'n') text += '\n';
+                else if (encoded[i] == 'r') text += '\r';
+                else if (encoded[i] == 't') text += '\t';
+                else throw std::runtime_error("Unknown numeric fixture escape");
+            }
+        }
+        const auto expected = row.substr(second + 1);
+        const auto actual = smartautoclicker::parseOcrNumber(text, format);
+        const std::string message = "Numeric grammar disagreed for " + formatName + ": " + encoded;
+        if (expected == "None") require(!actual, message);
+        else {
+            const double value = std::stod(expected);
+            require(actual && std::abs(*actual - value) <= std::max(1.0, std::abs(value)) * 1e-12, message);
+        }
+        ++cases;
+    }
+    require(cases >= 60, "The shared numeric grammar fixture lost its normal and invalid cases");
+}
+
+void numberParsingRejectsSentinelsOverflowAndInvalidFormatsAndIgnoresGlobalLocale() {
+    using smartautoclicker::NumberFormat;
+    using smartautoclicker::parseOcrNumber;
+    require(!parseOcrNumber(std::string(400, '9'), NumberFormat::AUTO), "Overflow must have no numeric value, never a sentinel");
+    require(!parseOcrNumber(std::string(4097, '0'), NumberFormat::AUTO), "Oversized number input must be rejected");
+    require(!parseOcrNumber("1", static_cast<NumberFormat>(99)), "Unknown native formats must not guess a value");
+    const auto zero = parseOcrNumber("0", NumberFormat::AUTO);
+    require(zero && *zero == 0, "A parsed zero must remain a present numeric observation");
+    struct CommaPunctuation : std::numpunct<char> {
+        char do_decimal_point() const override { return ','; }
+        char do_thousands_sep() const override { return '.'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    struct RestoreLocale {
+        std::locale original;
+        ~RestoreLocale() { std::locale::global(original); }
+    } restore{std::locale()};
+    std::locale::global(std::locale(restore.original, new CommaPunctuation));
+    const auto dot = parseOcrNumber("1,234.5", NumberFormat::DOT_DECIMAL);
+    const auto comma = parseOcrNumber("1.234,5", NumberFormat::COMMA_DECIMAL);
+    require(dot && comma && *dot == 1234.5 && *comma == 1234.5,
+            "Explicit numeric formats must not depend on the process locale");
+    require(!parseOcrNumber("1,234", NumberFormat::AUTO), "Changing locale must not resolve an ambiguous Auto reading");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "Expected bundled Latin dictionary and NCNN parameter paths\n";
+    if (argc != 4) {
+        std::cerr << "Expected bundled Latin dictionary, NCNN parameters and numeric grammar paths\n";
         return 2;
     }
     const std::vector<std::pair<std::string, std::function<void()>>> tests{
@@ -680,6 +749,8 @@ int main(int argc, char** argv) {
         {"OCR input scaling and large defaults", ocrInputScalingUsesRoundedRasterSizesAndPreservesLargeDefaultRegions},
         {"OCR original-pixel bounds after input scaling", scaledOcrBoxesRestoreOriginalPixelsAndClipAtRoiEdges},
         {"OCR invalid scale and allocation limits", ocrInputScalingRejectsUnsafeDimensionsBeforeAllocatingPixels},
+        {"number parsing shared grammar", [&] { nativeNumberParsingFollowsTheSharedFormatCases(argv[3]); }},
+        {"number parsing failures and locale", numberParsingRejectsSentinelsOverflowAndInvalidFormatsAndIgnoresGlobalLocale},
         {"CTC resize ceiling and fixed tensor bounds", resizedWidthUsesCeilingAndFixedTensorBounds},
         {"CTC resize dimension overflow", resizedWidthDoesNotOverflowForLargeDimensions},
         {"CTC resize invalid dimensions", resizedWidthRejectsEmptyOrNegativeDimensions},

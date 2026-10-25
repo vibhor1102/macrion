@@ -27,7 +27,9 @@ import io.github.vibhor1102.macrion.core.detection.utils.extractTestOcrModels
 import io.github.vibhor1102.macrion.core.detection.utils.loadTestBitmap
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -95,6 +97,19 @@ class NumberMatcherTests {
     @Test
     fun detection_Number_1comma234comma567dot890_DotDecimal() {
         assertNumberDetected(TestImage.NumberConditionsScreen.numberTestCases[6])
+    }
+
+    @Test
+    fun detection_AutoRejectsAmbiguousDotAndCommaWhileExplicitFormatsStillWork() {
+        for (index in listOf(3, 4)) {
+            val testCase = TestImage.NumberConditionsScreen.numberTestCases[index]
+            // Establish that this same crop really was recognized before
+            // checking absence; an OCR failure must not make this test pass.
+            assertNumberDetected(testCase)
+            val automatic = testedDetector.detectNumber(testCase.detectionArea, 0, NumberFormatType.AUTO)
+            assertFalse("Auto must not guess the separators for ${testCase.expectedValue}", automatic.isDetected)
+            assertNull("An unsuccessful parse must not publish a sentinel number", automatic.numberDetected)
+        }
     }
 
     private fun assertNumberDetected(testCase: NumberTestCase) {

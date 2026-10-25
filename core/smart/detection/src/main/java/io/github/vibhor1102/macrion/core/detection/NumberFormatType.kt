@@ -18,7 +18,10 @@ package io.github.vibhor1102.macrion.core.detection
 
 /** Ordinals must match the C++ NumberFormat enum (AUTO=0, DOT_DECIMAL=1, COMMA_DECIMAL=2). */
 enum class NumberFormatType {
+    /** Infer only unambiguous structures; choose an explicit format for values such as 1,234. */
     AUTO,
+    /** Dot decimals with optional comma/space thousands groups. Malformed grouping is not a number. */
     DOT_DECIMAL,
+    /** Comma decimals with optional dot/space thousands groups. Malformed grouping is not a number. */
     COMMA_DECIMAL,
 }

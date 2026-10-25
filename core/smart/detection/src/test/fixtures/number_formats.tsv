@@ -1,0 +1,74 @@
+# Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
+# Shared ASCII number grammar for native saved checks and Python raw reading.
+# Columns: format, observed text, expected number or None. Text supports \n, \r and \t escapes.
+auto	0	0
+auto	-0	0
+auto	+0	0
+auto	42	42
+auto	-12.5	-12.5
+auto	+.25	0.25
+auto	-,25	-0.25
+auto	.25	0.25
+auto	,25	0.25
+auto	0.123	0.123
+auto	0,123	0.123
+auto	0.000	0
+auto	0,000	0
+auto	1234.567	1234.567
+auto	1234,567	1234.567
+auto	1,234	None
+auto	1.234	None
+auto	-1,234	None
+auto	+1.234	None
+auto	123,456	None
+auto	000,123	None
+auto	000.123	None
+auto	1,234.50	1234.5
+auto	1.234,50	1234.5
+auto	1,234,567	1234567
+auto	1.234.567	1234567
+auto	1 234	1234
+auto	1 234 567	1234567
+auto	1 234,50	1234.5
+auto	1 234.50	1234.5
+auto	\t 42 \r\n	42
+auto		None
+auto	   	None
+auto	+	None
+auto	-	None
+auto	1-2	None
+auto	12+3	None
+auto	--1	None
+auto	1..2	None
+auto	1,,2	None
+auto	1,23,456	None
+auto	12 34	None
+auto	1 23 456	None
+auto	1,234.5.6	None
+auto	1234,567.89	None
+auto	1\n234	None
+auto	1\t234	None
+auto	gold 12	None
+auto	12%	None
+auto	NaN	None
+auto	Inf	None
+auto	1e3	None
+auto	12.	None
+dot_decimal	1,234	1234
+comma_decimal	1,234	1.234
+dot_decimal	1.234	1.234
+comma_decimal	1.234	1234
+dot_decimal	1,234,567.89	1234567.89
+comma_decimal	1.234.567,89	1234567.89
+dot_decimal	1,234,567	1234567
+comma_decimal	1.234.567	1234567
+dot_decimal	1 234.50	1234.5
+comma_decimal	1 234,50	1234.5
+dot_decimal	12,34	None
+comma_decimal	12.34	None
+dot_decimal	1,234.	None
+comma_decimal	1.234,	None
+dot_decimal	1 234,50	None
+comma_decimal	1 234.50	None
+dot_decimal	1,23,456	None
+comma_decimal	1.23.456	None

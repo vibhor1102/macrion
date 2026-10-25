@@ -305,3 +305,20 @@ class OcrTests(unittest.TestCase):
         self.assertEqual(1234, parse_number("1,234", "dot_decimal"))
         self.assertEqual(1.234, parse_number("1,234", "comma_decimal"))
         self.assertIsNone(parse_number("12,34", "dot_decimal"))
+
+    def test_raw_number_parsing_follows_the_shared_native_ascii_grammar(self):
+        fixture = Path(__file__).resolve().parents[5] / "smart/detection/src/test/fixtures/number_formats.tsv"
+        cases = 0
+        for row in fixture.read_text(encoding="utf-8").splitlines():
+            if not row or row.startswith("#"):
+                continue
+            format, encoded, expected = row.split("\t")
+            text = encoded.replace(r"\n", "\n").replace(r"\r", "\r").replace(r"\t", "\t")
+            with self.subTest(format=format, text=encoded):
+                actual = parse_number(text, format)
+                if expected == "None":
+                    self.assertIsNone(actual)
+                else:
+                    self.assertEqual(float(expected), actual)
+            cases += 1
+        self.assertGreaterEqual(cases, 60)

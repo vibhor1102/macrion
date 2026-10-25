@@ -20,9 +20,11 @@ class NativeTextPhraseTest {
         val modelDirectory = File(repository, "core/smart/detection-models/src/main/assets/models/text/recognize/latin")
         val dictionary = File(modelDirectory, "dict.txt")
         val parameters = File(modelDirectory, "rec.ncnn.param")
+        val numericGrammar = File(repository, "core/smart/detection/src/test/fixtures/number_formats.tsv")
         assertTrue("The trusted native OCR suite is missing: $suite", suite.isFile)
         assertTrue("The bundled Latin dictionary is missing: $dictionary", dictionary.isFile)
         assertTrue("The bundled Latin model parameters are missing: $parameters", parameters.isFile)
+        assertTrue("The shared numeric grammar is missing: $numericGrammar", numericGrammar.isFile)
 
         val temporaryDirectory = Files.createTempDirectory("macrion-native-text-").toFile()
         try {
@@ -37,13 +39,19 @@ class NativeTextPhraseTest {
             )
             val output = runPhase(
                 repository = repository,
-                command = listOf(executable.absolutePath, dictionary.absolutePath, parameters.absolutePath),
+                command = listOf(executable.absolutePath, dictionary.absolutePath, parameters.absolutePath, numericGrammar.absolutePath),
                 output = File(temporaryDirectory, "contracts.log"),
                 timeoutSeconds = 10,
                 description = "Run production OCR helper contracts",
             )
-            assertTrue("The complete native OCR contract suite did not report success:\n$output",
-                output.contains("Native OCR contracts passed: 37 checks"))
+            val summary = Regex("^Native OCR contracts passed: ([0-9]+) checks$", RegexOption.MULTILINE).find(output)
+            assertTrue("The complete native OCR contract suite did not report success:\n$output", summary != null)
+            val reported = requireNotNull(summary).groupValues[1].toInt()
+            assertEquals("Every reported contract must have passed", reported, output.lineSequence().count { it.startsWith("PASS ") })
+            assertTrue("The existing native OCR contract coverage was reduced", reported >= 37)
+            for (name in listOf("number parsing shared grammar", "number parsing failures and locale")) {
+                assertTrue("Missing native numeric contract: $name\n$output", output.lineSequence().any { it == "PASS $name" })
+            }
         } finally {
             temporaryDirectory.deleteRecursively()
         }

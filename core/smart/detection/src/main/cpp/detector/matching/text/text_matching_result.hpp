@@ -19,6 +19,7 @@
 #define MACRION_TEXT_MATCHING_RESULT_HPP
 
 #include <opencv2/core/types.hpp>
+#include <limits>
 #include "../../detection_result.hpp"
 
 namespace smartautoclicker {
