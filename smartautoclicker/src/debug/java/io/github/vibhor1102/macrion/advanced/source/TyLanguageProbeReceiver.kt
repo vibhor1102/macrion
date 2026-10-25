@@ -95,6 +95,13 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("live pixel channels", "macro.screen.pixel(10, 20).", setOf("red", "green", "blue", "rgb"))
         completion("batched pixel result type", "macro.screen.pixels([(10, 20), (30, 40)])[0].", setOf("red", "green", "blue", "rgb"))
         completion("raw OCR word observations", "macro.screen.read_text()[0].words[0].", setOf("text", "confidence", "bounds", "center", "click"))
+        completion("live text search operations", "macro.screen.", setOf("text_template", "find_text", "find_multi_text", "find_all_text", "find_any_text", "wait_text", "wait_all_text"))
+        completion("reusable text template controls", "template = macro.screen.text_template('Continue')\ntemplate.",
+            setOf("text", "similarity", "segment", "case_sensitive", "with_options"))
+        completion("text search returns a scored Match", "match = macro.screen.find_text('Continue')\nif match is not None:\n    match.",
+            setOf("score", "bounds", "center", "click"))
+        completion("retained Frame text operations", "with macro.screen.capture() as frame:\n    frame.",
+            setOf("find_text", "find_multi_text", "find_all_text", "find_any_text"))
         completion("typed template matching controls", "template = macro.screen.template('ready', method='sqdiff')\ntemplate.",
             setOf("method", "grayscale", "threshold", "rotation", "mask", "scale_x", "scale_y", "offset", "offset_in_pixels", "with_options"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))
@@ -234,6 +241,22 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         }.toSet()
         checks.put(JSONObject().put("name", "pixel APIs reject nonnumeric coordinates")
             .put("passed", pixelErrorLines.containsAll(setOf(0, 1))))
+
+        server.document("from macrion import TextTemplate\ntemplate = TextTemplate('Continue', segment='line')\n" +
+            "match = macro.screen.find_text(template, timeout=2, whitelist='Continue ')\n" +
+            "with macro.screen.capture() as frame:\n    matches = frame.find_all_text([template, 'Ready'])\n" +
+            "    if matches is not None:\n        matches[0].click()\n")
+        val textErrors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "text search templates and result types have no false errors")
+            .put("passed", (0 until textErrors.length()).none { textErrors.getJSONObject(it).optInt("severity") == 1 }))
+        server.document("macro.screen.find_text('Continue', segment='unknown')\nmacro.screen.text_template('Continue', case_sensitive=1)\n")
+        val invalidText = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val textErrorLines = (0 until invalidText.length()).mapNotNull { index ->
+            invalidText.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "text search rejects invalid segment and case types")
+            .put("passed", textErrorLines.containsAll(setOf(0, 1))))
 
         val call = "macro.tap("
         server.document(call)

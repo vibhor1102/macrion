@@ -194,6 +194,18 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("with macro.screen.capture() as frame:\n    word = frame.read_text()[0].words[0]\n    word.")
         record("Sora aligned word observation properties and input", completions().map { it.label.toString() }
             .containsAll(listOf("text", "confidence", "bounds", "center", "click")))
+        source("template = macro.screen.text_template('Continue')\ntemplate.")
+        record("Sora reusable text template completion", completions().map { it.label.toString() }
+            .containsAll(listOf("text", "similarity", "segment", "case_sensitive", "with_options")))
+        source("match = macro.screen.find_text('Continue')\nif match is not None:\n    match.")
+        record("Sora text search exposes scored matches", completions().map { it.label.toString() }
+            .containsAll(listOf("score", "bounds", "center", "click")))
+        source("macro.screen.find_text('Continue', segment=")
+        awaitEditor { intelligence.lastHint.signature?.contains("case_sensitive") == true }
+        record("Sora text search comparison and filter help", intelligence.lastHint.signature?.contains("whitelist") == true &&
+            intelligence.lastHint.signature?.contains("timeout") == true)
+        source("macro.screen.find_text(\"Sta")
+        record("Sora literal text does not suggest image resource keys", completions().none { it.label.toString() == "Start battle" })
         source("macro.screen.read_number(number_format=")
         awaitEditor { intelligence.lastHint.signature?.contains("number_format") == true }
         record("Sora number reading format help", intelligence.lastHint.signature?.contains("number_format") == true)

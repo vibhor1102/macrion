@@ -1,0 +1,230 @@
+# Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
+"""Authored text search contracts through the real runtime and capability adapter."""
+from dataclasses import FrozenInstanceError
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
+from macrion_capabilities import Capabilities, CapabilityError
+from macrion_runtime import MacroStopped, Runtime
+from macrion_screen import Bounds, Frame, Screen
+from macrion_text_search import TextTemplate
+from test_macrion_capabilities import Bridge, envelope
+
+
+def block(text, left=10, top=20, right=30, bottom=30, confidence=.9, words=None):
+    result = dict(text=text, left=left, top=top, right=right, bottom=bottom, confidence=confidence)
+    if words is not None:
+        result["words"] = words
+    return result
+
+
+class TextSearchTests(unittest.TestCase):
+    def setUp(self):
+        self.runtime = Runtime()
+        self.addCleanup(lambda: (self.runtime.stop_macro(), self.runtime.run(timeout=3)))
+        self.blocks = [block("Continue")]
+        self.bridge = Bridge(self.reply)
+        self.capabilities = Capabilities(self.runtime, self.bridge)
+        self.screen = Screen(self.capabilities)
+
+    def reply(self, operation, payload):
+        if operation == "read_text":
+            return envelope(dict(width=100, height=100, blocks=self.blocks, numberFormat="auto",
+                                 alphabet=payload.get("alphabet", "LATIN").lower()))
+        if operation == "release_frame":
+            return envelope(dict(released=True))
+        if operation == "tap":
+            return envelope(dict(completed=True))
+        self.fail(operation)
+
+    def test_defaults_match_whole_words_case_insensitively_and_confidence_is_not_similarity(self):
+        self.blocks = [block("CONTINUE", confidence=.1)]
+        found = self.screen.find_text("Continue")
+        self.assertEqual(1, found.score)
+        self.assertFalse(hasattr(found, "text"))  # Raw read_text supplies recognized text separately.
+        self.assertIsNone(self.screen.find_text("Continue", case_sensitive=True, similarity=1))
+        self.blocks = [block("prefixContinueSuffix")]
+        self.assertIsNone(self.screen.find_text("Continue"))
+        self.blocks = [block("Straße")]
+        self.assertEqual(1, self.screen.find_text("STRASSE").score)
+
+    def test_single_search_chooses_best_but_multiple_results_keep_ocr_order_and_ties(self):
+        self.blocks = [block("cats", left=60, right=80), block("cat", left=10, right=30)]
+        found = self.screen.find_multi_text("cat")
+        self.assertEqual([.75, 1], [hit.score for hit in found])
+        self.assertEqual([60, 10], [hit.bounds.left for hit in found])
+        self.assertEqual(2, len(self.screen.find_multi_text("cat", similarity=.75)))
+        self.assertEqual(1, len(self.screen.find_multi_text("cat", similarity=.751)))
+        self.assertEqual(10, self.screen.find_text("cat").bounds.left)
+        self.blocks[0]["text"] = "CAT"
+        self.assertEqual(60, self.screen.find_text("cat").bounds.left)
+        self.assertEqual(2, len(self.screen.find_multi_text("cat", similarity=.75)))
+
+    def test_model_word_bounds_survive_frame_release_and_clicks_share_the_action_path(self):
+        words = [block("Start", right=20), block("battle", left=25, right=55)]
+        self.blocks = [block("Start battle", right=55, words=words)]
+        with Frame(self.capabilities, "a" * 32, 100, 100) as frame:
+            match = frame.find_text("battle", similarity=1)
+            self.assertEqual(Bounds(25, 20, 55, 30), match.bounds)
+            self.assertEqual("a" * 32, self.bridge.requests[-1][2]["frame"])
+            with self.assertRaises(TypeError):
+                frame.find_text("battle", timeout=1)
+        self.runtime.start_routine("Click the observed word", lambda: match.click(delay_after=0))
+        self.assertEqual("completed", self.runtime.run(timeout=3)["status"])
+        self.assertEqual((40, 25), (self.bridge.requests[-1][2]["x"], self.bridge.requests[-1][2]["y"]))
+        self.assertEqual(["read_text", "release_frame", "tap"], [op for _, op, _ in self.bridge.requests])
+        count = len(self.bridge.requests)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            frame.find_multi_text("battle")
+        self.assertEqual(count, len(self.bridge.requests))
+
+    def test_unaligned_multiword_blocks_do_not_invent_word_positions(self):
+        self.blocks = [block("Start battle", right=60)]
+        self.assertIsNone(self.screen.find_text("battle", similarity=1))
+        self.assertEqual(Bounds(10, 20, 60, 30), self.screen.find_text("Start battle", segment="line").bounds)
+
+    def test_template_variants_are_independent_and_own_matching_defaults(self):
+        self.blocks = [block("Start Battle", right=60)]
+        template = self.screen.text_template("Start Battle", similarity=1, segment="line", case_sensitive=True)
+        with self.assertRaises(FrozenInstanceError):
+            template.segment = "word"
+        self.assertEqual(1, self.screen.find_text(template, similarity=0, segment="word", case_sensitive=False).score)
+        self.blocks[0]["text"] = "START BATTLE"
+        self.assertIsNone(self.screen.find_text(template, case_sensitive=False))
+        variant = template.with_options(case_sensitive=False)
+        self.assertEqual(1, self.screen.find_text(variant).score)
+        self.assertTrue(template.case_sensitive)
+        self.assertEqual("line", variant.segment)
+
+    def test_character_filters_are_literal_case_sensitive_and_blacklist_wins(self):
+        self.blocks = [block("cA1t!")]
+        self.assertEqual(1, self.screen.find_text("cat", similarity=1, blacklist="1!").score)
+        self.assertEqual(1, self.screen.find_text("cat", similarity=1, whitelist="cAt1", blacklist="1").score)
+        self.assertIsNone(self.screen.find_text("cat", similarity=1, whitelist="cat"))
+        self.assertIsNone(self.screen.find_text("cat", whitelist=""))
+        self.assertEqual("cA1t!", self.screen.read_string())
+
+    def test_line_and_paragraph_candidates_respect_rows_and_column_gaps(self):
+        self.blocks = [block("Start", right=30), block("battle", left=35, right=65),
+                       block("Now", top=35, bottom=45), block("Cancel", left=80, right=100)]
+        line = self.screen.find_text("Start battle", similarity=1, segment="line")
+        self.assertEqual(Bounds(10, 20, 65, 30), line.bounds)
+        self.assertIsNone(self.screen.find_text("Start battle Cancel", similarity=1, segment="line"))
+        paragraph = self.screen.find_text("Start battle\nNow", similarity=1, segment="paragraph")
+        self.assertEqual(Bounds(10, 20, 65, 45), paragraph.bounds)
+        self.assertIsNone(self.screen.find_text("Start battle Now", similarity=1, segment="line"))
+
+    def test_text_sets_keep_input_slots_and_one_picture_without_accumulating_observations(self):
+        self.blocks = [block("Start")]
+        found = self.screen.find_any_text(["Missing", "start", "START"])
+        self.assertEqual([None, 1, 1], [None if hit is None else hit.score for hit in found])
+        self.assertEqual(1, len(self.bridge.requests))
+        self.assertIsNone(self.screen.find_all_text(["Start", "Ready"]))
+        self.blocks = [block("Ready")]
+        self.assertIsNone(self.screen.find_all_text(["Start", "Ready"]))
+        self.assertIsNone(self.screen.find_any_text(["Missing", "Absent"]))
+        self.blocks = [block("Start"), block("Ready", top=40, bottom=50)]
+        self.assertEqual([20, 40], [hit.bounds.top for hit in self.screen.find_all_text(["Start", "Ready"])])
+
+    def test_arabic_lines_follow_spatial_rtl_order_without_changing_word_bounds(self):
+        self.blocks = [block("العالم", right=35), block("مرحبا", left=40, right=65)]
+        found = self.screen.find_text("مرحبا العالم", segment="line", alphabet="arabic", similarity=1)
+        self.assertEqual(Bounds(10, 20, 65, 30), found.bounds)
+        word = self.screen.find_text("مرحبا", alphabet="arabic", similarity=1)
+        self.assertEqual(Bounds(40, 20, 65, 30), word.bounds)
+
+    def test_live_retry_has_one_shared_timeout_and_disappearance_treats_empty_ocr_as_absence(self):
+        attempts = 0
+        expected = ["Start", "Ready"]
+
+        def changing(operation, payload):
+            nonlocal attempts
+            attempts += 1
+            expected[:] = ["Changed while waiting"]
+            self.blocks = [block("Start")] + ([block("Ready", top=40, bottom=50)] if attempts > 1 else [])
+            return self.reply(operation, payload)
+
+        self.bridge.reply = changing
+        self.assertEqual(2, len(self.screen.find_all_text(expected, timeout=60, scan_rate=1000)))
+        self.assertEqual(2, attempts)
+        self.bridge.reply = self.reply
+        self.assertFalse(self.screen.wait_text("Start"))
+        self.assertFalse(self.screen.wait_all_text(["Missing", "Ready"]))
+        self.blocks = []
+        self.assertTrue(self.screen.wait_text("Start"))
+        self.assertTrue(self.screen.wait_all_text(["Start", "Ready"]))
+        self.assertEqual([], self.screen.find_multi_text("Start"))
+        self.bridge.reply = lambda operation, payload: envelope(status="error", message="OCR failed")
+        with self.assertRaisesRegex(CapabilityError, "OCR failed"):
+            self.screen.wait_text("Start")
+
+    def test_invalid_queries_and_wait_options_fail_before_capturing(self):
+        invalid = ((None, {}), ("", {}), (" ", {}), ("x" * 4097, {}), ("Start", dict(similarity=True)),
+                   ("Start", dict(similarity=-.1)), ("Start", dict(segment="unknown")), ("Start", dict(case_sensitive=1)),
+                   ("Start", dict(whitelist=[])), ("Start", dict(blacklist=1)), ("Start", dict(alphabet="unknown")),
+                   ("Start", dict(region={})), ("Start", dict(layout={})), ("Start", dict(scan_rate=0)),
+                   ("Start", dict(timeout=float("nan"))))
+        for value, options in invalid:
+            with self.subTest(value=repr(value)[:30], options=options), self.assertRaises(ValueError):
+                self.screen.find_text(value, **options)
+        for values in ([], ["Start"] * 65, "Start", ["Start", None]):
+            with self.subTest(values=repr(values)[:30]), self.assertRaises(ValueError):
+                self.screen.find_all_text(values)
+        self.assertEqual([], self.bridge.requests)
+
+    def test_stop_interrupts_python_similarity_work_and_releases_the_frame(self):
+        self.blocks = [block("a" * 200 + "x")]
+        original = self.capabilities.checkpoint
+        checks = 0
+
+        def stop_during_matching():
+            nonlocal checks
+            checks += 1
+            if checks == 4:
+                self.runtime.stop_macro()
+            original()
+
+        with patch.object(self.capabilities, "checkpoint", side_effect=stop_during_matching):
+            with self.assertRaises(MacroStopped), Frame(self.capabilities, "b" * 32, 100, 100) as frame:
+                frame.find_text("a" * 201)
+        self.assertEqual(["read_text", "release_frame"], [op for _, op, _ in self.bridge.requests])
+        self.assertEqual({}, self.bridge._pending)
+
+    def test_authored_program_imports_text_templates_and_uses_implicit_macro_with_normal_clicks(self):
+        from macrion_authored_program import run_source
+
+        class Output:
+            def __init__(self):
+                self.messages, self.errors = [], []
+
+            def write(self, message):
+                self.messages.append(message)
+
+            def error(self, message):
+                self.errors.append(message)
+
+        source = """from macrion import TextTemplate
+def main():
+    template = TextTemplate('Continue')
+    matches = macro.screen.find_all_text([template, template.with_options(case_sensitive=True)])
+    assert matches is not None and len(matches) == 2
+    assert matches[0].score == 1
+    matches[0].click(delay_after=0)
+    macro.report('text search complete')
+macro.start_routine('Main', main)
+"""
+        output = Output()
+        snapshot = dict(id="text-search", name="Text search", revision=1, targets=[], settings={})
+        result = run_source(source, json.dumps(snapshot), output, self.bridge)
+        self.assertEqual("completed", result["status"], output.errors)
+        self.assertEqual([], output.errors)
+        self.assertIn("text search complete", output.messages)
+        self.assertEqual(["read_text", "tap"], [op for _, op, _ in self.bridge.requests])
+
+
+if __name__ == "__main__":
+    unittest.main()

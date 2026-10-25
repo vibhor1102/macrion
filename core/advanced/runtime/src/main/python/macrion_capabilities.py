@@ -92,6 +92,9 @@ class Capabilities:
     def wait_for_scans(self, predicate, timeout=0, scan_rate=3):
         return self._runtime.wait_for_scans(predicate, timeout, scan_rate)
 
+    def checkpoint(self):
+        self._runtime.checkpoint()
+
     def screen_dimensions(self):
         result = self._request("screen_info", {})
         if (not isinstance(result, dict) or set(result) != {"width", "height"} or

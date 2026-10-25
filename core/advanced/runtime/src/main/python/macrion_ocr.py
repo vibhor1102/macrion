@@ -113,7 +113,7 @@ def _lines(blocks, rtl=False):
     return [sorted(line, key=lambda b: b.bounds.left, reverse=rtl) for line in lines]
 
 
-def read(capabilities, target, region, alphabet, min_confidence, layout, *, frame=None, dimensions=None):
+def read(capabilities, target, region, alphabet, min_confidence, layout, *, frame=None, dimensions=None, reading_order=True):
     payload = {}
     if target is not None:
         if not isinstance(target, str) or len(target) > 64 or not target or not all(c.isascii() and (c.isalnum() or c in "_-") for c in target):
@@ -188,7 +188,8 @@ def read(capabilities, target, region, alphabet, min_confidence, layout, *, fram
                 words.append(TextMatch(word_text, word_confidence, word_bounds, capabilities.click_point))
             blocks.append(TextMatch(text, confidence, bounds, capabilities.click_point, tuple(words)))
         lines = _lines(blocks, recognized_alphabet == "arabic")
-        return [block for line in lines for block in line], "\n".join(" ".join(b.text for b in line) for line in lines), saved_format
+        ordered = [block for line in lines for block in line] if reading_order else blocks
+        return ordered, "\n".join(" ".join(b.text for b in line) for line in lines), saved_format
     except (KeyError, TypeError, ValueError, OverflowError) as error:
         raise CapabilityError("Host returned invalid OCR observations") from error
 

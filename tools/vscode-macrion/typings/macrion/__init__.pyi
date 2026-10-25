@@ -4,11 +4,12 @@ from pathlib import Path
 from threading import Event
 from types import TracebackType
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
 
 _Result = TypeVar("_Result")
 _Params = ParamSpec("_Params")
 _ImageMethod = Literal["ccoeff", "ccorr", "sqdiff"]
+_TextSegment = Literal["word", "line", "paragraph"]
 
 class WorkHandle:
     """Managed routine or child work, returned by start_routine/parallel. Function return values are not collected. Read status for progress and join() to wait cooperatively."""
@@ -191,8 +192,23 @@ class Template:
         """Return an independent variant. rotation is counterclockwise radians, after sizing and before grayscale/threshold; rotation=0 clears it. template_size reports the padded canvas. threshold=0 disables binary preprocessing; a positive cutoff through 255 affects template channels only, after resizing/grayscale. offset=(dx, dy) changes only the click destination; offset=None clears it, and offset_in_pixels=True disables reference scaling. Setting scale resets both axes; scale_x/scale_y supplied in the same call override it on that axis. An axis set to None uses scale again. These values replace rather than multiply uniform scale; automatic layout scaling still applies. Choose ccoeff (default), ccorr or sqdiff; color is preserved unless grayscale=True. mask accepts an image key or a separately configured Template; mask=None removes it. Black mask pixels are fully ignored. A mask's own transforms must produce the same final dimensions as this image. color_tolerance=None disables additional HSV verification; layout=None uses the macro default. Omitted options stay unchanged."""
         ...
 
+class TextTemplate:
+    """Immutable expected text with reusable matching defaults. Plain strings work without constructing one."""
+    def __init__(self, text: str, similarity: float = 0.7, segment: _TextSegment = "word", case_sensitive: bool = False) -> None: ...
+    @property
+    def text(self) -> str: ...
+    @property
+    def similarity(self) -> float: ...
+    @property
+    def segment(self) -> _TextSegment: ...
+    @property
+    def case_sensitive(self) -> bool: ...
+    def with_options(self, *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ...) -> TextTemplate:
+        """Create an independent variant. A configured TextTemplate's similarity, segmentation and case settings override call-level matching options, including its defaults. Character filters, region, alphabet, layout and waiting remain per-search controls."""
+        ...
+
 class Match:
-    """A fixed accepted image observation; later screen changes do not alter it."""
+    """A fixed accepted image or text search observation; later screen changes do not alter it."""
     @property
     def score(self) -> float: ...
     @property
@@ -275,6 +291,18 @@ class Frame:
     def pixels(self, points: Sequence[tuple[int, int] | Point]) -> list[PixelColor]:
         """Read 1–1024 actual raster positions from the same picture in one request."""
         ...
+    def find_text(self, text: str | TextTemplate, *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> Match | None:
+        """Find the highest text-similarity match in this fixed picture, or None. Defaults: similarity=0.7, word segmentation, case-insensitive. Compare whole selected units rather than arbitrary substrings; Unicode edit similarity is independent of OCR confidence. Templates own matching defaults. Character filters apply after OCR, before comparison; blacklist wins, and filtering is case-sensitive. Never waits or recaptures. Word searches use aligned words or already single-word blocks; unaligned multiword blocks do not invent word positions."""
+        ...
+    def find_multi_text(self, text: str | TextTemplate, *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> list[Match]:
+        """Return every accepted occurrence from this picture in OCR traversal order, without ranking by score. Empty list means no match. Matching options follow find_text; returned bounds/centers use actual pixels."""
+        ...
+    def find_all_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> list[Match] | None:
+        """Read OCR once and return one best match per input only when all 1–64 texts are present together. Input order is retained; different queries can match the same box. Return None if any text is absent. Never waits or recaptures."""
+        ...
+    def find_any_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> list[Match | None] | None:
+        """Read OCR once for 1–64 texts. Return input-aligned best matches with None slots for missing queries, or None if none match. Retains this Frame's original picture."""
+        ...
     def read_text(self, target: str | None = None, *, region: Bounds | None = None, alphabet: str | None = None, min_confidence: float | None = None, layout: Layout | None = None) -> list[TextMatch]:
         """Read OCR blocks from this same picture, with actual bounds, center, text, confidence and click(). No expected string is needed. An optional text/number target supplies portable region/alphabet defaults; explicit options override them. Confidence uses 0–1; default accepts all blocks, or the saved number target's minimum. Empty list means no text."""
         ...
@@ -302,6 +330,27 @@ class Frame:
 
 class Screen:
     """The live screen source for this macro run."""
+    def text_template(self, text: str, *, similarity: float = 0.7, segment: _TextSegment = "word", case_sensitive: bool = False) -> TextTemplate:
+        """Configure reusable literal text, separate from image resource keys. Matching defaults are word segmentation, minimum similarity 0.7 and case-insensitive comparison. Variants use with_options; region, OCR alphabet, character filters and waits remain per-search options."""
+        ...
+    def find_text(self, text: str | TextTemplate, *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> Match | None:
+        """Find the best current text match, or None. Compare whole words (default), nearby text lines, or geometrically grouped paragraphs. Paragraph lines are joined by newlines. Defaults: minimum similarity 0.7, case-insensitive, one immediate scan; retries use 3 scans/s. Unicode edit similarity measures text agreement, independently of OCR confidence. A configured TextTemplate owns matching defaults. Region uses actual Bounds; a Layout can choose a panel viewport. Return actual match bounds, center and click(), as for image searches. Whitelist/blacklist filter recognized characters literally before comparison; blacklist wins, and filters are case-sensitive. Errors remain distinct from absence."""
+        ...
+    def find_multi_text(self, text: str | TextTemplate, *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> list[Match]:
+        """Return all accepted occurrences from the first successful picture, in OCR traversal order rather than global score order. Empty list means timeout/no match. Shares find_text's options; a negative timeout waits until success, Stop or a real error."""
+        ...
+    def find_all_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> list[Match] | None:
+        """Wait for all 1–64 expected texts in the same OCR observation. Return input-aligned best matches, or None on timeout. Different queries may match the same box. One shared timeout and scan cadence bounds the set; never accumulate results from different pictures."""
+        ...
+    def find_any_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> list[Match | None] | None:
+        """Search 1–64 texts together; return input-aligned best matches with None slots for absent queries, or None when none match. Reuses one OCR observation per attempt and the shared timeout/scan cadence."""
+        ...
+    def wait_text(self, text: str | TextTemplate, *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> bool:
+        """Wait for disappearance. Already absent text succeeds immediately, including successful OCR with no recognized text. Timeout returns False; capture/model/recognition failures remain errors. Uses find_text's comparison and waiting options."""
+        ...
+    def wait_all_text(self, texts: list[str | TextTemplate] | tuple[str | TextTemplate, ...], *, timeout: float = 0, scan_rate: float = 3, similarity: float = ..., segment: _TextSegment = ..., case_sensitive: bool = ..., region: Bounds | None = None, alphabet: str | None = None, layout: Layout | None = None, whitelist: str | None = None, blacklist: str | None = None) -> bool:
+        """Wait until every input text is absent together on one picture. One timeout bounds the whole set; zero checks once and a negative timeout waits until Stop. Successful empty OCR means absence; actual failures raise errors."""
+        ...
     def pixel(self, x: int | Point, y: int | None = None) -> PixelColor:
         """Read one pixel from a current screenshot, with red/green/blue (0–255) and packed rgb properties. Pass integer x/y or a Point; Point fractions are floored. Coordinates are actual pixels: use screen.layout().point(...) for portable reference coordinates. Out-of-bounds positions and capture failures raise an error, never an invented black pixel."""
         ...
