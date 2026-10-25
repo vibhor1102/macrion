@@ -19,8 +19,10 @@ class AdvancedPythonApiTest {
             "detect_color", "detect_number", "start_routine", "wait_for", "GroupCancelled")))
         assertEquals("tap(x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1) → bool",
             api.members.single { it.name == "tap" }.signature)
-        assertEquals("check_images(images, predicate) → dict[str, Any] | None",
+        assertEquals("check_images(images, predicate) → dict[str, TargetMatch | None] | None",
             api.members.single { it.name == "check_images" }.signature)
+        assertTrue(api.members.single { it.name == "detect_number" }.signature.endsWith("→ NumberTargetMatch | None"))
+        assertTrue(api.members.single { it.name == "detect_text" }.signature.endsWith("→ TextTargetMatch | None"))
         assertFalse(api.members.single { it.name == "GroupCancelled" }.callable)
         val screen = api.members.single { it.name == "screen" }
         assertFalse(screen.callable)

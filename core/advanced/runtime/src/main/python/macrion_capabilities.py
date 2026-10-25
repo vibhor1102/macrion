@@ -31,8 +31,8 @@ class Capabilities:
         self._bridge = bridge
         self._targets = frozenset(targets)
 
-    def detect_image(self, target, *, threshold=None, region=None, layout=None):
-        return self._detect_target("image", target, threshold=threshold, region=region, layout=layout)
+    def detect_image(self, target, *, threshold=None, region=None, layout=None, _rich=False):
+        return self._detect_target("image", target, threshold=threshold, region=region, layout=layout, rich=_rich)
 
     def require_owned_target(self, target):
         if not isinstance(target, str) or target not in self._targets:
@@ -149,17 +149,17 @@ class Capabilities:
             raise CapabilityError("Host pixel read returned invalid RGB values")
         return colors
 
-    def detect_color(self, target, *, threshold=None, region=None, layout=None):
-        return self._detect_target("color", target, threshold=threshold, region=region, layout=layout)
+    def detect_color(self, target, *, threshold=None, region=None, layout=None, _rich=False):
+        return self._detect_target("color", target, threshold=threshold, region=region, layout=layout, rich=_rich)
 
-    def detect_text(self, target, *, min_similarity=None, region=None, layout=None):
-        return self._detect_target("text", target, min_similarity=min_similarity, region=region, layout=layout)
+    def detect_text(self, target, *, min_similarity=None, region=None, layout=None, _rich=False):
+        return self._detect_target("text", target, min_similarity=min_similarity, region=region, layout=layout, rich=_rich)
 
-    def detect_number(self, target, *, region=None, layout=None):
+    def detect_number(self, target, *, region=None, layout=None, _rich=False):
         """Return a matching numeric observation, or None (zero itself is a valid value)."""
-        return self._detect_target("number", target, region=region, layout=layout)
+        return self._detect_target("number", target, region=region, layout=layout, rich=_rich)
 
-    def _detect_target(self, kind, target, *, threshold=None, min_similarity=None, region=None, layout=None):
+    def _detect_target(self, kind, target, *, threshold=None, min_similarity=None, region=None, layout=None, rich=False):
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned {kind} target: {target}")
         payload = {"target": target}
@@ -178,9 +178,9 @@ class Capabilities:
         result = self._request(f"detect_{kind}", payload)
         if not isinstance(result, dict) or "match" not in result:
             raise CapabilityError("Host detection did not return a match outcome")
-        return self._match(result["match"], kind=kind)
+        return self._match(result["match"], kind=kind, rich=rich)
 
-    def detect_images(self, images):
+    def detect_images(self, images, *, _rich=False):
         """Observe every aliased image against one host-owned screen capture."""
         if not isinstance(images, dict) or not images:
             raise ValueError("A screen condition requires a nonempty image alias dictionary")
@@ -207,9 +207,9 @@ class Capabilities:
                 validated[alias]["layout"] = self._layout(spec["layout"])
         # Validate the entire batch before submitting any Android work.
         result = self._request("detect_images", {"images": validated})
-        return self._batch_matches(result, validated, "image")
+        return self._batch_matches(result, validated, "image", rich=_rich)
 
-    def detect_screen(self, checks):
+    def detect_screen(self, checks, *, _rich=False):
         """Observe aliased image/color/text/number checks against one screen capture."""
         if not isinstance(checks, dict) or not checks:
             raise ValueError("A screen condition requires a nonempty check alias dictionary")
@@ -251,15 +251,16 @@ class Capabilities:
         # No partial captures: the entire mixed batch is detached and validated
         # before its one request crosses into Android.
         result = self._request("detect_screen", {"checks": validated})
-        return self._batch_matches(result, validated, "screen check")
+        return self._batch_matches(result, validated, "screen check", rich=_rich)
 
-    def _batch_matches(self, result, validated, alias_kind):
+    def _batch_matches(self, result, validated, alias_kind, *, rich=False):
         if not isinstance(result, dict) or set(result) != {"matches"}:
             raise CapabilityError("Host batch detection did not return match outcomes")
         matches = result["matches"]
         if not isinstance(matches, dict) or matches.keys() != validated.keys():
             raise CapabilityError(f"Host batch detection returned different {alias_kind} aliases")
-        observations = {alias: self._match(matches[alias], kind=validated[alias].get("kind")) for alias in validated}
+        observations = {alias: self._match(matches[alias], kind=validated[alias].get("kind", "image"), rich=rich)
+                        for alias in validated}
         frame_dimensions = {
             (match["frameWidth"], match["frameHeight"])
             for match in observations.values() if match is not None
@@ -486,7 +487,7 @@ class Capabilities:
             raise ValueError("Text minimum similarity must be an integer from 80 to 95")
         return value
 
-    def _match(self, match, *, kind=None):
+    def _match(self, match, *, kind=None, rich=False):
         if match is None:
             return None
         if not isinstance(match, dict):
@@ -520,7 +521,10 @@ class Capabilities:
                 raise CapabilityError("Host number detection returned an invalid numeric observation") from error
             if not 0 <= confidence <= 100:
                 raise CapabilityError("Host number detection returned invalid confidence")
-        # Each observation remains an independent ordinary Python value.
+        if rich:
+            from macrion_target_match import target_match
+            return target_match(match, kind, self.click_point)
+        # Internal transport callers may still request ordinary detached data.
         return dict(match)
 
     @staticmethod

@@ -951,6 +951,7 @@ class AuthoredProgramTests(unittest.TestCase):
                 strict = macro.detect_text("status", min_similarity=95, region=region)
                 assert strict["minSimilarity"] == 95 and strict["similarity"] == 97.5
                 assert "text" not in strict and "recognizedText" not in strict
+                latest = dict(latest)
                 latest["x"] = 90
                 assert earlier["x"] == 52
                 missing = macro.wait_for(lambda: macro.detect_text("absent"), timeout=0)
@@ -1170,6 +1171,7 @@ class AuthoredProgramTests(unittest.TestCase):
                 latest = macro.detect_color("red", threshold=None, region=None)
                 pixel = {"left": 72, "top": 120, "right": 73, "bottom": 121}
                 assert macro.detect_color("red", threshold=1, region=pixel)["threshold"] == 1
+                latest = dict(latest)
                 latest["x"] = 90
                 assert earlier["x"] == 72
                 missing = macro.wait_for(lambda: macro.detect_color("green"), timeout=0)
@@ -2100,13 +2102,15 @@ macro.start_routine("Observe", observe)
                 assert set(observed) == {"start", "ready", "done"}
                 assert observed["start"] is None and observed["done"] is None
                 macro.report(observed["ready"]["x"])
-                observed["ready"]["x"] = 12
+                editable = dict(observed["ready"])
+                editable["x"] = 12
+                assert observed["ready"].center.x == 42
             macro.start_routine("Play", play)
         ''', Bridge(reply))
         self.assertEqual("completed", result["status"])
         self.assertEqual([], output.errors)
         self.assertEqual(["42"], output.messages)
-        self.assertEqual(42, ready["x"], "Author edits must not alter the host observation")
+        self.assertEqual(42, ready["x"], "Editing a local copy must not alter the host observation")
         self.assertEqual(1, len(bridge.requests))
 
     def test_combined_wait_does_not_remember_matches_from_different_frames(self):

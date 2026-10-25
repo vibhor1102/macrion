@@ -25,6 +25,7 @@ from macrion_touch import SwipePoint, swipe_paths
 from macrion_clipboard import Clipboard
 from macrion_ocr import TextMatch, NumberReading
 from macrion_text_search import TextTemplate
+from macrion_target_match import TargetMatch, TextTargetMatch, NumberTargetMatch
 from macrion_project import read_project, import_project, MAX_FILE_BYTES
 from macrion_run_files import RuntimePaths, RunConsole
 
@@ -134,27 +135,27 @@ class _Macro:
         return self._runtime.sleep(seconds)
 
     def detect_image(self, target, *, threshold=None, region=None, layout=None):
-        return self._capabilities.detect_image(target, threshold=threshold, region=region, layout=layout)
+        return self._capabilities.detect_image(target, threshold=threshold, region=region, layout=layout, _rich=True)
 
     def detect_color(self, target, *, threshold=None, region=None, layout=None):
-        return self._capabilities.detect_color(target, threshold=threshold, region=region, layout=layout)
+        return self._capabilities.detect_color(target, threshold=threshold, region=region, layout=layout, _rich=True)
 
     def detect_text(self, target, *, min_similarity=None, region=None, layout=None):
-        return self._capabilities.detect_text(target, min_similarity=min_similarity, region=region, layout=layout)
+        return self._capabilities.detect_text(target, min_similarity=min_similarity, region=region, layout=layout, _rich=True)
 
     def detect_number(self, target, *, region=None, layout=None):
-        return self._capabilities.detect_number(target, region=region, layout=layout)
+        return self._capabilities.detect_number(target, region=region, layout=layout, _rich=True)
 
     def check_images(self, images, predicate):
         """Return one current image batch when an ordinary Python condition holds."""
         _validate_condition(predicate)
-        matches = self._capabilities.detect_images(images)
+        matches = self._capabilities.detect_images(images, _rich=True)
         return self._check_matches(matches, predicate)
 
     def check_screen(self, checks, predicate):
         """Evaluate an ordinary condition over one current image/color/text/number batch."""
         _validate_condition(predicate)
-        matches = self._capabilities.detect_screen(checks)
+        matches = self._capabilities.detect_screen(checks, _rich=True)
         return self._check_matches(matches, predicate)
 
     def _check_matches(self, matches, predicate):
@@ -327,8 +328,9 @@ def _execute_source(source, snapshot, output, bridge, project_directory, paths):
         sdk.Clipboard = Clipboard
         sdk.TextMatch, sdk.NumberReading = TextMatch, NumberReading
         sdk.TextTemplate = TextTemplate
+        sdk.TargetMatch, sdk.TextTargetMatch, sdk.NumberTargetMatch = TargetMatch, TextTargetMatch, NumberTargetMatch
         sdk.ExecutionGroup, sdk.WorkHandle = ExecutionGroup, WorkHandle
-        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "TargetMatch", "TextTargetMatch", "NumberTargetMatch", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

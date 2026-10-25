@@ -1,10 +1,10 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
-from typing import Any, Callable, Generic, Literal, Mapping, ParamSpec, Sequence, TypeVar, TypedDict, overload
+from typing import Any, Callable, Generic, Iterator, Literal, Mapping, ParamSpec, Sequence, TypeVar, TypedDict, overload
 from pathlib import Path
 from threading import Event
 from types import TracebackType
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "TargetMatch", "TextTargetMatch", "NumberTargetMatch", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
 
 _Result = TypeVar("_Result")
 _Params = ParamSpec("_Params")
@@ -230,6 +230,47 @@ class Match:
         ...
     def click(self, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
         """Click this recorded click_point using tap's repeat/delay rules (seconds). Defaults to the center; Template offsets change only this destination. This does not re-detect between repeats; use a fresh search when needed."""
+        ...
+
+class TargetMatch(Mapping[str, Any]):
+    """Immutable successful saved-target check. center uses actual pixels; later observations never modify this one. Older generated flows can still read keys such as result['x'] or copy dict(result), but cannot modify the observation. Saved checks do not report image bounds/scores: use screen.find() for those. No recognition text is invented."""
+    @property
+    def kind(self) -> Literal["image", "color", "text", "number"]: ...
+    @property
+    def center(self) -> Point: ...
+    @property
+    def frame_width(self) -> int: ...
+    @property
+    def frame_height(self) -> int: ...
+    @property
+    def threshold(self) -> int | None:
+        """The resolved saved image/color tolerance (1-20), when supplied. This is not an image similarity score."""
+        ...
+    def click(self, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
+        """Click this fixed center using normal tap coordination and repeat/delay rules. Does not re-detect; acquire a fresh observation or use an entry check when the screen may have changed."""
+        ...
+    def __getitem__(self, key: str) -> Any: ...
+    def __iter__(self) -> Iterator[str]: ...
+    def __len__(self) -> int: ...
+
+class TextTargetMatch(TargetMatch):
+    """Successful saved text comparison. Similarity is distinct from raw OCR confidence; the check does not report the recognized string."""
+    @property
+    def score(self) -> float:
+        """Observed text similarity from 0 to 1. Legacy ['similarity'] remains the original percentage."""
+        ...
+    @property
+    def minimum_score(self) -> float:
+        """Resolved minimum text similarity from 0 to 1."""
+        ...
+
+class NumberTargetMatch(TargetMatch):
+    """Successful saved numeric comparison; value=0 remains a present, truthy result. Use screen.read_number() for raw text and observations independent of a saved comparison."""
+    @property
+    def value(self) -> float: ...
+    @property
+    def confidence(self) -> float:
+        """OCR confidence from 0 to 1, as with raw readings. Legacy ['confidence'] remains the original percentage."""
         ...
 
 class PixelColor:
@@ -538,23 +579,23 @@ class _Macro:
     def sleep(self, seconds: float) -> None:
         """Wait for seconds without blocking other routines. Stop and group cancellation interrupt this wait."""
         ...
-    def detect_image(self, target: str, *, threshold: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
-        """Search the current screen for an owned image target key. Return a match dictionary with x/y coordinates, or None. Saved regions adapt from their capture size using macro defaults or an explicit Layout. Actual-pixel region/Bounds and threshold (1-20) override target defaults."""
+    def detect_image(self, target: str, *, threshold: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> TargetMatch | None:
+        """Check an owned image target using its saved matcher. Return a fixed TargetMatch with center/click(), or None. Saved regions adapt from their capture size using macro defaults or an explicit Layout. Actual-pixel region/Bounds and threshold (1-20) override target defaults. For explicit similarity, full bounds and configurable Templates use screen.find()."""
         ...
-    def detect_color(self, target: str, *, threshold: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
-        """Search the current screen for an owned color target key. Return a match dictionary with x/y coordinates, or None. Saved regions adapt from their capture size using macro defaults or an explicit Layout. Actual-pixel region/Bounds and threshold (1-20) override target defaults."""
+    def detect_color(self, target: str, *, threshold: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> TargetMatch | None:
+        """Check an owned color target using its saved region-average matcher. Return a fixed TargetMatch with center/click(), or None. Saved regions adapt from their capture size using macro defaults or an explicit Layout. Actual-pixel region/Bounds and threshold (1-20) override target defaults. Use screen.pixel() for raw colors and explicit perceptual comparisons."""
         ...
-    def detect_text(self, target: str, *, min_similarity: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
-        """Recognize an owned text target on the current screen. Return a match dictionary with x/y coordinates, or None. Saved regions adapt using macro defaults or an explicit Layout; min_similarity (80-95) and an actual-pixel region/Bounds override its defaults."""
+    def detect_text(self, target: str, *, min_similarity: int | None = None, region: _Region | Bounds | None = None, layout: Layout | None = None) -> TextTargetMatch | None:
+        """Check an owned text target on the current screen. Return a fixed TextTargetMatch with score (0-1), center/click(), or None. Saved regions adapt using macro defaults or an explicit Layout; min_similarity (80-95, percentage) and an actual-pixel region/Bounds override its defaults. Use screen.find_text() for configured text searches and screen.read_text() for raw recognized text."""
         ...
-    def detect_number(self, target: str, *, region: _Region | Bounds | None = None, layout: Layout | None = None) -> dict[str, Any] | None:
-        """Recognize and compare an owned number target. Return a dictionary containing number and confidence, or None. A detected zero is a valid match. The saved region adapts using macro defaults or an explicit Layout; an actual-pixel region/Bounds overrides it."""
+    def detect_number(self, target: str, *, region: _Region | Bounds | None = None, layout: Layout | None = None) -> NumberTargetMatch | None:
+        """Recognize and compare an owned number target. Return a fixed NumberTargetMatch with value, confidence (0-1) and center/click(), or None. A detected zero is a valid, truthy match. The saved region adapts using macro defaults or an explicit Layout; an actual-pixel region/Bounds overrides it. Use screen.read_number() for raw readings independent of this comparison."""
         ...
-    def check_images(self, images: Mapping[str, Any], predicate: Callable[[dict[str, Any]], Any]) -> dict[str, Any] | None:
-        """Detect aliased image specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None. Each specification can supply actual region/Bounds and a Layout override; omitted options use saved defaults."""
+    def check_images(self, images: Mapping[str, Any], predicate: Callable[[dict[str, TargetMatch | None]], Any]) -> dict[str, TargetMatch | None] | None:
+        """Detect aliased image specifications on one screen frame. Each alias contains a fixed TargetMatch or None. Return that alias mapping if the synchronous predicate(matches) is true, otherwise None. Each specification can supply actual region/Bounds and a Layout override; omitted options use saved defaults."""
         ...
-    def check_screen(self, checks: Mapping[str, Any], predicate: Callable[[dict[str, Any]], Any]) -> dict[str, Any] | None:
-        """Detect aliased image/color/text/number specifications on one screen frame. Return the match dictionary if predicate(matches) is true, otherwise None. Each specification can supply actual region/Bounds and a Layout override; omitted options use saved defaults."""
+    def check_screen(self, checks: Mapping[str, Any], predicate: Callable[[dict[str, TargetMatch | None]], Any]) -> dict[str, TargetMatch | None] | None:
+        """Detect aliased image/color/text/number specifications on one screen frame. Each alias contains a fixed TargetMatch, TextTargetMatch, NumberTargetMatch or None. Return that mapping if the synchronous predicate(matches) is true, otherwise None. isinstance can narrow specialized numeric/text values. Each specification can supply actual region/Bounds and a Layout override; omitted options use saved defaults."""
         ...
     def tap(self, x: float | Point, y: float | None = None, duration: float | None = None, *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
         """Click an actual Point or numeric actual-pixel x/y. Layout.point() maps a reference point first; detections are already actual pixels. With a Point use duration by keyword. duration is press time; delays use seconds before/after EVERY repeat, including the last (default after 0.1 s). repeat=0 does nothing. One call owns one execution turn; cancellation/errors propagate."""

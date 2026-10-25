@@ -269,6 +269,20 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("match = macro.screen.find('image_1')\nif match is not None:\n    match.")
         record("Sora rich image Match completion", completions().map { it.label.toString() }
             .containsAll(listOf("score", "bounds", "center", "click")))
+        source("found = macro.detect_number('number_1')\nif found is not None:\n    found.")
+        record("Sora saved numeric result completion", completions().map { it.label.toString() }
+            .containsAll(listOf("value", "confidence", "center", "click")))
+        source("found = macro.detect_text('text_1')\nif found is not None:\n    found.")
+        record("Sora saved text result completion", completions().map { it.label.toString() }
+            .containsAll(listOf("score", "minimum_score", "center", "click")))
+        source("found = macro.wait_for(lambda: macro.detect_number('number_1'), timeout=1)\n" +
+            "if found is not None:\n    amount = found.value + 10\n    position = found.center.offset(0, 5)\n" +
+            "    old_value = found['number']\n    found.click()\n")
+        record("Sora saved result types survive waits and legacy key reads", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("match = macro.screen.find('image_1')\nif match is not None:\n    match.center.")
         record("Sora actual Point offset completion", completions().any { it.label.toString() == "offset" })
         source("match = macro.screen.find('image_1')\nif match is not None:\n    match.bounds.")
