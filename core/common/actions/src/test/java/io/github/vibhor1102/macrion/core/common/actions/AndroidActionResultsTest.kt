@@ -1,0 +1,41 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.core.common.actions
+
+import android.accessibilityservice.AccessibilityService
+import io.github.vibhor1102.macrion.core.common.actions.text.TextExecutor
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AndroidActionResultsTest {
+    @Test fun `the shared executor reports rejected accepted and failed system requests`() {
+        val executor = AndroidActionExecutorImpl(mock(), mock(), mock(), mock(), mock())
+        val service = mock<AccessibilityService>()
+        assertFalse(executor.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        executor.init(service)
+        whenever(service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)).thenReturn(true, false)
+        assertTrue(executor.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        assertFalse(executor.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        whenever(service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)).thenThrow(SecurityException("Denied"))
+        assertFalse(executor.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        executor.clear()
+        assertFalse(executor.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+    }
+
+    @Test fun `the shared executor preserves the text operation result and missing service state`() {
+        val text = mock<TextExecutor>()
+        val executor = AndroidActionExecutorImpl(mock(), mock(), text, mock(), mock())
+        val service = mock<AccessibilityService>()
+        assertFalse(executor.writeTextOnFocusedItem("Hello", false))
+        executor.init(service)
+        whenever(text.writeText(service, "Hello", false)).thenReturn(false, true)
+        assertFalse(executor.writeTextOnFocusedItem("Hello", false))
+        assertTrue(executor.writeTextOnFocusedItem("Hello", false))
+    }
+}

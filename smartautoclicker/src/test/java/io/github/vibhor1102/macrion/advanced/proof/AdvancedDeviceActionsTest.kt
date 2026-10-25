@@ -1,0 +1,57 @@
+/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.advanced.proof
+
+import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.GlobalActionRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+import org.mockito.kotlin.verifyNoInteractions
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AdvancedDeviceActionsTest {
+    @Test fun `Python receives Android acceptance instead of unconditional system action success`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val executor = mock<AndroidActionExecutor>()
+            val actions = AdvancedDeviceActions(executor)
+            for (action in GlobalActionRequest.entries) {
+                whenever(executor.performGlobalAction(action.androidAction)).thenReturn(true, false)
+                val query = JSONObject().put("action", action.key)
+                assertTrue(JSONObject(actions.execute("system_action", query) {}).getBoolean("completed"))
+                assertFalse(JSONObject(actions.execute("system_action", query) {}).getBoolean("completed"))
+            }
+            whenever(executor.writeTextOnFocusedItem("Hello", true)).thenReturn(false, true)
+            val query = JSONObject().put("text", "Hello").put("validate", true)
+            assertFalse(JSONObject(actions.execute("write_text", query) {}).getBoolean("completed"))
+            assertTrue(JSONObject(actions.execute("write_text", query) {}).getBoolean("completed"))
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun `session invalidation prevents even a system screenshot request`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val executor = mock<AndroidActionExecutor>()
+            val failure = runCatching {
+                AdvancedDeviceActions(executor).execute("system_action", JSONObject().put("action", "screenshot")) {
+                    error("Session ended")
+                }
+            }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException)
+            verifyNoInteractions(executor)
+        } finally { Dispatchers.resetMain() }
+    }
+}

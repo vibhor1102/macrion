@@ -1678,6 +1678,25 @@ macro.start_routine("Observe", observe)
                 self.assertTrue(output.errors)
                 self.assertEqual([], bridge.requests)
 
+    def test_system_requests_and_text_rejection_remain_explicit_results_for_authored_recovery(self):
+        bridge = Bridge(lambda operation, payload: {"completed": False if operation == "write_text" else
+            payload["action"] not in ("lock_screen", "screenshot")})
+        result, output, bridge = self.run_program("""
+            def work():
+                if not macro.write_text("Hello", validate=True):
+                    macro.report("Text input was not accepted")
+                for action in ("back", "home", "recent_apps", "notifications", "quick_settings",
+                               "power_dialog", "lock_screen", "screenshot"):
+                    macro.report((action, macro.system_action(action)))
+            macro.start_routine("Work", work)
+        """, bridge)
+        self.assertEqual("completed", result["status"], output.errors)
+        self.assertEqual("Text input was not accepted", output.messages[0])
+        self.assertEqual(["('lock_screen', False)", "('screenshot', False)"], output.messages[-2:])
+        self.assertEqual(9, len(bridge.requests))
+        self.assertEqual(["write_text"] + ["system_action"] * 8, [operation for operation, _ in bridge.requests])
+        self.assertEqual({"action": "screenshot"}, bridge.requests[-1][1])
+
     def test_malformed_device_reply_is_an_error_instead_of_success(self):
         result, output, _ = self.run_program("""
             def work():

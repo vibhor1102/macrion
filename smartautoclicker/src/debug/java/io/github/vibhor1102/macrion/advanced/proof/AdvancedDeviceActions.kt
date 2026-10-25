@@ -1,11 +1,11 @@
 /* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.advanced.proof
 
-import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.GlobalActionRequest
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,16 +24,8 @@ internal class AdvancedDeviceActions(private val executor: AndroidActionExecutor
             currentCoroutineContext().ensureActive()
             checkpoint()
             val completed = when (operation) {
-                "write_text" -> { executor.writeTextOnFocusedItem(args.getString("text"), args.getBoolean("validate")); true }
-                "system_action" -> {
-                    val action = when (args.getString("action")) {
-                        "back" -> AccessibilityService.GLOBAL_ACTION_BACK
-                        "home" -> AccessibilityService.GLOBAL_ACTION_HOME
-                        "recent_apps" -> AccessibilityService.GLOBAL_ACTION_RECENTS
-                        else -> throw IllegalArgumentException("Unsupported system action")
-                    }
-                    executor.performGlobalAction(action); true
-                }
+                "write_text" -> executor.writeTextOnFocusedItem(args.getString("text"), args.getBoolean("validate"))
+                "system_action" -> GlobalActionRequest.fromKey(args.getString("action")).perform(executor)
                 "external_action" -> { executor.fireExternalAction(args.getString("name")); true }
                 "notify" -> {
                     val title = args.getString("title")

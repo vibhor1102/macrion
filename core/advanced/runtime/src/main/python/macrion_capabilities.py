@@ -18,6 +18,7 @@ from macrion_runtime import GroupCancelled, MacroStopped
 _MAX_IMAGE_BATCH_SIZE = 64
 _MAX_REGION_COORDINATE = 2_147_483_647
 _MAX_GESTURE_DURATION_SECONDS = 60
+_SYSTEM_ACTIONS = frozenset(("back", "home", "recent_apps", "notifications", "quick_settings", "power_dialog", "lock_screen", "screenshot"))
 
 
 class CapabilityError(Exception):
@@ -398,8 +399,8 @@ class Capabilities:
                 continue
             elif not isinstance(value, str) or len(value) > 64_000:
                 raise ValueError(f"{key} must be bounded text")
-        if operation == "system_action" and options["action"] not in ("back", "home", "recent_apps"):
-            raise ValueError("Choose back, home or recent_apps")
+        if operation == "system_action" and options["action"] not in _SYSTEM_ACTIONS:
+            raise ValueError("Unsupported system action; choose " + ", ".join(sorted(_SYSTEM_ACTIONS)))
         if operation == "notify" and options["importance"] not in (2, 3, 4):
             raise ValueError("Notification importance must be 2, 3 or 4")
         if operation in ("external_action", "play_sound", "send_intent"):

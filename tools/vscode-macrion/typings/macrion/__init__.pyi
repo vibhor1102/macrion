@@ -344,11 +344,11 @@ class _Macro:
     def multi_swipe(self, paths: Sequence[Sequence[Point | SwipePoint]], *, repeat: int = 1, delay_before: float = 0, delay_after: float = 0.1) -> bool:
         """Run 2–10 finger paths with synchronized starts and independent waypoint holds/speeds. Shorter paths remain down at their final point until every path finishes, then all fingers release together. At most 1024 waypoints total; requires Android 8+. Each submitted segment drains before Stop/cancellation releases continued touches and frees the input lane. Uses the same per-repeat delays as other gestures."""
         ...
-    def write_text(self, text: str, validate: bool = False) -> Any:
-        """Write text into the currently focused Android field. validate optionally checks the field content."""
+    def write_text(self, text: str, validate: bool = False) -> bool:
+        """Set text in the focused accessibility field, falling back to clipboard paste. Return whether Android accepted the text operation. validate=True additionally submits with IME Enter (Android 11+); it does not compare field contents. No writable focus, rejected input or unsupported submission returns False. Game-rendered text fields may be inaccessible."""
         ...
-    def system_action(self, action: str) -> Any:
-        """Perform an Android accessibility action: back, home, or recent_apps."""
+    def system_action(self, action: str) -> bool:
+        """Request back, home, recent_apps, notifications, quick_settings, power_dialog, lock_screen or screenshot. Return Android's accepted/rejected result; unknown names raise ValueError. Lock/screenshot require Android 9+ (False on older devices). A screenshot uses Android's system capture independently of MediaProjection and its filename is system-assigned: True confirms request acceptance, never a saved file or completed screen transition. Use fresh detection to verify navigation."""
         ...
     def external_action(self, name: str) -> Any:
         """Trigger a configured external automation action by name."""

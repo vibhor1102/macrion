@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.core.processing.data.processor
 
 import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 
-import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent as AndroidIntent
 import io.github.vibhor1102.macrion.core.base.gesture.combinedTouchTailDelay
@@ -30,6 +29,7 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureScheduler
 import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.GlobalActionRequest
 import io.github.vibhor1102.macrion.core.common.actions.gesture.addStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.buildSingleStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.line
@@ -399,13 +399,13 @@ internal class ActionExecutor(
 
     private suspend fun executeSystemAction(action: SystemAction) {
         val globalAction = when (action.type) {
-            SystemAction.Type.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
-            SystemAction.Type.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
-            SystemAction.Type.RECENT_APPS -> AccessibilityService.GLOBAL_ACTION_RECENTS
+            SystemAction.Type.BACK -> GlobalActionRequest.BACK
+            SystemAction.Type.HOME -> GlobalActionRequest.HOME
+            SystemAction.Type.RECENT_APPS -> GlobalActionRequest.RECENT_APPS
         }
 
         withContext(Dispatchers.Main) {
-            androidExecutor.performGlobalAction(globalAction)
+            globalAction.perform(androidExecutor)
         }
     }
 
