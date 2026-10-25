@@ -94,6 +94,10 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("screen observation operations", "macro.screen.", setOf("template", "template_size", "capture", "pixel", "pixels"))
         completion("live pixel channels", "macro.screen.pixel(10, 20).", setOf("red", "green", "blue", "rgb"))
         completion("batched pixel result type", "macro.screen.pixels([(10, 20), (30, 40)])[0].", setOf("red", "green", "blue", "rgb"))
+        completion("sampled color comparison operations", "macro.screen.pixel(10, 20).",
+            setOf("alpha", "argb", "delta_e", "is_same", "is_exact", "compare", "compare_rgb"))
+        completion("authored color parsing", "from macrion import PixelColor\nPixelColor.from_value('#66BB17').",
+            setOf("red", "green", "blue", "alpha", "delta_e", "is_same"))
         completion("raw OCR word observations", "macro.screen.read_text()[0].words[0].", setOf("text", "confidence", "bounds", "center", "click"))
         completion("live text search operations", "macro.screen.", setOf("text_template", "find_text", "find_multi_text", "find_all_text", "find_any_text", "wait_text", "wait_all_text"))
         completion("reusable text template controls", "template = macro.screen.text_template('Continue')\ntemplate.",
@@ -329,6 +333,27 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         }.toSet()
         checks.put(JSONObject().put("name", "search-click controls reject invalid repeat segment and retained timeout")
             .put("passed", clickErrorLines.containsAll(setOf(0, 1, 3))))
+
+        server.document("from macrion import PixelColor\n" +
+            "expected = PixelColor.from_value('#66BB17')\nother = PixelColor(102, 187, 23, alpha=128)\n" +
+            "sample = macro.screen.pixel(10, 20)\n" +
+            "distance: float = sample.delta_e(expected)\nsame: bool = sample.is_same('#66BB17')\n" +
+            "exact: bool = sample.is_exact(other, method='rgba')\n" +
+            "similarity: float = sample.compare(expected)\nchannels: float = sample.compare_rgb(other)\n" +
+            "packed: int = expected.argb\n")
+        val colors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "color comparisons and packed values accept authored and sampled inputs")
+            .put("passed", (0 until colors.length()).none { colors.getJSONObject(it).optInt("severity") == 1 }))
+        server.document("from macrion import PixelColor\n" +
+            "PixelColor.from_value([])\nmacro.screen.pixel(1, 2).delta_e('#123456', method='cie2000')\n" +
+            "macro.screen.pixel(1, 2).is_same([])\nPixelColor('red', 0, 0)\n")
+        val invalidColors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val colorErrorLines = (0 until invalidColors.length()).mapNotNull { index ->
+            invalidColors.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "color tooling rejects invalid values channels and unsupported metrics")
+            .put("passed", colorErrorLines.containsAll(setOf(1, 2, 3, 4))))
 
         val call = "macro.tap("
         server.document(call)

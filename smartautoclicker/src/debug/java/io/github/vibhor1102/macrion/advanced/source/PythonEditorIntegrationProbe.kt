@@ -255,6 +255,17 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("with macro.screen.capture() as frame:\n    color = frame.pixel(1, 2)\n    color.r")
         val colorMembers = completions().map { it.label.toString() }
         record("Sora typed pixel channel completion", colorMembers.containsAll(listOf("red", "rgb")))
+        source("macro.screen.pixel(1, 2).")
+        record("Sora sampled color comparison completion", completions().map { it.label.toString() }
+            .containsAll(listOf("delta_e", "is_same", "is_exact", "compare", "compare_rgb", "alpha", "argb")))
+        source("from macrion import PixelColor\nexpected = PixelColor.from_value('#66BB17')\nexpected.")
+        record("Sora authored color value completion", completions().map { it.label.toString() }
+            .containsAll(listOf("red", "alpha", "delta_e", "is_same")))
+        source("macro.screen.pixel(1, 2).delta_e('#66BB17', method=")
+        awaitEditor { intelligence.lastHint.signature?.contains("method") == true }
+        record("Sora color metric literal suggestions", completions().map {
+            it.label.toString().removeSurrounding("\"").removeSurrounding("'")
+        }.containsAll(listOf("cie76", "rgba")))
         source("match = macro.screen.find('image_1')\nif match is not None:\n    match.")
         record("Sora rich image Match completion", completions().map { it.label.toString() }
             .containsAll(listOf("score", "bounds", "center", "click")))

@@ -7,6 +7,7 @@ import threading
 import uuid
 
 from macrion_capabilities import CapabilityError
+from macrion_color import PixelColor
 
 
 def _finite(value, name, minimum, maximum, *, exclusive_minimum=False):
@@ -456,22 +457,6 @@ def _find_set(capabilities, query, region, *, frame=None, dimensions=None, defau
             matches=[] if entry is None else [entry]), template, region, 1, dimensions, default_layout)
         matches.append(parsed[0] if parsed else None)
     return matches
-
-
-@dataclass(frozen=True, slots=True)
-class PixelColor:
-    """An RGB sample; each channel is an integer from 0 to 255."""
-
-    red: int
-    green: int
-    blue: int
-
-    @property
-    def rgb(self):
-        return (self.red << 16) | (self.green << 8) | self.blue
-
-    def __str__(self):
-        return f"#{self.rgb:06X}"
 
 
 def _pixel_positions(points, dimensions=None):
