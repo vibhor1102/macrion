@@ -20,6 +20,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -43,7 +44,7 @@ import io.github.vibhor1102.macrion.core.display.utils.anyNotNull
 import kotlinx.coroutines.runBlocking
 
 import org.junit.After
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +52,7 @@ import org.junit.runner.RunWith
 import org.mockito.ArgumentCaptor
 import org.mockito.Mock
 import org.mockito.Mockito.inOrder
+import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
@@ -129,6 +131,32 @@ class DisplayRecorderTests {
     @After
     fun tearDown() {
         ShadowImageReader.reset()
+    }
+
+    @Test
+    fun screenshotCopyOwnsItsPixelsAcrossLaterPooledAcquisitions() = runBlocking {
+        val reader = mock(ImageReaderProxy::class.java)
+        val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), reader)
+        val pooled = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        mockWhen(reader.getLastFrame()).thenReturn(pooled)
+        pooled.eraseColor(0xffff0000.toInt())
+        val first = requireNotNull(recorder.takeScreenshotCopy())
+        try {
+            assertNotSame(pooled, first)
+            pooled.eraseColor(0xff00ff00.toInt())
+            val second = requireNotNull(recorder.takeScreenshotCopy())
+            try {
+                assertEquals(0xffff0000.toInt(), first.getPixel(0, 0))
+                assertEquals(0xff00ff00.toInt(), second.getPixel(0, 0))
+                assertSame(pooled, recorder.takeScreenshot())
+                second.recycle()
+                assertFalse(pooled.isRecycled)
+                assertEquals(0xffff0000.toInt(), first.getPixel(0, 0))
+            } finally { if (!second.isRecycled) second.recycle() }
+        } finally {
+            first.recycle()
+            pooled.recycle()
+        }
     }
 
     @Test

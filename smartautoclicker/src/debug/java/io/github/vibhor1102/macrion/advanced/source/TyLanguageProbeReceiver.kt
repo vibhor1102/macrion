@@ -89,6 +89,7 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("typed waypoint fields", "from macrion import Point, SwipePoint\npoint = SwipePoint(Point(10, 20), hold=0.08)\npoint.",
             setOf("position", "hold", "speed"))
         completion("system action acceptance type", "accepted = macro.system_action('screenshot')\naccepted.", setOf("bit_length"))
+        completion("saved screenshot result type", "saved = macro.capture_screenshot()\nsaved.", setOf("bit_length"))
         completion("clipboard operations", "macro.clipboard.", setOf("copy", "clear", "paste"))
         completion("screen template inspection", "macro.screen.", setOf("template", "template_size", "capture"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))

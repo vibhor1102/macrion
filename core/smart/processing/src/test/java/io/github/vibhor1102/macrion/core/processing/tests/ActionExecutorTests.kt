@@ -26,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.OR
@@ -261,7 +262,7 @@ class ActionExecutorTests {
 
     @Test
     fun execute_oneCaptureScreenshot() = runTest {
-        mockWhen(mockAndroidExecutor.captureScreenshot(anyOrNull(), anyOrNull())).thenReturn(true)
+        mockWhen(mockAndroidExecutor.captureScreenshot(anyOrNull(), anyOrNull())).thenReturn(ScreenshotCaptureResult.SAVED)
         val screenshotAction = CaptureScreenshot(
             id = Identifier(databaseId = 1L),
             eventId = TEST_EVENT_ID,
@@ -283,7 +284,7 @@ class ActionExecutorTests {
 
     @Test
     fun execute_oneCaptureScreenshot_rateLimitExceeded() = runTest {
-        mockWhen(mockAndroidExecutor.captureScreenshot(anyOrNull(), anyOrNull())).thenReturn(false)
+        mockWhen(mockAndroidExecutor.captureScreenshot(anyOrNull(), anyOrNull())).thenReturn(ScreenshotCaptureResult.RATE_LIMITED)
         var rateLimitExceeded = false
         val rateLimitExecutor = ActionExecutor(
             androidExecutor = mockAndroidExecutor,
@@ -308,6 +309,21 @@ class ActionExecutorTests {
         assertFalse(result)
         assertTrue(rateLimitExceeded)
         verify(mockAndroidExecutor).captureScreenshot(null, null)
+    }
+
+    @Test
+    fun execute_failedScreenshotDoesNotClaimRateLimitOrRunLaterActions() = runTest {
+        mockWhen(mockAndroidExecutor.captureScreenshot(anyOrNull(), anyOrNull())).thenReturn(ScreenshotCaptureResult.FAILED)
+        var rateLimitExceeded = false
+        val executor = ActionExecutor(mockAndroidExecutor, mockProcessingState, randomize = false,
+            onScreenshotRateLimitExceeded = { rateLimitExceeded = true })
+        val screenshot = CaptureScreenshot(id = Identifier(databaseId = 1L), eventId = TEST_EVENT_ID,
+            name = TEST_NAME, priority = 0, screenshotFolderUri = null, screenshotFolderName = null)
+        val later = getNewDefaultExternalAction(2, "Must not fire")
+
+        assertFalse(executor.executeActions(getNewDefaultEvent(actions = listOf(screenshot, later)), ConditionsResults()))
+        assertFalse(rateLimitExceeded)
+        verify(mockAndroidExecutor, never()).fireExternalAction(anyNotNull())
     }
 
     @Test

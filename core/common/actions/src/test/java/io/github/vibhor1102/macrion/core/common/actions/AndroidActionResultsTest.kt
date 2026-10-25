@@ -3,6 +3,9 @@ package io.github.vibhor1102.macrion.core.common.actions
 
 import android.accessibilityservice.AccessibilityService
 import io.github.vibhor1102.macrion.core.common.actions.text.TextExecutor
+import io.github.vibhor1102.macrion.core.common.actions.screenshot.ScreenshotExecutor
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +17,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AndroidActionResultsTest {
+    @Test fun `screenshot saves and failure kinds pass through the common executor unchanged`() = runTest {
+        val screenshots = mock<ScreenshotExecutor>()
+        val executor = AndroidActionExecutorImpl(mock(), mock(), mock(), mock(), screenshots)
+        for (result in ScreenshotCaptureResult.entries) {
+            whenever(screenshots.captureScreenshot(null, null)).thenReturn(result)
+            assertEquals(result, executor.captureScreenshot(null, null))
+        }
+    }
+
     @Test fun `the shared executor reports rejected accepted and failed system requests`() {
         val executor = AndroidActionExecutorImpl(mock(), mock(), mock(), mock(), mock())
         val service = mock<AccessibilityService>()

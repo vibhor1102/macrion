@@ -408,8 +408,8 @@ class _Macro:
     def play_sound(self, uri: str) -> Any:
         """Play the sound at the supplied Android content URI."""
         ...
-    def capture_screenshot(self, folder_uri: str | None = None, folder_name: str | None = None) -> Any:
-        """Save a screenshot using the configured destination, or the supplied folder URI/name."""
+    def capture_screenshot(self, folder_uri: str | None = None, folder_name: str | None = None) -> bool:
+        """Capture through MediaProjection and wait until the JPEG is saved. True confirms a completed write; False means the rate limit, missing pixels or storage failure prevented a save. Default destination is Pictures/Macrion; a custom folder_uri falls back there if unavailable. folder_name is only its display label, not a path. Unlike system_action('screenshot'), this confirms a saved file. Stop drains an already-started write and cleanup before releasing this action."""
         ...
     def send_intent(self, action: str, broadcast: bool = False, component: str | None = None, data: str | None = None, flags: int = 0, extras: dict[str, Any] | None = None) -> Any:
         """Send an Android intent; broadcast selects broadcasting instead of launching an activity. Optional component, data, flags and extras configure it."""

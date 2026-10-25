@@ -25,6 +25,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.annotation.WorkerThread
@@ -173,15 +174,24 @@ class DisplayRecorder @Inject internal constructor(
         imageReaderProxy.getFreshFrame()
     }
 
-    suspend fun takeScreenshot(): Bitmap? {
+    suspend fun takeScreenshot(): Bitmap? = awaitScreenshot(copy = false)
+
+    /** Owned pixels for asynchronous consumers; copy while acquisitions are locked. Caller recycles. */
+    suspend fun takeScreenshotCopy(): Bitmap? = awaitScreenshot(copy = true)
+
+    private suspend fun awaitScreenshot(copy: Boolean): Bitmap? {
         var result: Bitmap?
-        val startTimeMs: Long = System.currentTimeMillis()
+        val startTimeMs = SystemClock.elapsedRealtime()
 
         do {
-            result = imageReaderProxy.getLastFrame()
+            result = mutex.withLock {
+                imageReaderProxy.getLastFrame()?.let { frame ->
+                    if (copy) frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false) else frame
+                }
+            }
             if (result == null) delay(40.milliseconds)
 
-        } while (result == null && System.currentTimeMillis() < (startTimeMs + SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS))
+        } while (result == null && SystemClock.elapsedRealtime() < (startTimeMs + SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS))
 
         return result
     }

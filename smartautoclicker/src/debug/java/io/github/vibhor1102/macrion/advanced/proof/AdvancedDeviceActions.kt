@@ -7,6 +7,7 @@ import android.net.Uri
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.GlobalActionRequest
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -41,7 +42,7 @@ internal class AdvancedDeviceActions(private val executor: AndroidActionExecutor
                     )); true
                 }
                 "play_sound" -> { executor.playSound(args.getString("uri")); true }
-                "capture_screenshot" -> executor.captureScreenshot(args.optionalText("folder_uri"), args.optionalText("folder_name"))
+                "capture_screenshot" -> executor.captureScreenshot(args.optionalText("folder_uri"), args.optionalText("folder_name")) == ScreenshotCaptureResult.SAVED
                 "send_intent" -> {
                     val intent = Intent(args.getString("action")).apply {
                         flags = args.getInt("flags")

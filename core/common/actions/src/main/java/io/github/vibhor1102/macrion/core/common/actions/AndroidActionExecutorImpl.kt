@@ -39,6 +39,7 @@ import javax.inject.Singleton
 
 import io.github.vibhor1102.macrion.core.common.actions.sound.SoundExecutor
 import io.github.vibhor1102.macrion.core.common.actions.screenshot.ScreenshotExecutor
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 
 @Singleton
 internal class AndroidActionExecutorImpl @Inject constructor(
@@ -174,7 +175,7 @@ internal class AndroidActionExecutorImpl @Inject constructor(
         soundExecutor.playSound(soundUri)
     }
 
-    override suspend fun captureScreenshot(folderUri: String?, folderName: String?): Boolean {
+    override suspend fun captureScreenshot(folderUri: String?, folderName: String?): ScreenshotCaptureResult {
         return screenshotExecutor.captureScreenshot(folderUri, folderName)
     }
 

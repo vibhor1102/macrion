@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.advanced.proof
 
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.GlobalActionRequest
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -23,6 +24,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AdvancedDeviceActionsTest {
+    @Test fun `saved screenshot outcomes remain truthful across the worker boundary`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val executor = mock<AndroidActionExecutor>()
+            val actions = AdvancedDeviceActions(executor)
+            val query = JSONObject().put("folder_uri", "content://custom/tree/reports").put("folder_name", "Reports")
+            for (result in ScreenshotCaptureResult.entries) {
+                whenever(executor.captureScreenshot("content://custom/tree/reports", "Reports")).thenReturn(result)
+                assertEquals(result == ScreenshotCaptureResult.SAVED,
+                    JSONObject(actions.execute("capture_screenshot", query) {}).getBoolean("completed"))
+            }
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun `Python receives Android acceptance instead of unconditional system action success`() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         try {

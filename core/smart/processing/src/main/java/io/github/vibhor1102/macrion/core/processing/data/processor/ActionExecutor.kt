@@ -57,6 +57,7 @@ import io.github.vibhor1102.macrion.core.processing.data.processor.state.Process
 import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
 import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
 import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 
 import kotlinx.coroutines.Dispatchers
@@ -132,9 +133,9 @@ internal class ActionExecutor(
                     is PlaySound -> executePlaySound(action)
                     is SplitAction -> executeSplitAction(event, action, results)
                     is CaptureScreenshot -> {
-                        val allowed = executeCaptureScreenshot(action)
-                        if (!allowed) {
-                            onScreenshotRateLimitExceeded?.invoke()
+                        val capture = executeCaptureScreenshot(action)
+                        if (capture != ScreenshotCaptureResult.SAVED) {
+                            if (capture == ScreenshotCaptureResult.RATE_LIMITED) onScreenshotRateLimitExceeded?.invoke()
                             return false
                         }
                     }
@@ -431,7 +432,7 @@ internal class ActionExecutor(
         androidExecutor.playSound(soundUri)
     }
 
-    private suspend fun executeCaptureScreenshot(action: CaptureScreenshot): Boolean {
+    private suspend fun executeCaptureScreenshot(action: CaptureScreenshot): ScreenshotCaptureResult {
         return androidExecutor.captureScreenshot(action.screenshotFolderUri, action.screenshotFolderName)
     }
 }

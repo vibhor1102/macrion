@@ -22,6 +22,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 
 interface AndroidActionExecutor: Dumpable {
 
@@ -133,8 +134,12 @@ interface AndroidActionExecutor: Dumpable {
     /** Play an audio notification sound from the given URI. */
     fun playSound(soundUri: String)
 
-    /** Capture a screenshot and save it to storage. Returns false if rate limit was exceeded. */
-    suspend fun captureScreenshot(folderUri: String?, folderName: String?): Boolean
+    /**
+     * Capture and finish saving a screenshot before returning. Distinguish a
+     * rate-limit rejection from unavailable pixels or a failed file write.
+     * folderName is a cached display label; folderUri selects a custom folder.
+     */
+    suspend fun captureScreenshot(folderUri: String?, folderName: String?): ScreenshotCaptureResult
 }
 
 /** The maximum supported duration for a gesture. This limitation comes from Android GestureStroke API.  */
