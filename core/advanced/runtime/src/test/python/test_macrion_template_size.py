@@ -74,6 +74,18 @@ class TemplateSizeTests(unittest.TestCase):
                          self.bridge.requests[-1][2])
         self.assertEqual(["template_size"], [operation for _, operation, _ in self.bridge.requests])
 
+    def test_rotation_preflight_uses_reported_native_canvas_and_independent_mask_angles(self):
+        self.metadata = dict(width=9, height=11, frameWidth=100, frameHeight=80)
+        template = self.screen.template("ready", rotation=1.25, mask=Template("done", rotation=-0.75))
+        self.assertEqual((9, 11), self.screen.template_size(template))
+        payload = self.bridge.requests[-1][2]
+        self.assertEqual(1.25, payload["rotation"])
+        self.assertEqual(-0.75, payload["mask"]["rotation"])
+        self.assertEqual(["template_size"], [operation for _, operation, _ in self.bridge.requests])
+        with self.screen.capture() as frame:
+            self.assertEqual((9, 11), frame.template_size(template))
+            self.assertEqual(1.25, self.bridge.requests[-1][2]["rotation"])
+
     def test_saved_macro_layout_and_template_layout_follow_the_search_precedence(self):
         saved = Screen(self.capabilities, dict(width=200, height=160, policy="fit", anchor="right"))
         self.assertEqual((10, 8), saved.template_size("ready"))

@@ -26,6 +26,7 @@
 
 #include "jni/jni.hpp"
 #include "detector/detector.hpp"
+#include "detector/images/template_rotation.hpp"
 
 using namespace smartautoclicker;
 
@@ -140,10 +141,27 @@ extern "C" {
         env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
     }
 
+    JNIEXPORT jintArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_rotatedTemplateSizeNative(
+            JNIEnv* env, jobject self, jint width, jint height, jdouble rotation) {
+        try {
+            const auto geometry = templateRotationGeometry(width, height, rotation);
+            const jint dimensions[] = {geometry.size.width, geometry.size.height};
+            auto result = env->NewIntArray(2);
+            if (result) env->SetIntArrayRegion(result, 0, 2, dimensions);
+            return result;
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
+        } catch (...) {
+            throwRuntimeException(env, "Rotated template inspection failed");
+        }
+        return nullptr;
+    }
+
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_findImagesNative(
             JNIEnv* env, jobject self, jobject conditionBitmap, jint conditionWidth, jint conditionHeight,
             jint x, jint y, jint width, jint height, jdouble similarity, jdouble colorTolerance, jint limit,
-            jint method, jboolean grayscale, jobject maskBitmap, jboolean maskGrayscale, jdouble threshold, jdouble maskThreshold) {
+            jint method, jboolean grayscale, jobject maskBitmap, jboolean maskGrayscale, jdouble threshold, jdouble maskThreshold,
+            jdouble rotation, jint maskWidth, jint maskHeight, jdouble maskRotation) {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector) return nullptr;
         auto condition = loadMatFromRGBA8888Bitmap(env, conditionBitmap);
@@ -168,7 +186,7 @@ extern "C" {
             }
             const auto hits = detector->findImages(std::move(condition), conditionWidth, conditionHeight,
                 cv::Rect(x, y, width, height), similarity, colorTolerance, limit, method, grayscale == JNI_TRUE,
-                std::move(mask), maskGrayscale == JNI_TRUE, threshold, maskThreshold);
+                std::move(mask), maskGrayscale == JNI_TRUE, threshold, maskThreshold, rotation, maskWidth, maskHeight, maskRotation);
             std::vector<jdouble> values;
             values.reserve(hits.size() * 5);
             for (const auto& hit : hits) {

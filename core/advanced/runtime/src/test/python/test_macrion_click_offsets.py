@@ -56,7 +56,7 @@ class ClickOffsetTests(unittest.TestCase):
 
     def test_reference_offsets_preserve_observation_and_ignore_image_axis_scaling(self):
         template = self.screen.template("ready", offset=(3, -2))
-        for image in (template, template.with_options(scale=4, scale_x=3, scale_y=0.5)):
+        for image in (template, template.with_options(scale=4, scale_x=3, scale_y=0.5), template.with_options(rotation=1.1)):
             observed = self.screen.find(image)
             self.assertEqual(0.9, observed.score)
             self.assertEqual(Bounds(10, 20, 20, 28), observed.bounds)

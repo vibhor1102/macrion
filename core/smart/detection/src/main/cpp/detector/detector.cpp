@@ -24,6 +24,7 @@
 #include "../logs/log.h"
 #include "../utils/roi.h"
 #include "detector.hpp"
+#include "images/template_rotation.hpp"
 
 using namespace cv;
 using namespace smartautoclicker;
@@ -94,11 +95,16 @@ ColorMatchingResult* Detector::detectColor(int colorCondition, const cv::Rect& r
 std::vector<ImageSearchHit> Detector::findImages(
         std::unique_ptr<cv::Mat> conditionMat, int width, int height,
         const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale,
-        std::unique_ptr<cv::Mat> maskMat, bool maskGrayscale, double threshold, double maskThreshold) {
+        std::unique_ptr<cv::Mat> maskMat, bool maskGrayscale, double threshold, double maskThreshold,
+        double rotation, int maskWidth, int maskHeight, double maskRotation) {
     if (!conditionMat || conditionMat->empty() || width <= 0 || height <= 0) {
         throw std::invalid_argument("Invalid image template dimensions");
     }
-    conditionImage->processNewData(std::move(conditionMat), width, height);
+    const auto geometry = templateRotationGeometry(width, height, rotation);
+    if (maskMat && templateRotationGeometry(maskWidth, maskHeight, maskRotation).size != geometry.size) {
+        throw std::invalid_argument("The transformed mask must have the same dimensions as its image template");
+    }
+    conditionImage->processNewData(std::move(conditionMat), width, height, rotation);
     ConditionImage mask;
     cv::Mat maskPixels;
     if (!std::isfinite(maskThreshold) || maskThreshold < 0 || maskThreshold > 255) {
@@ -106,7 +112,7 @@ std::vector<ImageSearchHit> Detector::findImages(
     }
     if (maskMat) {
         if (maskMat->empty()) throw std::invalid_argument("The image mask has no pixels");
-        mask.processNewData(std::move(maskMat), width, height);
+        mask.processNewData(std::move(maskMat), maskWidth, maskHeight, maskRotation);
         const auto& source = maskGrayscale ? mask.getGrayMat() : mask.getColorMat();
         if (maskThreshold > 0) cv::threshold(source, maskPixels, maskThreshold, 255, cv::THRESH_BINARY);
         else maskPixels = source;

@@ -210,6 +210,27 @@ class ImageSearchTests(unittest.TestCase):
                 self.screen.template("ready", threshold=value)
         self.assertEqual([], self.bridge.requests)
 
+    def test_rotation_variants_preserve_radians_and_do_not_transform_a_plain_mask(self):
+        template = self.screen.template("ready", rotation=1.25, mask=Template("done", rotation=-0.75))
+        self.screen.find(template)
+        self.assertEqual(1.25, self.bridge.requests[-1][2]["rotation"])
+        self.assertEqual(-0.75, self.bridge.requests[-1][2]["mask"]["rotation"])
+        with self.screen.capture() as frame:
+            frame.find(template)
+            self.assertEqual(1.25, self.bridge.requests[-1][2]["rotation"])
+        self.screen.find(template.with_options(mask="done"))
+        self.assertNotIn("rotation", self.bridge.requests[-1][2]["mask"])
+        self.screen.find(template.with_options(rotation=0))
+        self.assertNotIn("rotation", self.bridge.requests[-1][2])
+        self.assertEqual(-0.75, self.bridge.requests[-1][2]["mask"]["rotation"])
+        self.assertEqual(1.25, template.rotation)
+
+    def test_invalid_rotations_fail_before_capture_or_matching(self):
+        for value in (True, "90", None, float("nan"), float("inf"), 10 ** 1000):
+            with self.subTest(rotation=repr(value)), self.assertRaises(ValueError):
+                self.screen.template("ready", rotation=value)
+        self.assertEqual([], self.bridge.requests)
+
     def test_invalid_or_unknown_masks_never_reach_host_matching(self):
         for value in ("", False, 1, [], {}, object()):
             with self.subTest(mask=repr(value)), self.assertRaises(ValueError):

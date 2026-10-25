@@ -40,6 +40,7 @@ add_library( # Sets the name of the library.
         main/cpp/detector/detector.hpp
         main/cpp/detector/images/condition_image.cpp
         main/cpp/detector/images/condition_image.hpp
+        main/cpp/detector/images/template_rotation.hpp
         main/cpp/detector/images/detection_image.cpp
         main/cpp/detector/images/detection_image.hpp
         main/cpp/detector/images/screen_image.cpp

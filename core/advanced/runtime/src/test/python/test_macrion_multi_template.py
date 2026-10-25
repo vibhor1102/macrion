@@ -146,6 +146,17 @@ class MultiTemplateTests(unittest.TestCase):
         self.assertTrue(self.screen.wait_all(inputs))
         self.assertEqual([0.5, 127.9], [item["threshold"] for item in self.bridge.requests[-1][2]["images"]])
 
+    def test_rotation_is_per_input_and_survives_retained_and_disappearance_queries(self):
+        inputs = [Template("ready", rotation=1.25), Template("done", rotation=-0.75)]
+        self.screen.find_any(inputs)
+        self.assertEqual([1.25, -0.75], [item["rotation"] for item in self.bridge.requests[-1][2]["images"]])
+        with self.screen.capture() as frame:
+            frame.find_all(inputs)
+            self.assertEqual([1.25, -0.75], [item["rotation"] for item in self.bridge.requests[-1][2]["images"]])
+        self.current = dict(ready=None, done=None)
+        self.assertTrue(self.screen.wait_all(inputs))
+        self.assertEqual([1.25, -0.75], [item["rotation"] for item in self.bridge.requests[-1][2]["images"]])
+
     def test_all_and_disappearance_never_accumulate_different_pictures(self):
         for name in ("find_all", "wait_all"):
             attempts = []

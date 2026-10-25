@@ -26,7 +26,7 @@ namespace smartautoclicker {
     class ConditionImage : public DetectionImage {
 
     public:
-        void processNewData(std::unique_ptr<cv::Mat> newData, int targetWidth, int targetHeight);
+        void processNewData(std::unique_ptr<cv::Mat> newData, int targetWidth, int targetHeight, double rotation = 0);
     };
 }
 

@@ -2,6 +2,7 @@
 package io.github.vibhor1102.macrion.advanced.proof
 
 import android.graphics.Rect
+import android.graphics.Point
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedReferenceLayout
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
 import io.github.vibhor1102.macrion.core.detection.ImageMatchMethod
@@ -13,9 +14,13 @@ internal data class ScreenImageSearchOptions(
     val similarity: Double, val colorTolerance: Double?, val limit: Int,
     val method: ImageMatchMethod = ImageMatchMethod.CCOEFF, val grayscale: Boolean = false,
     val threshold: Double = 0.0,
+    val scaledWidth: Int = width, val scaledHeight: Int = height, val rotation: Double = 0.0,
 )
 
-internal data class ScreenTemplateGeometry(val width: Int, val height: Int, val layout: ScreenLayoutMapping)
+internal data class ScreenTemplateGeometry(
+    val width: Int, val height: Int, val layout: ScreenLayoutMapping,
+    val scaledWidth: Int = width, val scaledHeight: Int = height, val rotation: Double = 0.0,
+)
 
 /** A template-only binary cutoff; zero disables it, positive fractions still activate it. */
 internal fun resolveScreenImageThreshold(args: JSONObject): Double {
@@ -31,7 +36,13 @@ internal fun resolveScreenImageThreshold(args: JSONObject): Double {
 internal fun resolveScreenTemplateGeometry(
     args: JSONObject, geometry: AdvancedImageGeometry?, bitmapWidth: Int, bitmapHeight: Int,
     frameWidth: Int, frameHeight: Int, defaults: AdvancedReferenceLayout? = null,
+    rotationSize: ((Int, Int, Double) -> Point)? = null,
 ): ScreenTemplateGeometry {
+    val rotation = if (!args.has("rotation")) 0.0 else {
+        val value = args.get("rotation")
+        require(value is Number && value.toDouble().isFinite()) { "Template rotation must be finite radians." }
+        value.toDouble()
+    }
     val rawScale = args.get("scale")
     require(rawScale is Number && rawScale.toDouble().isFinite()) { "Template scale must be a finite number." }
     val scale = rawScale.toDouble().also { require(it > 0) { "Template scale must be greater than 0." } }
@@ -51,7 +62,7 @@ internal fun resolveScreenTemplateGeometry(
     val width = bitmapWidth * layoutScale * scaleX
     val height = bitmapHeight * layoutScale * scaleY
     require(width.isFinite() && height.isFinite() && width >= 1 && height >= 1 &&
-        width <= frameWidth && height <= frameHeight && width * height <= 4L * 1024 * 1024) {
+        (rotation != 0.0 || width <= frameWidth && height <= frameHeight) && width * height <= 4L * 1024 * 1024) {
         "The scaled image must fit inside the screen and the supported pixel budget."
     }
     val pixelWidth = width.roundToInt()
@@ -59,17 +70,24 @@ internal fun resolveScreenTemplateGeometry(
     require(pixelWidth.toLong() * pixelHeight <= 4L * 1024 * 1024) {
         "The rounded image exceeds the supported pixel budget."
     }
-    return ScreenTemplateGeometry(pixelWidth, pixelHeight, layout)
+    val canvas = if (rotation == 0.0) Point(pixelWidth, pixelHeight) else
+        checkNotNull(rotationSize) { "Rotated template inspection is unavailable" }(pixelWidth, pixelHeight, rotation)
+    check(canvas.x > 0 && canvas.y > 0 && canvas.x.toLong() * canvas.y <= 4L * 1024 * 1024) {
+        "The image engine returned invalid rotated template dimensions"
+    }
+    require(canvas.x <= frameWidth && canvas.y <= frameHeight) { "The rotated image must fit inside the captured screen." }
+    return ScreenTemplateGeometry(canvas.x, canvas.y, layout, pixelWidth, pixelHeight, rotation)
 }
 
 /** New image API: uniform shorter-edge scaling, with explicit regions in actual raster pixels. */
 internal fun resolveScreenImageSearch(
     args: JSONObject, geometry: AdvancedImageGeometry?, bitmapWidth: Int, bitmapHeight: Int,
     frameWidth: Int, frameHeight: Int, defaults: AdvancedReferenceLayout? = null,
+    rotationSize: ((Int, Int, Double) -> Point)? = null,
 ): ScreenImageSearchOptions {
     require(args.keys().asSequence().toSet().let { keys ->
         setOf("target", "similarity", "scale", "color_tolerance", "limit").all { it in keys } &&
-            keys.all { it in setOf("target", "similarity", "scale", "scale_x", "scale_y", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale", "mask", "threshold") }
+            keys.all { it in setOf("target", "similarity", "scale", "scale_x", "scale_y", "rotation", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale", "mask", "threshold") }
     }) { "Unsupported image search options." }
     fun number(key: String): Double {
         val value = args.get(key)
@@ -92,12 +110,12 @@ internal fun resolveScreenImageSearch(
     val target = args.get("target") as? String ?: error("An image search needs a target key.")
     val frame = if (args.has("frame")) (args.get("frame") as? String ?: error("Invalid Frame ID."))
         .also(RetainedScreenFrames::validateId) else null
-    val size = resolveScreenTemplateGeometry(args, geometry, bitmapWidth, bitmapHeight, frameWidth, frameHeight, defaults)
+    val size = resolveScreenTemplateGeometry(args, geometry, bitmapWidth, bitmapHeight, frameWidth, frameHeight, defaults, rotationSize)
     val referenceWidth = geometry?.frameWidth ?: frameWidth
     val referenceHeight = geometry?.frameHeight ?: frameHeight
     val region = if (args.has("region")) actualScreenRegion(args.get("region"), frameWidth, frameHeight)
         else size.layout.region(geometry?.searchArea?.let { Rect(it.left, it.top, it.right, it.bottom) }, referenceWidth, referenceHeight)
     // A valid region too small for this template is ordinary absence, handled before native matching.
     return ScreenImageSearchOptions(target, frame, size.width, size.height, region, similarity, color, limit, method, grayscale,
-        resolveScreenImageThreshold(args))
+        resolveScreenImageThreshold(args), size.scaledWidth, size.scaledHeight, size.rotation)
 }

@@ -44,6 +44,88 @@ class ScreenImageSearchTest {
     private val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 10, 60, 60))
     private fun maskSpec(scale: Double = 1.0) = JSONObject().put("target", "other").put("scale", scale)
 
+    @Test fun `rotation preflight and matching share native canvas dimensions and independent mask angles`() = runTest {
+        val fixture = fixture()
+        try {
+            val angle = Math.PI / 2
+            fun options() = oneImage().put("rotation", angle).put("mask", maskSpec().put("rotation", -angle))
+            val size = fixture.execute("template_size", JSONObject().put("target", "button").put("scale", 1.0)
+                .put("rotation", angle).put("mask", maskSpec().put("rotation", -angle)))
+            assertEquals(9, size.getInt("width"))
+            assertEquals(11, size.getInt("height"))
+            assertEquals(0, fixture.captures)
+            assertEquals(0, fixture.pins)
+            val hit = fixture.execute("find_images", options()).getJSONArray("matches").getJSONObject(0)
+            assertEquals(9, hit.getInt("right") - hit.getInt("left"))
+            assertEquals(11, hit.getInt("bottom") - hit.getInt("top"))
+            val mask = fixture.masks.single()!!
+            assertEquals(10, mask.scaledWidth)
+            assertEquals(8, mask.scaledHeight)
+            assertEquals(-angle, mask.rotation, 0.0)
+            val id = "7".repeat(32)
+            fixture.execute("capture_frame", JSONObject().put("frame", id))
+            fixture.execute("find_image_set", imageSet(options(), oneImage()).put("frame", id))
+            assertEquals(listOf(Point(10, 8), Point(10, 8), Point(10, 8)), fixture.templateSizes)
+            assertEquals(listOf(angle, angle, 0.0), fixture.rotations)
+            assertTrue(fixture.geometryCalls.containsAll(listOf(Triple(10, 8, angle), Triple(10, 8, -angle))))
+            assertEquals(2, fixture.captures)
+            fixture.execute("release_frame", JSONObject().put("frame", id))
+        } finally { fixture.close() }
+    }
+
+    @Test fun `only the final rotated canvas must fit the display and both stages retain pixel budgets`() {
+        val angle = Math.PI / 2
+        val calls = mutableListOf<Triple<Int, Int, Double>>()
+        val size = resolveScreenTemplateGeometry(request().put("rotation", angle), null, 20, 4, 10, 80,
+            rotationSize = { width, height, rotation -> calls.add(Triple(width, height, rotation)); Point(5, 21) })
+        assertEquals(listOf(Triple(20, 4, angle)), calls)
+        assertEquals(Point(5, 21), Point(size.width, size.height))
+        assertEquals(Point(20, 4), Point(size.scaledWidth, size.scaledHeight))
+        try {
+            resolveScreenTemplateGeometry(request().put("rotation", angle), null, 20, 4, 10, 10,
+                rotationSize = { _, _, _ -> Point(5, 21) })
+            fail("Accepted offscreen canvas")
+        } catch (_: IllegalArgumentException) { }
+        try {
+            resolveScreenTemplateGeometry(request().put("rotation", angle), null, 20, 4, 100, 80,
+                rotationSize = { _, _, _ -> Point(4000, 4000) })
+            fail("Accepted native canvas beyond budget")
+        } catch (_: IllegalStateException) { }
+        var nativeCalled = false
+        try {
+            resolveScreenTemplateGeometry(request().put("rotation", angle), null, 4000, 4000, 4000, 4000,
+                rotationSize = { _, _, _ -> nativeCalled = true; Point(1, 1) })
+            fail("Accepted intermediate pixels beyond budget")
+        } catch (_: IllegalArgumentException) { }
+        assertFalse(nativeCalled)
+    }
+
+    @Test fun `invalid rotations mismatched masks and native preflight failures do not capture pixels`() = runTest {
+        val fixture = fixture()
+        try {
+            for (value in listOf(true, "90", JSONObject.NULL)) {
+                for ((operation, query) in listOf("find_images" to request().put("rotation", value),
+                        "find_image_set" to imageSet(oneImage(), oneImage().put("rotation", value)),
+                        "template_size" to JSONObject().put("target", "button").put("scale", 1.0).put("rotation", value),
+                        "template_size" to JSONObject().put("target", "button").put("scale", 1.0)
+                            .put("mask", maskSpec().put("rotation", value)))) {
+                    try { fixture.execute(operation, query); fail("Accepted $query") }
+                    catch (_: IllegalArgumentException) { }
+                }
+            }
+            try { fixture.execute("find_images", oneImage().put("rotation", Math.PI / 2).put("mask", maskSpec())); fail("Inherited mask rotation") }
+            catch (_: IllegalArgumentException) { }
+            fixture.beforeGeometry = { error("Synthetic geometry failure") }
+            try { fixture.execute("find_images", oneImage().put("rotation", 1.0)); fail("Ignored geometry failure") }
+            catch (_: IllegalStateException) { }
+            assertEquals(0, fixture.captures)
+            assertEquals(0, fixture.pins)
+            fixture.beforeGeometry = {}
+            fixture.execute("find_images", oneImage().put("rotation", 1.0))
+            assertEquals(1, fixture.captures)
+        } finally { fixture.close() }
+    }
+
     @Test fun `thresholds are independent per image and mask without changing preflight dimensions`() = runTest {
         val fixture = fixture()
         try {
@@ -592,6 +674,12 @@ class ScreenImageSearchTest {
             checkNotNull(fixture.source.copy(Bitmap.Config.ARGB_8888, false)).also { fixture.copies.add(it) }
         }
         val detector = mock<ImageDetector>()
+        whenever(detector.rotatedTemplateSize(any(), any(), any())).thenAnswer {
+            fixture.beforeGeometry()
+            val dimensions = Triple(it.getArgument<Int>(0), it.getArgument<Int>(1), it.getArgument<Double>(2))
+            fixture.geometryCalls.add(dimensions)
+            fixture.rotationSize(dimensions.first, dimensions.second, dimensions.third)
+        }
         whenever(detector.setScreenBitmap(any(), any())).thenAnswer {
             fixture.pins++; fixture.active = it.getArgument(0)
             if (fixture.failPin) error("Synthetic pin failure")
@@ -601,15 +689,18 @@ class ScreenImageSearchTest {
             assertFalse(it.getArgument<Bitmap>(0).isRecycled)
             fixture.releases++; Unit
         }
-        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())).thenAnswer {
+        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any(), any())).thenAnswer {
             fixture.beforeRead()
             fixture.observed.add(fixture.active!!.getPixel(0, 0))
             fixture.matchingOptions.add(it.getArgument<Double>(4) to it.getArgument<Double?>(5))
             fixture.methods.add(it.getArgument<ImageMatchMethod>(7) to it.getArgument<Boolean>(8))
             fixture.masks.add(it.getArgument<ImageMatchMask?>(9))
             fixture.thresholds.add(it.getArgument<Double>(10))
-            val size = Point(it.getArgument<Int>(1), it.getArgument<Int>(2))
-            fixture.templateSizes.add(size)
+            val scaled = Point(it.getArgument<Int>(1), it.getArgument<Int>(2))
+            val rotation = it.getArgument<Double>(11)
+            fixture.rotations.add(rotation)
+            fixture.templateSizes.add(scaled)
+            val size = if (rotation == 0.0) scaled else fixture.rotationSize(scaled.x, scaled.y, rotation)
             if (fixture.failSearch || fixture.failAtSearch == fixture.observed.size) error("Synthetic engine failure")
             val region = it.getArgument<Rect>(3)
             fixture.results.removeFirstOrNull() ?: listOf(DetectionResult(true, 0.9,
@@ -634,6 +725,9 @@ class ScreenImageSearchTest {
         var failPin = false
         var failAtSearch: Int? = null
         var beforeRead: () -> Unit = {}
+        var beforeGeometry: () -> Unit = {}
+        // Host tests use a controlled engine oracle; native probes cover actual rotation pixels.
+        var rotationSize: (Int, Int, Double) -> Point = { width, height, _ -> Point(height + 1, width + 1) }
         var checkpoint: () -> Unit = {}
         val copies = mutableListOf<Bitmap>()
         val results = ArrayDeque<List<DetectionResult>>()
@@ -641,6 +735,8 @@ class ScreenImageSearchTest {
         val methods = mutableListOf<Pair<ImageMatchMethod, Boolean>>()
         val masks = mutableListOf<ImageMatchMask?>()
         val thresholds = mutableListOf<Double>()
+        val rotations = mutableListOf<Double>()
+        val geometryCalls = mutableListOf<Triple<Int, Int, Double>>()
         val templateSizes = mutableListOf<Point>()
         val observed = mutableListOf<Int>()
         suspend fun execute(operation: String, args: JSONObject) = JSONObject(capabilities.execute(operation, args.toString()))

@@ -222,6 +222,7 @@ class Template:
 
     method selects ccoeff, ccorr or sqdiff; grayscale explicitly ignores color.
     Optional scale_x/scale_y replace scale on that axis, before layout scaling.
+    rotation is radians, applied after sizing and before grayscale/threshold.
     offset changes only the click destination, leaving the detected center intact.
     An optional mask selects nonblack pixels independently of mask alpha.
     Mask Templates use their own geometry/preprocessing; matching controls and
@@ -240,6 +241,7 @@ class Template:
     offset: tuple[float, float] | None = None
     offset_in_pixels: bool = False
     threshold: float = 0.0
+    rotation: float = 0.0
 
     def __post_init__(self):
         if not isinstance(self.resource, str) or not self.resource:
@@ -266,16 +268,17 @@ class Template:
         if type(self.offset_in_pixels) is not bool:
             raise ValueError("offset_in_pixels must be a boolean")
         _finite(self.threshold, "Template threshold", 0, 255)
+        _finite(self.rotation, "Template rotation (radians)", -math.inf, math.inf)
 
     def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET,
                      grayscale=_UNSET, mask=_UNSET, scale_x=_UNSET, scale_y=_UNSET, offset=_UNSET, offset_in_pixels=_UNSET,
-                     threshold=_UNSET):
+                     threshold=_UNSET, rotation=_UNSET):
         """Create a variant; scale resets both axes unless explicitly overridden here."""
         values = {key: value for key, value in (
             ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance), ("layout", layout),
             ("method", method), ("grayscale", grayscale), ("mask", mask),
             ("scale_x", scale_x), ("scale_y", scale_y), ("offset", offset),
-            ("offset_in_pixels", offset_in_pixels), ("threshold", threshold)) if value is not _UNSET}
+            ("offset_in_pixels", offset_in_pixels), ("threshold", threshold), ("rotation", rotation)) if value is not _UNSET}
         if scale is not _UNSET:
             # Like Macrorify's scale(s), setting uniform scale resets both axes.
             # Explicit axes in this same call override the uniform value.
@@ -355,11 +358,13 @@ def _image_options(capabilities, template, region, limit, dimensions, default_la
             options[key] = float(value)
     if template.threshold != 0:
         options["threshold"] = float(template.threshold)
+    if template.rotation != 0:
+        options["rotation"] = float(template.rotation)
     if include_mask and template.mask is not None:
         mask = template.mask if isinstance(template.mask, Template) else Template(template.mask)
         geometry = _image_options(capabilities, mask, None, 1, dimensions, default_layout, include_mask=False)
         options["mask"] = {key: geometry[key] for key in ("target", "scale", "layout") if geometry[key] is not None}
-        options["mask"].update({key: geometry[key] for key in ("scale_x", "scale_y", "threshold") if key in geometry})
+        options["mask"].update({key: geometry[key] for key in ("scale_x", "scale_y", "rotation", "threshold") if key in geometry})
         options["mask"]["grayscale"] = mask.grayscale
     return options
 
@@ -410,7 +415,8 @@ def _template_size(capabilities, image, scale, layout, *, frame=None, dimensions
     template = _image_template(image, _UNSET, scale, _UNSET, layout)
     options = _image_options(capabilities, template, None, 1, dimensions, default_layout)
     result = capabilities.template_size(options["target"], scale=options["scale"], layout=options["layout"], frame=frame,
-                                        mask=options.get("mask"), scale_x=options.get("scale_x"), scale_y=options.get("scale_y"))
+                                        mask=options.get("mask"), scale_x=options.get("scale_x"), scale_y=options.get("scale_y"),
+                                        rotation=options.get("rotation", 0))
     if (not isinstance(result, dict) or set(result) != {"width", "height", "frameWidth", "frameHeight"}
             or any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in result.values())):
         raise CapabilityError("Template inspection returned invalid dimensions")
@@ -668,7 +674,7 @@ class Screen(_TextReader):
         return read(self._capabilities, target, region, alphabet, min_confidence, layout)
 
     def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None, method="ccoeff",
-                 grayscale=False, mask=None, scale_x=None, scale_y=None, offset=None, offset_in_pixels=False, threshold=0):
+                 grayscale=False, mask=None, scale_x=None, scale_y=None, offset=None, offset_in_pixels=False, threshold=0, rotation=0):
         """Configure reusable image defaults: ccoeff/ccorr/sqdiff and optional grayscale.
 
         Color-preserving CCOEFF is the default. Every accepted score is higher
@@ -681,10 +687,12 @@ class Screen(_TextReader):
         chosen Layout or macro reference unless offset_in_pixels=True.
         threshold=0 disables binary preprocessing. A positive cutoff up to 255
         applies after resizing and optional grayscale, to template pixels only.
+        rotation is radians, positive counterclockwise, after sizing and before
+        grayscale/threshold. Inspect the actual padded canvas with template_size.
         """
         self._capabilities.require_owned_target(resource)
         return Template(resource, similarity, scale, color_tolerance, layout, method, grayscale, mask, scale_x, scale_y,
-                        offset, offset_in_pixels, threshold)
+                        offset, offset_in_pixels, threshold, rotation)
 
     def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
         """Inspect matcher width/height in actual pixels, including layout and scale, without capture."""

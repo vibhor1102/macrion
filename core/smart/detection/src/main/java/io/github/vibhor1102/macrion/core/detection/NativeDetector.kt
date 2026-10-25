@@ -64,6 +64,16 @@ class NativeDetector private constructor() : ImageDetector {
         }
     }
 
+    override fun rotatedTemplateSize(width: Int, height: Int, rotation: Double): Point {
+        check(!isClosed) { "The image detector is closed" }
+        require(width > 0 && height > 0 && width.toLong() * height <= 4L * 1024 * 1024 && rotation.isFinite())
+        val size = checkNotNull(rotatedTemplateSizeNative(width, height, rotation)) { "The image engine returned no template size" }
+        check(size.size == 2 && size[0] > 0 && size[1] > 0 && size[0].toLong() * size[1] <= 4L * 1024 * 1024) {
+            "The image engine returned invalid rotated template dimensions"
+        }
+        return Point(size[0], size[1])
+    }
+
     override fun loadTextDetectionModels(detectionModelPath: String, recognitionModels: Map<String, String>): Boolean {
         if (isClosed) return false
 
@@ -117,6 +127,7 @@ class NativeDetector private constructor() : ImageDetector {
         method: ImageMatchMethod, grayscale: Boolean,
         mask: ImageMatchMask?,
         threshold: Double,
+        rotation: Double,
     ): List<DetectionResult> {
         check(!isClosed) { "The image detector is closed" }
         require(conditionWidth > 0 && conditionHeight > 0 && conditionWidth.toLong() * conditionHeight <= 4L * 1024 * 1024)
@@ -126,10 +137,16 @@ class NativeDetector private constructor() : ImageDetector {
         require(mask == null || !mask.bitmap.isRecycled) { "The image mask has been recycled" }
         require(threshold.isFinite() && threshold in 0.0..255.0) { "Template threshold must be from 0 to 255" }
         require(mask == null || mask.threshold.isFinite() && mask.threshold in 0.0..255.0) { "Mask threshold must be from 0 to 255" }
+        require(rotation.isFinite() && (mask == null || mask.rotation.isFinite())) { "Rotation must be finite radians" }
+        require(mask == null || (mask.scaledWidth == null) == (mask.scaledHeight == null)) { "A mask needs both scaled dimensions" }
+        val maskWidth = mask?.scaledWidth ?: conditionWidth
+        val maskHeight = mask?.scaledHeight ?: conditionHeight
+        require(maskWidth > 0 && maskHeight > 0 && maskWidth.toLong() * maskHeight <= 4L * 1024 * 1024)
         val values = checkNotNull(findImagesNative(conditionBitmap, conditionWidth, conditionHeight,
             detectionArea.left, detectionArea.top, detectionArea.width(), detectionArea.height(),
             similarity, colorTolerance ?: -1.0, limit, method.nativeId, grayscale,
-            mask?.bitmap, mask?.grayscale ?: false, threshold, mask?.threshold ?: 0.0)) { "The image engine did not return search results" }
+            mask?.bitmap, mask?.grayscale ?: false, threshold, mask?.threshold ?: 0.0,
+            rotation, maskWidth, maskHeight, mask?.rotation ?: 0.0)) { "The image engine did not return search results" }
         check(values.size % 5 == 0) { "Invalid native image search results" }
         return (values.indices step 5).map { offset ->
             val left = values[offset].toInt()
@@ -274,6 +291,8 @@ class NativeDetector private constructor() : ImageDetector {
         threshold: Int,
     ): DoubleArray?
 
+    private external fun rotatedTemplateSizeNative(width: Int, height: Int, rotation: Double): IntArray?
+
     private external fun findImagesNative(
         conditionBitmap: Bitmap, conditionWidth: Int, conditionHeight: Int,
         x: Int, y: Int, width: Int, height: Int,
@@ -283,6 +302,10 @@ class NativeDetector private constructor() : ImageDetector {
         maskGrayscale: Boolean,
         threshold: Double,
         maskThreshold: Double,
+        rotation: Double,
+        maskWidth: Int,
+        maskHeight: Int,
+        maskRotation: Double,
     ): DoubleArray?
 
     /**

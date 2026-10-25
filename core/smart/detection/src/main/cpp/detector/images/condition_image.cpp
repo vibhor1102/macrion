@@ -17,21 +17,37 @@
 
 #include <opencv2/imgproc/imgproc.hpp>
 #include "condition_image.hpp"
+#include "template_rotation.hpp"
 
 using namespace smartautoclicker;
 
-void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int targetWidth, int targetHeight) {
+void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int targetWidth, int targetHeight, double rotation) {
     if (!newData || newData->empty()) return;
+    // Legacy Smart sizing remains unchanged. Advanced callers preflight the
+    // bounded rotated canvas before allocating or pinning a screen observation.
+    TemplateRotationGeometry geometry{{targetWidth, targetHeight}, cv::Matx23d::eye(), false};
+    if (rotation != 0) geometry = templateRotationGeometry(targetWidth, targetHeight, rotation);
 
     if (newData->cols == targetWidth && newData->rows == targetHeight) {
         this->colorMat = std::move(*newData);
     } else {
+        // colorMat may still borrow a previous Android bitmap. A fresh owned
+        // destination prevents resize from reusing and overwriting that asset.
+        cv::Mat resized;
         cv::resize(
                 *newData,
-                this->colorMat,
+                resized,
                 cv::Size(targetWidth, targetHeight),
                 0, 0,
                 cv::INTER_AREA);
+        colorMat = std::move(resized);
+    }
+
+    if (geometry.active) {
+        cv::Mat rotated;
+        cv::warpAffine(colorMat, rotated, cv::Mat(geometry.matrix), geometry.size,
+                       cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0, 0));
+        colorMat = std::move(rotated);
     }
 
     grayValid = false;

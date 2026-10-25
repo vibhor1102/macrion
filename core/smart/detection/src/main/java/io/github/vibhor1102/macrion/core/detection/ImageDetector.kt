@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.core.detection
 
 import android.graphics.Bitmap
+import android.graphics.Point
 import android.graphics.Rect
 import androidx.annotation.ColorInt
 
@@ -28,6 +29,10 @@ interface ImageDetector : AutoCloseable {
 
     /** Initialize the detector. Must be called on the same thread as the detection. */
     fun init()
+
+    /** Final native canvas after rotating scaled pixels; no bitmap or screen capture is needed. */
+    fun rotatedTemplateSize(width: Int, height: Int, rotation: Double): Point =
+        throw UnsupportedOperationException("Rotated template inspection is unavailable")
 
 
     /**
@@ -79,6 +84,8 @@ interface ImageDetector : AutoCloseable {
      * Threshold 0 disables binary preprocessing; positive values through 255
      * apply to template channels after sizing/grayscale, never to the screen.
      * Optional HSV verification continues using original template colors.
+     * conditionWidth/Height specify the pre-rotation size. Rotation is radians,
+     * positive counterclockwise; returned bounds include its native canvas.
      */
     fun findImages(
         conditionBitmap: Bitmap,
@@ -92,6 +99,7 @@ interface ImageDetector : AutoCloseable {
         grayscale: Boolean = false,
         mask: ImageMatchMask? = null,
         threshold: Double = 0.0,
+        rotation: Double = 0.0,
     ): List<DetectionResult> = throw UnsupportedOperationException("Scored image search is unavailable")
 
     /**

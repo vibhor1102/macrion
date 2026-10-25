@@ -39,7 +39,7 @@ class Capabilities:
             raise ValueError(f"Unknown owned image target: {target}")
 
     def find_images(self, target, *, similarity, scale, color_tolerance, region, limit, frame, layout=None,
-                    method="ccoeff", grayscale=False, mask=None, scale_x=None, scale_y=None, threshold=0):
+                    method="ccoeff", grayscale=False, mask=None, scale_x=None, scale_y=None, threshold=0, rotation=0):
         self.require_owned_target(target)
         payload = dict(target=target, similarity=similarity, scale=scale, color_tolerance=color_tolerance, limit=limit,
                        method=method, grayscale=grayscale)
@@ -56,9 +56,11 @@ class Capabilities:
                 payload[key] = value
         if threshold != 0:
             payload["threshold"] = threshold
+        if rotation != 0:
+            payload["rotation"] = rotation
         return self._request("find_images", payload)
 
-    def template_size(self, target, *, scale, layout, frame, mask=None, scale_x=None, scale_y=None):
+    def template_size(self, target, *, scale, layout, frame, mask=None, scale_x=None, scale_y=None, rotation=0):
         self.require_owned_target(target)
         payload = dict(target=target, scale=scale)
         if layout is not None:
@@ -70,6 +72,8 @@ class Capabilities:
         for key, value in (("scale_x", scale_x), ("scale_y", scale_y)):
             if value is not None:
                 payload[key] = value
+        if rotation != 0:
+            payload["rotation"] = rotation
         return self._request("template_size", payload)
 
     def click_point(self, point, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):

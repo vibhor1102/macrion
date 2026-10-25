@@ -150,9 +150,100 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
             runMaskChecks(detector, ::record)
             runAxisScaleChecks(detector, ::record)
             runThresholdChecks(detector, ::record)
+            runRotationChecks(detector, ::record)
         } finally {
             frames.close(); detector.close(); pattern.recycle(); flat.recycle(); screen.recycle()
         }
+    }
+
+    /** Hand-stamped cardinal pixels verify direction, padding and independent mask geometry. */
+    private fun runRotationChecks(detector: ImageDetector, record: (String, Boolean) -> Unit) {
+        for (angle in listOf(0.0, 2 * Math.PI, -2 * Math.PI)) {
+            record("rotation=$angle preserves exact zero/full-turn dimensions without screen pixels",
+                detector.rotatedTemplateSize(10, 8, angle) == Point(10, 8))
+        }
+        record("diagonal preflight reports the padded integer canvas", detector.rotatedTemplateSize(10, 8, Math.PI / 4) == Point(15, 15))
+        record("near-full turns remain distinct from exact turns", detector.rotatedTemplateSize(3, 3, 2 * Math.PI + 0.000001) != Point(3, 3))
+        record("large finite radians remain bounded before degree conversion", detector.rotatedTemplateSize(3, 3, 1e308).let {
+            it.x > 0 && it.y > 0 && it.x.toLong() * it.y <= 4L * 1024 * 1024
+        })
+        var budgetRejected = false
+        try { detector.rotatedTemplateSize(4000, 1000, Math.PI / 4) }
+        catch (error: RuntimeException) { budgetRejected = error.message?.contains("pixel budget") == true }
+        record("rotation expansion respects the pixel budget before allocation", budgetRejected)
+        val owned = mutableListOf<Bitmap>()
+        fun image(width: Int, height: Int, color: Int) = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(color); owned.add(this) }
+        fun picture(bitmap: Bitmap, block: () -> Unit) {
+            detector.setScreenBitmap(bitmap, "synthetic:rotation")
+            try { block() } finally { detector.releaseScreenBitmap(bitmap) }
+        }
+        try {
+            fun color(x: Int, y: Int) = Color.rgb(40 + x * 60 + y * 11, 30 + x * 17 + y * 60, 50 + x * y * 31)
+            val pattern = image(3, 3, Color.BLACK)
+            val mask = image(3, 3, Color.WHITE)
+            val transparent = image(5, 5, Color.TRANSPARENT)
+            val opaque = image(5, 5, Color.rgb(10, 20, 30))
+            val fixedMask = image(5, 5, Color.BLACK)
+            val binary = image(5, 5, Color.BLACK)
+            for (y in 0..2) for (x in 0..2) {
+                val pixel = color(x, y)
+                pattern.setPixel(x, y, pixel)
+                // Independent expected 90-degree CCW pixel locations on a 5x5 canvas.
+                transparent.setPixel(1 + y, 4 - x, pixel)
+                opaque.setPixel(1 + y, 4 - x, pixel)
+                fixedMask.setPixel(1 + y, 4 - x, Color.WHITE)
+                binary.setPixel(1 + y, 4 - x, Color.rgb(if (Color.red(pixel) > 127) 255 else 0,
+                    if (Color.green(pixel) > 127) 255 else 0, if (Color.blue(pixel) > 127) 255 else 0))
+            }
+            val angle = Math.PI / 2
+            val canvas = detector.rotatedTemplateSize(3, 3, angle)
+            record("cardinal rotation retains its enclosing padding", canvas == Point(5, 5))
+            val area = Rect(0, 0, 5, 5)
+            picture(transparent) {
+                val hit = detector.findImages(pattern, 3, 3, area, 0.999, null, 1, rotation = angle).singleOrNull()
+                record("rotated pixels agree with preflight and positive CCW direction", hit != null &&
+                    hit.size == canvas && hit.position == Point(2, 2) && abs(hit.confidenceRate - 1.0) < 0.0001)
+            }
+            val rotatedMask = ImageMatchMask(mask, rotation = angle)
+            picture(opaque) {
+                record("rotated corners are not silently masked", detector.findImages(pattern, 3, 3, area,
+                    0.999, null, 1, rotation = angle).isEmpty())
+                record("an independently rotated mask excludes transparent corners", detector.findImages(pattern, 3, 3, area,
+                    0.999, null, 1, mask = rotatedMask, rotation = angle).size == 1)
+                record("a pre-shaped mask need not inherit parent sizing or rotation", detector.findImages(pattern, 3, 3, area,
+                    0.999, null, 1, mask = ImageMatchMask(fixedMask, scaledWidth = 5, scaledHeight = 5), rotation = angle).size == 1)
+                record("opposite rotation does not match the CCW fixture", detector.findImages(pattern, 3, 3, area,
+                    0.999, null, 1, mask = ImageMatchMask(mask, rotation = -angle), rotation = -angle).isEmpty())
+                var mismatchRejected = false
+                try { detector.findImages(pattern, 3, 3, area, 0.7, null, 1, mask = ImageMatchMask(mask), rotation = angle) }
+                catch (error: RuntimeException) { mismatchRejected = error.message?.contains("same dimensions") == true }
+                record("plain masks never inherit rotation to hide dimension mismatches", mismatchRejected)
+                record("rotation failures release template and mask pins", detector.findImages(pattern, 3, 3, area,
+                    0.999, null, 1, mask = rotatedMask, rotation = angle).size == 1)
+            }
+            picture(binary) {
+                record("rotation composes with template-only thresholding and a mask", detector.findImages(pattern, 3, 3, area,
+                    0.999, null, 1, mask = rotatedMask, threshold = 127.0, rotation = angle).size == 1)
+            }
+            picture(pattern) {
+                record("exact full turns preserve original pixels", detector.findImages(pattern, 3, 3, Rect(0, 0, 3, 3),
+                    0.999, null, 1, rotation = 2 * Math.PI).size == 1)
+            }
+            val largeWhite = image(6, 6, Color.WHITE)
+            val white = image(3, 3, Color.WHITE)
+            fun unchanged() = (0..2).all { y -> (0..2).all { x -> pattern.getPixel(x, y) == color(x, y) } }
+            picture(white) {
+                // The previous condition borrowed pattern's 3x3 storage. Resize
+                // a different asset to that same size through both shared paths.
+                detector.detectImage(largeWhite, 3, 3, Rect(0, 0, 3, 3), 1)
+                record("Smart resizing never overwrites a previously borrowed target", unchanged())
+                detector.findImages(pattern, 3, 3, Rect(0, 0, 3, 3), 0.999, null, 1)
+                detector.findImages(largeWhite, 3, 3, Rect(0, 0, 3, 3), 0.999, null, 1, ImageMatchMethod.SQDIFF)
+                record("Advanced resizing never overwrites a previously borrowed target", unchanged())
+            }
+            record("rotation never mutates owned template pixels", (0..2).all { y -> (0..2).all { x -> pattern.getPixel(x, y) == color(x, y) } })
+        } finally { owned.forEach { it.recycle() } }
     }
 
     /** Template-only cutoffs, preprocessing order and immutable owned pixels. */
