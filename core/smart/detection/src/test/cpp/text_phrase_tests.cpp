@@ -6,6 +6,7 @@
 #include "detector/matching/text/recognition/paddle_ctc_words.hpp"
 #include "detector/matching/text/ocr_input_geometry.hpp"
 #include "detector/matching/text/detection/paddle_db_crop.hpp"
+#include "detector/matching/text/detection/paddle_db_input.hpp"
 
 #include <cmath>
 #include <fstream>
@@ -552,6 +553,64 @@ void wordPixelExtentsAccountForClockwiseVerticalCrops() {
     }
 }
 
+void detectorInputPreservesOrdinarySizesAndStridePadding() {
+    const auto small = smartautoclicker::paddleDbInputSize(321, 479);
+    require(small.width == 321 && small.height == 479 &&
+            small.paddedWidth == 352 && small.paddedHeight == 480,
+            "Below-cap OCR regions retain their pixels and receive only stride padding");
+    const auto landscape = smartautoclicker::paddleDbInputSize(1920, 1080);
+    require(landscape.width == 960 && landscape.height == 540 &&
+            landscape.paddedWidth == 960 && landscape.paddedHeight == 544,
+            "Ordinary landscape OCR input still fits its existing detector cap");
+    const auto portrait = smartautoclicker::paddleDbInputSize(1080, 1920);
+    require(portrait.width == 540 && portrait.height == 960 &&
+            portrait.paddedWidth == 544 && portrait.paddedHeight == 960,
+            "Portrait OCR input applies the same scaling on the transposed axes");
+    const auto boundary = smartautoclicker::paddleDbInputSize(961, 640);
+    require(boundary.width == 960 && boundary.height == 639 &&
+            boundary.paddedWidth == 960 && boundary.paddedHeight == 640,
+            "Just-over-cap OCR regions use exact integer ratios before stride padding");
+}
+
+void detectorInputKeepsThinRegionsNonempty() {
+    const auto wide = smartautoclicker::paddleDbInputSize(4000, 1);
+    require(wide.width == 960 && wide.height == 1 &&
+            wide.paddedWidth == 960 && wide.paddedHeight == 32,
+            "Downscaling a wide one-pixel region must not produce an empty resize");
+    const auto tall = smartautoclicker::paddleDbInputSize(1, 4000);
+    require(tall.width == 1 && tall.height == 960 &&
+            tall.paddedWidth == 32 && tall.paddedHeight == 960,
+            "Downscaling a tall one-pixel region must not produce an empty resize");
+    const auto pixel = smartautoclicker::paddleDbInputSize(1, 1);
+    require(pixel.width == 1 && pixel.height == 1 &&
+            pixel.paddedWidth == 32 && pixel.paddedHeight == 32,
+            "A single pixel remains a valid padded detector input");
+    const auto scaled = smartautoclicker::ocrInputSize(2000, 1, 2);
+    const auto detector = smartautoclicker::paddleDbInputSize(scaled.width, scaled.height);
+    require(detector.width == 960 && detector.height == 1,
+            "Explicit OCR input scaling must not reintroduce an empty detector axis");
+}
+
+void detectorInputBoundsLargeDimensionsAndRejectsEmptyRegions() {
+    const int largest = std::numeric_limits<int>::max();
+    const auto square = smartautoclicker::paddleDbInputSize(largest, largest);
+    require(square.width == 960 && square.height == 960 &&
+            square.paddedWidth == 960 && square.paddedHeight == 960,
+            "Source dimension multiplication must not overflow before fitting the detector");
+    const auto wide = smartautoclicker::paddleDbInputSize(largest, 1);
+    const auto tall = smartautoclicker::paddleDbInputSize(1, largest);
+    require(wide.width == 960 && wide.height == 1 && tall.width == 1 && tall.height == 960,
+            "Extreme aspect ratios preserve nonempty axes without overflowing");
+    for (const auto& size : std::vector<std::pair<int, int>>{
+            {0, 1}, {1, 0}, {-1, 10}, {10, -1}, {0, 0},
+            {std::numeric_limits<int>::min(), largest}}) {
+        bool rejected = false;
+        try { smartautoclicker::paddleDbInputSize(size.first, size.second); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "Empty or negative OCR regions must fail before resize or padding");
+    }
+}
+
 void ocrInputScalingUsesRoundedRasterSizesAndPreservesLargeDefaultRegions() {
     const auto up = smartautoclicker::ocrInputSize(101, 51, 1.5);
     require(up.width == 152 && up.height == 77, "OCR input dimensions round independently");
@@ -615,6 +674,9 @@ int main(int argc, char** argv) {
         {"CTC aligned word extents", wordPositionsUseCtcTimeRatherThanEqualCharacterWidths},
         {"CTC word padding and RTL", wordPositionsExcludePaddingAndPreserveLogicalRtlOrder},
         {"CTC vertical word mapping and invalid intervals", wordPixelExtentsAccountForClockwiseVerticalCrops},
+        {"DB detector input fit and stride padding", detectorInputPreservesOrdinarySizesAndStridePadding},
+        {"DB detector nonempty thin regions", detectorInputKeepsThinRegionsNonempty},
+        {"DB detector bounded and invalid dimensions", detectorInputBoundsLargeDimensionsAndRejectsEmptyRegions},
         {"OCR input scaling and large defaults", ocrInputScalingUsesRoundedRasterSizesAndPreservesLargeDefaultRegions},
         {"OCR original-pixel bounds after input scaling", scaledOcrBoxesRestoreOriginalPixelsAndClipAtRoiEdges},
         {"OCR invalid scale and allocation limits", ocrInputScalingRejectsUnsafeDimensionsBeforeAllocatingPixels},

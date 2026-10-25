@@ -19,6 +19,7 @@
 
 #include "text_detector.hpp"
 #include "paddle_db_crop.hpp"
+#include "paddle_db_input.hpp"
 #include "../text_matcher_debugger.hpp"
 #include "../../../../logs/log.h"
 
@@ -44,13 +45,13 @@ bool TextDetector::init(const std::string& modelPath) {
 
 std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScreenCrop) {
     // Resize screen image for optimal detection
-    cv::Size resizedSize = getDetectionSize(rgbScreenCrop);
+    const auto inputSize = paddleDbInputSize(rgbScreenCrop.cols, rgbScreenCrop.rows);
+    const cv::Size resizedSize(inputSize.width, inputSize.height);
     cv::Mat resized;
-    cv::resize(rgbScreenCrop, resized,cv::Size(resizedSize.width, resizedSize.height));
+    cv::resize(rgbScreenCrop, resized, resizedSize);
 
     // Pad the resized image, multiple of 32 required by PaddleOCR detector
-    cv::Size paddedSize = getDetectionPaddedSize(resizedSize);
-    cv::Mat padded = cv::Mat::zeros(paddedSize.height,paddedSize.width,CV_8UC3);
+    cv::Mat padded = cv::Mat::zeros(inputSize.paddedHeight, inputSize.paddedWidth, CV_8UC3);
     resized.copyTo(padded(cv::Rect(0,0,resizedSize.width, resizedSize.height)));
 
     // Run text detection
@@ -82,29 +83,6 @@ std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScree
     saveCrops(results);
 
     return results;
-}
-
-cv::Size TextDetector::getDetectionSize(const cv::Mat& rgbCondition) {
-    int width = rgbCondition.cols;
-    int height = rgbCondition.rows;
-    int maxSide = std::max(width, height);
-
-    // Scale down if needed
-    if (maxSide > maxSize) {
-        float scale = static_cast<float>(maxSize) / static_cast<float>(maxSide);
-        width = static_cast<int>(static_cast<float>(width) * scale);
-        height = static_cast<int>(static_cast<float>(height) * scale);
-    }
-
-    return { width, height };
-}
-
-cv::Size TextDetector::getDetectionPaddedSize(const cv::Size& detectionSize) {
-    // Multiple of 32 required by PaddleOCR detector
-    return {
-            (detectionSize.width + 31) / 32 * 32,
-            (detectionSize.height + 31) / 32 * 32
-    };
 }
 
 void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const {
