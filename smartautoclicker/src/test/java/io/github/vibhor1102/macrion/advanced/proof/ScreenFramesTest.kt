@@ -148,10 +148,52 @@ class ScreenFramesTest {
             // Entry checkpoint, post-acquisition checkpoint, then post-copy checkpoint.
             fixture.failAtCheckpoint = fixture.checkpoints + 3
             expectFailure<CancellationException> { fixture.execute("capture_frame", frame(first)) }
+            assertTrue(fixture.copies.single().isRecycled)
             fixture.failAtCheckpoint = -1
             // The same ID can be retained again only if the cancelled copy was removed.
             fixture.execute("capture_frame", frame(first))
             assertEquals(0xFF0000, fixture.pixel(first))
+        } finally { fixture.close() }
+    }
+
+    @Test fun `cancellation before admission and geometry mismatch recycle unowned snapshots`() = runTest {
+        val fixture = fixture()
+        try {
+            fixture.failAtCheckpoint = fixture.checkpoints + 2
+            expectFailure<CancellationException> { fixture.execute("capture_frame", frame(first)) }
+            assertTrue(fixture.copies.last().isRecycled)
+            fixture.failAtCheckpoint = -1
+            fixture.wrongGeometry = true
+            expectFailure<IllegalStateException> { fixture.execute("capture_frame", frame(first)) }
+            assertTrue(fixture.copies.last().isRecycled)
+            fixture.wrongGeometry = false
+            fixture.execute("capture_frame", frame(first))
+            assertFalse(fixture.copies.last().isRecycled)
+            assertEquals(0xFF0000, fixture.pixel(first))
+            fixture.execute("release_frame", frame(first))
+            assertTrue(fixture.copies.all { it.isRecycled })
+            assertFalse(fixture.source.isRecycled)
+        } finally { fixture.close() }
+    }
+
+    @Test fun `frame limits and duplicate IDs reject before another recorder copy`() = runTest {
+        val fixture = fixture()
+        val ids = (1..8).map { it.toString().repeat(32) }
+        val overflow = "9".repeat(32)
+        try {
+            ids.forEach { fixture.execute("capture_frame", frame(it)) }
+            assertEquals(8, fixture.captures)
+            expectFailure<IllegalStateException> { fixture.execute("capture_frame", frame(overflow)) }
+            expectFailure<IllegalArgumentException> { fixture.execute("capture_frame", frame(ids.first())) }
+            assertEquals(8, fixture.captures)
+            assertEquals(8, fixture.copies.size)
+            fixture.execute("release_frame", frame(ids.first()))
+            assertTrue(fixture.copies.first().isRecycled)
+            fixture.execute("capture_frame", frame(overflow))
+            assertEquals(9, fixture.captures)
+            assertEquals(0xFF0000, fixture.pixel(overflow))
+            fixture.capabilities.close()
+            assertTrue(fixture.copies.all { it.isRecycled })
         } finally { fixture.close() }
     }
 
@@ -169,22 +211,29 @@ class ScreenFramesTest {
         } finally { fixture.close() }
     }
 
-    @Test fun `frame budgets are enforced before copying and released capacity is reusable`() {
-        val source = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+    @Test fun `frame adoption transfers ownership only on successful admission`() {
+        val owned = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        val rejected = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         val frames = RetainedScreenFrames(maxPixels = 4, maxFrames = 2)
         try {
-            val copy = frames.retain(first, source)
-            assertNotSame(source, copy)
-            expectFailureSync<IllegalStateException> { frames.retain(second, source) }
-            expectFailureSync<IllegalArgumentException> { frames.retain(first, source) }
+            frames.checkCapacity(first, 2, 2)
+            frames.adopt(first, owned)
+            assertSame(owned, frames.get(first))
+            expectFailureSync<IllegalStateException> { frames.checkCapacity(second, 2, 2) }
+            expectFailureSync<IllegalStateException> { frames.adopt(second, rejected) }
+            expectFailureSync<IllegalArgumentException> { frames.adopt(first, rejected) }
+            assertFalse(rejected.isRecycled)
             frames.release(first)
-            assertTrue(copy.isRecycled)
-            val next = frames.retain(second, source)
+            assertTrue(owned.isRecycled)
+            frames.adopt(second, rejected)
             frames.close()
-            assertTrue(next.isRecycled)
-            assertFalse(source.isRecycled)
+            assertTrue(rejected.isRecycled)
             expectFailureSync<IllegalStateException> { frames.get(second) }
-        } finally { frames.close(); source.recycle() }
+        } finally {
+            frames.close()
+            if (!owned.isRecycled) owned.recycle()
+            if (!rejected.isRecycled) rejected.recycle()
+        }
     }
 
     private fun frame(id: String) = JSONObject().put("frame", id)
@@ -192,7 +241,11 @@ class ScreenFramesTest {
     private suspend fun TestScope.fixture(displayInfoProvider: (suspend () -> DisplayInfo)? = null): Fixture {
         val fixture = Fixture(Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) })
         val recorder = mock<DisplayRecorder>()
-        whenever(recorder.acquireLatestBitmap()).thenAnswer { fixture.captures++; fixture.source }
+        whenever(recorder.acquireLatestBitmapCopy()).thenAnswer {
+            fixture.captures++
+            (if (fixture.wrongGeometry) Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888)
+                else checkNotNull(fixture.source.copy(Bitmap.Config.ARGB_8888, false))).also { fixture.copies.add(it) }
+        }
         fixture.capabilities = ScreenProofCapabilities(
             recorder, mock<AndroidActionExecutor>(), UnconfinedTestDispatcher(testScheduler),
             null, null, Rect(0, 0, 2, 2), Point(2, 2), ownedImageTargets = emptyList(),
@@ -214,6 +267,8 @@ class ScreenFramesTest {
         var checkpoints = 0
         var failAtCheckpoint = -1
         var usable = true
+        var wrongGeometry = false
+        val copies = mutableListOf<Bitmap>()
         suspend fun execute(operation: String, args: JSONObject) = JSONObject(capabilities.execute(operation, args.toString()))
         suspend fun pixel(id: String) = execute("frame_pixels", JSONObject().put("frame", id)
             .put("points", JSONArray().put(JSONArray().put(0).put(0)))).getJSONArray("colors").getInt(0)

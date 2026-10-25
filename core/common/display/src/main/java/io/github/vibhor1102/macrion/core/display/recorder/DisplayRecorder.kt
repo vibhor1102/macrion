@@ -166,6 +166,15 @@ class DisplayRecorder @Inject internal constructor(
     }
 
     /**
+     * One immediate observation with independently owned pixels. Copy under the
+     * acquisition lock so another consumer cannot overwrite the pooled bitmap
+     * before this copy completes. The caller must recycle the returned bitmap.
+     */
+    suspend fun acquireLatestBitmapCopy(): Bitmap? = mutex.withLock {
+        imageReaderProxy.getLastFrame()?.copy(Bitmap.Config.ARGB_8888, false)
+    }
+
+    /**
      * Acquire only a newly queued image, never the cached display bitmap. The
      * result is still pooled: callers retaining it must copy it before another
      * acquisition. Ordinary detection keeps [acquireLatestBitmap]'s behavior.

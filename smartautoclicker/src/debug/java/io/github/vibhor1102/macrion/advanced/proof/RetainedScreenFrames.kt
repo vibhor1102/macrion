@@ -3,7 +3,7 @@ package io.github.vibhor1102.macrion.advanced.proof
 
 import android.graphics.Bitmap
 
-/** Session-owned copies. Caller serializes access with the screen capability mutex. */
+/** Session-owned snapshots. Caller serializes access with the screen capability mutex. */
 internal class RetainedScreenFrames(
     private val maxPixels: Long = 16L * 1024 * 1024,
     private val maxFrames: Int = 8,
@@ -12,18 +12,24 @@ internal class RetainedScreenFrames(
     private var pixels = 0L
     private var closed = false
 
-    fun retain(id: String, source: Bitmap): Bitmap {
+    /** Check before acquiring/copying pixels; admission rechecks the actual dimensions. */
+    fun checkCapacity(id: String, width: Int, height: Int) {
         check(!closed) { "The screen session has ended." }
         validateId(id)
         require(id !in frames) { "This frame ID is already retained." }
-        val size = source.width.toLong() * source.height
+        require(width > 0 && height > 0) { "A retained frame needs nonempty dimensions." }
+        val size = width.toLong() * height
         check(frames.size < maxFrames && size <= maxPixels - pixels) {
             "Too many retained screen pixels. Close an earlier Frame before capturing another."
         }
-        val copy = checkNotNull(source.copy(Bitmap.Config.ARGB_8888, false)) { "Could not retain the screen frame." }
-        frames[id] = copy
-        pixels += size
-        return copy
+    }
+
+    /** Ownership transfers only on success. The caller cleans up if admission fails. */
+    fun adopt(id: String, owned: Bitmap) {
+        require(!owned.isRecycled) { "Cannot retain recycled screen pixels." }
+        checkCapacity(id, owned.width, owned.height)
+        frames[id] = owned
+        pixels += owned.width.toLong() * owned.height
     }
 
     fun get(id: String): Bitmap {

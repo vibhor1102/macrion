@@ -81,7 +81,13 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
         detector.init()
         try {
             stamp(5, 7); stamp(45, 31); stamp(72, 8, shift = 50)
-            val retained = frames.retain("1".repeat(32), screen)
+            val retained = checkNotNull(screen.copy(Bitmap.Config.ARGB_8888, false))
+            try {
+                frames.adopt("1".repeat(32), retained)
+            } catch (error: Throwable) {
+                retained.recycle()
+                throw error
+            }
             detector.setScreenBitmap(retained, "synthetic:image-search")
             try {
                 val hits = search()

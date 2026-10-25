@@ -316,6 +316,44 @@ class ScreenImageSearchTest {
         } finally { fixture.close() }
     }
 
+    @Test fun `automatic query remains one picture while another capture reuses pooled pixels`() = runTest {
+        val fixture = fixture()
+        try {
+            // Simulate a screenshot acquisition while the matcher has pinned its input.
+            fixture.beforeRead = { fixture.source.eraseColor(Color.BLUE) }
+            fixture.execute("find_image_set", imageSet(oneImage(), oneImage()))
+            assertEquals(listOf(Color.RED, Color.RED), fixture.observed)
+            assertTrue(fixture.copies.single().isRecycled)
+            assertFalse(fixture.source.isRecycled)
+            fixture.beforeRead = {}
+            fixture.execute("find_images", request())
+            assertEquals(listOf(Color.RED, Color.RED, Color.BLUE), fixture.observed)
+            assertEquals(2, fixture.captures)
+            assertTrue(fixture.copies.all { it.isRecycled })
+        } finally { fixture.close() }
+    }
+
+    @Test fun `native pin and search failures release their temporary snapshots`() = runTest {
+        for (pinFailure in listOf(true, false)) {
+            val fixture = fixture()
+            try {
+                fixture.failPin = pinFailure
+                fixture.failSearch = !pinFailure
+                try { fixture.execute("find_images", request()); fail("Expected native failure") }
+                catch (_: IllegalStateException) { }
+                assertEquals(1, fixture.pins)
+                assertEquals(1, fixture.releases)
+                assertTrue(fixture.copies.single().isRecycled)
+                assertFalse(fixture.source.isRecycled)
+                fixture.failPin = false
+                fixture.failSearch = false
+                fixture.execute("find_images", request())
+                assertEquals(2, fixture.releases)
+                assertTrue(fixture.copies.all { it.isRecycled })
+            } finally { fixture.close() }
+        }
+    }
+
     @Test fun `multi-template retained search does not reacquire even after a later engine failure`() = runTest {
         val fixture = fixture()
         try {
@@ -327,6 +365,7 @@ class ScreenImageSearchTest {
             try { fixture.execute("find_image_set", query); fail("Expected second template failure") }
             catch (_: IllegalStateException) { }
             assertEquals(1, fixture.releases)
+            assertFalse(fixture.copies.single().isRecycled)
             fixture.failAtSearch = null
             assertEquals(2, fixture.execute("find_image_set", query).getJSONArray("matches").length())
             assertEquals(listOf(Color.RED, Color.RED, Color.RED, Color.RED), fixture.observed)
@@ -334,6 +373,7 @@ class ScreenImageSearchTest {
             assertEquals(2, fixture.pins)
             assertEquals(2, fixture.releases)
             fixture.execute("release_frame", JSONObject().put("frame", id))
+            assertTrue(fixture.copies.single().isRecycled)
             try { fixture.execute("find_image_set", query); fail("Read closed Frame") }
             catch (_: IllegalArgumentException) { }
             assertEquals(1, fixture.captures)
@@ -350,6 +390,7 @@ class ScreenImageSearchTest {
             assertEquals(1, fixture.captures)
             assertEquals(1, fixture.pins)
             assertEquals(1, fixture.releases)
+            assertTrue(fixture.copies.single().isRecycled)
             fixture.checkpoint = {}
             fixture.execute("find_image_set", imageSet(oneImage(), oneImage()))
             assertEquals(3, fixture.observed.size)
@@ -362,11 +403,22 @@ class ScreenImageSearchTest {
         val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         image.recycle()
         val recorder = mock<DisplayRecorder>()
-        whenever(recorder.acquireLatestBitmap()).thenAnswer { fixture.captures++; fixture.source }
+        whenever(recorder.acquireLatestBitmapCopy()).thenAnswer {
+            fixture.captures++
+            checkNotNull(fixture.source.copy(Bitmap.Config.ARGB_8888, false)).also { fixture.copies.add(it) }
+        }
         val detector = mock<ImageDetector>()
-        whenever(detector.setScreenBitmap(any(), any())).thenAnswer { fixture.pins++; fixture.active = it.getArgument(0); Unit }
-        whenever(detector.releaseScreenBitmap(any())).thenAnswer { fixture.releases++; Unit }
+        whenever(detector.setScreenBitmap(any(), any())).thenAnswer {
+            fixture.pins++; fixture.active = it.getArgument(0)
+            if (fixture.failPin) error("Synthetic pin failure")
+            Unit
+        }
+        whenever(detector.releaseScreenBitmap(any())).thenAnswer {
+            assertFalse(it.getArgument<Bitmap>(0).isRecycled)
+            fixture.releases++; Unit
+        }
         whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any())).thenAnswer {
+            fixture.beforeRead()
             fixture.observed.add(fixture.active!!.getPixel(0, 0))
             fixture.matchingOptions.add(it.getArgument<Double>(4) to it.getArgument<Double?>(5))
             val size = Point(it.getArgument<Int>(1), it.getArgument<Int>(2))
@@ -392,8 +444,11 @@ class ScreenImageSearchTest {
         var pins = 0
         var releases = 0
         var failSearch = false
+        var failPin = false
         var failAtSearch: Int? = null
+        var beforeRead: () -> Unit = {}
         var checkpoint: () -> Unit = {}
+        val copies = mutableListOf<Bitmap>()
         val results = ArrayDeque<List<DetectionResult>>()
         val matchingOptions = mutableListOf<Pair<Double, Double?>>()
         val templateSizes = mutableListOf<Point>()

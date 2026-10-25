@@ -475,9 +475,15 @@ class DetectorEngine @Inject constructor(
 
         var processingDurationNs: Long
         while (processingJob?.isActive == true && !orientationChangeRequested) {
-            displayRecorder.acquireLatestBitmap()?.let { screenFrame ->
-                processingDurationNs = measureNanoTime {
-                    scenarioProcessor?.process(screenFrame)
+            displayRecorder.acquireLatestBitmapCopy()?.let { screenFrame ->
+                try {
+                    processingDurationNs = measureNanoTime {
+                        scenarioProcessor?.process(screenFrame)
+                    }
+                } finally {
+                    // Screenshot actions can acquire newer pooled pixels while
+                    // this iteration's detector still holds its original image.
+                    screenFrame.recycle()
                 }
                 activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
 

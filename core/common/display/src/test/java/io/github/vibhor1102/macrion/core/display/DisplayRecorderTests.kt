@@ -134,13 +134,13 @@ class DisplayRecorderTests {
     }
 
     @Test
-    fun screenshotCopyOwnsItsPixelsAcrossLaterPooledAcquisitions() = runBlocking {
+    fun immediateObservationOwnsItsPixelsAcrossLaterScreenshotAcquisitions() = runBlocking {
         val reader = mock(ImageReaderProxy::class.java)
         val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), reader)
         val pooled = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         mockWhen(reader.getLastFrame()).thenReturn(pooled)
         pooled.eraseColor(0xffff0000.toInt())
-        val first = requireNotNull(recorder.takeScreenshotCopy())
+        val first = requireNotNull(recorder.acquireLatestBitmapCopy())
         try {
             assertNotSame(pooled, first)
             pooled.eraseColor(0xff00ff00.toInt())
@@ -157,6 +157,15 @@ class DisplayRecorderTests {
             first.recycle()
             pooled.recycle()
         }
+    }
+
+    @Test
+    fun immediateOwnedObservationDoesNotWaitOrRetryWhenPixelsAreUnavailable() = runBlocking {
+        val reader = mock(ImageReaderProxy::class.java)
+        val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), reader)
+        mockWhen(reader.getLastFrame()).thenReturn(null)
+        assertNull(recorder.acquireLatestBitmapCopy())
+        verify(reader, times(1)).getLastFrame()
     }
 
     @Test

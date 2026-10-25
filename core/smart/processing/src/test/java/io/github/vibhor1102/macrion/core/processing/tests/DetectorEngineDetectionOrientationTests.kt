@@ -58,9 +58,11 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,7 +76,7 @@ import org.robolectric.annotation.Config
  * in-progress action sequences are never interrupted mid-execution.
  *
  * MockK is used for all mocks — it handles suspend functions natively without runBlocking,
- * which is critical because acquireLatestBitmap() is called on every loop iteration.
+ * which is critical because acquireLatestBitmapCopy() is called on every loop iteration.
  * The imageDetectorFactory parameter is used to inject a plain ImageDetector mock, so
  * NativeDetector (a final class with native methods) is never subclassed or loaded.
  *
@@ -134,7 +136,7 @@ class DetectorEngineDetectionOrientationTests {
         // Return null so the processing loop stays in the lightweight null-delay branch.
         // MockK handles suspend functions natively — no runBlocking wrapper per call,
         // so this is safe to call on every iteration of the infinite detection loop.
-        coEvery { mockDisplayRecorder.acquireLatestBitmap() } returns null
+        coEvery { mockDisplayRecorder.acquireLatestBitmapCopy() } returns null
     }
 
     @After
@@ -142,11 +144,32 @@ class DetectorEngineDetectionOrientationTests {
         clearAllMocks()
     }
 
+    @Test
+    fun `owned screen snapshot is recycled when processing finishes and stops an empty scenario`() = runTest {
+        val frames = Channel<Bitmap?>(Channel.UNLIMITED)
+        coEvery { mockDisplayRecorder.acquireLatestBitmapCopy() } coAnswers { frames.receive() }
+        val (engine, _) = startDetectionAndCaptureOrientationListener()
+        val owned = Bitmap.createBitmap(TEST_DISPLAY_SIZE.x, TEST_DISPLAY_SIZE.y, Bitmap.Config.ARGB_8888)
+        try {
+            frames.send(owned)
+            runCurrent()
+            assertTrue(owned.isRecycled)
+            // Empty scenarios request Stop inside process(); ownership must be
+            // released before detector teardown finishes joining that work.
+            advanceTimeBy(1)
+            assertEquals(DetectorState.RECORDING, engine.state.value)
+        } finally {
+            stopDetection(engine)
+            frames.close()
+            if (!owned.isRecycled) owned.recycle()
+        }
+    }
+
     /**
      * Regression test for the original bug: actions were interrupted on rotation.
      *
      * Simulates a frame that is mid-execution when the orientation change fires: the loop is
-     * suspended inside acquireLatestBitmap() waiting for a frame from the channel. The orientation
+     * suspended inside acquireLatestBitmapCopy() waiting for a frame from the channel. The orientation
      * handler sets the flag and calls join() — but it must wait for the frame to finish.
      *
      * Verify that resizeDisplay is NOT called while the frame is in progress, and IS called only
@@ -156,7 +179,7 @@ class DetectorEngineDetectionOrientationTests {
     fun `in-progress frame completes before display is resized on orientation change`() = runTest {
         // Replace the null stub with a channel so we control exactly when each frame is delivered.
         val frameChannel = Channel<Bitmap?>(capacity = Channel.UNLIMITED)
-        coEvery { mockDisplayRecorder.acquireLatestBitmap() } coAnswers { frameChannel.receive() }
+        coEvery { mockDisplayRecorder.acquireLatestBitmapCopy() } coAnswers { frameChannel.receive() }
 
         val (engine, orientationListener) = startDetectionAndCaptureOrientationListener()
         // Loop is now blocked in frameChannel.receive() — simulating a frame in progress.
@@ -169,7 +192,7 @@ class DetectorEngineDetectionOrientationTests {
         // Display must NOT have been resized yet — the frame is still "in progress".
         verify(exactly = 0) { mockScalingManager.refreshScaling() }
 
-        // Release the blocked frame. The loop resumes, returns null from acquireLatestBitmap(),
+        // Release the blocked frame. The loop resumes, returns null from acquireLatestBitmapCopy(),
         // waits through the null-image delay, then checks the flag and exits cleanly.
         frameChannel.send(null)
         advanceTimeBy(NO_IMAGE_DELAY_MS + 5)

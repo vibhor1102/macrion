@@ -387,13 +387,16 @@ internal class ScreenProofCapabilities(
             detectionCheckpoint()
             check(initialized) { "The screen session is not ready." }
             if (operation == "capture_frame") {
-                val source = acquireScreenFrame()
-                val copy = retainedFrames.retain(id, source)
+                retainedFrames.checkCapacity(id, dimensions.x, dimensions.y)
+                val copy = acquireScreenFrame()
+                var adopted = false
                 try {
+                    retainedFrames.adopt(id, copy)
+                    adopted = true
                     detectionCheckpoint()
                     return@withLock JSONObject().put("frame", id).put("width", copy.width).put("height", copy.height).toString()
                 } catch (error: Throwable) {
-                    retainedFrames.release(id)
+                    if (adopted) retainedFrames.release(id) else copy.recycle()
                     throw error
                 }
             }
@@ -669,7 +672,7 @@ internal class ScreenProofCapabilities(
         check(!closed) { "The diagnostic screen session has ended." }
     }
 
-    /** Caller holds nativeMutex: the recorder reuses pixels, so no acquisition may interleave. */
+    /** Caller holds nativeMutex. Live observations own pixels; explicit Frames keep their ownership. */
     private suspend fun <T> withScreenFrame(
         metadata: String,
         retained: Bitmap? = null,
@@ -684,18 +687,27 @@ internal class ScreenProofCapabilities(
             activeDetector.setScreenBitmap(frame, metadata)
             detect(activeDetector, frame)
         } finally {
-            activeDetector.releaseScreenBitmap(frame)
+            try {
+                activeDetector.releaseScreenBitmap(frame)
+            } finally {
+                if (retained == null) frame.recycle()
+            }
         }
     }
 
-    /** Only use while holding nativeMutex; the recorder may reuse this bitmap next time. */
+    /** Only use while holding nativeMutex. Caller owns the returned pixels. */
     private suspend fun acquireScreenFrame(): Bitmap {
-        val frame = checkNotNull(recorder.acquireLatestBitmap()) { "Screen capture did not provide a frame." }
-        check(frame.width == dimensions.x && frame.height == dimensions.y) {
-            "Capture geometry changed; start the macro again."
+        val frame = checkNotNull(recorder.acquireLatestBitmapCopy()) { "Screen capture did not provide a frame." }
+        try {
+            check(frame.width == dimensions.x && frame.height == dimensions.y) {
+                "Capture geometry changed; start the macro again."
+            }
+            detectionCheckpoint()
+            return frame
+        } catch (error: Throwable) {
+            frame.recycle()
+            throw error
         }
-        detectionCheckpoint()
-        return frame
     }
 
     private fun imageMatch(result: DetectionResult, frame: Bitmap, image: ImageCheck): Any {

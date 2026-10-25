@@ -295,10 +295,10 @@ class ScreenProofMixedScreenTest {
         val detector = FakeDetector()
         val fixture = Fixture(frame, detector)
         val recorder = mock<DisplayRecorder>()
-        whenever(recorder.acquireLatestBitmap()).thenAnswer {
+        whenever(recorder.acquireLatestBitmapCopy()).thenAnswer {
             frame.eraseColor(frameColors[fixture.captureCount.coerceAtMost(frameColors.lastIndex)])
             fixture.captureCount += 1
-            if (fixture.noFrame) null else frame
+            if (fixture.noFrame) null else checkNotNull(frame.copy(Bitmap.Config.ARGB_8888, false))
         }
         try {
             fixture.capabilities = ScreenProofCapabilities(recorder, mock<AndroidActionExecutor>(),

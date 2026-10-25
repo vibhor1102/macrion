@@ -479,7 +479,9 @@ class ScreenProofTextChecksTest {
         val image = bitmap(2, 3, Color.RED)
         val fixture = Fixture(frame)
         val recorder = mock<DisplayRecorder>()
-        whenever(recorder.acquireLatestBitmap()).thenAnswer { fixture.captureCount += 1; frame }
+        whenever(recorder.acquireLatestBitmapCopy()).thenAnswer {
+            fixture.captureCount += 1; checkNotNull(frame.copy(Bitmap.Config.ARGB_8888, false))
+        }
         val provider: (suspend (Set<OCRAlphabet>) -> ScreenProofOcrModels)? = if (!providerAvailable) null else { alphabets ->
             fixture.prepareCount += 1
             fixture.requestedAlphabets += alphabets.toSet()

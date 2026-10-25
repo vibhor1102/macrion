@@ -411,7 +411,7 @@ class ScreenProofGesturesTest {
         val actions = mock<AndroidActionExecutor>()
         val recorder = mock<DisplayRecorder>()
         val fixture = Fixture()
-        whenever(recorder.acquireLatestBitmap()).thenAnswer { fixture.captureCount += 1; null }
+        whenever(recorder.acquireLatestBitmapCopy()).thenAnswer { fixture.captureCount += 1; null }
         whenever(actions.dispatchGestureResult(any())) doSuspendableAnswer { invocation ->
             val submission = Submission(invocation.getArgument(0))
             fixture.submissions += submission

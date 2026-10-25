@@ -130,7 +130,9 @@ class ScreenRawOcrTest {
         val f = Fixture(Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888))
         val recorder = mock<DisplayRecorder>()
         val engine = mock<ImageDetector>()
-        whenever(recorder.acquireLatestBitmap()).thenAnswer { f.captures++; f.image }
+        whenever(recorder.acquireLatestBitmapCopy()).thenAnswer {
+            f.captures++; checkNotNull(f.image.copy(Bitmap.Config.ARGB_8888, false))
+        }
         whenever(engine.loadTextDetectionModels(any(), any())).thenReturn(true)
         doAnswer { f.pinned = it.getArgument(0); null }.whenever(engine).setScreenBitmap(any(), any())
         doAnswer { f.releases++; null }.whenever(engine).releaseScreenBitmap(any())

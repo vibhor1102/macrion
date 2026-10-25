@@ -331,10 +331,10 @@ class ScreenProofCombinedImagesTest {
         val detector = FakeImageDetector()
         val recorder = mock<DisplayRecorder>()
         val result = Fixture(frame, detector)
-        whenever(recorder.acquireLatestBitmap()).thenAnswer {
+        whenever(recorder.acquireLatestBitmapCopy()).thenAnswer {
             frame.eraseColor(frameColors[result.captureCount.coerceAtMost(frameColors.lastIndex)])
             result.captureCount += 1
-            frame
+            checkNotNull(frame.copy(Bitmap.Config.ARGB_8888, false))
         }
         result.capabilities = ScreenProofCapabilities(
             recorder = recorder,
