@@ -32,6 +32,12 @@ class Point:
         for value in (self.x, self.y):
             _finite(value, "Actual pixel coordinate", 0, 2_147_483_647)
 
+    def offset(self, dx, dy=0):
+        """Return a shifted actual-pixel Point; never rescale or modify this observation."""
+        dx = _finite(dx, "Pixel x offset", -2_147_483_647, 2_147_483_647)
+        dy = _finite(dy, "Pixel y offset", -2_147_483_647, 2_147_483_647)
+        return Point(self.x + dx, self.y + dy)
+
 
 @dataclass(frozen=True, slots=True)
 class Bounds:
@@ -58,6 +64,21 @@ class Bounds:
     @property
     def center(self):
         return Point(self.left + self.width // 2, self.top + self.height // 2)
+
+    def offset(self, dx, dy=0, *, width=None, height=None):
+        """Shift by whole actual pixels, optionally replacing width/height, without clipping."""
+        width = self.width if width is None else width
+        height = self.height if height is None else height
+        if any(type(value) is not int for value in (dx, dy, width, height)):
+            raise ValueError("Bounds offsets and sizes must use whole actual pixels")
+        left, top = self.left + dx, self.top + dy
+        return Bounds(left, top, left + width, top + height)
+
+    def pad_pixels(self, left, top=0, right=0, bottom=0):
+        """Inset these edges by whole pixels; negative padding expands the rectangle."""
+        if any(type(value) is not int for value in (left, top, right, bottom)):
+            raise ValueError("Bounds padding must use whole actual pixels")
+        return Bounds(self.left + left, self.top + top, self.right - right, self.bottom - bottom)
 
 
 @dataclass(frozen=True, slots=True)

@@ -144,6 +144,7 @@ class GameHost:
             return envelope(dict(dimensions, matches=self.matches(args["target"], self.observe(args))))
         if operation == "frame_pixels":
             picture = self.picture(args)
+            assert args["points"] == [list(self.point(110, 640))], "Readiness must be sampled relative to the observed unit"
             return envelope(dict(colors=[picture["color"]] * len(args["points"])))
         if operation == "read_text":
             picture = self.picture(args)

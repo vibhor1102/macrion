@@ -269,6 +269,21 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("match = macro.screen.find('image_1')\nif match is not None:\n    match.")
         record("Sora rich image Match completion", completions().map { it.label.toString() }
             .containsAll(listOf("score", "bounds", "center", "click")))
+        source("match = macro.screen.find('image_1')\nif match is not None:\n    match.center.")
+        record("Sora actual Point offset completion", completions().any { it.label.toString() == "offset" })
+        source("match = macro.screen.find('image_1')\nif match is not None:\n    match.bounds.")
+        record("Sora actual Bounds offset and padding completion", completions().map { it.label.toString() }
+            .containsAll(listOf("offset", "pad_pixels")))
+        source("from macrion import Bounds\narea = Bounds(10, 20, 50, 60).offset(0, 40, width=20).pad_pixels(-2, 0, -2)\n" +
+            "point = area.center.offset(-0.5, 1.5)\nmacro.tap(point)\n")
+        record("Sora follow-up geometry has no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
+        source("from macrion import Bounds\nBounds(10, 20, 50, 60).offset(0, width=")
+        awaitEditor { intelligence.lastHint.signature?.contains("width") == true }
+        record("Sora offset rectangle size help", intelligence.lastHint.signature?.contains("width") == true)
         source("template = macro.screen.template('image_1')\ntemplate.")
         record("Sora immutable Template completion", completions().map { it.label.toString() }
             .containsAll(listOf("with_options", "similarity", "scale")))
