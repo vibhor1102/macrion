@@ -217,6 +217,29 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         val image = completions().singleOrNull { it.label.toString() == "Start battle" }
         onEditorThread { image?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }
         record("Sora nested Screen image resource suggestions", onEditorThread { editor.text.toString() == "macro.screen.find(\"image_1\"" })
+        val frameSource = "with macro.screen.capture() as picture:\n    picture.find(\"Sta"
+        source(frameSource)
+        val frameImage = completions().singleOrNull { it.label.toString() == "Start battle" }
+        onEditorThread { frameImage?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }
+        record("Sora typed Frame resource completion edits the key", onEditorThread {
+            editor.text.toString() == "with macro.screen.capture() as picture:\n    picture.find(\"image_1\""
+        })
+        for ((name, code) in listOf(
+            "aliased Screen" to "screen = macro.screen\nscreen.find(\"Sta",
+            "typed Frame parameter" to "from macrion import Frame\ndef observe(picture: Frame):\n    picture.find(\"Sta",
+            "Frame image list" to "with macro.screen.capture() as picture:\n    picture.find_any(['image_1', \"Sta",
+        )) {
+            source(code)
+            record("Sora $name resource suggestions", completions().any { it.label.toString() == "Start battle" })
+        }
+        source("class Custom:\n    def find(self, image: str):\n        pass\npicture = Custom()\npicture.find(\"Sta")
+        record("Sora authored find methods receive no SDK resource suggestions", completions().none { it.label.toString() == "Start battle" })
+        val helperSource = "from macrion import Screen\ndef screen_source() -> Screen:\n    return macro.screen\n"
+        val usingHelper = "from screens import screen_source\nscreen_source().find(\"Sta"
+        onEditorThread { intelligence.setProject("program.py", mapOf("program.py" to usingHelper, "screens.py" to helperSource)) }
+        source(usingHelper)
+        record("Sora helper return types resolve SDK resources", completions().any { it.label.toString() == "Start battle" })
+        onEditorThread { intelligence.setProject("program.py", emptyMap()) }
         source("macro.screen.find_any(['image_1', \"Sta")
         val setImage = completions().singleOrNull { it.label.toString() == "Start battle" }
         onEditorThread { setImage?.performCompletion(editor, editor.text, editor.cursor.leftLine, editor.cursor.leftColumn) }

@@ -124,6 +124,32 @@ internal class PythonEditorIntelligence(private val editor: CodeEditor, private 
     }
 
     /** Called only on Sora's completion thread, never its UI/input thread. */
+    fun resourceArgument(source: String, candidate: PythonResourceCursor): PythonResourceCursor? {
+        if (closed.get() || failed.get()) return null
+        val snapshot = current.get()
+        val future = try { worker.submit<PythonResourceCursor?> {
+            if (closed.get() || snapshot.source != source || !sameDocument(current.get(), snapshot)) return@submit null
+            try {
+                val client = client()
+                client.project(snapshot.files(), snapshot.project.path)
+                val result = client.resourceArgument(api, source, candidate)
+                if (sameDocument(current.get(), snapshot)) result else null
+            } catch (error: Exception) {
+                unavailable(error)
+                null
+            }
+        } } catch (_: RejectedExecutionException) { return null }
+        return try { future.get(3, TimeUnit.SECONDS) }
+        catch (_: InterruptedException) { future.cancel(false); Thread.currentThread().interrupt(); null }
+        catch (_: Exception) { future.cancel(false); null }
+    }
+
+    fun completionGuard(source: String): () -> Boolean {
+        val snapshot = current.get()
+        return { !closed.get() && snapshot.source == source && sameDocument(current.get(), snapshot) }
+    }
+
+    /** Called only on Sora's completion thread, never its UI/input thread. */
     fun complete(source: String, line: Int, column: Int): List<CompletionItem>? {
         if (closed.get() || failed.get()) return null
         val snapshot = current.get()

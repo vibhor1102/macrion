@@ -22,25 +22,19 @@ internal class AdvancedPythonLanguage(private val python: Language, private val 
     override fun requireAutoComplete(content: ContentReference, position: CharPosition,
         publisher: CompletionPublisher, extraArguments: Bundle) {
         val cursor = api.cursor(content, position.index)
-        cursor.resource?.let { argument ->
+        val source = buildString { for (index in 0 until content.length) append(content[index]) }
+        val isCurrent = intelligence?.completionGuard(source) ?: { true }
+        val argument = cursor.resource ?: cursor.pendingResource?.let { intelligence?.resourceArgument(source, it) }
+        if (!isCurrent()) return
+        argument?.let {
             resources().filter { it.kind == argument.kind.collection && it.matches(argument.prefix) }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).forEach { resource ->
-                    publisher.addItem(object : SimpleCompletionItem(resource.name,
-                        "${argument.kind.label} · ${resource.key}", argument.prefix.length, resource.key) {
-                        override fun performCompletion(editor: CodeEditor, text: Content, line: Int, column: Int) {
-                            val start = text.indexer.getCharPosition(argument.start)
-                            val end = text.indexer.getCharPosition(argument.end)
-                            val replacement = resource.key + argument.quote
-                            text.replace(start.line, start.column, end.line, end.column, replacement)
-                            editor.setSelection(start.line, start.column + replacement.length)
-                        }
-                    }.kind(CompletionItemKind.Value))
+                    publisher.addItem(PythonResourceCompletion(source, argument, resource, isCurrent))
                 }
             return
         }
         if (!cursor.inCode) return
         intelligence?.let { service ->
-            val source = buildString { for (index in 0 until content.length) append(content[index]) }
             service.complete(source, position.line, position.column)?.let { items ->
                 items.forEach(publisher::addItem)
                 return
@@ -64,11 +58,13 @@ internal class AdvancedPythonLanguage(private val python: Language, private val 
     }
 }
 
-/** TextMate normally suppresses string completion. Admit only known resource arguments. */
+/** TextMate suppresses string completion. Admit known resource arguments and candidates ty must resolve. */
 internal class AdvancedPythonAutoCompletion(private val codeEditor: CodeEditor, private val api: AdvancedPythonApi) :
     EditorAutoCompletion(codeEditor) {
-    override fun checkNoCompletion(): Boolean =
-        api.cursor(codeEditor.text, codeEditor.cursor.left().index).resource == null && super.checkNoCompletion()
+    override fun checkNoCompletion(): Boolean {
+        val cursor = api.cursor(codeEditor.text, codeEditor.cursor.left().index)
+        return cursor.resource == null && cursor.pendingResource == null && super.checkNoCompletion()
+    }
 }
 
 /** Extend expression rules so strings/comments retain the original Python scopes. */

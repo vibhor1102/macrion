@@ -41,6 +41,23 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
         // catalog needs one completion row and one introductory hint per method.
     }.distinctBy { it.name }.sortedBy { it.name }
 
+    /** Only these SDK declaration lines may authorize a typed resource argument. */
+    private val resourceDefinitions = buildMap {
+        var owner = ""
+        stub.lines().forEachIndexed { index, line ->
+            if (line.startsWith("class ")) owner = line.substringAfter("class ").substringBefore(':').substringBefore('(')
+            val name = METHOD.matchEntire(line)?.groupValues?.get(1) ?: return@forEachIndexed
+            val path = when (owner) {
+                "_Macro" -> name
+                "Screen", "Frame" -> "screen.$name"
+                else -> return@forEachIndexed
+            }
+            resourceKinds[path]?.let { put(index, it) }
+        }
+    }
+
+    fun resourceAtDefinition(line: Int): PythonResourceKind? = resourceDefinitions[line]
+
     fun cursor(source: CharSequence, offset: Int): PythonApiCursor {
         val end = offset.coerceIn(0, source.length)
         var index = 0
@@ -69,7 +86,8 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                     quote = char
                     triple = index + 2 < source.length && source[index + 1] == char && source[index + 2] == char
                     val frame = brackets.lastOrNull()
-                    val kind = frame?.elements ?: resourceKinds[frame?.name]?.takeUnless { it.sequence }
+                    val argumentCall = frame?.elements ?: frame?.resourceCall?.takeUnless { it.kind.sequence }
+                    val kind = argumentCall?.kind
                     if (!triple && frame != null && kind != null) {
                         val argument = argumentBefore(source, frame, index)
                         val named = (setOf(kind.parameter) + kind.additionalParameters).any {
@@ -77,22 +95,23 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                         }
                         if (frame.elements != null && argument.matches(Regex("[rRuU]?")) ||
                             frame.elements == null && (named || frame.argumentIndex == 0 && argument.matches(Regex("[rRuU]?")))) {
-                            resource = PythonResourceCursor(kind, "", index + 1, index + 1, char)
+                            resource = PythonResourceCursor(kind, "", index + 1, index + 1, char, argumentCall?.definitionOffset)
                         }
                     }
                     if (triple) index += 2
                 }
                 char == '(' || char == '[' || char == '{' -> {
                     val parent = brackets.lastOrNull()
-                    val kind = resourceKinds[parent?.name]?.takeIf { it.sequence }
+                    val argumentCall = parent?.resourceCall?.takeIf { it.kind.sequence }
                     val argument = parent?.let { argumentBefore(source, it, index) }
                     // Only direct list/tuple items in the images argument. Do not
                     // treat nested expressions, dicts or unrelated strings as keys.
-                    val elements = kind?.takeIf { char != '{' && parent != null &&
-                        (Regex("${it.parameter}\\s*=\\s*").matches(argument.orEmpty()) ||
+                    val elements = argumentCall?.takeIf { char != '{' && parent != null &&
+                        (Regex("${it.kind.parameter}\\s*=\\s*").matches(argument.orEmpty()) ||
                             parent.argumentIndex == 0 && argument.isNullOrEmpty()) }
-                    brackets.add(CallFrame(char, if (char == '(') memberBefore(source, index) else null,
-                        index + 1, elements = elements))
+                    val name = if (char == '(') memberBefore(source, index) else null
+                    brackets.add(CallFrame(char, name, index + 1, elements = elements,
+                        resourceCall = if (char == '(') resourceCallBefore(source, index, name) else null))
                 }
                 char == ',' -> brackets.lastOrNull()?.let { it.argumentStart = index + 1; it.argumentIndex++ }
                 char in ")]}" -> {
@@ -113,7 +132,9 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                 else resource = resource.copy(prefix = prefix, end = finish + if (finish < source.length && source[finish] == quote) 1 else 0)
             }
         }
-        if (quote != null || comment) return PythonApiCursor(null, call, false, if (comment) null else resource)
+        if (quote != null || comment) return PythonApiCursor(null, call, false,
+            if (comment) null else resource?.takeIf { it.definitionOffset == null },
+            if (comment) null else resource?.takeIf { it.definitionOffset != null })
         val lineStart = (end - 1 downTo 0).firstOrNull { source[it] == '\n' }?.plus(1) ?: 0
         val line = slice(source, lineStart, end)
         val match = MEMBER_PREFIX.find(line)
@@ -121,6 +142,20 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
         while (preceding >= 0 && line[preceding].isWhitespace()) preceding--
         val memberPrefix = match?.takeUnless { preceding >= 0 && line[preceding] == '.' }?.groupValues?.get(1)
         return PythonApiCursor(memberPrefix, call, true)
+    }
+
+    /** An arbitrary receiver is only a candidate until ty resolves its method to our SDK. */
+    private fun resourceCallBefore(source: CharSequence, end: Int, path: String?): ResourceCall? {
+        resourceKinds[path]?.let { return ResourceCall(it) }
+        var index = end - 1
+        while (index >= 0 && source[index].isWhitespace()) index--
+        val nameEnd = index + 1
+        while (index >= 0 && identifierPart(source[index])) index--
+        val name = slice(source, index + 1, nameEnd)
+        while (index >= 0 && source[index].isWhitespace()) index--
+        if (name.isEmpty() || index < 0 || source[index] != '.') return null
+        val kind = resourceKinds.filterKeys { it.substringAfterLast('.') == name }.values.distinct().singleOrNull() ?: return null
+        return ResourceCall(kind, nameEnd - 1)
     }
 
     private fun memberBefore(source: CharSequence, end: Int): String? {
@@ -179,8 +214,9 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
             return result
         }
     }
+    private data class ResourceCall(val kind: PythonResourceKind, val definitionOffset: Int? = null)
     private data class CallFrame(val bracket: Char, val name: String?, var argumentStart: Int, var argumentIndex: Int = 0,
-                                val elements: PythonResourceKind? = null)
+                                val elements: ResourceCall? = null, val resourceCall: ResourceCall? = null)
 }
 
 internal data class PythonApiMember(val name: String, val signature: String, val callable: Boolean, val documentation: String = "") {
@@ -195,10 +231,12 @@ internal data class PythonApiMember(val name: String, val signature: String, val
     }
 }
 internal data class PythonApiCompletionEdit(val start: Int, val end: Int, val text: String, val cursor: Int)
-internal data class PythonApiCursor(val prefix: String?, val call: PythonApiMember?, val inCode: Boolean, val resource: PythonResourceCursor? = null)
+internal data class PythonApiCursor(val prefix: String?, val call: PythonApiMember?, val inCode: Boolean,
+    val resource: PythonResourceCursor? = null, val pendingResource: PythonResourceCursor? = null)
 internal data class PythonResourceKind(val collection: String, val key: String, val parameter: String, val label: String,
                                        val sequence: Boolean = false, val additionalParameters: Set<String> = emptySet())
-internal data class PythonResourceCursor(val kind: PythonResourceKind, val prefix: String, val start: Int, val end: Int, val quote: Char)
+internal data class PythonResourceCursor(val kind: PythonResourceKind, val prefix: String, val start: Int, val end: Int,
+    val quote: Char, val definitionOffset: Int? = null)
 internal data class PythonResource(val kind: String, val key: String, val name: String) {
     fun matches(prefix: String) = key.startsWith(prefix, ignoreCase = true) || name.startsWith(prefix, ignoreCase = true)
 }

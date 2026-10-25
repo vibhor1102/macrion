@@ -99,6 +99,36 @@ class PythonLanguageServicesTest {
         }
     }
 
+    @Test fun `resource completion replaces the whole key once and preserves surrounding Python`() {
+        val source = "picture.find('Stale', similarity=0.8)"
+        val kind = PythonResourceKind("imageTargets", "id", "image", "Image")
+        val argument = PythonResourceCursor(kind, "Sta", source.indexOf("Stale"), source.indexOf("Stale") + 6, '\'')
+        withEditor(source) { editor ->
+            PythonResourceCompletion(source, argument, PythonResource("imageTargets", "image_1", "Start battle"))
+                .performCompletion(editor, editor.text, 0, source.indexOf("Stale") + 3)
+            assertEquals("picture.find('image_1', similarity=0.8)", editor.text.toString())
+            editor.undo()
+            assertEquals(source, editor.text.toString())
+        }
+    }
+
+    @Test fun `stale unresolved and cross-file resource completions cannot edit Python`() {
+        val source = "picture.find('Sta"
+        val kind = PythonResourceKind("imageTargets", "id", "image", "Image")
+        val argument = PythonResourceCursor(kind, "Sta", source.length - 3, source.length, '\'')
+        val resource = PythonResource("imageTargets", "image_1", "Start battle")
+        withEditor(source) { editor ->
+            PythonResourceCompletion(source, argument, resource) { false }.performCompletion(editor, editor.text, 0, source.length)
+            assertEquals(source, editor.text.toString())
+            PythonResourceCompletion(source, argument.copy(definitionOffset = 10), resource).performCompletion(editor, editor.text, 0, source.length)
+            assertEquals(source, editor.text.toString())
+        }
+        withEditor("newer text") { editor ->
+            PythonResourceCompletion(source, argument, resource).performCompletion(editor, editor.text, 0, source.length)
+            assertEquals("newer text", editor.text.toString())
+        }
+    }
+
     @Test fun `diagnostic locations preserve UTF16 positions and display native detail messages`() {
         val source = "# 😀\ncount: int = 'bad'"
         val item = JSONObject().put("range", range(1, 13, 18)).put("severity", 1).put("message", "Expected int")

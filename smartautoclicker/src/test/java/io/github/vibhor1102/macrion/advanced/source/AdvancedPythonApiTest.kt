@@ -98,6 +98,31 @@ class AdvancedPythonApiTest {
         }
     }
 
+    @Test fun `arbitrary screen and frame receivers need type resolution rather than variable name guesses`() {
+        val cases = listOf(
+            "with macro.screen.capture() as picture:\n    picture.find('Sta" to "imageTargets",
+            "screen = macro.screen\nscreen.template(resource='Sta" to "imageTargets",
+            "def observe(picture):\n    picture.find_all(images=['ready', 'Sta" to "imageTargets",
+            "picture.read_number(target='Sta" to "numberTargets",
+            "picture.read_text('Sta" to "textTargets",
+            "get_picture().find_multi('Sta" to "imageTargets",
+        )
+        for ((source, kind) in cases) {
+            val cursor = at(source)
+            assertNull(source, cursor.resource)
+            assertFalse(cursor.inCode)
+            val candidate = checkNotNull(cursor.pendingResource) { source }
+            assertEquals(kind, candidate.kind.collection)
+            assertEquals("Sta", candidate.prefix)
+            val offset = checkNotNull(candidate.definitionOffset)
+            assertEquals('(', source[offset + 1])
+        }
+        for (source in listOf("picture.find_all(['ready'], region=['Sta", "picture.find(['Sta", "picture.find(f'Sta",
+                "picture.find('''Sta", "picture.find_all([build_name('Sta", "# picture.find('Sta")) {
+            assertNull(source, at(source).pendingResource)
+        }
+    }
+
     @Test fun `signature hints follow nested and multiline calls and remain during string arguments`() {
         assertEquals("tap", at("macro.tap(sum([1, 2]), ").call?.name)
         assertEquals("detect_image", at("macro.wait_for(lambda: macro.detect_image(").call?.name)

@@ -96,6 +96,16 @@ internal class TyLanguageServer(binary: File, private val directory: File) : Aut
     fun atCursor(code: String) = documentParams().put("position", JSONObject()
         .put("line", code.count { it == '\n' }).put("character", code.substringAfterLast('\n').length))
 
+    /** Resolve a member in the already synchronized document, without running authored Python. */
+    fun resourceArgument(api: AdvancedPythonApi, source: String, candidate: PythonResourceCursor): PythonResourceCursor? {
+        val offset = candidate.definitionOffset ?: return candidate
+        if (offset !in source.indices) return null
+        val line = source.take(offset).count { it == '\n' }
+        val column = offset - (source.lastIndexOf('\n', offset - 1) + 1)
+        val definitions = requestValue("textDocument/definition", position(line, column))
+        return resolvePythonResource(api, uri("macrion/__init__.pyi"), definitions, candidate)
+    }
+
     fun notify(method: String, params: Any) = send(JSONObject().put("jsonrpc", "2.0").put("method", method).put("params", params))
     fun request(method: String, params: Any): JSONObject = requestValue(method, params) as? JSONObject ?: JSONObject()
     fun requestValue(method: String, params: Any): Any {
