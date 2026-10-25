@@ -45,7 +45,8 @@ namespace smartautoclicker {
                 cv::Mat& matchingResult);
 
         static bool isConfidenceValid(double confidence, int threshold);
-        static double getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& conditionHsvMean);
+        static double getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& conditionHsvMean,
+                                   const cv::Mat& selection = cv::Mat());
 
     public:
         void reset();
@@ -65,7 +66,8 @@ namespace smartautoclicker {
         // HSV verification, returning non-overlapping occurrences best first.
         static std::vector<ImageSearchHit> findImages(
                 const ScreenImage& screen, const ConditionImage& condition,
-                const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale);
+                const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale,
+                const cv::Mat& mask);
 
     };
 }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.ImageMatchMethod
+import io.github.vibhor1102.macrion.core.detection.ImageMatchMask
 import kotlin.math.abs
 import kotlin.math.sqrt
 import io.github.vibhor1102.macrion.advanced.storage.AdvancedImageGeometry
@@ -146,6 +147,7 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
                 } finally { detector.releaseScreenBitmap(screen) }
             } finally { scaled.recycle() }
             runMatchingMethodChecks(detector, ::record)
+            runMaskChecks(detector, ::record)
         } finally {
             frames.close(); detector.close(); pattern.recycle(); flat.recycle(); screen.recycle()
         }
@@ -231,6 +233,87 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
                 }
             } finally { detector.releaseScreenBitmap(adjacent) }
         } finally { flat.recycle(); adjacent.recycle() }
+    }
+
+    /** Generated masks never touch user captures; every native pin drains before recycling. */
+    private fun runMaskChecks(detector: ImageDetector, record: (String, Boolean) -> Unit) {
+        val owned = mutableListOf<Bitmap>()
+        fun image(width: Int, height: Int, color: Int) = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(color); owned.add(this) }
+        fun picture(bitmap: Bitmap, block: () -> Unit) {
+            detector.setScreenBitmap(bitmap, "synthetic:mask")
+            try { block() } finally { detector.releaseScreenBitmap(bitmap) }
+        }
+        try {
+            val pattern = image(4, 2, Color.RED)
+            val screen = image(4, 2, Color.BLUE)
+            val mask = image(4, 2, Color.BLACK)
+            for (y in 0..1) for (x in 0..1) {
+                val value = 40 + x * 80 + y * 30
+                pattern.setPixel(x, y, Color.rgb(value, value, value))
+                screen.setPixel(x, y, pattern.getPixel(x, y))
+                mask.setPixel(x, y, Color.WHITE)
+            }
+            picture(screen) {
+                for (method in ImageMatchMethod.entries) for (grayscale in listOf(false, true)) {
+                    val hits = detector.findImages(pattern, 4, 2, Rect(0, 0, 4, 2), 0.999, 0.01, 1,
+                        method, grayscale, ImageMatchMask(mask))
+                    record("${method.key} grayscale=$grayscale ignores masked pixels in similarity and color verification",
+                        hits.size == 1 && abs(hits.single().confidenceRate - 1.0) < 0.0001)
+                }
+                mask.eraseColor(Color.BLACK)
+                var emptyRejected = false
+                try { detector.findImages(pattern, 4, 2, Rect(0, 0, 4, 2), 0.7, null, 1,
+                    ImageMatchMethod.SQDIFF, false, ImageMatchMask(mask)) }
+                catch (error: RuntimeException) { emptyRejected = error.message?.contains("excludes every pixel") == true }
+                record("opaque black mask excludes alpha and is rejected when empty", emptyRejected)
+                mask.setPixel(0, 0, Color.WHITE)
+                var flatRejected = false
+                try { detector.findImages(pattern, 4, 2, Rect(0, 0, 4, 2), 0.7, null, 1,
+                    ImageMatchMethod.CCOEFF, false, ImageMatchMask(mask)) }
+                catch (error: RuntimeException) { flatRejected = error.message?.contains("CCOEFF requires image detail") == true }
+                record("CCOEFF variation guard considers only selected pixels", flatRejected)
+                record("mask locks recover after rejected masks", detector.findImages(pattern, 4, 2,
+                    Rect(0, 0, 4, 2), 0.99, null, 1, ImageMatchMethod.SQDIFF, false, ImageMatchMask(mask)).size == 1)
+            }
+            picture(pattern) {
+                record("one asset can be both image and mask without double-unpin", detector.findImages(pattern, 4, 2,
+                    Rect(0, 0, 4, 2), 0.99, null, 1, ImageMatchMethod.CCOEFF, false, ImageMatchMask(pattern)).size == 1)
+            }
+            for (y in 0..1) for (x in 0..1) mask.setPixel(x, y, Color.WHITE)
+            val candidates = image(8, 2, Color.rgb(120, 120, 120))
+            for (y in 0..1) for (x in 0..3) candidates.setPixel(x + 4, y, pattern.getPixel(x, y))
+            picture(candidates) {
+                val hits = detector.findImages(pattern, 4, 2, Rect(0, 0, 8, 2), 0.999, null, 4,
+                    ImageMatchMethod.CCOEFF, false, ImageMatchMask(mask))
+                record("undefined masked candidates do not hide a valid occurrence", hits.size == 1 && hits.single().position.x == 6)
+            }
+
+            val flat = image(4, 1, Color.RED)
+            val changed = image(4, 1, Color.BLUE)
+            flat.setPixel(0, 0, Color.rgb(100, 100, 100))
+            changed.setPixel(0, 0, Color.rgb(120, 120, 120))
+            val onePixel = image(4, 1, Color.BLACK).apply { setPixel(0, 0, Color.WHITE) }
+            picture(changed) {
+                val normalization = sqrt((3.0 * 100 * 100 + 255.0 * 255) * (3.0 * 120 * 120 + 255.0 * 255))
+                val corr = (3.0 * 100 * 120 + 255.0 * 255) / normalization
+                val base = 1.0 - 3.0 * 20 * 20 / normalization
+                for ((method, expected) in listOf(ImageMatchMethod.CCORR to corr, ImageMatchMethod.SQDIFF to base * base * base)) {
+                    val hit = detector.findImages(flat, 4, 1, Rect(0, 0, 4, 1), 0.1, null, 1,
+                        method, false, ImageMatchMask(onePixel)).single()
+                    record("${method.key} black mask alpha does not dilute normalization", abs(hit.confidenceRate - expected) < 0.0001)
+                }
+                onePixel.setPixel(0, 0, Color.rgb(0, 0, 1))
+                val nonzero = detector.findImages(flat, 4, 1, Rect(0, 0, 4, 1), 0.1, null, 1,
+                    ImageMatchMethod.CCORR, false, ImageMatchMask(onePixel)).single()
+                record("nonzero mask values select pixels without soft weighting", abs(nonzero.confidenceRate - corr) < 0.0001)
+                var grayEmpty = false
+                try { detector.findImages(flat, 4, 1, Rect(0, 0, 4, 1), 0.1, null, 1,
+                    ImageMatchMethod.CCORR, false, ImageMatchMask(onePixel, grayscale = true)) }
+                catch (error: RuntimeException) { grayEmpty = error.message?.contains("excludes every pixel") == true }
+                record("mask preprocessing uses its own grayscale setting", grayEmpty)
+            }
+        } finally { owned.forEach { it.recycle() } }
     }
 
     private companion object {

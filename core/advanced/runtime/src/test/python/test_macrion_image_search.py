@@ -138,6 +138,38 @@ class ImageSearchTests(unittest.TestCase):
                     self.screen.template("ready", **options)
                 self.assertEqual(before, len(self.bridge.requests))
 
+    def test_masks_use_independent_geometry_and_variants_can_remove_them(self):
+        mask = Template("done", scale=2, grayscale=True, similarity=0.99, mask="missing")
+        template = self.screen.template("ready", scale=2, mask=mask)
+        self.screen.find(template)
+        self.assertEqual(dict(target="done", scale=2.0, grayscale=True), self.bridge.requests[-1][2]["mask"])
+        self.assertEqual(0.7, self.bridge.requests[-1][2]["similarity"])
+        plain = template.with_options(mask="done")
+        self.screen.find(plain)
+        self.assertEqual(2.0, self.bridge.requests[-1][2]["scale"])
+        self.assertEqual(dict(target="done", scale=1.0, grayscale=False), self.bridge.requests[-1][2]["mask"])
+        with self.screen.capture() as frame:
+            before = len(self.bridge.requests)
+            self.assertIsInstance(frame.find(template), Match)
+            self.assertEqual(before + 1, len(self.bridge.requests))
+            self.assertIn("frame", self.bridge.requests[-1][2])
+            self.assertEqual(dict(target="done", scale=2.0, grayscale=True), self.bridge.requests[-1][2]["mask"])
+        removed = template.with_options(mask=None)
+        self.screen.find(removed)
+        self.assertNotIn("mask", self.bridge.requests[-1][2])
+        self.assertIs(mask, template.mask)
+        self.assertIsNone(removed.mask)
+
+    def test_invalid_or_unknown_masks_never_reach_host_matching(self):
+        for value in ("", False, 1, [], {}, object()):
+            with self.subTest(mask=repr(value)), self.assertRaises(ValueError):
+                self.screen.template("ready", mask=value)
+        for mask in ("missing", Template("missing")):
+            before = len(self.bridge.requests)
+            with self.subTest(mask=mask), self.assertRaisesRegex(ValueError, "Unknown owned"):
+                self.screen.find(Template("ready", mask=mask))
+            self.assertEqual(before, len(self.bridge.requests))
+
     def test_retained_searches_and_follow_up_pixels_do_not_observe_a_later_screen(self):
         with self.screen.capture() as frame:
             before = frame.find("ready")

@@ -1,4 +1,9 @@
 [
+  {"source": "macro.screen.template('button', mask='Ma<cursor>sk')", "kind": "imageTargets", "prefix": "Ma", "replacement": "Mask'"},
+  {"source": "macro.screen.template(mask=r'Ma<cursor>')", "kind": "imageTargets", "prefix": "Ma", "replacement": "Ma'"},
+  {"source": "macro.screen.template('button', mask=macro.screen.template('Ma<cursor>'))", "kind": "imageTargets", "prefix": "Ma", "replacement": "Ma'"},
+  {"source": "macro.screen.template('button', method='Ma<cursor>')"},
+  {"source": "macro.screen.template('button', mask=choose('Ma<cursor>'))"},
   {"source": "macro.screen.find('Sta<cursor>')", "kind": "imageTargets", "prefix": "Sta", "replacement": "Sta'"},
   {"source": "macro.screen.template_size(image='Sta<cursor>')", "kind": "imageTargets", "prefix": "Sta", "replacement": "Sta'"},
   {"source": "macro.screen.read_number(target='Go<cursor>')", "kind": "numberTargets", "prefix": "Go", "replacement": "Go'"},

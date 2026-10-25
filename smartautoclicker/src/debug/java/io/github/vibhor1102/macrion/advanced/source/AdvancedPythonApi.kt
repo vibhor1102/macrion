@@ -8,7 +8,10 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
             val spec = value as kotlinx.serialization.json.JsonObject
             fun field(key: String) = (spec.getValue(key) as kotlinx.serialization.json.JsonPrimitive).content
             PythonResourceKind(field("collection"), field("key"), field("parameter"), field("label"),
-                spec["sequence"] == kotlinx.serialization.json.JsonPrimitive(true))
+                spec["sequence"] == kotlinx.serialization.json.JsonPrimitive(true),
+                (spec["additionalParameters"] as? kotlinx.serialization.json.JsonArray)?.map {
+                    (it as kotlinx.serialization.json.JsonPrimitive).content
+                }?.toSet().orEmpty())
         }
     }
     val members: List<PythonApiMember> = buildList {
@@ -69,7 +72,9 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                     val kind = frame?.elements ?: resourceKinds[frame?.name]?.takeUnless { it.sequence }
                     if (!triple && frame != null && kind != null) {
                         val argument = argumentBefore(source, frame, index)
-                        val named = Regex("${kind.parameter}\\s*=\\s*[rRuU]?").matches(argument)
+                        val named = (setOf(kind.parameter) + kind.additionalParameters).any {
+                            Regex("${Regex.escape(it)}\\s*=\\s*[rRuU]?").matches(argument)
+                        }
                         if (frame.elements != null && argument.matches(Regex("[rRuU]?")) ||
                             frame.elements == null && (named || frame.argumentIndex == 0 && argument.matches(Regex("[rRuU]?")))) {
                             resource = PythonResourceCursor(kind, "", index + 1, index + 1, char)
@@ -192,7 +197,7 @@ internal data class PythonApiMember(val name: String, val signature: String, val
 internal data class PythonApiCompletionEdit(val start: Int, val end: Int, val text: String, val cursor: Int)
 internal data class PythonApiCursor(val prefix: String?, val call: PythonApiMember?, val inCode: Boolean, val resource: PythonResourceCursor? = null)
 internal data class PythonResourceKind(val collection: String, val key: String, val parameter: String, val label: String,
-                                       val sequence: Boolean = false)
+                                       val sequence: Boolean = false, val additionalParameters: Set<String> = emptySet())
 internal data class PythonResourceCursor(val kind: PythonResourceKind, val prefix: String, val start: Int, val end: Int, val quote: Char)
 internal data class PythonResource(val kind: String, val key: String, val name: String) {
     fun matches(prefix: String) = key.startsWith(prefix, ignoreCase = true) || name.startsWith(prefix, ignoreCase = true)

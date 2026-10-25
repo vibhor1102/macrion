@@ -27,7 +27,7 @@
     "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
   },
   "screen.template": {
-    "collection": "imageTargets", "key": "id", "parameter": "resource", "label": "Image"
+    "collection": "imageTargets", "key": "id", "parameter": "resource", "label": "Image", "additionalParameters": ["mask"]
   },
   "screen.template_size": {
     "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"

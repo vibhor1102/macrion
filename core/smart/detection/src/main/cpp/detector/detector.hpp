@@ -58,7 +58,8 @@ namespace smartautoclicker {
 
         std::vector<ImageSearchHit> findImages(
                 std::unique_ptr<cv::Mat> conditionMat, int width, int height,
-                const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale);
+                const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale,
+                std::unique_ptr<cv::Mat> maskMat, bool maskGrayscale);
 
         ColorMatchingResult* detectColor(
                 int colorCondition,

@@ -73,6 +73,9 @@ interface ImageDetector : AutoCloseable {
      * Scored image search, color-preserving by default. All methods report
      * higher-is-better scores; SQDIFF uses (1 - normalized distance)^3.
      * Optional HSV verification is independent of method and grayscale.
+     * A mask is scaled to the already-validated template dimensions; its own
+     * preprocessing applies first. RGB-black excludes every matching channel
+     * and HSV sample regardless of mask alpha. Empty selections are errors.
      */
     fun findImages(
         conditionBitmap: Bitmap,
@@ -84,6 +87,7 @@ interface ImageDetector : AutoCloseable {
         limit: Int,
         method: ImageMatchMethod = ImageMatchMethod.CCOEFF,
         grayscale: Boolean = false,
+        mask: ImageMatchMask? = null,
     ): List<DetectionResult> = throw UnsupportedOperationException("Scored image search is unavailable")
 
     /**

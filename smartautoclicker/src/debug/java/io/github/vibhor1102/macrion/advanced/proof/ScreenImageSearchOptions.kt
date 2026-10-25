@@ -48,7 +48,7 @@ internal fun resolveScreenImageSearch(
 ): ScreenImageSearchOptions {
     require(args.keys().asSequence().toSet().let { keys ->
         setOf("target", "similarity", "scale", "color_tolerance", "limit").all { it in keys } &&
-            keys.all { it in setOf("target", "similarity", "scale", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale") }
+            keys.all { it in setOf("target", "similarity", "scale", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale", "mask") }
     }) { "Unsupported image search options." }
     fun number(key: String): Double {
         val value = args.get(key)

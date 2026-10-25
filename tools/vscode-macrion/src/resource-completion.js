@@ -57,7 +57,8 @@ function resourceContext(source, offset) {
             if (!triple && kind) {
                 const argument = argumentBefore(source, frame, index);
                 if (frame.elements ? /^[rRuU]?$/.test(argument) :
-                    new RegExp(`^${kind.parameter}\\s*=\\s*[rRuU]?$`).test(argument) ||
+                    [kind.parameter, ...(kind.additionalParameters || [])].some(name =>
+                        new RegExp(`^${name}\\s*=\\s*[rRuU]?$`).test(argument)) ||
                     frame.argumentIndex === 0 && /^[rRuU]?$/.test(argument)) {
                     resource = {kind, start: index + 1, quote};
                 }

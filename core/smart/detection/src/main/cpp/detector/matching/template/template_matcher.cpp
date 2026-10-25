@@ -144,8 +144,9 @@ bool TemplateMatcher::isConfidenceValid(double confidence, int threshold) {
     return confidence > ((100.0 - threshold) / 100.0);
 }
 
-double TemplateMatcher::getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& conditionHsvMean) {
-    cv::Scalar imageHsvMean = cv::mean(hsvImage);
+double TemplateMatcher::getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& conditionHsvMean,
+                                     const cv::Mat& selection) {
+    cv::Scalar imageHsvMean = cv::mean(hsvImage, selection);
 
     // Compute shortest arc distance (H channel is circular [0, 180] in OpenCV)
     double hDiff = std::abs(imageHsvMean.val[0] - conditionHsvMean.val[0]);
@@ -161,7 +162,8 @@ double TemplateMatcher::getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& 
 
 std::vector<ImageSearchHit> TemplateMatcher::findImages(
         const ScreenImage& screen, const ConditionImage& condition,
-        const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale) {
+        const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale,
+        const cv::Mat& mask) {
     if (!std::isfinite(similarity) || similarity <= 0 || similarity > 1 ||
         !std::isfinite(colorTolerance) || (colorTolerance != -1 && (colorTolerance < 0 || colorTolerance > 100)) ||
         limit < 1 || limit > 256 || method < 0 || method > 2) {
@@ -171,8 +173,25 @@ std::vector<ImageSearchHit> TemplateMatcher::findImages(
         return {};
     }
     const auto& pattern = grayscale ? condition.getGrayMat() : condition.getColorMat();
+    cv::Mat selection;
+    if (!mask.empty()) {
+        if (mask.size() != pattern.size() || mask.depth() != CV_8U || (mask.channels() != 1 && mask.channels() != 4)) {
+            throw std::invalid_argument("The mask must match the transformed image dimensions");
+        }
+        if (mask.channels() == 1) {
+            cv::threshold(mask, selection, 0, 255, cv::THRESH_BINARY);
+        } else {
+            // A mask's alpha never keeps RGB-black pixels active. Collapse the
+            // selection to one binary plane shared by every matching channel.
+            cv::inRange(mask, cv::Scalar(0, 0, 0, 0), cv::Scalar(0, 0, 0, 255), selection);
+            cv::bitwise_not(selection, selection);
+        }
+        if (cv::countNonZero(selection) == 0) {
+            throw std::invalid_argument("The image mask excludes every pixel");
+        }
+    }
     cv::Scalar mean, deviation;
-    cv::meanStdDev(pattern, mean, deviation);
+    cv::meanStdDev(pattern, mean, deviation, selection);
     double variation = 0;
     for (int channel = 0; channel < pattern.channels(); ++channel) variation += deviation[channel] * deviation[channel];
     if (method == 0 && variation < 1e-12) {
@@ -180,10 +199,18 @@ std::vector<ImageSearchHit> TemplateMatcher::findImages(
     }
     cv::Mat scores;
     const int cvMethod = method == 0 ? cv::TM_CCOEFF_NORMED : method == 1 ? cv::TM_CCORR_NORMED : cv::TM_SQDIFF_NORMED;
-    cv::matchTemplate(grayscale ? screen.cropGray(area) : screen.cropColor(area), pattern, scores, cvMethod);
+    cv::matchTemplate(grayscale ? screen.cropGray(area) : screen.cropColor(area), pattern, scores, cvMethod, selection);
     const float excludedScore = method == 2 ? 2.0f : -2.0f;
+    if (!selection.empty()) {
+        // Constant candidate patches can have undefined normalized scores.
+        // Ignore only those candidates, leaving other valid occurrences usable.
+        for (int y = 0; y < scores.rows; ++y) {
+            auto* row = scores.ptr<float>(y);
+            for (int x = 0; x < scores.cols; ++x) if (!std::isfinite(row[x])) row[x] = excludedScore;
+        }
+    }
     std::vector<ImageSearchHit> hits;
-    const auto conditionColor = colorTolerance >= 0 ? condition.getHsvMean() : cv::Scalar();
+    const auto conditionColor = colorTolerance >= 0 ? cv::mean(condition.getHsvMat(), selection) : cv::Scalar();
     int reviewed = 0;
     while (static_cast<int>(hits.size()) < limit) {
         double rawScore;
@@ -200,7 +227,7 @@ std::vector<ImageSearchHit> TemplateMatcher::findImages(
             throw std::runtime_error("Too many image candidates; narrow the region or increase similarity");
         }
         const cv::Rect bounds(area.x + location.x, area.y + location.y, pattern.cols, pattern.rows);
-        if (colorTolerance >= 0 && getColorDiff(screen.cropHsv(bounds), conditionColor) > colorTolerance) {
+        if (colorTolerance >= 0 && getColorDiff(screen.cropHsv(bounds), conditionColor, selection) > colorTolerance) {
             scores.at<float>(location) = excludedScore;
             continue;
         }

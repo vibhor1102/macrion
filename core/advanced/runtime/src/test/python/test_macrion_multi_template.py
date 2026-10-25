@@ -106,6 +106,20 @@ class MultiTemplateTests(unittest.TestCase):
         self.assertEqual([("sqdiff", True), ("ccorr", False)],
                          [(s["method"], s["grayscale"]) for s in self.bridge.requests[-1][2]["images"]])
 
+    def test_masks_are_frozen_per_template_in_live_and_retained_queries(self):
+        inputs = [Template("ready", mask="done"), Template("done", mask=Template("ready", scale=0.5))]
+        self.screen.find_all(inputs)
+        specs = self.bridge.requests[-1][2]["images"]
+        self.assertEqual([dict(target="done", scale=1.0, grayscale=False), dict(target="ready", scale=0.5, grayscale=False)],
+                         [s["mask"] for s in specs])
+        with self.screen.capture() as frame:
+            frame.find_any(inputs)
+            self.assertEqual([s["mask"] for s in specs], [s["mask"] for s in self.bridge.requests[-1][2]["images"]])
+        before = len(self.bridge.requests)
+        with self.assertRaises(ValueError):
+            self.screen.find_all([inputs[0], Template("done", mask="missing")])
+        self.assertEqual(before, len(self.bridge.requests))
+
     def test_all_and_disappearance_never_accumulate_different_pictures(self):
         for name in ("find_all", "wait_all"):
             attempts = []

@@ -221,7 +221,9 @@ class Template:
     """Reusable image defaults, color-preserving CCOEFF unless configured otherwise.
 
     method selects ccoeff, ccorr or sqdiff; grayscale explicitly ignores color.
-    Variants never change this object or its resource.
+    An optional mask selects nonblack pixels independently of mask alpha.
+    Mask Templates use their own geometry/preprocessing; matching controls and
+    nested mask metadata are ignored in that role. Variants change no resources.
     """
     resource: str
     similarity: float = 0.7
@@ -230,6 +232,7 @@ class Template:
     layout: Layout | None = None
     method: str = "ccoeff"
     grayscale: bool = False
+    mask: "str | Template | None" = None
 
     def __post_init__(self):
         if not isinstance(self.resource, str) or not self.resource:
@@ -244,11 +247,13 @@ class Template:
             raise ValueError("Choose ccoeff, ccorr or sqdiff for image matching")
         if type(self.grayscale) is not bool:
             raise ValueError("Grayscale must be a boolean")
+        if self.mask is not None and not (isinstance(self.mask, Template) or isinstance(self.mask, str) and self.mask):
+            raise ValueError("Use an owned image key or configured Template for a mask")
 
-    def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET):
+    def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET, grayscale=_UNSET, mask=_UNSET):
         values = {key: value for key, value in (
             ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance), ("layout", layout),
-            ("method", method), ("grayscale", grayscale)) if value is not _UNSET}
+            ("method", method), ("grayscale", grayscale), ("mask", mask)) if value is not _UNSET}
         return replace(self, **values)
 
 
@@ -276,7 +281,7 @@ def _image_template(image, similarity, scale, color_tolerance, layout, method=_U
         similarity=similarity, scale=scale, color_tolerance=color_tolerance, layout=layout, method=method, grayscale=grayscale)
 
 
-def _image_options(capabilities, template, region, limit, dimensions, default_layout):
+def _image_options(capabilities, template, region, limit, dimensions, default_layout, *, include_mask=True):
     capabilities.require_owned_target(template.resource)
     if region is not None and not isinstance(region, Bounds):
         raise ValueError("Use Bounds for an explicit region in actual screen pixels")
@@ -287,11 +292,17 @@ def _image_options(capabilities, template, region, limit, dimensions, default_la
         mapping = default_layout()
     if mapping is not None and dimensions is not None and (mapping.device_width, mapping.device_height) != dimensions:
         raise ValueError("This Layout was created for different Frame dimensions")
-    return dict(target=template.resource, similarity=float(template.similarity), scale=float(template.scale),
+    options = dict(target=template.resource, similarity=float(template.similarity), scale=float(template.scale),
         method=template.method, grayscale=template.grayscale,
         color_tolerance=None if template.color_tolerance is None else float(template.color_tolerance),
         region=None if region is None else dict(left=region.left, top=region.top, right=region.right, bottom=region.bottom),
         limit=limit, layout=None if mapping is None else mapping._screen_options())
+    if include_mask and template.mask is not None:
+        mask = template.mask if isinstance(template.mask, Template) else Template(template.mask)
+        geometry = _image_options(capabilities, mask, None, 1, dimensions, default_layout, include_mask=False)
+        options["mask"] = {key: geometry[key] for key in ("target", "scale", "layout") if geometry[key] is not None}
+        options["mask"]["grayscale"] = mask.grayscale
+    return options
 
 
 def _image_matches(capabilities, result, template, region, limit, dimensions):
@@ -338,7 +349,8 @@ def _find(capabilities, image, region, similarity, scale, color_tolerance, limit
 def _template_size(capabilities, image, scale, layout, *, frame=None, dimensions=None, default_layout=None):
     template = _image_template(image, _UNSET, scale, _UNSET, layout)
     options = _image_options(capabilities, template, None, 1, dimensions, default_layout)
-    result = capabilities.template_size(options["target"], scale=options["scale"], layout=options["layout"], frame=frame)
+    result = capabilities.template_size(options["target"], scale=options["scale"], layout=options["layout"], frame=frame,
+                                        mask=options.get("mask"))
     if (not isinstance(result, dict) or set(result) != {"width", "height", "frameWidth", "frameHeight"}
             or any(type(value) is not int or not 0 < value <= 2_147_483_647 for value in result.values())):
         raise CapabilityError("Template inspection returned invalid dimensions")
@@ -594,15 +606,17 @@ class Screen(_TextReader):
         from macrion_ocr import read
         return read(self._capabilities, target, region, alphabet, min_confidence, layout)
 
-    def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None, method="ccoeff", grayscale=False):
+    def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None, method="ccoeff", grayscale=False, mask=None):
         """Configure reusable image defaults: ccoeff/ccorr/sqdiff and optional grayscale.
 
         Color-preserving CCOEFF is the default. Every accepted score is higher
         for better matches; SQDIFF uses (1 - normalized difference)**3.
-        Scale multiplies automatic display scaling.
+        Scale multiplies automatic display scaling. mask accepts an image key
+        or a separately configured Template of matching final dimensions.
+        Black mask pixels are fully ignored, including during HSV verification.
         """
         self._capabilities.require_owned_target(resource)
-        return Template(resource, similarity, scale, color_tolerance, layout, method, grayscale)
+        return Template(resource, similarity, scale, color_tolerance, layout, method, grayscale, mask)
 
     def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
         """Inspect matcher width/height in actual pixels, including layout and scale, without capture."""

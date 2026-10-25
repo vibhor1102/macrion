@@ -22,6 +22,7 @@ import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.gesture.dispatchTimedSwipe
 import io.github.vibhor1102.macrion.core.common.actions.gesture.TimedSwipePlan
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.ImageMatchMask
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
@@ -287,7 +288,7 @@ internal class ScreenProofCapabilities(
         }
     }
 
-    private data class ScoredImageCheck(val target: Bitmap, val options: ScreenImageSearchOptions)
+    private data class ScoredImageCheck(val target: Bitmap, val options: ScreenImageSearchOptions, val mask: ImageMatchMask?)
 
     private fun ownedImage(arguments: JSONObject): Bitmap {
         val id = arguments.opt("target") as? String ?: error("An image search needs a target key.")
@@ -297,8 +298,29 @@ internal class ScreenProofCapabilities(
     private fun resolveScoredImageCheck(arguments: JSONObject): ScoredImageCheck {
         val target = ownedImage(arguments)
         val id = arguments.getString("target")
-        return ScoredImageCheck(target, resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height,
-            dimensions.x, dimensions.y, referenceLayout))
+        val options = resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height,
+            dimensions.x, dimensions.y, referenceLayout)
+        return ScoredImageCheck(target, options, resolveImageMask(arguments, options.width, options.height, dimensions.x, dimensions.y))
+    }
+
+    /** Masks use their own geometry and preprocessing; matching controls and nested masks are irrelevant. */
+    private fun resolveImageMask(arguments: JSONObject, imageWidth: Int, imageHeight: Int, frameWidth: Int, frameHeight: Int): ImageMatchMask? {
+        if (!arguments.has("mask") || arguments.isNull("mask")) return null
+        val mask = arguments.get("mask") as? JSONObject ?: throw IllegalArgumentException("A mask needs image geometry")
+        val keys = mask.keys().asSequence().toSet()
+        require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "layout", "grayscale") }) {
+            "A mask accepts an owned target, scale and optional layout/grayscale"
+        }
+        val bitmap = ownedImage(mask)
+        val grayscale = if (mask.has("grayscale")) {
+            mask.get("grayscale") as? Boolean ?: throw IllegalArgumentException("Mask grayscale must be a boolean")
+        } else false
+        val size = resolveScreenTemplateGeometry(mask, targetGeometry[mask.getString("target")],
+            bitmap.width, bitmap.height, frameWidth, frameHeight, referenceLayout)
+        require(size.width == imageWidth && size.height == imageHeight) {
+            "The transformed mask must have the same width and height as its image template"
+        }
+        return ImageMatchMask(bitmap, grayscale)
     }
 
     private suspend fun templateSize(arguments: JSONObject): String = withContext(nativeDispatcher) {
@@ -306,8 +328,8 @@ internal class ScreenProofCapabilities(
             detectionCheckpoint()
             check(initialized) { "The screen session is not ready." }
             val keys = arguments.keys().asSequence().toSet()
-            require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "layout", "frame") }) {
-                "Template inspection accepts a target, scale and optional layout or Frame."
+            require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "layout", "frame", "mask") }) {
+                "Template inspection accepts a target, scale and optional layout, mask or Frame."
             }
             val target = ownedImage(arguments)
             val frame = if (arguments.has("frame")) retainedFrames.get(
@@ -316,6 +338,7 @@ internal class ScreenProofCapabilities(
             val height = frame?.height ?: dimensions.y
             val size = resolveScreenTemplateGeometry(arguments, targetGeometry[arguments.getString("target")],
                 target.width, target.height, width, height, referenceLayout)
+            resolveImageMask(arguments, size.width, size.height, width, height)
             detectionCheckpoint()
             JSONObject().put("width", size.width).put("height", size.height)
                 .put("frameWidth", width).put("frameHeight", height).toString()
@@ -328,7 +351,7 @@ internal class ScreenProofCapabilities(
         val options = search.options
         val results = if (options.region.width() < options.width || options.region.height() < options.height) emptyList()
             else engine.findImages(search.target, options.width, options.height, options.region,
-                options.similarity, options.colorTolerance, options.limit, options.method, options.grayscale)
+                options.similarity, options.colorTolerance, options.limit, options.method, options.grayscale, search.mask)
         check(results.size <= options.limit) { "The engine returned too many image results." }
         val hits = JSONArray()
         for (result in results) {

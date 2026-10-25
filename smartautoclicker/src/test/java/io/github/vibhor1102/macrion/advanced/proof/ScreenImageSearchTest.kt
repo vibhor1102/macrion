@@ -13,6 +13,7 @@ import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.ImageMatchMethod
+import io.github.vibhor1102.macrion.core.detection.ImageMatchMask
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,6 +42,51 @@ class ScreenImageSearchTest {
     private fun imageSet(vararg requests: JSONObject) = JSONObject().put("images", JSONArray(requests.toList()))
     private fun oneImage() = request().put("limit", 1)
     private val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 10, 60, 60))
+    private fun maskSpec(scale: Double = 1.0) = JSONObject().put("target", "other").put("scale", scale)
+
+    @Test fun `mask geometry is checked without capture and forwarded per retained input`() = runTest {
+        val fixture = fixture()
+        try {
+            val mask = maskSpec(2.0).put("grayscale", true)
+            val size = fixture.execute("template_size", JSONObject().put("target", "button").put("scale", 2.0).put("mask", mask))
+            assertEquals(20, size.getInt("width"))
+            assertEquals(16, size.getInt("height"))
+            assertEquals(0, fixture.captures)
+            fixture.execute("find_images", request().put("scale", 2.0).put("mask", mask))
+            assertTrue(fixture.masks.single()!!.grayscale)
+            assertEquals(10, fixture.masks.single()!!.bitmap.width)
+            assertEquals(1, fixture.captures)
+            val id = "4".repeat(32)
+            fixture.execute("capture_frame", JSONObject().put("frame", id))
+            fixture.execute("find_image_set", imageSet(oneImage().put("mask", maskSpec()), oneImage()).put("frame", id))
+            assertNotNull(fixture.masks[1])
+            assertNull(fixture.masks[2])
+            assertEquals(2, fixture.captures)
+            fixture.execute("release_frame", JSONObject().put("frame", id))
+        } finally { fixture.close() }
+    }
+
+    @Test fun `malformed missing and mismatched masks fail before any capture including preflight`() = runTest {
+        val fixture = fixture()
+        try {
+            val invalid = listOf("other", maskSpec(2.0), maskSpec().put("target", "missing"),
+                maskSpec().put("grayscale", 1), maskSpec().put("extra", true), JSONObject().put("target", "other"))
+            for (mask in invalid) {
+                for ((operation, query) in listOf("find_images" to request().put("mask", mask),
+                        "find_image_set" to imageSet(oneImage(), oneImage().put("mask", mask)),
+                        "template_size" to JSONObject().put("target", "button").put("scale", 1.0).put("mask", mask))) {
+                    try { fixture.execute(operation, query); fail("Accepted $query") }
+                    catch (_: IllegalArgumentException) { }
+                }
+            }
+            // Scaling the parent never silently scales a plain/default mask.
+            try { fixture.execute("find_images", request().put("scale", 2.0).put("mask", maskSpec())); fail("Auto-fitted mask") }
+            catch (_: IllegalArgumentException) { }
+            assertEquals(0, fixture.captures)
+            assertEquals(0, fixture.pins)
+            assertTrue(fixture.masks.isEmpty())
+        } finally { fixture.close() }
+    }
 
     @Test fun `matching controls reach individual multi-template and retained searches independently`() = runTest {
         val fixture = fixture()
@@ -456,11 +502,12 @@ class ScreenImageSearchTest {
             assertFalse(it.getArgument<Bitmap>(0).isRecycled)
             fixture.releases++; Unit
         }
-        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any(), any(), any())).thenAnswer {
+        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull())).thenAnswer {
             fixture.beforeRead()
             fixture.observed.add(fixture.active!!.getPixel(0, 0))
             fixture.matchingOptions.add(it.getArgument<Double>(4) to it.getArgument<Double?>(5))
             fixture.methods.add(it.getArgument<ImageMatchMethod>(7) to it.getArgument<Boolean>(8))
+            fixture.masks.add(it.getArgument<ImageMatchMask?>(9))
             val size = Point(it.getArgument<Int>(1), it.getArgument<Int>(2))
             fixture.templateSizes.add(size)
             if (fixture.failSearch || fixture.failAtSearch == fixture.observed.size) error("Synthetic engine failure")
@@ -492,6 +539,7 @@ class ScreenImageSearchTest {
         val results = ArrayDeque<List<DetectionResult>>()
         val matchingOptions = mutableListOf<Pair<Double, Double?>>()
         val methods = mutableListOf<Pair<ImageMatchMethod, Boolean>>()
+        val masks = mutableListOf<ImageMatchMask?>()
         val templateSizes = mutableListOf<Point>()
         val observed = mutableListOf<Int>()
         suspend fun execute(operation: String, args: JSONObject) = JSONObject(capabilities.execute(operation, args.toString()))

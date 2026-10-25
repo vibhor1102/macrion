@@ -46,6 +46,16 @@ class TemplateSizeTests(unittest.TestCase):
         self.assertEqual(0.5, template.scale)
         self.assertEqual(["template_size"] * 3, [op for _, op, _ in self.bridge.requests])
 
+    def test_preflight_includes_mask_geometry_without_another_capture(self):
+        image = self.screen.template("ready", scale=2, mask=Template("done", scale=2, grayscale=True))
+        self.assertEqual((10, 8), self.screen.template_size(image))
+        self.assertEqual(dict(target="ready", scale=2.0, mask=dict(target="done", scale=2.0, grayscale=True)),
+                         self.bridge.requests[-1][2])
+        self.assertEqual(["template_size"], [op for _, op, _ in self.bridge.requests])
+        with self.screen.capture() as frame:
+            self.assertEqual((10, 8), frame.template_size(image))
+            self.assertEqual(dict(target="done", scale=2.0, grayscale=True), self.bridge.requests[-1][2]["mask"])
+
     def test_saved_macro_layout_and_template_layout_follow_the_search_precedence(self):
         saved = Screen(self.capabilities, dict(width=200, height=160, policy="fit", anchor="right"))
         self.assertEqual((10, 8), saved.template_size("ready"))
