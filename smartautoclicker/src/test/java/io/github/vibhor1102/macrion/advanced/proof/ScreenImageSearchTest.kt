@@ -44,6 +44,64 @@ class ScreenImageSearchTest {
     private val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 10, 60, 60))
     private fun maskSpec(scale: Double = 1.0) = JSONObject().put("target", "other").put("scale", scale)
 
+    @Test fun `axis overrides replace uniform scale before portable sizing and leave the search area unchanged`() {
+        val options = request().put("scale", 2.0).put("scale_x", 3.0).put("scale_y", 0.5)
+        val mapped = resolveScreenImageSearch(options, geometry, 10, 8, 240, 160)
+        assertEquals(60, mapped.width)
+        assertEquals(8, mapped.height)
+        assertEquals(Rect(40, 20, 140, 120), mapped.region)
+        val otherCapture = AdvancedImageGeometry(200, 160, AdvancedScreenRect(0, 0, 20, 16), AdvancedScreenRect(20, 20, 120, 120))
+        val rebased = resolveScreenImageSearch(options, otherCapture, 20, 16, 240, 160)
+        assertEquals(mapped.width, rebased.width)
+        assertEquals(mapped.height, rebased.height)
+        assertEquals(mapped.region, rebased.region)
+        val inspected = resolveScreenTemplateGeometry(options, geometry, 10, 8, 240, 160)
+        assertEquals(mapped.width, inspected.width)
+        assertEquals(mapped.height, inspected.height)
+        // Effective geometry bounds allocation; a large factor on a small asset is valid.
+        assertEquals(32, resolveScreenTemplateGeometry(request().put("scale_x", 32.0), null, 1, 1, 100, 80).width)
+        assertEquals(32, resolveScreenTemplateGeometry(request().put("scale", 32.0), null, 1, 1, 100, 80).width)
+    }
+
+    @Test fun `axis geometry is shared by preflight live retained and masked image sets`() = runTest {
+        val fixture = fixture()
+        try {
+            fun options() = oneImage().put("scale", 2.0).put("scale_x", 3.0).put("scale_y", 0.5)
+                .put("mask", maskSpec().put("scale_x", 3.0).put("scale_y", 0.5))
+            val size = fixture.execute("template_size", JSONObject().put("target", "button").put("scale", 2.0)
+                .put("scale_x", 3.0).put("scale_y", 0.5).put("mask", maskSpec().put("scale_x", 3.0).put("scale_y", 0.5)))
+            assertEquals(30, size.getInt("width"))
+            assertEquals(4, size.getInt("height"))
+            assertEquals(0, fixture.captures)
+            fixture.execute("find_images", options())
+            val id = "5".repeat(32)
+            fixture.execute("capture_frame", JSONObject().put("frame", id))
+            fixture.execute("find_image_set", imageSet(options(), oneImage()).put("frame", id))
+            assertEquals(listOf(Point(30, 4), Point(30, 4), Point(10, 8)), fixture.templateSizes)
+            assertEquals(listOf(true, true, false), fixture.masks.map { it != null })
+            assertEquals(2, fixture.captures)
+            fixture.execute("release_frame", JSONObject().put("frame", id))
+        } finally { fixture.close() }
+    }
+
+    @Test fun `invalid axes reject complete searches and mask preflight before capture`() = runTest {
+        val fixture = fixture()
+        try {
+            for (key in listOf("scale_x", "scale_y")) for (value in listOf(true, "2", 0, -1, JSONObject.NULL, 1e300, 0.001)) {
+                for ((operation, query) in listOf("find_images" to request().put(key, value),
+                        "find_image_set" to imageSet(oneImage(), oneImage().put(key, value)),
+                        "template_size" to JSONObject().put("target", "button").put("scale", 1.0).put(key, value),
+                        "template_size" to JSONObject().put("target", "button").put("scale", 1.0)
+                            .put("mask", maskSpec().put(key, value)))) {
+                    try { fixture.execute(operation, query); fail("Accepted $query") }
+                    catch (_: IllegalArgumentException) { }
+                }
+            }
+            assertEquals(0, fixture.captures)
+            assertTrue(fixture.templateSizes.isEmpty())
+        } finally { fixture.close() }
+    }
+
     @Test fun `mask geometry is checked without capture and forwarded per retained input`() = runTest {
         val fixture = fixture()
         try {
@@ -217,11 +275,14 @@ class ScreenImageSearchTest {
     }
 
     @Test fun `rounding cannot push a template past the native pixel budget`() {
-        try {
-            resolveScreenTemplateGeometry(request().put("scale", 1.00025), null, 2000, 2096, 4000, 4000)
-            fail("Rounded image exceeded the pixel budget")
-        } catch (error: IllegalArgumentException) {
-            assertTrue(error.message.orEmpty().contains("pixel budget"))
+        for (options in listOf(request().put("scale", 1.00025),
+                request().put("scale_x", 1.00025).put("scale_y", 1.00025))) {
+            try {
+                resolveScreenTemplateGeometry(options, null, 2000, 2096, 4000, 4000)
+                fail("Rounded image exceeded the pixel budget")
+            } catch (error: IllegalArgumentException) {
+                assertTrue(error.message.orEmpty().contains("pixel budget"))
+            }
         }
     }
 

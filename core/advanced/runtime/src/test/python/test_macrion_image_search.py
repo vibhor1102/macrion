@@ -160,6 +160,34 @@ class ImageSearchTests(unittest.TestCase):
         self.assertIs(mask, template.mask)
         self.assertIsNone(removed.mask)
 
+    def test_axis_overrides_replace_uniform_scale_and_uniform_variants_reset_both_axes(self):
+        template = self.screen.template("ready", scale=2, scale_x=3, scale_y=0.5)
+        variants = [(template, 2, 3, 0.5),
+                    (template.with_options(scale=4), 4, None, None),
+                    (template.with_options(scale=4, scale_y=0.75), 4, None, 0.75),
+                    (template.with_options(scale_x=None), 2, None, 0.5)]
+        for variant, scale, x, y in variants:
+            self.screen.find(variant, scale=0.25)
+            payload = self.bridge.requests[-1][2]
+            self.assertEqual(scale, payload["scale"])
+            self.assertEqual(x, payload.get("scale_x"))
+            self.assertEqual(y, payload.get("scale_y"))
+        self.assertEqual((2, 3, 0.5), (template.scale, template.scale_x, template.scale_y))
+        self.screen.find("ready", scale=32)
+        self.assertEqual(32.0, self.bridge.requests[-1][2]["scale"])
+        with self.screen.capture() as frame:
+            count = len(self.bridge.requests)
+            frame.find(template)
+            self.assertEqual(count + 1, len(self.bridge.requests))
+            self.assertEqual((3, 0.5), tuple(self.bridge.requests[-1][2][key] for key in ("scale_x", "scale_y")))
+
+    def test_invalid_axis_overrides_fail_before_capture_or_matching(self):
+        for key in ("scale_x", "scale_y"):
+            for value in (False, "2", 0, -1, float("nan"), float("inf"), 10 ** 1000):
+                with self.subTest(key=key, value=repr(value)), self.assertRaises(ValueError):
+                    self.screen.template("ready", **{key: value})
+        self.assertEqual([], self.bridge.requests)
+
     def test_invalid_or_unknown_masks_never_reach_host_matching(self):
         for value in ("", False, 1, [], {}, object()):
             with self.subTest(mask=repr(value)), self.assertRaises(ValueError):
@@ -196,7 +224,7 @@ class ImageSearchTests(unittest.TestCase):
 
     def test_invalid_options_and_unknown_resources_never_request_host_work(self):
         for kwargs in (dict(similarity=0), dict(similarity=1.01), dict(similarity=True), dict(similarity=None),
-                       dict(similarity=float("nan")), dict(scale=-1), dict(scale=17), dict(scale=2**2000),
+                       dict(similarity=float("nan")), dict(scale=-1), dict(scale=float("inf")), dict(scale=2**2000),
                        dict(color_tolerance=-1), dict(color_tolerance=101), dict(color_tolerance=False)):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 self.screen.find("ready", **kwargs)

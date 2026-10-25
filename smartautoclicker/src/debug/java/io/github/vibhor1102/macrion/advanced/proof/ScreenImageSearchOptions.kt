@@ -23,12 +23,22 @@ internal fun resolveScreenTemplateGeometry(
 ): ScreenTemplateGeometry {
     val rawScale = args.get("scale")
     require(rawScale is Number && rawScale.toDouble().isFinite()) { "Template scale must be a finite number." }
-    val scale = rawScale.toDouble().also { require(it > 0 && it <= 16) { "Template scale must be greater than 0 and at most 16." } }
+    val scale = rawScale.toDouble().also { require(it > 0) { "Template scale must be greater than 0." } }
+    fun axis(key: String): Double {
+        if (!args.has(key)) return scale
+        val value = args.get(key)
+        require(value is Number && value.toDouble().isFinite() && value.toDouble() > 0) {
+            "$key must be a positive finite number."
+        }
+        return value.toDouble()
+    }
+    val scaleX = axis("scale_x")
+    val scaleY = axis("scale_y")
     require(frameWidth > 0 && frameHeight > 0 && bitmapWidth > 0 && bitmapHeight > 0)
     val layout = resolveScreenLayout(args, frameWidth, frameHeight, defaults)
     val layoutScale = layout.scale(geometry?.frameWidth ?: frameWidth, geometry?.frameHeight ?: frameHeight)
-    val width = bitmapWidth * layoutScale * scale
-    val height = bitmapHeight * layoutScale * scale
+    val width = bitmapWidth * layoutScale * scaleX
+    val height = bitmapHeight * layoutScale * scaleY
     require(width.isFinite() && height.isFinite() && width >= 1 && height >= 1 &&
         width <= frameWidth && height <= frameHeight && width * height <= 4L * 1024 * 1024) {
         "The scaled image must fit inside the screen and the supported pixel budget."
@@ -48,7 +58,7 @@ internal fun resolveScreenImageSearch(
 ): ScreenImageSearchOptions {
     require(args.keys().asSequence().toSet().let { keys ->
         setOf("target", "similarity", "scale", "color_tolerance", "limit").all { it in keys } &&
-            keys.all { it in setOf("target", "similarity", "scale", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale", "mask") }
+            keys.all { it in setOf("target", "similarity", "scale", "scale_x", "scale_y", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale", "mask") }
     }) { "Unsupported image search options." }
     fun number(key: String): Double {
         val value = args.get(key)

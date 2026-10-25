@@ -56,6 +56,17 @@ class TemplateSizeTests(unittest.TestCase):
             self.assertEqual((10, 8), frame.template_size(image))
             self.assertEqual(dict(target="done", scale=2.0, grayscale=True), self.bridge.requests[-1][2]["mask"])
 
+    def test_preflight_preserves_axis_overrides_and_independent_mask_scaling(self):
+        image = self.screen.template("ready", scale=2, scale_x=3, scale_y=0.5,
+            mask=Template("done", scale_x=3, scale_y=0.5))
+        self.screen.template_size(image, scale=0.25)
+        expected = dict(target="ready", scale=2.0, scale_x=3.0, scale_y=0.5,
+            mask=dict(target="done", scale=1.0, scale_x=3.0, scale_y=0.5, grayscale=False))
+        self.assertEqual(expected, self.bridge.requests[-1][2])
+        with self.screen.capture() as frame:
+            frame.template_size(image)
+            self.assertEqual(expected, {key: value for key, value in self.bridge.requests[-1][2].items() if key != "frame"})
+
     def test_saved_macro_layout_and_template_layout_follow_the_search_precedence(self):
         saved = Screen(self.capabilities, dict(width=200, height=160, policy="fit", anchor="right"))
         self.assertEqual((10, 8), saved.template_size("ready"))

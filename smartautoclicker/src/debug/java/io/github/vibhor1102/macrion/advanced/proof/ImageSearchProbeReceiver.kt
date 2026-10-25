@@ -148,9 +148,40 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
             } finally { scaled.recycle() }
             runMatchingMethodChecks(detector, ::record)
             runMaskChecks(detector, ::record)
+            runAxisScaleChecks(detector, ::record)
         } finally {
             frames.close(); detector.close(); pattern.recycle(); flat.recycle(); screen.recycle()
         }
+    }
+
+    /** Axis replacement and portable sizing must reach the existing native resizer unchanged. */
+    private fun runAxisScaleChecks(detector: ImageDetector, record: (String, Boolean) -> Unit) {
+        val pattern = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888)
+        val mask = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val screen = Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        try {
+            for (y in 0..1) for (x in 0..2) {
+                val value = 40 + x * 50 + y * 30
+                pattern.setPixel(x, y, Color.rgb(value, value, value))
+            }
+            // Independent expected pixels: 2x device scaling, x3/y2 template scaling.
+            for (y in 0 until 8) for (x in 0 until 18) screen.setPixel(7 + x, 9 + y, pattern.getPixel(x / 6, y / 4))
+            val geometry = AdvancedImageGeometry(80, 60, AdvancedScreenRect(0, 0, 3, 2), AdvancedScreenRect(0, 0, 80, 60))
+            val request = JSONObject().put("target", "synthetic").put("scale", 2.0).put("scale_x", 3.0)
+                .put("similarity", 0.999).put("color_tolerance", JSONObject.NULL).put("limit", 1)
+                .put("region", JSONObject().put("left", 7).put("top", 9).put("right", 25).put("bottom", 17))
+            val options = resolveScreenImageSearch(request, geometry, 3, 2, 160, 120)
+            record("axis overrides replace uniform scaling before display scaling", options.width == 18 && options.height == 8)
+            detector.setScreenBitmap(screen, "synthetic:axis-scales")
+            try {
+                for (masked in listOf(false, true)) {
+                    val hit = detector.findImages(pattern, options.width, options.height, options.region,
+                        0.999, null, 1, ImageMatchMethod.CCOEFF, false, if (masked) ImageMatchMask(mask) else null).singleOrNull()
+                    record("axis-scaled native pixels and mask=$masked match their portable dimensions", hit != null &&
+                        hit.position == Point(16, 13) && hit.size == Point(18, 8) && abs(hit.confidenceRate - 1.0) < 0.0001)
+                }
+            } finally { detector.releaseScreenBitmap(screen) }
+        } finally { pattern.recycle(); mask.recycle(); screen.recycle() }
     }
 
     /** Independent synthetic fixtures for the native method, channel and score contracts. */

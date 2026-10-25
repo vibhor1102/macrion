@@ -39,7 +39,7 @@ class Capabilities:
             raise ValueError(f"Unknown owned image target: {target}")
 
     def find_images(self, target, *, similarity, scale, color_tolerance, region, limit, frame, layout=None,
-                    method="ccoeff", grayscale=False, mask=None):
+                    method="ccoeff", grayscale=False, mask=None, scale_x=None, scale_y=None):
         self.require_owned_target(target)
         payload = dict(target=target, similarity=similarity, scale=scale, color_tolerance=color_tolerance, limit=limit,
                        method=method, grayscale=grayscale)
@@ -51,9 +51,12 @@ class Capabilities:
             payload["layout"] = layout
         if mask is not None:
             payload["mask"] = mask
+        for key, value in (("scale_x", scale_x), ("scale_y", scale_y)):
+            if value is not None:
+                payload[key] = value
         return self._request("find_images", payload)
 
-    def template_size(self, target, *, scale, layout, frame, mask=None):
+    def template_size(self, target, *, scale, layout, frame, mask=None, scale_x=None, scale_y=None):
         self.require_owned_target(target)
         payload = dict(target=target, scale=scale)
         if layout is not None:
@@ -62,6 +65,9 @@ class Capabilities:
             payload["frame"] = frame
         if mask is not None:
             payload["mask"] = mask
+        for key, value in (("scale_x", scale_x), ("scale_y", scale_y)):
+            if value is not None:
+                payload[key] = value
         return self._request("template_size", payload)
 
     def click_point(self, point, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):

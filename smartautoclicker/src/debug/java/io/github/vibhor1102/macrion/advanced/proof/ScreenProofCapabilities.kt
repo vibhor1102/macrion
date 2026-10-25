@@ -308,8 +308,8 @@ internal class ScreenProofCapabilities(
         if (!arguments.has("mask") || arguments.isNull("mask")) return null
         val mask = arguments.get("mask") as? JSONObject ?: throw IllegalArgumentException("A mask needs image geometry")
         val keys = mask.keys().asSequence().toSet()
-        require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "layout", "grayscale") }) {
-            "A mask accepts an owned target, scale and optional layout/grayscale"
+        require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "scale_x", "scale_y", "layout", "grayscale") }) {
+            "A mask accepts an owned target, scale and optional axis scales, layout or grayscale"
         }
         val bitmap = ownedImage(mask)
         val grayscale = if (mask.has("grayscale")) {
@@ -328,8 +328,8 @@ internal class ScreenProofCapabilities(
             detectionCheckpoint()
             check(initialized) { "The screen session is not ready." }
             val keys = arguments.keys().asSequence().toSet()
-            require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "layout", "frame", "mask") }) {
-                "Template inspection accepts a target, scale and optional layout, mask or Frame."
+            require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "scale_x", "scale_y", "layout", "frame", "mask") }) {
+                "Template inspection accepts a target, scale and optional axis scales, layout, mask or Frame."
             }
             val target = ownedImage(arguments)
             val frame = if (arguments.has("frame")) retainedFrames.get(

@@ -120,6 +120,21 @@ class MultiTemplateTests(unittest.TestCase):
             self.screen.find_all([inputs[0], Template("done", mask="missing")])
         self.assertEqual(before, len(self.bridge.requests))
 
+    def test_axis_overrides_are_per_input_and_retained_queries_keep_the_same_dimensions(self):
+        inputs = [Template("ready", scale=2, scale_x=3), Template("done", scale_y=0.5)]
+        self.screen.find_any(inputs)
+        expected = [(2.0, 3.0, None), (1.0, None, 0.5)]
+        def scales():
+            return [(item["scale"], item.get("scale_x"), item.get("scale_y"))
+                    for item in self.bridge.requests[-1][2]["images"]]
+        self.assertEqual(expected, scales())
+        with self.screen.capture() as frame:
+            frame.find_any(inputs, scale=0.25)
+            self.assertEqual(expected, scales())
+        self.current = dict(ready=None, done=None)
+        self.assertTrue(self.screen.wait_all(inputs))
+        self.assertEqual(expected, scales())
+
     def test_all_and_disappearance_never_accumulate_different_pictures(self):
         for name in ("find_all", "wait_all"):
             attempts = []

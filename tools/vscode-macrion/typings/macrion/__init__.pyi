@@ -144,13 +144,21 @@ class Layout:
 
 class Template:
     """Immutable reusable image settings. Like Macrorify, these take precedence over call-level matching options, including defaults; use with_options to change them."""
-    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None) -> None: ...
+    def __init__(self, resource: str, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None, scale_x: float | None = None, scale_y: float | None = None) -> None: ...
     @property
     def resource(self) -> str: ...
     @property
     def similarity(self) -> float: ...
     @property
     def scale(self) -> float: ...
+    @property
+    def scale_x(self) -> float | None:
+        """Horizontal replacement for scale; None uses uniform scale. Layout scaling still applies."""
+        ...
+    @property
+    def scale_y(self) -> float | None:
+        """Vertical replacement for scale; None uses uniform scale. Layout scaling still applies."""
+        ...
     @property
     def color_tolerance(self) -> float | None: ...
     @property
@@ -163,8 +171,8 @@ class Template:
     def mask(self) -> str | Template | None:
         """Optional selection image: black pixels ignore all similarity channels and HSV verification, regardless of mask alpha. Mask geometry/preprocessing is independent; its matching settings and nested mask are ignored. An all-black mask is an error."""
         ...
-    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ..., mask: str | Template | None = ...) -> Template:
-        """Return an independent variant. Choose ccoeff (default), ccorr or sqdiff; color is preserved unless grayscale=True. mask accepts an image key or a separately configured Template; mask=None removes it. Black mask pixels are fully ignored. A mask's own scale/layout must produce the same dimensions as this image. color_tolerance=None disables additional HSV verification; layout=None uses the macro default. Omitted options stay unchanged."""
+    def with_options(self, *, similarity: float = ..., scale: float = ..., color_tolerance: float | None = ..., layout: Layout | None = ..., method: _ImageMethod = ..., grayscale: bool = ..., mask: str | Template | None = ..., scale_x: float | None = ..., scale_y: float | None = ...) -> Template:
+        """Return an independent variant. Setting scale resets both axes; scale_x/scale_y supplied in the same call override it on that axis. An axis set to None uses scale again. These values replace rather than multiply uniform scale; automatic layout scaling still applies. Choose ccoeff (default), ccorr or sqdiff; color is preserved unless grayscale=True. mask accepts an image key or a separately configured Template; mask=None removes it. Black mask pixels are fully ignored. A mask's own scale/layout must produce the same dimensions as this image. color_tolerance=None disables additional HSV verification; layout=None uses the macro default. Omitted options stay unchanged."""
         ...
 
 class Match:
@@ -279,8 +287,8 @@ class Screen:
     def layout(self, reference_width: int | None = None, reference_height: int | None = None, *, policy: str = ..., anchor: str = ..., viewport: Bounds | None = None) -> Layout:
         """Omit both reference dimensions to use the saved macro reference, or the current display when none exists. Saved policy/anchor apply unless overridden; explicit dimensions default to shorter_edge/center. Reads display metadata without capturing pixels. Results from point()/bounds() are actual pixels, ready for input/searches."""
         ...
-    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None) -> Template:
-        """Configure an owned image. Color-preserving ccoeff is the default; ccorr and sqdiff are also available. grayscale=True explicitly ignores color. Every score is higher-is-better; sqdiff uses (1 - normalized distance)**3. Flat ccoeff templates raise an error. mask accepts an image key or an independently configured Template of matching final dimensions; black pixels are fully excluded. Scale multiplies layout-based scaling; layout=None uses macro defaults. Optional extra HSV verification uses color_tolerance=0–100 (lower is stricter)."""
+    def template(self, resource: str, *, similarity: float = 0.7, scale: float = 1.0, color_tolerance: float | None = None, layout: Layout | None = None, method: _ImageMethod = "ccoeff", grayscale: bool = False, mask: str | Template | None = None, scale_x: float | None = None, scale_y: float | None = None) -> Template:
+        """Configure an owned image. scale_x/scale_y replace uniform scale on their axis; None uses scale. For example scale=2, scale_x=3 means 3x width and 2x height, before automatic layout scaling. Color-preserving ccoeff is the default; ccorr and sqdiff are also available. grayscale=True explicitly ignores color. Every score is higher-is-better; sqdiff uses (1 - normalized distance)**3. Flat ccoeff templates raise an error. mask accepts an image key or an independently configured Template of matching final dimensions; black pixels are fully excluded. layout=None uses macro defaults. Optional extra HSV verification uses color_tolerance=0–100 (lower is stricter)."""
         ...
     def template_size(self, image: str | Template, *, scale: float = ..., layout: Layout | None = ...) -> tuple[int, int]:
         """Inspect an owned image's effective matcher (width, height) without capturing or searching the screen. Includes saved capture resolution, automatic layout scaling and the template's scale; values are actual pixels, ready to compare with match.bounds. Template settings override call options. A configured mask is checked for matching dimensions. Invalid/missing assets or incompatible layouts raise an error."""
