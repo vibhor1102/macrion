@@ -305,7 +305,7 @@ internal class ScreenProofCapabilities(
     }
 
     private fun rotatedTemplateSize(width: Int, height: Int, rotation: Double): Point {
-        detectionCheckpoint()
+        checkScreenSession()
         check(initialized) { "The screen session is not ready." }
         return checkNotNull(detector) { "The image engine is unavailable" }.rotatedTemplateSize(width, height, rotation)
     }
@@ -726,6 +726,11 @@ internal class ScreenProofCapabilities(
 
     private suspend fun detectionCheckpoint() {
         currentCoroutineContext().ensureActive()
+        checkScreenSession()
+    }
+
+    /** Geometry resolvers are synchronous; their native callbacks still reject invalidated sessions. */
+    private fun checkScreenSession() {
         ensureSessionUsable()
         check(!closed) { "The diagnostic screen session has ended." }
     }

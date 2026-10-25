@@ -100,6 +100,24 @@ class ScreenImageSearchTest {
         assertFalse(nativeCalled)
     }
 
+    @Test fun `session invalidation between rotated image and mask preflight prevents further native geometry`() = runTest {
+        val fixture = fixture()
+        try {
+            fixture.beforeGeometry = { fixture.checkpoint = { throw CancellationException("Session invalidated") } }
+            val options = JSONObject().put("target", "button").put("scale", 1.0).put("rotation", Math.PI / 2)
+                .put("mask", maskSpec().put("rotation", Math.PI / 2))
+            try { fixture.execute("template_size", options); fail("Ignored invalidation") }
+            catch (_: CancellationException) { }
+            assertEquals(1, fixture.geometryCalls.size)
+            assertEquals(0, fixture.captures)
+            fixture.beforeGeometry = {}
+            fixture.checkpoint = {}
+            val size = fixture.execute("template_size", options)
+            assertEquals(9, size.getInt("width"))
+            assertEquals(11, size.getInt("height"))
+        } finally { fixture.checkpoint = {}; fixture.close() }
+    }
+
     @Test fun `invalid rotations mismatched masks and native preflight failures do not capture pixels`() = runTest {
         val fixture = fixture()
         try {
