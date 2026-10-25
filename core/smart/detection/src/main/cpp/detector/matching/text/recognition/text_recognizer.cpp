@@ -17,6 +17,7 @@
 #include "text_recognizer.hpp"
 #include "../ocr_probe_debug.hpp"
 #include "paddle_ctc_input.hpp"
+#include "paddle_ctc_words.hpp"
 #include "../../../../logs/log.h"
 
 #include <opencv2/imgproc.hpp>
@@ -50,7 +51,8 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
 
 std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         const std::string& recognitionModelId,
-        const std::vector<TextDetectorResult>& detectionResults)
+        const std::vector<TextDetectorResult>& detectionResults,
+        bool includeWordPositions)
 {
     std::vector<TextRecognizerResult> results;
     results.reserve(detectionResults.size());
@@ -93,6 +95,9 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 recognizer.getDictionary(),
                 detectionResult.boundingBox,
                 recognizer.isRtlAlphabet(),
+                paddleCtcResizedWidth(crop.cols, crop.rows),
+                detectionResult.rotatedClockwise,
+                includeWordPositions,
                 output));
     }
 
@@ -140,6 +145,9 @@ TextRecognizerResult TextRecognizer::decode(
         const std::vector<std::string>& dictionary,
         const cv::Rect& boundingBox,
         bool isRtlAlphabet,
+        int resizedWidth,
+        bool rotatedClockwise,
+        bool includeWordPositions,
         const ncnn::Mat& output)
 {
 
@@ -149,6 +157,8 @@ TextRecognizerResult TextRecognizer::decode(
     float totalConfidence = 0.f;
     int confidenceCount = 0;
     int previousIndex = 0;
+    int activeToken = -1;
+    std::vector<CtcTextToken> alignedTokens;
 
     tokens.clear();
     for (int t = 0; t < sequenceLength; t++) {
@@ -165,14 +175,23 @@ TextRecognizerResult TextRecognizer::decode(
 
         if (bestIndex == 0) { // blank token
             previousIndex = 0;
+            activeToken = -1;
             continue;
         }
 
-        if (bestIndex == previousIndex) continue;
+        if (bestIndex == previousIndex) {
+            if (activeToken >= 0) alignedTokens[activeToken].end = t + 1;
+            continue;
+        }
         previousIndex = bestIndex;
+        activeToken = -1;
 
         if (bestIndex >= 0 && static_cast<size_t>(bestIndex) < dictionary.size()) {
             tokens.push_back(dictionary[bestIndex]);
+            if (includeWordPositions) {
+                alignedTokens.push_back({dictionary[bestIndex], t, t + 1, bestScore});
+                activeToken = static_cast<int>(alignedTokens.size()) - 1;
+            }
             totalConfidence += bestScore;
             confidenceCount++;
         }
@@ -192,5 +211,23 @@ TextRecognizerResult TextRecognizer::decode(
     float confidence = confidenceCount > 0 ? totalConfidence / static_cast<float>(confidenceCount) : 0.f;
     LOGD("TextRecognizer", "\"%s\" (conf=%.3f)", recognizedText.c_str(), confidence);
 
-    return {boundingBox, recognizedText, confidence};
+    TextRecognizerResult result{boundingBox, recognizedText, confidence};
+    if (includeWordPositions && sequenceLength > 0) {
+        for (const auto& word : paddleCtcWords(alignedTokens, sequenceLength, resizedWidth, isRtlAlphabet)) {
+            cv::Rect box = boundingBox;
+            if (rotatedClockwise) {
+                // x in the rotated crop runs from the bottom to the top of the original crop.
+                const auto [top, bottom] = paddleCtcWordPixelExtent(word, boundingBox.height, true);
+                box.y += top;
+                box.height = bottom - top;
+            } else {
+                const auto [left, right] = paddleCtcWordPixelExtent(word, boundingBox.width, false);
+                box.x += left;
+                box.width = right - left;
+            }
+            box &= boundingBox;
+            if (!box.empty()) result.words.emplace_back(box, word.text, word.confidence);
+        }
+    }
+    return result;
 }

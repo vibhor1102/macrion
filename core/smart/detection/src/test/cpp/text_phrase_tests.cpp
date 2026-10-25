@@ -3,6 +3,7 @@
 #include "detector/matching/text/text_line_candidates.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_dictionary.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_input.hpp"
+#include "detector/matching/text/recognition/paddle_ctc_words.hpp"
 #include "detector/matching/text/detection/paddle_db_crop.hpp"
 
 #include <cmath>
@@ -502,6 +503,54 @@ void bundledLatinLabelsMatchTheRecognitionOutput(const char* dictionaryPath, con
             "The dictionary and recognition tensor widths must agree");
 }
 
+void wordPositionsUseCtcTimeRatherThanEqualCharacterWidths() {
+    const std::vector<smartautoclicker::CtcTextToken> tokens{
+        {"A", 10, 12, .9f}, {" ", 30, 32, .1f}, {"B", 50, 52, .7f},
+    };
+    const auto words = smartautoclicker::paddleCtcWords(tokens, 80, 320, false);
+    require(words.size() == 2 && words[0].text == "A" && words[1].text == "B", "CTC spaces split words");
+    require(std::abs(words[0].right - 84.0 / 320) < 1e-9 &&
+            std::abs(words[1].left - 164.0 / 320) < 1e-9, "CTC alignment determines unequal word extents");
+    require(words[0].left == 0 && words[1].right == 1, "Crop ends bound the first and last words");
+    require(std::abs(words[0].confidence - .9f) < 1e-6 && std::abs(words[1].confidence - .7f) < 1e-6,
+            "Whitespace confidence does not dilute word confidence");
+}
+
+void wordPositionsExcludePaddingAndPreserveLogicalRtlOrder() {
+    const std::vector<smartautoclicker::CtcTextToken> rtl{
+        {"ب", 44, 46, .8f}, {"\xC2\xA0", 54, 56, .9f}, {"ا", 64, 66, .7f},
+    };
+    const auto words = smartautoclicker::paddleCtcWords(rtl, 80, 160, true);
+    require(words.size() == 2 && words[0].text == "ا" && words[1].text == "ب", "Logical RTL text is reversed once");
+    require(words[0].left == .5 && words[0].right == 1 && words[1].left == 0 && words[1].right == .25,
+            "Right-aligned tensor padding must not become crop pixels");
+    const std::vector<smartautoclicker::CtcTextToken> ltr{
+        {"A", 10, 12, .9f}, {" ", 20, 22, .1f}, {"B", 30, 32, .7f},
+    };
+    const auto padded = smartautoclicker::paddleCtcWords(ltr, 80, 160, false);
+    require(std::abs(padded[0].right - .4) < 1e-9 && std::abs(padded[1].left - .65) < 1e-9,
+            "Left-aligned content is mapped through its actual resized width");
+}
+
+void wordPixelExtentsAccountForClockwiseVerticalCrops() {
+    const smartautoclicker::CtcTextWord word{"word", .25, .5, .9f};
+    require(smartautoclicker::paddleCtcWordPixelExtent(word, 101, false) == std::make_pair(25, 51),
+            "Horizontal bounds round outward");
+    require(smartautoclicker::paddleCtcWordPixelExtent(word, 200, true) == std::make_pair(100, 150),
+            "Clockwise crop positions map back along the original vertical axis");
+    require(smartautoclicker::paddleCtcWords({}, 80, 320, false).empty(), "Empty recognition invents no word");
+    require(smartautoclicker::paddleCtcWords({{" ", 1, 2, .5f}}, 80, 320, false).empty(),
+            "Whitespace-only recognition invents no word");
+    for (const auto& invalid : std::vector<std::vector<smartautoclicker::CtcTextToken>>{
+            {{"x", -1, 2, .9f}}, {{"x", 2, 2, .9f}}, {{"x", 1, 81, .9f}},
+            {{"x", 1, 5, .9f}, {"y", 4, 6, .9f}}}) {
+        bool rejected = false;
+        try { smartautoclicker::paddleCtcWords(invalid, 80, 320, false); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "Invalid model alignments must not invent geometry");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -522,6 +571,9 @@ int main(int argc, char** argv) {
         {"recognition confidence", phraseConfidenceIsTheWeakestRecognizedWord},
         {"CTC CRLF and blank labels", dictionaryKeepsCtcBlankRawEntriesAndTrailingSpace},
         {"CTC raw duplicate labels", dictionaryDoesNotTrimOrDeduplicateEntries},
+        {"CTC aligned word extents", wordPositionsUseCtcTimeRatherThanEqualCharacterWidths},
+        {"CTC word padding and RTL", wordPositionsExcludePaddingAndPreserveLogicalRtlOrder},
+        {"CTC vertical word mapping and invalid intervals", wordPixelExtentsAccountForClockwiseVerticalCrops},
         {"CTC resize ceiling and fixed tensor bounds", resizedWidthUsesCeilingAndFixedTensorBounds},
         {"CTC resize dimension overflow", resizedWidthDoesNotOverflowForLargeDimensions},
         {"CTC resize invalid dimensions", resizedWidthRejectsEmptyOrNegativeDimensions},

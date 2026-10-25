@@ -255,6 +255,8 @@ internal class ScreenProofCapabilities(
                 check(blocks.size <= 512) { "Too many OCR blocks; read a smaller region" }
                 val readings = JSONArray()
                 var length = 0
+                var wordCount = 0
+                var wordLength = 0
                 for (block in blocks) {
                     detectionCheckpoint()
                     check(block.confidence.isFinite() && block.confidence in 0.0..1.0 && !block.bounds.isEmpty && region.contains(block.bounds)) {
@@ -262,17 +264,40 @@ internal class ScreenProofCapabilities(
                     }
                     length += block.text.length
                     check(length <= 128_000) { "Too much OCR text; read a smaller region" }
+                    wordCount += block.words.size
+                    check(wordCount <= 4096) { "Too many OCR words; read a smaller region" }
                     if (block.text.isBlank() || block.confidence < minimum) continue
-                    readings.put(JSONObject().put("text", block.text).put("confidence", block.confidence)
+                    val observation = JSONObject().put("text", block.text).put("confidence", block.confidence)
                         .put("left", block.bounds.left).put("top", block.bounds.top)
-                        .put("right", block.bounds.right).put("bottom", block.bounds.bottom))
+                        .put("right", block.bounds.right).put("bottom", block.bounds.bottom)
+                    if (block.words.isNotEmpty()) {
+                        val words = JSONArray()
+                        for (word in block.words) {
+                            detectionCheckpoint()
+                            check(word.words.isEmpty() && word.text.isNotBlank() && word.confidence.isFinite() &&
+                                word.confidence in 0.0..1.0 && !word.bounds.isEmpty && block.bounds.contains(word.bounds)) {
+                                "The OCR engine returned an invalid word observation"
+                            }
+                            wordLength += word.text.length
+                            check(wordLength <= 128_000) { "Too much OCR word text; read a smaller region" }
+                            words.put(JSONObject().put("text", word.text).put("confidence", word.confidence)
+                                .put("left", word.bounds.left).put("top", word.bounds.top)
+                                .put("right", word.bounds.right).put("bottom", word.bounds.bottom))
+                        }
+                        observation.put("words", words)
+                    }
+                    readings.put(observation)
                 }
                 JSONObject().put("width", frame.width).put("height", frame.height).put("blocks", readings)
                     .put("alphabet", alphabet.name.lowercase())
                     .put("numberFormat", number?.numberFormat?.name?.lowercase() ?: "auto")
             }
             detectionCheckpoint()
-            result.toString()
+            result.toString().also {
+                // Messenger transports UTF-16 strings. Fail this read explicitly before
+                // a large word-rich observation can exhaust the shared Binder buffer.
+                check(it.length <= 240_000) { "The OCR observation is too large; read a smaller region" }
+            }
         }
     }
 

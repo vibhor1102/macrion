@@ -48,6 +48,57 @@ class ScreenRawOcrTest {
         } finally { f.close() }
     }
 
+    @Test fun `raw OCR preserves aligned word bounds and word confidence independently of the parent`() = runTest {
+        val f = fixture()
+        try {
+            f.blocks = { listOf(OcrTextBlock("Start battle", Rect(10, 20, 60, 40), .95,
+                listOf(OcrTextBlock("Start", Rect(10, 20, 30, 40), .6), OcrTextBlock("battle", Rect(35, 20, 60, 40), .98)))) }
+            val observation = f.read(JSONObject().put("minConfidence", .9)).getJSONArray("blocks").getJSONObject(0)
+            val words = observation.getJSONArray("words")
+            assertEquals(2, words.length())
+            assertEquals("Start", words.getJSONObject(0).getString("text"))
+            assertEquals(.6, words.getJSONObject(0).getDouble("confidence"), 0.0)
+            assertEquals(30, words.getJSONObject(0).getInt("right"))
+            assertEquals(35, words.getJSONObject(1).getInt("left"))
+            assertEquals(1, f.captures)
+            assertEquals(1, f.releases)
+        } finally { f.close() }
+    }
+
+    @Test fun `invalid aligned words release the picture and do not silently use a parent position`() = runTest {
+        val f = fixture()
+        try {
+            val invalid = listOf(
+                OcrTextBlock("outside", Rect(0, 20, 20, 40), .9),
+                OcrTextBlock("empty bounds", Rect(10, 20, 10, 40), .9),
+                OcrTextBlock("bad confidence", Rect(10, 20, 20, 40), Double.NaN),
+                OcrTextBlock(" ", Rect(10, 20, 20, 40), .9),
+                OcrTextBlock("nested", Rect(10, 20, 20, 40), .9, listOf(OcrTextBlock("child", Rect(10, 20, 20, 40), .9))),
+            )
+            for (word in invalid) {
+                f.blocks = { listOf(OcrTextBlock("block", Rect(10, 20, 60, 40), .9, listOf(word))) }
+                assertTrue(runCatching { f.read() }.isFailure)
+            }
+            assertEquals(invalid.size, f.captures)
+            assertEquals(invalid.size, f.releases)
+        } finally { f.close() }
+    }
+
+    @Test fun `oversized word observations fail before worker transport and later reads recover`() = runTest {
+        val f = fixture()
+        try {
+            val word = OcrTextBlock("word", Rect(10, 20, 20, 40), .9)
+            f.blocks = { List(512) { OcrTextBlock("word ".repeat(8), Rect(10, 20, 60, 40), .9, List(8) { word }) } }
+            val failure = runCatching { f.read() }.exceptionOrNull()
+            assertNotNull(failure)
+            assertTrue(failure!!.message.orEmpty().contains("too large"))
+            assertEquals(1, f.releases)
+            f.blocks = { listOf(OcrTextBlock("word", Rect(10, 20, 20, 40), .9, listOf(word))) }
+            assertEquals(1, f.read().getJSONArray("blocks").length())
+            assertEquals(2, f.releases)
+        } finally { f.close() }
+    }
+
     @Test fun `retained OCR reads use the original picture while live reads observe newer pixels`() = runTest {
         val f = fixture()
         try {

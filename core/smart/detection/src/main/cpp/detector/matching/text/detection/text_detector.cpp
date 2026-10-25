@@ -273,7 +273,8 @@ std::vector<TextDetectorResult> TextDetector::formatResults(
         cv::Mat crop = originalRoi(boundingBox);
 
         // Rotate vertical crops to horizontal for better recognition compatibility.
-        if (crop.rows > crop.cols) {
+        const bool rotated = crop.rows > crop.cols;
+        if (rotated) {
             cv::rotate(crop, crop, cv::ROTATE_90_CLOCKWISE);
             float scaledWidth = static_cast<float>(crop.cols) * (48.f / static_cast<float>(crop.rows));
             if (scaledWidth > 320.f) {
@@ -283,7 +284,7 @@ std::vector<TextDetectorResult> TextDetector::formatResults(
             }
         }
 
-        results.emplace_back(boundingBox, crop);
+        results.emplace_back(boundingBox, crop, rotated);
     }
 
     return results;

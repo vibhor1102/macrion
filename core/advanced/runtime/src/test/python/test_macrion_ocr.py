@@ -50,6 +50,37 @@ class OcrTests(unittest.TestCase):
         self.assertEqual("completed", self.runtime.run(timeout=3)["status"])
         self.assertEqual((20, 25), (self.bridge.requests[-1][2]["x"], self.bridge.requests[-1][2]["y"]))
 
+    def test_word_observations_keep_model_geometry_confidence_and_fixed_capture_ownership(self):
+        first = dict(text="Start", left=10, top=20, right=18, bottom=30, confidence=0.6)
+        second = dict(text="battle", left=19, top=20, right=30, bottom=30, confidence=0.95)
+        self.blocks = [dict(block("Start battle", confidence=0.95), words=[first, second])]
+        with Frame(self.capabilities, "a" * 32, 100, 100) as frame:
+            found = frame.read_text(min_confidence=0.9)[0]
+            self.assertEqual(("Start", "battle"), tuple(word.text for word in found.words))
+            self.assertEqual(Bounds(10, 20, 18, 30), found.words[0].bounds)
+            self.assertEqual(0.6, found.words[0].confidence)  # The cutoff applies to parent blocks.
+            self.assertEqual(0.95, found.confidence)
+            with self.assertRaises(FrozenInstanceError):
+                found.words = ()
+        first["text"] = "changed"
+        self.assertEqual("Start", found.words[0].text)
+        self.runtime.start_routine("Click the observed word", lambda: found.words[0].click(delay_after=0))
+        self.assertEqual("completed", self.runtime.run(timeout=3)["status"])
+        self.assertEqual((14, 25), (self.bridge.requests[-1][2]["x"], self.bridge.requests[-1][2]["y"]))
+        self.assertEqual(["read_text", "release_frame", "tap"], [op for _, op, _ in self.bridge.requests])
+
+    def test_malformed_word_payloads_are_errors_instead_of_invented_positions(self):
+        valid = dict(text="Start", left=10, top=20, right=18, bottom=30, confidence=0.9)
+        invalid = (None, "word", [dict(valid, left=0)], [dict(valid, right=31)], [dict(valid, confidence=2)],
+                   [dict(valid, text=" ")], [dict(valid, words=[valid])], [valid] * 4097,
+                   [dict(valid, text="x" * 128_001)])
+        for words in invalid:
+            self.blocks = [dict(block("Start battle"), words=words)]
+            with self.subTest(type=type(words).__name__), self.assertRaises(CapabilityError):
+                self.screen.read_text()
+        self.blocks = [block("legacy block without alignment")]
+        self.assertEqual((), self.screen.read_text()[0].words)
+
     def test_absence_ambiguous_text_and_zero_are_distinct(self):
         reading = self.screen.read_number()
         self.assertEqual("1,234", reading.text)

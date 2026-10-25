@@ -94,6 +94,7 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("screen observation operations", "macro.screen.", setOf("template", "template_size", "capture", "pixel", "pixels"))
         completion("live pixel channels", "macro.screen.pixel(10, 20).", setOf("red", "green", "blue", "rgb"))
         completion("batched pixel result type", "macro.screen.pixels([(10, 20), (30, 40)])[0].", setOf("red", "green", "blue", "rgb"))
+        completion("raw OCR word observations", "macro.screen.read_text()[0].words[0].", setOf("text", "confidence", "bounds", "center", "click"))
         completion("typed template matching controls", "template = macro.screen.template('ready', method='sqdiff')\ntemplate.",
             setOf("method", "grayscale", "threshold", "rotation", "mask", "scale_x", "scale_y", "offset", "offset_in_pixels", "with_options"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))

@@ -48,13 +48,24 @@ std::vector<TextRecognizerResult> TextMatcher::readText(const ScreenImage& scree
     if (!isInitialized() || !isRoiValidForMatching(screenImage.getRoi(), area)) {
         throw std::invalid_argument("Raw OCR requires initialized models and an area inside the screen");
     }
-    auto results = recognizeText(screenImage, area, modelId);
+    auto results = recognizeText(screenImage, area, modelId, true);
     if (results.size() > 512) throw std::runtime_error("Too many OCR blocks; read a smaller screen region");
     size_t textBytes = 0;
+    size_t wordCount = 0;
     for (auto& result : results) {
         textBytes += result.text.size();
         if (textBytes > 128 * 1024) throw std::runtime_error("Too much OCR text; read a smaller screen region");
         result.boundingBox &= cv::Rect(0, 0, area.width, area.height);
+        wordCount += result.words.size();
+        if (wordCount > 4096) throw std::runtime_error("Too many OCR words; read a smaller screen region");
+        for (auto& word : result.words) {
+            word.boundingBox &= result.boundingBox;
+            word.boundingBox.x += area.x;
+            word.boundingBox.y += area.y;
+        }
+        result.words.erase(std::remove_if(result.words.begin(), result.words.end(), [](const TextRecognizerResult& word) {
+            return word.text.empty() || word.boundingBox.empty();
+        }), result.words.end());
         result.boundingBox.x += area.x;
         result.boundingBox.y += area.y;
     }
@@ -171,7 +182,8 @@ bool TextMatcher::isRoiValidForMatching(const cv::Rect& screenRoi, const cv::Rec
 std::vector<TextRecognizerResult> TextMatcher::recognizeText(
         const ScreenImage& screenImage,
         const cv::Rect& detectionArea,
-        const std::string& recognitionModelId
+        const std::string& recognitionModelId,
+        bool includeWordPositions
 ) {
     // Get the region of interest within the screen image and convert to RGB
     cv::Mat screenCrop = screenImage.cropColor(detectionArea);
@@ -187,7 +199,7 @@ std::vector<TextRecognizerResult> TextMatcher::recognizeText(
     auto detectorResults = textLocator->detectText(rgbScreenCrop);
 
     // Recognize the text in the regions detected
-    return textRecognizer->recognizeText(recognitionModelId, detectorResults);
+    return textRecognizer->recognizeText(recognitionModelId, detectorResults, includeWordPositions);
 }
 
 float TextMatcher::bestSubstringSimilarity(const std::string& recognized, const std::string& target, float minSimilarity) {

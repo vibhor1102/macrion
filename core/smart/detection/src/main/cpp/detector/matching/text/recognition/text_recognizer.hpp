@@ -53,7 +53,8 @@ namespace smartautoclicker {
          */
         std::vector<TextRecognizerResult> recognizeText(
                 const std::string& recognitionModelId,
-                const std::vector<TextDetectorResult>& detectionResults);
+                const std::vector<TextDetectorResult>& detectionResults,
+                bool includeWordPositions = false);
 
     private:
 
@@ -101,6 +102,9 @@ namespace smartautoclicker {
                 const std::vector<std::string>& dictionary,
                 const cv::Rect& boundingBox,
                 bool isRtlAlphabet,
+                int resizedWidth,
+                bool rotatedClockwise,
+                bool includeWordPositions,
                 const ncnn::Mat& output);
     };
 

@@ -30,6 +30,31 @@
 
 using namespace smartautoclicker;
 
+namespace {
+    jobject newNativeTextBlock(JNIEnv* env, jclass type, jmethodID constructor, const TextRecognizerResult& block) {
+        auto bytes = env->NewByteArray(static_cast<jsize>(block.text.size()));
+        if (!bytes) return nullptr;
+        env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(block.text.size()),
+            reinterpret_cast<const jbyte*>(block.text.data()));
+        if (env->ExceptionCheck()) { env->DeleteLocalRef(bytes); return nullptr; }
+        auto words = env->NewObjectArray(static_cast<jsize>(block.words.size()), type, nullptr);
+        if (!words) { env->DeleteLocalRef(bytes); return nullptr; }
+        for (size_t i = 0; i < block.words.size(); ++i) {
+            auto word = newNativeTextBlock(env, type, constructor, block.words[i]);
+            if (!word) { env->DeleteLocalRef(words); env->DeleteLocalRef(bytes); return nullptr; }
+            env->SetObjectArrayElement(words, static_cast<jsize>(i), word);
+            env->DeleteLocalRef(word);
+            if (env->ExceptionCheck()) { env->DeleteLocalRef(words); env->DeleteLocalRef(bytes); return nullptr; }
+        }
+        auto item = env->NewObject(type, constructor, bytes, block.boundingBox.x, block.boundingBox.y,
+            block.boundingBox.x + block.boundingBox.width, block.boundingBox.y + block.boundingBox.height,
+            static_cast<jdouble>(block.confidence), words);
+        env->DeleteLocalRef(words);
+        env->DeleteLocalRef(bytes);
+        return item;
+    }
+}
+
 extern "C" {
 
     JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_readTextNative(
@@ -53,20 +78,12 @@ extern "C" {
         env->ReleaseStringUTFChars(modelId, model);
         auto type = env->FindClass("io/github/vibhor1102/macrion/core/detection/NativeTextBlock");
         if (!type) return nullptr;
-        auto constructor = env->GetMethodID(type, "<init>", "([BIIIID)V");
+        auto constructor = env->GetMethodID(type, "<init>", "([BIIIID[Lio/github/vibhor1102/macrion/core/detection/NativeTextBlock;)V");
         if (!constructor) { env->DeleteLocalRef(type); return nullptr; }
         auto output = env->NewObjectArray(static_cast<jsize>(blocks.size()), type, nullptr);
         if (!output) { env->DeleteLocalRef(type); return nullptr; }
         for (size_t i = 0; i < blocks.size(); ++i) {
-            const auto& block = blocks[i];
-            auto bytes = env->NewByteArray(static_cast<jsize>(block.text.size()));
-            if (!bytes) { env->DeleteLocalRef(type); return nullptr; }
-            env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(block.text.size()),
-                reinterpret_cast<const jbyte*>(block.text.data()));
-            auto item = env->NewObject(type, constructor, bytes, block.boundingBox.x, block.boundingBox.y,
-                block.boundingBox.x + block.boundingBox.width, block.boundingBox.y + block.boundingBox.height,
-                static_cast<jdouble>(block.confidence));
-            env->DeleteLocalRef(bytes);
+            auto item = newNativeTextBlock(env, type, constructor, blocks[i]);
             if (!item) { env->DeleteLocalRef(type); return nullptr; }
             env->SetObjectArrayElement(output, static_cast<jsize>(i), item);
             env->DeleteLocalRef(item);

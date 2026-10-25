@@ -15,6 +15,7 @@ class TextMatch:
     confidence: float
     bounds: Bounds
     _click: object = field(repr=False, compare=False)
+    words: tuple["TextMatch", ...] = ()
 
     @property
     def center(self):
@@ -146,7 +147,7 @@ def read(capabilities, target, region, alphabet, min_confidence, layout, *, fram
         raw = result["blocks"]
         if not isinstance(raw, list) or len(raw) > 512:
             raise ValueError("Invalid OCR block list")
-        blocks, length = [], 0
+        blocks, length, word_count, word_length = [], 0, 0, 0
         for item in raw:
             text = item["text"]
             if not isinstance(text, str) or not text.strip():
@@ -165,7 +166,27 @@ def read(capabilities, target, region, alphabet, min_confidence, layout, *, fram
                 if not (area["left"] <= bounds.left < bounds.right <= area["right"] and
                         area["top"] <= bounds.top < bounds.bottom <= area["bottom"]):
                     raise ValueError("OCR returned out-of-region bounds")
-            blocks.append(TextMatch(text, confidence, bounds, capabilities.click_point))
+            raw_words = item.get("words", [])
+            if not isinstance(raw_words, list):
+                raise ValueError("Invalid OCR word list")
+            word_count += len(raw_words)
+            if word_count > 4096:
+                raise ValueError("Too many OCR words")
+            words = []
+            for word in raw_words:
+                word_text = word["text"]
+                if not isinstance(word_text, str) or not word_text.strip() or word.get("words", []) != []:
+                    raise ValueError("Invalid OCR word")
+                word_length += len(word_text)
+                if word_length > 128_000:
+                    raise ValueError("Too much OCR word text")
+                word_confidence = _finite(word["confidence"], "OCR word confidence", 0, 1)
+                word_bounds = Bounds(word["left"], word["top"], word["right"], word["bottom"])
+                if not (bounds.left <= word_bounds.left < word_bounds.right <= bounds.right and
+                        bounds.top <= word_bounds.top < word_bounds.bottom <= bounds.bottom):
+                    raise ValueError("OCR returned word bounds outside their text block")
+                words.append(TextMatch(word_text, word_confidence, word_bounds, capabilities.click_point))
+            blocks.append(TextMatch(text, confidence, bounds, capabilities.click_point, tuple(words)))
         lines = _lines(blocks, recognized_alphabet == "arabic")
         return [block for line in lines for block in line], "\n".join(" ".join(b.text for b in line) for line in lines), saved_format
     except (KeyError, TypeError, ValueError, OverflowError) as error:

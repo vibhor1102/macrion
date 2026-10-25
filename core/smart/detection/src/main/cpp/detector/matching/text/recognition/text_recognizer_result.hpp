@@ -19,6 +19,7 @@
 #define MACRION_TEXT_RECOGNIZER_RESULT_HPP
 
 #include <opencv2/core.hpp>
+#include <vector>
 
 namespace smartautoclicker {
 
@@ -37,6 +38,8 @@ namespace smartautoclicker {
         std::string text;
         /** Confidence of the result. */
         float confidence = 0;
+        /** Model-aligned word extents; empty for a word leaf or unavailable alignment. */
+        std::vector<TextRecognizerResult> words;
     };
 
 }

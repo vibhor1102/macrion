@@ -191,6 +191,9 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("with macro.screen.capture() as frame:\n    for text in frame.read_text():\n        text.")
         record("Sora raw TextMatch properties and input", completions().map { it.label.toString() }
             .containsAll(listOf("text", "confidence", "bounds", "center", "click")))
+        source("with macro.screen.capture() as frame:\n    word = frame.read_text()[0].words[0]\n    word.")
+        record("Sora aligned word observation properties and input", completions().map { it.label.toString() }
+            .containsAll(listOf("text", "confidence", "bounds", "center", "click")))
         source("macro.screen.read_number(number_format=")
         awaitEditor { intelligence.lastHint.signature?.contains("number_format") == true }
         record("Sora number reading format help", intelligence.lastHint.signature?.contains("number_format") == true)

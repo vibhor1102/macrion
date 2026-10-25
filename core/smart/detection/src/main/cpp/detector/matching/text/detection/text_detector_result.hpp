@@ -28,12 +28,15 @@ namespace smartautoclicker {
      */
     struct TextDetectorResult {
         TextDetectorResult() = default;
-        TextDetectorResult(const cv::Rect& box, cv::Mat boxCrop) : boundingBox(box), crop(std::move(boxCrop)) {}
+        TextDetectorResult(const cv::Rect& box, cv::Mat boxCrop, bool rotated = false)
+            : boundingBox(box), crop(std::move(boxCrop)), rotatedClockwise(rotated) {}
 
         /** Box around detected text. */
         cv::Rect boundingBox;
         /** RGB view of the text within the screenCrop. */
         cv::Mat crop;
+        /** Vertical crops are turned clockwise before recognition. */
+        bool rotatedClockwise = false;
     };
 
 }

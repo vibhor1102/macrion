@@ -223,6 +223,10 @@ class PixelColor:
 class TextMatch:
     """One OCR block from a fixed observation. Confidence is recognition confidence, not string similarity."""
     @property
+    def words(self) -> tuple[TextMatch, ...]:
+        """Immutable recognized words in this block, in logical text order. Bounds estimate word extents from the model's character alignment, including padding, RTL and rotated vertical crops. Empty when no usable alignment exists. Word confidence is independent of its parent block's confidence; raw reading filters apply to the parent blocks."""
+        ...
+    @property
     def text(self) -> str: ...
     @property
     def confidence(self) -> float: ...
