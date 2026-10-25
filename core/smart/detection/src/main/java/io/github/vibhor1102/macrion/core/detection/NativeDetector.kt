@@ -116,6 +116,7 @@ class NativeDetector private constructor() : ImageDetector {
         similarity: Double, colorTolerance: Double?, limit: Int,
         method: ImageMatchMethod, grayscale: Boolean,
         mask: ImageMatchMask?,
+        threshold: Double,
     ): List<DetectionResult> {
         check(!isClosed) { "The image detector is closed" }
         require(conditionWidth > 0 && conditionHeight > 0 && conditionWidth.toLong() * conditionHeight <= 4L * 1024 * 1024)
@@ -123,10 +124,12 @@ class NativeDetector private constructor() : ImageDetector {
         require(colorTolerance == null || colorTolerance.isFinite() && colorTolerance in 0.0..100.0)
         require(limit in 1..256)
         require(mask == null || !mask.bitmap.isRecycled) { "The image mask has been recycled" }
+        require(threshold.isFinite() && threshold in 0.0..255.0) { "Template threshold must be from 0 to 255" }
+        require(mask == null || mask.threshold.isFinite() && mask.threshold in 0.0..255.0) { "Mask threshold must be from 0 to 255" }
         val values = checkNotNull(findImagesNative(conditionBitmap, conditionWidth, conditionHeight,
             detectionArea.left, detectionArea.top, detectionArea.width(), detectionArea.height(),
             similarity, colorTolerance ?: -1.0, limit, method.nativeId, grayscale,
-            mask?.bitmap, mask?.grayscale ?: false)) { "The image engine did not return search results" }
+            mask?.bitmap, mask?.grayscale ?: false, threshold, mask?.threshold ?: 0.0)) { "The image engine did not return search results" }
         check(values.size % 5 == 0) { "Invalid native image search results" }
         return (values.indices step 5).map { offset ->
             val left = values[offset].toInt()
@@ -278,6 +281,8 @@ class NativeDetector private constructor() : ImageDetector {
         method: Int, grayscale: Boolean,
         mask: Bitmap?,
         maskGrayscale: Boolean,
+        threshold: Double,
+        maskThreshold: Double,
     ): DoubleArray?
 
     /**

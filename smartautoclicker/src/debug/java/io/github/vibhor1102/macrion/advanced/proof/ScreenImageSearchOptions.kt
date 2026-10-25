@@ -12,9 +12,20 @@ internal data class ScreenImageSearchOptions(
     val target: String, val frameId: String?, val width: Int, val height: Int, val region: Rect,
     val similarity: Double, val colorTolerance: Double?, val limit: Int,
     val method: ImageMatchMethod = ImageMatchMethod.CCOEFF, val grayscale: Boolean = false,
+    val threshold: Double = 0.0,
 )
 
 internal data class ScreenTemplateGeometry(val width: Int, val height: Int, val layout: ScreenLayoutMapping)
+
+/** A template-only binary cutoff; zero disables it, positive fractions still activate it. */
+internal fun resolveScreenImageThreshold(args: JSONObject): Double {
+    if (!args.has("threshold")) return 0.0
+    val value = args.get("threshold")
+    require(value is Number && value.toDouble().isFinite() && value.toDouble() in 0.0..255.0) {
+        "Template threshold must be a finite number from 0 to 255."
+    }
+    return value.toDouble()
+}
 
 /** Inspection and matching must use the same scaling, rounding and size limits. No pixels are captured here. */
 internal fun resolveScreenTemplateGeometry(
@@ -58,7 +69,7 @@ internal fun resolveScreenImageSearch(
 ): ScreenImageSearchOptions {
     require(args.keys().asSequence().toSet().let { keys ->
         setOf("target", "similarity", "scale", "color_tolerance", "limit").all { it in keys } &&
-            keys.all { it in setOf("target", "similarity", "scale", "scale_x", "scale_y", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale", "mask") }
+            keys.all { it in setOf("target", "similarity", "scale", "scale_x", "scale_y", "color_tolerance", "limit", "frame", "region", "layout", "method", "grayscale", "mask", "threshold") }
     }) { "Unsupported image search options." }
     fun number(key: String): Double {
         val value = args.get(key)
@@ -87,5 +98,6 @@ internal fun resolveScreenImageSearch(
     val region = if (args.has("region")) actualScreenRegion(args.get("region"), frameWidth, frameHeight)
         else size.layout.region(geometry?.searchArea?.let { Rect(it.left, it.top, it.right, it.bottom) }, referenceWidth, referenceHeight)
     // A valid region too small for this template is ordinary absence, handled before native matching.
-    return ScreenImageSearchOptions(target, frame, size.width, size.height, region, similarity, color, limit, method, grayscale)
+    return ScreenImageSearchOptions(target, frame, size.width, size.height, region, similarity, color, limit, method, grayscale,
+        resolveScreenImageThreshold(args))
 }

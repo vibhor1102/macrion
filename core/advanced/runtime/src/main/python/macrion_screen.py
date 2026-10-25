@@ -239,6 +239,7 @@ class Template:
     scale_y: float | None = None
     offset: tuple[float, float] | None = None
     offset_in_pixels: bool = False
+    threshold: float = 0.0
 
     def __post_init__(self):
         if not isinstance(self.resource, str) or not self.resource:
@@ -264,15 +265,17 @@ class Template:
             object.__setattr__(self, "offset", tuple(_finite(value, "Click offset", -math.inf, math.inf) for value in self.offset))
         if type(self.offset_in_pixels) is not bool:
             raise ValueError("offset_in_pixels must be a boolean")
+        _finite(self.threshold, "Template threshold", 0, 255)
 
     def with_options(self, *, similarity=_UNSET, scale=_UNSET, color_tolerance=_UNSET, layout=_UNSET, method=_UNSET,
-                     grayscale=_UNSET, mask=_UNSET, scale_x=_UNSET, scale_y=_UNSET, offset=_UNSET, offset_in_pixels=_UNSET):
+                     grayscale=_UNSET, mask=_UNSET, scale_x=_UNSET, scale_y=_UNSET, offset=_UNSET, offset_in_pixels=_UNSET,
+                     threshold=_UNSET):
         """Create a variant; scale resets both axes unless explicitly overridden here."""
         values = {key: value for key, value in (
             ("similarity", similarity), ("scale", scale), ("color_tolerance", color_tolerance), ("layout", layout),
             ("method", method), ("grayscale", grayscale), ("mask", mask),
             ("scale_x", scale_x), ("scale_y", scale_y), ("offset", offset),
-            ("offset_in_pixels", offset_in_pixels)) if value is not _UNSET}
+            ("offset_in_pixels", offset_in_pixels), ("threshold", threshold)) if value is not _UNSET}
         if scale is not _UNSET:
             # Like Macrorify's scale(s), setting uniform scale resets both axes.
             # Explicit axes in this same call override the uniform value.
@@ -350,11 +353,13 @@ def _image_options(capabilities, template, region, limit, dimensions, default_la
         value = getattr(template, key)
         if value is not None:
             options[key] = float(value)
+    if template.threshold != 0:
+        options["threshold"] = float(template.threshold)
     if include_mask and template.mask is not None:
         mask = template.mask if isinstance(template.mask, Template) else Template(template.mask)
         geometry = _image_options(capabilities, mask, None, 1, dimensions, default_layout, include_mask=False)
         options["mask"] = {key: geometry[key] for key in ("target", "scale", "layout") if geometry[key] is not None}
-        options["mask"].update({key: geometry[key] for key in ("scale_x", "scale_y") if key in geometry})
+        options["mask"].update({key: geometry[key] for key in ("scale_x", "scale_y", "threshold") if key in geometry})
         options["mask"]["grayscale"] = mask.grayscale
     return options
 
@@ -663,7 +668,7 @@ class Screen(_TextReader):
         return read(self._capabilities, target, region, alphabet, min_confidence, layout)
 
     def template(self, resource, *, similarity=0.7, scale=1.0, color_tolerance=None, layout=None, method="ccoeff",
-                 grayscale=False, mask=None, scale_x=None, scale_y=None, offset=None, offset_in_pixels=False):
+                 grayscale=False, mask=None, scale_x=None, scale_y=None, offset=None, offset_in_pixels=False, threshold=0):
         """Configure reusable image defaults: ccoeff/ccorr/sqdiff and optional grayscale.
 
         Color-preserving CCOEFF is the default. Every accepted score is higher
@@ -674,10 +679,12 @@ class Screen(_TextReader):
         Black mask pixels are fully ignored, including during HSV verification.
         offset=(dx, dy) changes only the result's click_point; distances use the
         chosen Layout or macro reference unless offset_in_pixels=True.
+        threshold=0 disables binary preprocessing. A positive cutoff up to 255
+        applies after resizing and optional grayscale, to template pixels only.
         """
         self._capabilities.require_owned_target(resource)
         return Template(resource, similarity, scale, color_tolerance, layout, method, grayscale, mask, scale_x, scale_y,
-                        offset, offset_in_pixels)
+                        offset, offset_in_pixels, threshold)
 
     def template_size(self, image, *, scale=_UNSET, layout=_UNSET):
         """Inspect matcher width/height in actual pixels, including layout and scale, without capture."""

@@ -67,7 +67,7 @@ namespace smartautoclicker {
         static std::vector<ImageSearchHit> findImages(
                 const ScreenImage& screen, const ConditionImage& condition,
                 const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale,
-                const cv::Mat& mask);
+                const cv::Mat& mask, double threshold);
 
     };
 }

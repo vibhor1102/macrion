@@ -188,6 +188,28 @@ class ImageSearchTests(unittest.TestCase):
                     self.screen.template("ready", **{key: value})
         self.assertEqual([], self.bridge.requests)
 
+    def test_threshold_variants_are_independent_template_only_controls(self):
+        template = self.screen.template("ready", threshold=127.9, mask=Template("done", grayscale=True, threshold=0.5))
+        self.screen.find(template)
+        self.assertEqual(127.9, self.bridge.requests[-1][2]["threshold"])
+        self.assertEqual(dict(target="done", scale=1.0, grayscale=True, threshold=0.5), self.bridge.requests[-1][2]["mask"])
+        with self.screen.capture() as frame:
+            count = len(self.bridge.requests)
+            frame.find(template)
+            self.assertEqual(count + 1, len(self.bridge.requests))
+            self.assertEqual(127.9, self.bridge.requests[-1][2]["threshold"])
+        self.screen.find(template.with_options(threshold=0))
+        self.assertNotIn("threshold", self.bridge.requests[-1][2])
+        self.assertEqual(0.5, self.bridge.requests[-1][2]["mask"]["threshold"])
+        self.assertEqual(127.9, template.threshold)
+        self.assertFalse(template.grayscale)
+
+    def test_invalid_thresholds_fail_before_capture_or_matching(self):
+        for value in (True, "127", None, -1, 256, float("nan"), float("inf"), 10 ** 1000):
+            with self.subTest(threshold=repr(value)), self.assertRaises(ValueError):
+                self.screen.template("ready", threshold=value)
+        self.assertEqual([], self.bridge.requests)
+
     def test_invalid_or_unknown_masks_never_reach_host_matching(self):
         for value in ("", False, 1, [], {}, object()):
             with self.subTest(mask=repr(value)), self.assertRaises(ValueError):

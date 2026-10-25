@@ -17,8 +17,9 @@
 #include <android/log.h>
 #include <android/bitmap.h>
 #include <memory>
+#include <cmath>
 #include <stdexcept>
-#include <opencv2/imgproc/imgproc_c.h>
+#include <opencv2/imgproc.hpp>
 
 #include "../logs/log.h"
 #include "../utils/roi.h"
@@ -93,18 +94,25 @@ ColorMatchingResult* Detector::detectColor(int colorCondition, const cv::Rect& r
 std::vector<ImageSearchHit> Detector::findImages(
         std::unique_ptr<cv::Mat> conditionMat, int width, int height,
         const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale,
-        std::unique_ptr<cv::Mat> maskMat, bool maskGrayscale) {
+        std::unique_ptr<cv::Mat> maskMat, bool maskGrayscale, double threshold, double maskThreshold) {
     if (!conditionMat || conditionMat->empty() || width <= 0 || height <= 0) {
         throw std::invalid_argument("Invalid image template dimensions");
     }
     conditionImage->processNewData(std::move(conditionMat), width, height);
     ConditionImage mask;
+    cv::Mat maskPixels;
+    if (!std::isfinite(maskThreshold) || maskThreshold < 0 || maskThreshold > 255) {
+        throw std::invalid_argument("Invalid mask threshold");
+    }
     if (maskMat) {
         if (maskMat->empty()) throw std::invalid_argument("The image mask has no pixels");
         mask.processNewData(std::move(maskMat), width, height);
+        const auto& source = maskGrayscale ? mask.getGrayMat() : mask.getColorMat();
+        if (maskThreshold > 0) cv::threshold(source, maskPixels, maskThreshold, 255, cv::THRESH_BINARY);
+        else maskPixels = source;
     }
     return TemplateMatcher::findImages(*screenImage, *conditionImage, area, similarity, colorTolerance, limit, method,
-                                      grayscale, maskGrayscale && !mask.empty() ? mask.getGrayMat() : mask.getColorMat());
+                                      grayscale, maskPixels, threshold);
 }
 
 TextMatchingResult* Detector::detectText(const char* textCondition, const char* recognitionModelId, const cv::Rect& roi, int threshold) {

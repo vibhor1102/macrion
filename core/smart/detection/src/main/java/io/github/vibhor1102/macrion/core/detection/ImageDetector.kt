@@ -76,6 +76,9 @@ interface ImageDetector : AutoCloseable {
      * A mask is scaled to the already-validated template dimensions; its own
      * preprocessing applies first. RGB-black excludes every matching channel
      * and HSV sample regardless of mask alpha. Empty selections are errors.
+     * Threshold 0 disables binary preprocessing; positive values through 255
+     * apply to template channels after sizing/grayscale, never to the screen.
+     * Optional HSV verification continues using original template colors.
      */
     fun findImages(
         conditionBitmap: Bitmap,
@@ -88,6 +91,7 @@ interface ImageDetector : AutoCloseable {
         method: ImageMatchMethod = ImageMatchMethod.CCOEFF,
         grayscale: Boolean = false,
         mask: ImageMatchMask? = null,
+        threshold: Double = 0.0,
     ): List<DetectionResult> = throw UnsupportedOperationException("Scored image search is unavailable")
 
     /**

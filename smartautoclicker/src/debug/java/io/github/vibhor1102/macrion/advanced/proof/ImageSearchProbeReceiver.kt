@@ -149,9 +149,99 @@ class ImageSearchProbeReceiver : BroadcastReceiver() {
             runMatchingMethodChecks(detector, ::record)
             runMaskChecks(detector, ::record)
             runAxisScaleChecks(detector, ::record)
+            runThresholdChecks(detector, ::record)
         } finally {
             frames.close(); detector.close(); pattern.recycle(); flat.recycle(); screen.recycle()
         }
+    }
+
+    /** Template-only cutoffs, preprocessing order and immutable owned pixels. */
+    private fun runThresholdChecks(detector: ImageDetector, record: (String, Boolean) -> Unit) {
+        val owned = mutableListOf<Bitmap>()
+        fun image(width: Int, height: Int, color: Int = Color.BLACK) = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(color); owned.add(this) }
+        fun picture(bitmap: Bitmap, block: () -> Unit) {
+            detector.setScreenBitmap(bitmap, "synthetic:threshold")
+            try { block() } finally { detector.releaseScreenBitmap(bitmap) }
+        }
+        try {
+            val cutoff = image(2, 1).apply {
+                setPixel(0, 0, Color.rgb(127, 127, 127)); setPixel(1, 0, Color.rgb(128, 128, 128))
+            }
+            val binary = image(2, 1).apply { setPixel(1, 0, Color.WHITE) }
+            picture(binary) {
+                for (value in listOf(127.0, 127.9)) record("threshold=$value preserves fractional cutoff without rounding up",
+                    detector.findImages(cutoff, 2, 1, Rect(0, 0, 2, 1), 0.999, null, 1,
+                        ImageMatchMethod.SQDIFF, false, threshold = value).size == 1)
+                record("values equal to the cutoff become zero", detector.findImages(cutoff, 2, 1,
+                    Rect(0, 0, 2, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, false, threshold = 128.0).isEmpty())
+            }
+            val color = image(1, 1, Color.rgb(100, 200, 80))
+            val green = image(1, 1, Color.GREEN)
+            picture(green) {
+                record("color threshold acts per channel without implicitly enabling grayscale", detector.findImages(color, 1, 1,
+                    Rect(0, 0, 1, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, false, threshold = 127.0).size == 1)
+            }
+            val raw = image(1, 1, Color.rgb(30, 230, 40))
+            picture(raw) {
+                val normalization = sqrt(130050.0 * 120425.0)
+                val base = 1.0 - 3125.0 / normalization
+                val hit = detector.findImages(color, 1, 1, Rect(0, 0, 1, 1), 0.1, null, 1,
+                    ImageMatchMethod.SQDIFF, false, threshold = 127.9).single()
+                record("threshold leaves screenshot channels unchanged", abs(hit.confidenceRate - base * base * base) < 0.0001)
+            }
+            picture(color) {
+                record("extra HSV verification still compares original template colors", detector.findImages(color, 1, 1,
+                    Rect(0, 0, 1, 1), 0.1, 0.0, 1, ImageMatchMethod.CCORR, false, threshold = 127.0).size == 1)
+                record("later searches retain original pixels after thresholding", detector.findImages(color, 1, 1,
+                    Rect(0, 0, 1, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, false).size == 1)
+            }
+            record("thresholding never mutates owned template bitmaps", color.getPixel(0, 0) == Color.rgb(100, 200, 80))
+            val averaged = image(2, 2).apply {
+                setPixel(1, 0, Color.rgb(200, 200, 200)); setPixel(1, 1, Color.rgb(200, 200, 200))
+            }
+            val black = image(1, 1)
+            picture(black) {
+                record("resizing precedes binary thresholding", detector.findImages(averaged, 1, 1,
+                    Rect(0, 0, 1, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, false, threshold = 100.0).size == 1)
+                val whiteMask = image(1, 1, Color.WHITE)
+                record("cutoff 255 thresholds alpha as well as RGB", detector.findImages(color, 1, 1,
+                    Rect(0, 0, 1, 1), 0.1, null, 1, ImageMatchMethod.CCORR, false, ImageMatchMask(whiteMask), 255.0).isEmpty())
+            }
+            val colors = image(2, 1, Color.RED).apply { setPixel(1, 0, Color.GREEN) }
+            picture(binary) {
+                record("grayscale conversion precedes the cutoff", detector.findImages(colors, 2, 1,
+                    Rect(0, 0, 2, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, true, threshold = 100.0).size == 1)
+                var flatRejected = false
+                try { detector.findImages(colors, 2, 1, Rect(0, 0, 2, 1), 0.7, null, 1, threshold = 255.0) }
+                catch (error: RuntimeException) { flatRejected = error.message?.contains("CCOEFF requires image detail") == true }
+                record("CCOEFF checks variation after thresholding", flatRejected)
+            }
+            val dark = image(2, 1, Color.rgb(1, 1, 1)).apply { setPixel(1, 0, Color.rgb(2, 2, 2)) }
+            picture(dark) {
+                record("exactly zero disables thresholding", detector.findImages(dark, 2, 1,
+                    Rect(0, 0, 2, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, false, threshold = 0.0).size == 1)
+                record("positive fractions below one still activate thresholding", detector.findImages(dark, 2, 1,
+                    Rect(0, 0, 2, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, false, threshold = 0.5).isEmpty())
+            }
+            val faintMask = image(1, 1, Color.rgb(0, 0, 1))
+            picture(color) {
+                record("mask threshold is independent of parent preprocessing", detector.findImages(color, 1, 1,
+                    Rect(0, 0, 1, 1), 0.999, null, 1, ImageMatchMethod.SQDIFF, false,
+                    ImageMatchMask(faintMask, threshold = 0.5)).size == 1)
+                for (mask in listOf(ImageMatchMask(faintMask, threshold = 1.0),
+                        ImageMatchMask(faintMask, grayscale = true, threshold = 0.5))) {
+                    var emptyRejected = false
+                    try { detector.findImages(color, 1, 1, Rect(0, 0, 1, 1), 0.7, null, 1,
+                        ImageMatchMethod.SQDIFF, false, mask) }
+                    catch (error: RuntimeException) { emptyRejected = error.message?.contains("excludes every pixel") == true }
+                    record("mask grayscale=${mask.grayscale} cutoff=${mask.threshold} fully excludes black including alpha", emptyRejected)
+                }
+                record("threshold failures release mask pins and preserve its pixels", faintMask.getPixel(0, 0) == Color.rgb(0, 0, 1) &&
+                    detector.findImages(color, 1, 1, Rect(0, 0, 1, 1), 0.999, null, 1,
+                        ImageMatchMethod.SQDIFF, false, ImageMatchMask(faintMask)).size == 1)
+            }
+        } finally { owned.forEach { it.recycle() } }
     }
 
     /** Axis replacement and portable sizing must reach the existing native resizer unchanged. */

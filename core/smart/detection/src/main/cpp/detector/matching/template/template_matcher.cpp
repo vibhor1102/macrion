@@ -163,16 +163,22 @@ double TemplateMatcher::getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& 
 std::vector<ImageSearchHit> TemplateMatcher::findImages(
         const ScreenImage& screen, const ConditionImage& condition,
         const cv::Rect& area, double similarity, double colorTolerance, int limit, int method, bool grayscale,
-        const cv::Mat& mask) {
+        const cv::Mat& mask, double threshold) {
     if (!std::isfinite(similarity) || similarity <= 0 || similarity > 1 ||
         !std::isfinite(colorTolerance) || (colorTolerance != -1 && (colorTolerance < 0 || colorTolerance > 100)) ||
-        limit < 1 || limit > 256 || method < 0 || method > 2) {
+        limit < 1 || limit > 256 || method < 0 || method > 2 ||
+        !std::isfinite(threshold) || threshold < 0 || threshold > 255) {
         throw std::invalid_argument("Invalid image search acceptance options");
     }
     if (!isRoiValidForMatching(screen.getRoi(), condition.getRoi(), area)) {
         return {};
     }
-    const auto& pattern = grayscale ? condition.getGrayMat() : condition.getColorMat();
+    const auto& original = grayscale ? condition.getGrayMat() : condition.getColorMat();
+    cv::Mat pattern;
+    // Threshold only matching pixels, after sizing/grayscale. Use a separate
+    // output so cached colors, the owned bitmap and later searches stay intact.
+    if (threshold > 0) cv::threshold(original, pattern, threshold, 255, cv::THRESH_BINARY);
+    else pattern = original;
     cv::Mat selection;
     if (!mask.empty()) {
         if (mask.size() != pattern.size() || mask.depth() != CV_8U || (mask.channels() != 1 && mask.channels() != 4)) {

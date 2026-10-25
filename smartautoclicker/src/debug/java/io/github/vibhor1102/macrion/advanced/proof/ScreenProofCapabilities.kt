@@ -308,8 +308,8 @@ internal class ScreenProofCapabilities(
         if (!arguments.has("mask") || arguments.isNull("mask")) return null
         val mask = arguments.get("mask") as? JSONObject ?: throw IllegalArgumentException("A mask needs image geometry")
         val keys = mask.keys().asSequence().toSet()
-        require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "scale_x", "scale_y", "layout", "grayscale") }) {
-            "A mask accepts an owned target, scale and optional axis scales, layout or grayscale"
+        require(keys.containsAll(setOf("target", "scale")) && keys.all { it in setOf("target", "scale", "scale_x", "scale_y", "layout", "grayscale", "threshold") }) {
+            "A mask accepts an owned target, scale and optional axis scales, layout, grayscale or threshold"
         }
         val bitmap = ownedImage(mask)
         val grayscale = if (mask.has("grayscale")) {
@@ -320,7 +320,7 @@ internal class ScreenProofCapabilities(
         require(size.width == imageWidth && size.height == imageHeight) {
             "The transformed mask must have the same width and height as its image template"
         }
-        return ImageMatchMask(bitmap, grayscale)
+        return ImageMatchMask(bitmap, grayscale, resolveScreenImageThreshold(mask))
     }
 
     private suspend fun templateSize(arguments: JSONObject): String = withContext(nativeDispatcher) {
@@ -351,7 +351,7 @@ internal class ScreenProofCapabilities(
         val options = search.options
         val results = if (options.region.width() < options.width || options.region.height() < options.height) emptyList()
             else engine.findImages(search.target, options.width, options.height, options.region,
-                options.similarity, options.colorTolerance, options.limit, options.method, options.grayscale, search.mask)
+                options.similarity, options.colorTolerance, options.limit, options.method, options.grayscale, search.mask, options.threshold)
         check(results.size <= options.limit) { "The engine returned too many image results." }
         val hits = JSONArray()
         for (result in results) {

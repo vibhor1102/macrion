@@ -67,6 +67,13 @@ class TemplateSizeTests(unittest.TestCase):
             frame.template_size(image)
             self.assertEqual(expected, {key: value for key, value in self.bridge.requests[-1][2].items() if key != "frame"})
 
+    def test_thresholds_do_not_change_dimensions_and_mask_preprocessing_is_preflighted(self):
+        template = self.screen.template("ready", threshold=127.9, mask=Template("done", threshold=0.5))
+        self.assertEqual((10, 8), self.screen.template_size(template))
+        self.assertEqual(dict(target="ready", scale=1.0, mask=dict(target="done", scale=1.0, grayscale=False, threshold=0.5)),
+                         self.bridge.requests[-1][2])
+        self.assertEqual(["template_size"], [operation for _, operation, _ in self.bridge.requests])
+
     def test_saved_macro_layout_and_template_layout_follow_the_search_precedence(self):
         saved = Screen(self.capabilities, dict(width=200, height=160, policy="fit", anchor="right"))
         self.assertEqual((10, 8), saved.template_size("ready"))

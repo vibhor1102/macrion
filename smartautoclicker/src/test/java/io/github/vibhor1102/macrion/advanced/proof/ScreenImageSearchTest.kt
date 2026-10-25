@@ -44,6 +44,44 @@ class ScreenImageSearchTest {
     private val geometry = AdvancedImageGeometry(100, 80, AdvancedScreenRect(0, 0, 10, 8), AdvancedScreenRect(10, 10, 60, 60))
     private fun maskSpec(scale: Double = 1.0) = JSONObject().put("target", "other").put("scale", scale)
 
+    @Test fun `thresholds are independent per image and mask without changing preflight dimensions`() = runTest {
+        val fixture = fixture()
+        try {
+            val mask = maskSpec().put("grayscale", true).put("threshold", 0.5)
+            val size = fixture.execute("template_size", JSONObject().put("target", "button").put("scale", 1.0).put("mask", mask))
+            assertEquals(10, size.getInt("width"))
+            assertEquals(8, size.getInt("height"))
+            assertEquals(0, fixture.captures)
+            fixture.execute("find_images", oneImage().put("threshold", 127.9).put("mask", mask))
+            assertEquals(listOf(127.9), fixture.thresholds)
+            assertEquals(0.5, fixture.masks.single()!!.threshold, 0.0)
+            val id = "6".repeat(32)
+            fixture.execute("capture_frame", JSONObject().put("frame", id))
+            fixture.execute("find_image_set", imageSet(oneImage().put("threshold", 0.5), oneImage()).put("frame", id))
+            assertEquals(listOf(127.9, 0.5, 0.0), fixture.thresholds)
+            assertEquals(2, fixture.captures)
+            fixture.execute("release_frame", JSONObject().put("frame", id))
+        } finally { fixture.close() }
+    }
+
+    @Test fun `invalid image and mask thresholds reject the entire query before capture`() = runTest {
+        val fixture = fixture()
+        try {
+            for (value in listOf(true, "127", JSONObject.NULL, -1, 256, 1e300)) {
+                for ((operation, query) in listOf("find_images" to request().put("threshold", value),
+                        "find_image_set" to imageSet(oneImage(), oneImage().put("threshold", value)),
+                        "find_images" to request().put("mask", maskSpec().put("threshold", value)),
+                        "template_size" to JSONObject().put("target", "button").put("scale", 1.0)
+                            .put("mask", maskSpec().put("threshold", value)))) {
+                    try { fixture.execute(operation, query); fail("Accepted $query") }
+                    catch (_: IllegalArgumentException) { }
+                }
+            }
+            assertEquals(0, fixture.captures)
+            assertTrue(fixture.thresholds.isEmpty())
+        } finally { fixture.close() }
+    }
+
     @Test fun `axis overrides replace uniform scale before portable sizing and leave the search area unchanged`() {
         val options = request().put("scale", 2.0).put("scale_x", 3.0).put("scale_y", 0.5)
         val mapped = resolveScreenImageSearch(options, geometry, 10, 8, 240, 160)
@@ -563,12 +601,13 @@ class ScreenImageSearchTest {
             assertFalse(it.getArgument<Bitmap>(0).isRecycled)
             fixture.releases++; Unit
         }
-        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull())).thenAnswer {
+        whenever(detector.findImages(any(), any(), any(), any(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), any())).thenAnswer {
             fixture.beforeRead()
             fixture.observed.add(fixture.active!!.getPixel(0, 0))
             fixture.matchingOptions.add(it.getArgument<Double>(4) to it.getArgument<Double?>(5))
             fixture.methods.add(it.getArgument<ImageMatchMethod>(7) to it.getArgument<Boolean>(8))
             fixture.masks.add(it.getArgument<ImageMatchMask?>(9))
+            fixture.thresholds.add(it.getArgument<Double>(10))
             val size = Point(it.getArgument<Int>(1), it.getArgument<Int>(2))
             fixture.templateSizes.add(size)
             if (fixture.failSearch || fixture.failAtSearch == fixture.observed.size) error("Synthetic engine failure")
@@ -601,6 +640,7 @@ class ScreenImageSearchTest {
         val matchingOptions = mutableListOf<Pair<Double, Double?>>()
         val methods = mutableListOf<Pair<ImageMatchMethod, Boolean>>()
         val masks = mutableListOf<ImageMatchMask?>()
+        val thresholds = mutableListOf<Double>()
         val templateSizes = mutableListOf<Point>()
         val observed = mutableListOf<Int>()
         suspend fun execute(operation: String, args: JSONObject) = JSONObject(capabilities.execute(operation, args.toString()))
