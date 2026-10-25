@@ -166,6 +166,7 @@ internal class ScreenProofCapabilities(
             "template_size" -> templateSize(arguments)
             "screen_details" -> screenDetails(arguments)
             "read_text" -> readText(arguments)
+            "screen_pixels" -> screenPixels(arguments)
             "capture_frame", "release_frame", "frame_pixels" -> frameOperation(operation, arguments)
             "detect_image" -> detect(arguments.getString("target"), arguments)
             "detect_images" -> detectImages(arguments)
@@ -431,27 +432,54 @@ internal class ScreenProofCapabilities(
                 }
             }
             val frame = retainedFrames.get(id)
-            val points = arguments.get("points") as? JSONArray ?: error("Frame points must be a list.")
-            require(points.length() in 1..1024) { "Read from 1 to 1024 pixels at a time." }
-            val positions = (0 until points.length()).map { index ->
-                val point = points.get(index) as? JSONArray ?: error("A pixel position needs x and y.")
-                require(point.length() == 2) { "A pixel position needs exactly x and y." }
-                fun coordinate(axis: Int, limit: Int): Int {
-                    val value = point.get(axis)
-                    require(value is Int || value is Long) { "Pixel indices must be whole numbers." }
-                    val number = (value as Number).toLong()
-                    require(number in 0 until limit.toLong()) { "Pixel indices must be inside this Frame." }
-                    return number.toInt()
-                }
-                coordinate(0, frame.width) to coordinate(1, frame.height)
-            }
-            val colors = JSONArray()
-            for ((x, y) in positions) {
-                detectionCheckpoint()
-                colors.put(frame.getPixel(x, y) and 0x00FFFFFF)
-            }
-            JSONObject().put("colors", colors).toString()
+            val positions = pixelPositions(arguments, frame.width, frame.height)
+            JSONObject().put("colors", pixelColors(frame, positions)).toString()
         }
+    }
+
+    /** Live reads own one temporary picture, without occupying a retained Frame slot or native pin. */
+    private suspend fun screenPixels(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            require(arguments.keys().asSequence().toSet() == setOf("points")) { "Unsupported pixel read options." }
+            detectionCheckpoint()
+            check(initialized) { "The screen session is not ready." }
+            // Reject the entire batch before copying any screenshot.
+            val positions = pixelPositions(arguments, dimensions.x, dimensions.y)
+            val frame = acquireScreenFrame()
+            try {
+                JSONObject().put("width", frame.width).put("height", frame.height)
+                    .put("colors", pixelColors(frame, positions)).toString()
+            } finally {
+                frame.recycle()
+            }
+        }
+    }
+
+    private fun pixelPositions(arguments: JSONObject, width: Int, height: Int): List<Pair<Int, Int>> {
+        val points = arguments.get("points") as? JSONArray ?: error("Pixel positions must be a list.")
+        require(points.length() in 1..1024) { "Read from 1 to 1024 pixels at a time." }
+        return (0 until points.length()).map { index ->
+            val point = points.get(index) as? JSONArray ?: error("A pixel position needs x and y.")
+            require(point.length() == 2) { "A pixel position needs exactly x and y." }
+            fun coordinate(axis: Int, limit: Int): Int {
+                val value = point.get(axis)
+                require(value is Int || value is Long) { "Pixel indices must be whole numbers." }
+                val number = (value as Number).toLong()
+                require(number in 0 until limit.toLong()) { "Pixel indices must be inside the picture." }
+                return number.toInt()
+            }
+            coordinate(0, width) to coordinate(1, height)
+        }
+    }
+
+    private suspend fun pixelColors(frame: Bitmap, positions: List<Pair<Int, Int>>): JSONArray {
+        val colors = JSONArray()
+        for ((x, y) in positions) {
+            detectionCheckpoint()
+            colors.put(frame.getPixel(x, y) and 0x00FFFFFF)
+        }
+        detectionCheckpoint()
+        return colors
     }
 
     /** Decode once before the worker starts. Bad assets are errors, never absent screen matches. */

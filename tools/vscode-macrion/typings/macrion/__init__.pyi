@@ -266,7 +266,7 @@ class Frame:
         """Return the template's matcher (width, height) in actual pixels for this Frame, including automatic layout, template scale and the native rotation canvas. Quarter turns can retain padding rather than merely swapping dimensions. Does not capture or search pixels. Template settings override call options, just as in find. A closed Frame or invalid asset/layout raises an error."""
         ...
     def pixel(self, x: int | Point, y: int | None = None) -> PixelColor:
-        """Read an actual raster pixel by its integer x/y indices. Return red, green, blue and rgb properties; this never captures a newer screen."""
+        """Read an actual raster pixel by integer x/y indices or a Point (fractional coordinates are floored). Return red, green, blue and rgb properties; this never captures a newer screen."""
         ...
     def pixels(self, points: Sequence[tuple[int, int] | Point]) -> list[PixelColor]:
         """Read 1–1024 actual raster positions from the same picture in one request."""
@@ -298,6 +298,12 @@ class Frame:
 
 class Screen:
     """The live screen source for this macro run."""
+    def pixel(self, x: int | Point, y: int | None = None) -> PixelColor:
+        """Read one pixel from a current screenshot, with red/green/blue (0–255) and packed rgb properties. Pass integer x/y or a Point; Point fractions are floored. Coordinates are actual pixels: use screen.layout().point(...) for portable reference coordinates. Out-of-bounds positions and capture failures raise an error, never an invented black pixel."""
+        ...
+    def pixels(self, points: Sequence[tuple[int, int] | Point]) -> list[PixelColor]:
+        """Read 1–1024 actual positions from one current screenshot in input order. Accept a list/tuple of integer coordinate pairs or Points; duplicate positions remain duplicate results. The temporary screenshot is released before returning and uses no retained Frame slot. Use screen.capture() when subsequent image/OCR/pixel reads must share the same picture."""
+        ...
     def info(self) -> ScreenInfo:
         """Read current display width/height, bounds, rotation, logical density and reported cutout_insets without a screenshot. Metadata and inset objects are immutable. Unavailable optional fields are None; errors or a mismatched capture/display session are reported explicitly. Does not alter the macro's automatic layout."""
         ...

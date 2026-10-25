@@ -91,7 +91,9 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("system action acceptance type", "accepted = macro.system_action('screenshot')\naccepted.", setOf("bit_length"))
         completion("saved screenshot result type", "saved = macro.capture_screenshot()\nsaved.", setOf("bit_length"))
         completion("clipboard operations", "macro.clipboard.", setOf("copy", "clear", "paste"))
-        completion("screen template inspection", "macro.screen.", setOf("template", "template_size", "capture"))
+        completion("screen observation operations", "macro.screen.", setOf("template", "template_size", "capture", "pixel", "pixels"))
+        completion("live pixel channels", "macro.screen.pixel(10, 20).", setOf("red", "green", "blue", "rgb"))
+        completion("batched pixel result type", "macro.screen.pixels([(10, 20), (30, 40)])[0].", setOf("red", "green", "blue", "rgb"))
         completion("typed template matching controls", "template = macro.screen.template('ready', method='sqdiff')\ntemplate.",
             setOf("method", "grayscale", "threshold", "rotation", "mask", "scale_x", "scale_y", "offset", "offset_in_pixels", "with_options"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))
@@ -206,6 +208,31 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         }.toSet()
         checks.put(JSONObject().put("name", "matching controls reject invalid methods, preprocessing, masks, axes and offsets")
             .put("passed", matchingErrorLines.containsAll(setOf(0, 1, 2, 3, 4, 5, 6, 7, 8))))
+
+        val validPixels = """
+            from macrion import PixelColor, Point
+            color: PixelColor = macro.screen.pixel(10, 20)
+            green: int = color.green
+            packed: int = color.rgb
+            samples: list[PixelColor] = macro.screen.pixels([(10, 20), Point(30.5, 40.2)])
+            point = macro.screen.layout().point(10, 20)
+            portable: PixelColor = macro.screen.pixel(point)
+            with macro.screen.capture() as frame:
+                fixed: PixelColor = frame.pixel(point)
+                fixed_samples: list[PixelColor] = frame.pixels([point, (10, 20)])
+        """.trimIndent() + "\n"
+        server.document(validPixels)
+        val pixelErrors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "live and retained pixel APIs accept typed coordinates and results")
+            .put("passed", (0 until pixelErrors.length()).none { pixelErrors.getJSONObject(it).optInt("severity") == 1 }))
+        server.document("macro.screen.pixel('ten', 20)\nmacro.screen.pixels([('ten', 20)])\n")
+        val invalidPixels = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val pixelErrorLines = (0 until invalidPixels.length()).mapNotNull { index ->
+            invalidPixels.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "pixel APIs reject nonnumeric coordinates")
+            .put("passed", pixelErrorLines.containsAll(setOf(0, 1))))
 
         val call = "macro.tap("
         server.document(call)

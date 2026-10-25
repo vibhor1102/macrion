@@ -75,6 +75,7 @@ class PythonWorkerCapabilitiesTest {
         val operations = listOf(
             Triple("screen_info", "{}", "{\"width\":100,\"height\":200}"),
             Triple("screen_details", "{}", "{\"width\":100,\"height\":200,\"rotation\":90,\"densityDpi\":420,\"cutoutInsets\":null}"),
+            Triple("screen_pixels", "{\"points\":[[12,34],[0,0]]}", "{\"width\":100,\"height\":200,\"colors\":[16711680,0]}"),
             Triple("capture_frame", "{\"frame\":\"$frame\"}", "{\"frame\":\"$frame\",\"width\":100,\"height\":200}"),
             Triple("frame_pixels", "{\"frame\":\"$frame\",\"points\":[[12,34]]}", "{\"colors\":[16711680]}"),
             Triple("template_size", "{\"frame\":\"$frame\",\"target\":\"button\",\"scale\":1.0}", "{\"width\":10,\"height\":8,\"frameWidth\":100,\"frameHeight\":200}"),

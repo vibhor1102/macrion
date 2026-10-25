@@ -127,8 +127,21 @@ class Capabilities:
         result = self._request("frame_pixels", {"frame": frame_id, "points": points})
         if not isinstance(result, dict) or set(result) != {"colors"}:
             raise CapabilityError("Host pixel read did not return colors")
-        colors = result["colors"]
-        if (not isinstance(colors, list) or len(colors) != len(points)
+        return self._pixel_colors(result["colors"], len(points))
+
+    def screen_pixels(self, points):
+        result = self._request("screen_pixels", {"points": points})
+        if (not isinstance(result, dict) or set(result) != {"width", "height", "colors"}
+                or any(type(result[key]) is not int or not 0 < result[key] <= _MAX_REGION_COORDINATE
+                       for key in ("width", "height"))):
+            raise CapabilityError("Host pixel read returned invalid screen metadata")
+        if any(not (0 <= x < result["width"] and 0 <= y < result["height"]) for x, y in points):
+            raise CapabilityError("Host pixel read returned positions outside its picture")
+        return self._pixel_colors(result["colors"], len(points))
+
+    @staticmethod
+    def _pixel_colors(colors, count):
+        if (not isinstance(colors, list) or len(colors) != count
                 or any(type(rgb) is not int or not 0 <= rgb <= 0xFFFFFF for rgb in colors)):
             raise CapabilityError("Host pixel read returned invalid RGB values")
         return colors

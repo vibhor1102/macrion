@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
-"""Retained-frame ownership through the real Python runtime and worker adapter."""
+"""Live pixel reads and retained-frame ownership through the real worker adapter."""
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import GroupCancelled, MacroStopped, Runtime
-from macrion_screen import Screen
+from macrion_screen import Point, Screen
 from test_macrion_capabilities import Bridge, envelope
 
 
@@ -29,6 +29,8 @@ class ScreenTests(unittest.TestCase):
         self.runtime.run(timeout=3)
 
     def reply(self, operation, payload):
+        if operation == "screen_pixels":
+            return envelope({"width": 10, "height": 20, "colors": [self.current_rgb for _ in payload["points"]]})
         frame_id = payload["frame"]
         if operation == "capture_frame":
             self.owned[frame_id] = self.current_rgb
@@ -58,6 +60,92 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual({}, self.owned)
         self.assertEqual(2, sum(op == "capture_frame" for _, op, _ in self.bridge.requests))
         self.assertEqual({}, self.bridge._pending)
+
+    def test_live_pixels_observe_current_content_without_allocating_or_changing_retained_frames(self):
+        with self.screen.capture() as frame:
+            self.current_rgb = 0xAABBCC
+            color = self.screen.pixel(0, 0)
+            self.assertEqual((0xAA, 0xBB, 0xCC), (color.red, color.green, color.blue))
+            self.assertEqual("#AABBCC", str(color))
+            with self.assertRaises(FrozenInstanceError):
+                color.blue = 0
+            self.current_rgb = 0  # A black pixel is a real observation, never absence.
+            self.assertEqual([0, 0, 0], [c.rgb for c in self.screen.pixels([(9, 19), Point(1.9, 2.1), [9, 19]])])
+            self.assertEqual(0, self.screen.pixel(Point(9.9, 19.9)).rgb)
+            self.assertEqual(0x123456, frame.pixel(Point(9.9, 19.9)).rgb)
+            self.assertEqual(1, len(self.owned))
+        self.assertEqual(["capture_frame", "screen_pixels", "screen_pixels", "screen_pixels", "frame_pixels", "release_frame"],
+                         [op for _, op, _ in self.bridge.requests])
+        self.assertEqual({"points": [[9, 19], [1, 2], [9, 19]]}, self.bridge.requests[2][2])
+        self.assertEqual({"points": [[9, 19]]}, self.bridge.requests[3][2])
+        self.assertEqual({}, self.owned)
+        self.assertEqual({}, self.bridge._pending)
+
+    def test_live_pixel_batches_validate_all_positions_before_submitting(self):
+        invalid = ([], None, "0,0", [(0,)], [Point(1, 1), (True, 0)], [(0.0, 1)], [(-1, 0)],
+                   [(2_147_483_647, 0)], [(0, 2**100)], [(float("nan"), 0)], [(0, 0)] * 1025)
+        for points in invalid:
+            with self.subTest(points=repr(points)[:80]), self.assertRaises(ValueError):
+                self.screen.pixels(points)
+        for x, y in ((0, None), (Point(1, 1), 0), (True, 0), (0.5, 1)):
+            with self.subTest(x=x, y=y), self.assertRaises(ValueError):
+                self.screen.pixel(x, y)
+        self.assertEqual([], self.bridge.requests)
+
+    def test_live_pixel_replies_require_valid_dimensions_positions_and_rgb_values(self):
+        valid = dict(width=10, height=20, colors=[0])
+        invalid = ({}, dict(valid, width=True), dict(valid, height=0), dict(valid, width=1.5),
+                   dict(valid, width=2**100), dict(valid, height=1), dict(valid, frame="unexpected"),
+                   dict(valid, colors=[]), dict(valid, colors=[True]), dict(valid, colors=[-1]),
+                   dict(valid, colors=[0x1000000]), dict(valid, colors=[1.5]), dict(valid, colors=[None]))
+        for result in invalid:
+            self.bridge.reply = lambda op, payload, result=result: envelope(result)
+            with self.subTest(result=result), self.assertRaises(CapabilityError):
+                self.screen.pixel(1, 1)
+        self.assertTrue(all(op == "screen_pixels" for _, op, _ in self.bridge.requests))
+        self.assertEqual({}, self.bridge._pending)
+
+    def test_live_pixel_capture_failure_is_an_error_and_a_later_read_can_recover(self):
+        self.bridge.reply = lambda op, payload: envelope(status="error", message="No screen frame")
+        with self.assertRaisesRegex(CapabilityError, "No screen frame"):
+            self.screen.pixel(0, 0)
+        self.bridge.reply = self.reply
+        self.assertEqual(0x123456, self.screen.pixel(0, 0).rgb)
+        self.assertEqual(["screen_pixels", "screen_pixels"], [op for _, op, _ in self.bridge.requests])
+        self.assertEqual({}, self.bridge._pending)
+
+    def test_cancelled_live_read_drains_before_another_execution_group_gets_the_turn(self):
+        recovery_started = threading.Event()
+        outcomes = []
+        self.bridge.reply = None
+
+        def original():
+            try:
+                with self.runtime.execution_group("Battle"):
+                    self.screen.pixels([(0, 0), (1, 1)])
+                outcomes.append("unexpected success")
+            except GroupCancelled:
+                outcomes.append("cancelled")
+
+        def recovery():
+            with self.runtime.execution_group("Recovery", policy="cancel"):
+                recovery_started.set()
+
+        original_handle = self.runtime.start_routine("Battle", original)
+        self.assertTrue(self.bridge.submitted.wait(2))
+        self.runtime.start_routine("Recovery", recovery)
+        try:
+            self.assertTrue(self.bridge.cancel_received.wait(2))
+            self.assertFalse(recovery_started.is_set())
+            self.assertFalse(original_handle.done.is_set())
+        finally:
+            self.bridge.complete(1, envelope(status="cancelled", message="Pixels released"))
+        result = self.runtime.run(timeout=3)
+        self.assertEqual("completed", result["status"], result)
+        self.assertEqual(["cancelled"], outcomes)
+        self.assertTrue(recovery_started.is_set())
+        self.assertEqual(["screen_pixels"], [op for _, op, _ in self.bridge.requests])
+        self.assertEqual([1], self.bridge.forgotten)
 
     def test_closed_or_nested_contexts_never_silently_recapture(self):
         with self.screen.capture() as frame:

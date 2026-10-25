@@ -474,6 +474,23 @@ class PixelColor:
         return f"#{self.rgb:06X}"
 
 
+def _pixel_positions(points, dimensions=None):
+    if not isinstance(points, (list, tuple)) or not 1 <= len(points) <= 1024:
+        raise ValueError("Read from 1 to 1024 pixel positions at a time")
+    width, height = dimensions or (2_147_483_647, 2_147_483_647)
+    detached = []
+    for point in points:
+        if isinstance(point, Point):
+            point = (math.floor(point.x), math.floor(point.y))
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise ValueError("A pixel position needs x and y")
+        x, y = point
+        if type(x) is not int or type(y) is not int or not (0 <= x < width and 0 <= y < height):
+            raise ValueError("Pixel indices must be whole numbers inside the picture")
+        detached.append([x, y])
+    return detached
+
+
 class _TextReader:
     def read_text(self, target=None, *, region=None, alphabet=None, min_confidence=None, layout=None):
         """Read positioned OCR blocks, without an expected string or comparison."""
@@ -562,18 +579,7 @@ class Frame(_TextReader):
         """Read 1–1024 actual pixel positions from this same captured picture."""
         with self._lock:
             self._require_open()
-            if not isinstance(points, (list, tuple)) or not 1 <= len(points) <= 1024:
-                raise ValueError("Read from 1 to 1024 pixel positions at a time")
-            detached = []
-            for point in points:
-                if isinstance(point, Point):
-                    point = (math.floor(point.x), math.floor(point.y))
-                if not isinstance(point, (list, tuple)) or len(point) != 2:
-                    raise ValueError("A pixel position needs x and y")
-                x, y = point
-                if type(x) is not int or type(y) is not int or not (0 <= x < self.width and 0 <= y < self.height):
-                    raise ValueError("Pixel indices must be whole numbers inside this Frame")
-                detached.append([x, y])
+            detached = _pixel_positions(points, (self.width, self.height))
             colors = self._capabilities.frame_pixels(self._id, detached)
             return [PixelColor((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) for rgb in colors]
 
@@ -641,6 +647,15 @@ class Screen(_TextReader):
         self._capabilities = capabilities
         self._reference = None if reference is None else dict(reference)
         self._cached_layout = None
+
+    def pixel(self, x, y=None):
+        """Read a current RGB pixel. Use layout.point(...) for reference coordinates."""
+        return self.pixels([x if isinstance(x, Point) and y is None else (x, y)])[0]
+
+    def pixels(self, points):
+        """Read 1–1024 actual pixel positions from one current screenshot, in input order."""
+        colors = self._capabilities.screen_pixels(_pixel_positions(points))
+        return [PixelColor((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) for rgb in colors]
 
     def info(self):
         """Read immutable display dimensions, rotation, density and reported cutout insets, without capture."""
