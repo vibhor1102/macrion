@@ -338,19 +338,40 @@ class Capabilities:
                                      repeat, delay_before, delay_after)
 
     def _perform_gesture(self, name, operation, payload, repeat, delay_before, delay_after):
+        return self._perform_gestures(name, operation, (payload,), repeat, delay_before, delay_after)
+
+    def click_options(self, duration, repeat, delay_before, delay_after):
+        """Validate before a search so invalid input cannot wait or capture first."""
+        self._tap_payload(0, 0, duration)
+        return self._gesture_options(repeat, delay_before, delay_after)
+
+    def click_matches(self, matches, duration, repeat, delay_before, delay_after):
+        # Detach all recorded destinations before waiting for their action turn.
+        # Keep duplicates and the search order, including all repeats of each
+        # match before continuing to the next. No recapture is implicit.
+        payloads = tuple(self._tap_payload(match.click_point.x, match.click_point.y, duration)
+                         for match in matches if match is not None)
+        if payloads and repeat:
+            self._perform_gestures("Click search results", "tap", payloads, repeat, delay_before, delay_after)
+
+    @classmethod
+    def _gesture_options(cls, repeat, delay_before, delay_after):
+        if type(repeat) is not int or not 0 <= repeat <= 2_147_483_647:
+            raise ValueError("Gesture repeat must be a nonnegative 32-bit integer")
+        return repeat, cls._gesture_delay(delay_before), cls._gesture_delay(delay_after)
+
+    def _perform_gestures(self, name, operation, payloads, repeat, delay_before, delay_after):
         # Detach and validate every argument before acquiring a turn or sending
         # the first repetition. The host's request/cancel/drain path is shared
         # with single gestures; repetitions never queue ahead of completion.
-        if type(repeat) is not int or not 0 <= repeat <= 2_147_483_647:
-            raise ValueError("Gesture repeat must be a nonnegative 32-bit integer")
-        delay_before = self._gesture_delay(delay_before)
-        delay_after = self._gesture_delay(delay_after)
+        repeat, delay_before, delay_after = self._gesture_options(repeat, delay_before, delay_after)
 
         def perform():
-            for _ in range(repeat):
-                self._runtime.sleep(delay_before)
-                self._gesture_completed(self._request(operation, payload))
-                self._runtime.sleep(delay_after)
+            for payload in payloads:
+                for _ in range(repeat):
+                    self._runtime.sleep(delay_before)
+                    self._gesture_completed(self._request(operation, payload))
+                    self._runtime.sleep(delay_after)
             return True
 
         # One authored call, including its repeats and settling delays, owns

@@ -304,6 +304,24 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
             intelligence.lastHint.signature?.contains("scan_rate") == true)
         source("macro.screen.wait(\"Sta")
         record("Sora disappearance target suggestions", completions().any { it.label.toString() == "Start battle" })
+        for ((name, code) in listOf(
+            "live image click" to "macro.screen.click(\"Sta",
+            "retained image click" to "with macro.screen.capture() as frame:\n    frame.click(\"Sta",
+            "image click list" to "macro.screen.click_all(['image_1', \"Sta",
+        )) {
+            source(code)
+            record("Sora $name resource suggestions", completions().any { it.label.toString() == "Start battle" })
+        }
+        source("macro.screen.click_text(\"Sta")
+        record("Sora text click does not suggest image keys", completions().none { it.label.toString() == "Start battle" })
+        source("macro.screen.click('image_1', repeat=")
+        awaitEditor { intelligence.lastHint.signature?.contains("delay_after") == true }
+        record("Sora search-click timing and scan help", intelligence.lastHint.signature?.contains("timeout") == true &&
+            intelligence.lastHint.signature?.contains("scan_rate") == true)
+        source("match = macro.screen.click_text('Continue', segment='auto', repeat=2)\n" +
+            "if match is not None:\n    match.")
+        record("Sora search-click returns typed matches", completions().map { it.label.toString() }
+            .containsAll(listOf("bounds", "score", "center", "click_point")))
         for ((name, call) in listOf(
             "tap" to "macro.tap(1, 2, delay_before=",
             "swipe" to "macro.swipe(1, 2, 3, 4, delay_before=",

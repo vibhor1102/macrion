@@ -102,6 +102,12 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
             setOf("score", "bounds", "center", "click"))
         completion("retained Frame text operations", "with macro.screen.capture() as frame:\n    frame.",
             setOf("find_text", "find_multi_text", "find_all_text", "find_any_text"))
+        completion("live detection-click operations", "macro.screen.",
+            setOf("click", "click_multi", "click_all", "click_any", "click_text", "click_multi_text", "click_all_text", "click_any_text"))
+        completion("retained detection-click operations", "with macro.screen.capture() as frame:\n    frame.",
+            setOf("click", "click_multi", "click_all", "click_any", "click_text", "click_multi_text", "click_all_text", "click_any_text"))
+        completion("detection-click returns a typed observation", "match = macro.screen.click('ready')\nif match is not None:\n    match.",
+            setOf("score", "bounds", "center", "click_point"))
         completion("typed template matching controls", "template = macro.screen.template('ready', method='sqdiff')\ntemplate.",
             setOf("method", "grayscale", "threshold", "rotation", "mask", "scale_x", "scale_y", "offset", "offset_in_pixels", "with_options"))
         completion("display metadata properties", "macro.screen.info().", setOf("width", "height", "bounds", "rotation", "density_dpi", "cutout_insets"))
@@ -301,6 +307,28 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         }.toSet()
         checks.put(JSONObject().put("name", "raw OCR filters reject non-string argument types")
             .put("passed", ocrFilterErrorLines.containsAll(setOf(0, 1, 2))))
+
+        server.document("macro.screen.click('ready', timeout=2, repeat=2, duration=.02)\n" +
+            "macro.screen.click_multi('ready', limit=10, method='sqdiff', delay_after=.2)\n" +
+            "macro.screen.click_all(['ready', 'done'], grayscale=True)\nmacro.screen.click_any(['ready'])\n" +
+            "macro.screen.click_text('Start battle', segment='auto', scale=2)\n" +
+            "macro.screen.click_multi_text(r'\\d+', segment='regex', blacklist=',')\n" +
+            "macro.screen.click_all_text(['Start', 'Ready'], timeout=2)\nmacro.screen.click_any_text(['Continue'])\n" +
+            "with macro.screen.capture() as frame:\n    frame.click('ready', repeat=2)\n" +
+            "    frame.click_all_text(['Start', 'Ready'], delay_after=0)\n")
+        val searchClicks = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "search-click combinations accept image text and gesture controls")
+            .put("passed", (0 until searchClicks.length()).none { searchClicks.getJSONObject(it).optInt("severity") == 1 }))
+        server.document("macro.screen.click('ready', repeat='twice')\n" +
+            "macro.screen.click_text('Start', segment='unknown')\n" +
+            "with macro.screen.capture() as frame:\n    frame.click('ready', timeout=2)\n")
+        val invalidClicks = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val clickErrorLines = (0 until invalidClicks.length()).mapNotNull { index ->
+            invalidClicks.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "search-click controls reject invalid repeat segment and retained timeout")
+            .put("passed", clickErrorLines.containsAll(setOf(0, 1, 3))))
 
         val call = "macro.tap("
         server.document(call)

@@ -20,6 +20,18 @@
   "screen.find_any": {
     "collection": "imageTargets", "key": "id", "parameter": "images", "label": "Image", "sequence": true
   },
+  "screen.click": {
+    "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
+  },
+  "screen.click_multi": {
+    "collection": "imageTargets", "key": "id", "parameter": "image", "label": "Image"
+  },
+  "screen.click_all": {
+    "collection": "imageTargets", "key": "id", "parameter": "images", "label": "Image", "sequence": true
+  },
+  "screen.click_any": {
+    "collection": "imageTargets", "key": "id", "parameter": "images", "label": "Image", "sequence": true
+  },
   "screen.wait_all": {
     "collection": "imageTargets", "key": "id", "parameter": "images", "label": "Image", "sequence": true
   },
