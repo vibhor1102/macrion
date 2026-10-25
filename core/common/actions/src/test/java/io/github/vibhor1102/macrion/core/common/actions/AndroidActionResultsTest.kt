@@ -38,4 +38,23 @@ class AndroidActionResultsTest {
         assertFalse(executor.writeTextOnFocusedItem("Hello", false))
         assertTrue(executor.writeTextOnFocusedItem("Hello", false))
     }
+
+    @Test fun `clipboard results pass through the same service bound executor`() {
+        val text = mock<TextExecutor>()
+        val executor = AndroidActionExecutorImpl(mock(), mock(), text, mock(), mock())
+        val service = mock<AccessibilityService>()
+        assertFalse(executor.copyToClipboard("Report"))
+        assertFalse(executor.clearClipboard())
+        assertFalse(executor.pasteClipboard())
+        executor.init(service)
+        whenever(text.copyToClipboard(service, "Report")).thenReturn(true, false)
+        assertTrue(executor.copyToClipboard("Report"))
+        assertFalse(executor.copyToClipboard("Report"))
+        whenever(text.clearClipboard(service)).thenReturn(true)
+        assertTrue(executor.clearClipboard())
+        whenever(text.pasteClipboard(service, null)).thenReturn(false)
+        assertFalse(executor.pasteClipboard())
+        whenever(text.pasteClipboard(service, "New")).thenReturn(true)
+        assertTrue(executor.pasteClipboard("New"))
+    }
 }

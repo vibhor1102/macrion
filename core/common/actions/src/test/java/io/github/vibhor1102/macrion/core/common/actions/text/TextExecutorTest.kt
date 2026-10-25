@@ -13,6 +13,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.never
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -79,5 +80,71 @@ class TextExecutorTest {
         whenever(node.performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())).thenReturn(true)
         assertFalse(TextExecutor().writeText(service, "Hello", true))
         verify(node).performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())
+    }
+
+    private fun clipboard(service: AccessibilityService): ClipboardManager {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        return context.getSystemService(ClipboardManager::class.java).also {
+            whenever(service.getSystemService(Context.CLIPBOARD_SERVICE)).thenReturn(it)
+        }
+    }
+
+    @Test fun `clipboard copy and clear require no focused input field`() {
+        val service = mock<AccessibilityService>()
+        val clipboard = clipboard(service)
+        val executor = TextExecutor()
+        assertTrue(executor.copyToClipboard(service, "Report\nمرحبا 😀"))
+        assertEquals("Report\nمرحبا 😀", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        assertTrue(executor.clearClipboard(service))
+        assertFalse(clipboard.hasPrimaryClip())
+        verify(service, never()).findFocus(any())
+    }
+
+    @Test fun `paste without an explicit value does not read or replace the clipboard`() {
+        val service = mock<AccessibilityService>()
+        val node = focused(service)
+        val clipboard = mock<ClipboardManager>()
+        whenever(service.getSystemService(Context.CLIPBOARD_SERVICE)).thenReturn(clipboard)
+        whenever(node.performAction(AccessibilityNodeInfo.ACTION_PASTE)).thenReturn(true, false)
+        val executor = TextExecutor()
+        assertTrue(executor.pasteClipboard(service, null))
+        assertFalse(executor.pasteClipboard(service, null))
+        org.mockito.kotlin.verifyNoInteractions(clipboard)
+    }
+
+    @Test fun `explicit paste copies first even if the destination is inaccessible`() {
+        val service = mock<AccessibilityService>()
+        val clipboard = clipboard(service)
+        val executor = TextExecutor()
+        assertFalse(executor.pasteClipboard(service, "Copied for later"))
+        assertEquals("Copied for later", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        val node = focused(service)
+        whenever(node.performAction(AccessibilityNodeInfo.ACTION_PASTE)).thenReturn(true)
+        assertTrue(executor.pasteClipboard(service, ""))
+        assertEquals("", clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun `legacy clear replaces prior content with empty text`() {
+        val service = mock<AccessibilityService>()
+        val clipboard = clipboard(service)
+        val executor = TextExecutor()
+        assertTrue(executor.copyToClipboard(service, "Old report"))
+        assertTrue(executor.clearClipboard(service))
+        assertEquals("", clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test fun `missing or rejected clipboard access returns false without attempting paste`() {
+        val service = mock<AccessibilityService>()
+        val executor = TextExecutor()
+        assertFalse(executor.copyToClipboard(service, "Report"))
+        assertFalse(executor.clearClipboard(service))
+        val node = focused(service)
+        val clipboard = mock<ClipboardManager>()
+        whenever(service.getSystemService(Context.CLIPBOARD_SERVICE)).thenReturn(clipboard)
+        org.mockito.kotlin.doThrow(SecurityException("Denied")).whenever(clipboard).setPrimaryClip(any())
+        assertFalse(executor.pasteClipboard(service, "Report"))
+        verify(node, never()).performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 }

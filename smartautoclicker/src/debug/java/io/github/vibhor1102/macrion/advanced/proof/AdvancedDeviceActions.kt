@@ -25,6 +25,9 @@ internal class AdvancedDeviceActions(private val executor: AndroidActionExecutor
             checkpoint()
             val completed = when (operation) {
                 "write_text" -> executor.writeTextOnFocusedItem(args.getString("text"), args.getBoolean("validate"))
+                "clipboard_copy" -> executor.copyToClipboard(args.getString("text"))
+                "clipboard_clear" -> executor.clearClipboard()
+                "clipboard_paste" -> executor.pasteClipboard(args.optionalText("text"))
                 "system_action" -> GlobalActionRequest.fromKey(args.getString("action")).perform(executor)
                 "external_action" -> { executor.fireExternalAction(args.getString("name")); true }
                 "notify" -> {

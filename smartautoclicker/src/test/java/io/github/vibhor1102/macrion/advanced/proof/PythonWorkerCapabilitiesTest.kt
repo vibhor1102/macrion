@@ -105,6 +105,9 @@ class PythonWorkerCapabilitiesTest {
             "play_sound" to "{\"uri\":\"content://settings/system/notification_sound\"}",
             "capture_screenshot" to "{\"folder_uri\":null,\"folder_name\":null}",
             "send_intent" to "{\"action\":\"example.ACTION\",\"broadcast\":true,\"extras\":{\"round\":3}}",
+            "clipboard_copy" to "{\"text\":\"Report\"}",
+            "clipboard_clear" to "{}",
+            "clipboard_paste" to "{\"text\":null}",
         )
         assertEquals(payloads.keys, AdvancedDeviceActions.operations)
         payloads.forEach { (operation, payload) ->

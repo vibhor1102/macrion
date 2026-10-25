@@ -6,6 +6,7 @@ object PythonWorkerCapabilityOperations {
     val deviceActions: Set<String> = setOf(
         "write_text", "system_action", "external_action", "notify", "play_sound",
         "capture_screenshot", "send_intent",
+        "clipboard_copy", "clipboard_clear", "clipboard_paste",
     )
 
     val supported: Set<String> = deviceActions + setOf(

@@ -22,6 +22,7 @@ from macrion_capabilities import Capabilities, CapabilityError
 from macrion_runtime import GroupCancelled, MacroStopped, Runtime
 from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout, Insets, ScreenInfo
 from macrion_touch import SwipePoint, swipe_paths
+from macrion_clipboard import Clipboard
 from macrion_ocr import TextMatch, NumberReading
 from macrion_project import read_project, import_project, MAX_FILE_BYTES
 from macrion_run_files import RuntimePaths, RunConsole
@@ -85,6 +86,7 @@ class _Macro:
         self._settings = dict(settings)
         self._output = output
         self._screen = Screen(capabilities, reference=reference)
+        self._clipboard = Clipboard(self._device_action)
         self._paths = paths
 
     def _runtime_paths(self):
@@ -107,6 +109,10 @@ class _Macro:
     @property
     def screen(self):
         return self._screen
+
+    @property
+    def clipboard(self):
+        return self._clipboard
 
     def start_routine(self, name, function, /, *args, **kwargs):
         return self._runtime.start_routine(name, self._body(function), *args, **kwargs)
@@ -331,8 +337,9 @@ def _execute_source(source, snapshot, output, bridge, project_directory, paths):
         sdk.Layout = Layout
         sdk.Insets, sdk.ScreenInfo = Insets, ScreenInfo
         sdk.SwipePoint = SwipePoint
+        sdk.Clipboard = Clipboard
         sdk.TextMatch, sdk.NumberReading = TextMatch, NumberReading
-        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "TextMatch", "NumberReading"]
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

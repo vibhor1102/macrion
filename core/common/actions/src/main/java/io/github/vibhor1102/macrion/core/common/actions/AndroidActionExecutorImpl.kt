@@ -112,6 +112,21 @@ internal class AndroidActionExecutorImpl @Inject constructor(
         return textExecutor.writeText(service, text, validate)
     }
 
+    override fun copyToClipboard(text: String): Boolean {
+        val service = accessibilityService ?: return false
+        return textExecutor.copyToClipboard(service, text)
+    }
+
+    override fun clearClipboard(): Boolean {
+        val service = accessibilityService ?: return false
+        return textExecutor.clearClipboard(service)
+    }
+
+    override fun pasteClipboard(text: String?): Boolean {
+        val service = accessibilityService ?: return false
+        return textExecutor.pasteClipboard(service, text)
+    }
+
     override fun startActivity(intent: Intent) {
         val service = accessibilityService ?: return
 

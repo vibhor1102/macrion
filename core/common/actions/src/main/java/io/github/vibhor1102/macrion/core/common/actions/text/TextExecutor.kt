@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2025 Kevin Buzeau
+ * Copyright (C) 2026 Vibhor Goel
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -34,6 +35,32 @@ internal class TextExecutor @Inject constructor() {
         writeTextResult(service, text, validateInput)
     } catch (failure: RuntimeException) {
         Log.w(TAG, "Text input was rejected or its focused node became unavailable", failure)
+        false
+    }
+
+    fun copyToClipboard(service: AccessibilityService, text: String): Boolean = clipboardOperation {
+        copyClipboardText(service, text)
+    }
+
+    fun clearClipboard(service: AccessibilityService): Boolean = clipboardOperation {
+        val clipboard = service.clipboard() ?: return@clipboardOperation false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip()
+        else clipboard.setPrimaryClip(ClipData.newPlainText("Macrion", ""))
+        true
+    }
+
+    fun pasteClipboard(service: AccessibilityService, text: String?): Boolean = clipboardOperation {
+        // Match ordinary clipboard workflows: an explicit value is copied even
+        // when the destination isn't accessible. None leaves the clipboard alone.
+        if (text != null && !copyClipboardText(service, text)) return@clipboardOperation false
+        service.findTextInputNode()?.performAction(AccessibilityNodeInfo.ACTION_PASTE) ?: false
+    }
+
+    private inline fun clipboardOperation(operation: () -> Boolean): Boolean = try {
+        operation()
+    } catch (failure: RuntimeException) {
+        // Do not include clipboard contents in diagnostics.
+        Log.w(TAG, "Clipboard operation was rejected or its destination became unavailable", failure)
         false
     }
 
@@ -98,12 +125,16 @@ private fun AccessibilityNodeInfo.writeText(textToWrite: String): Boolean =
     )
 
 private fun AccessibilityNodeInfo.pasteText(service: AccessibilityService, text: String): Boolean {
-    val clipboard = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        ?: return false
+    return copyClipboardText(service, text) && performAction(AccessibilityNodeInfo.ACTION_PASTE)
+}
 
-    clipboard.setPrimaryClip(ClipData.newPlainText("text", text))
+private fun AccessibilityService.clipboard(): ClipboardManager? =
+    getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
 
-    return performAction(AccessibilityNodeInfo.ACTION_PASTE)
+private fun copyClipboardText(service: AccessibilityService, text: String): Boolean {
+    val clipboard = service.clipboard() ?: return false
+    clipboard.setPrimaryClip(ClipData.newPlainText("Macrion", text))
+    return true
 }
 
 private fun AccessibilityNodeInfo.validateInput(): Boolean {

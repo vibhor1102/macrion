@@ -371,6 +371,9 @@ class Capabilities:
         """Validate device inputs before dispatching to Smart's shared Android executor."""
         schemas = {
             "write_text": {"text", "validate"},
+            "clipboard_copy": {"text"},
+            "clipboard_clear": set(),
+            "clipboard_paste": {"text"},
             "system_action": {"action"},
             "external_action": {"name"},
             "notify": {"title", "message", "importance"},
@@ -396,6 +399,8 @@ class Capabilities:
                 ):
                     raise ValueError("Intent extras must be named finite primitive values")
             elif value is None and key in ("folder_uri", "folder_name", "component", "data"):
+                continue
+            elif value is None and operation == "clipboard_paste" and key == "text":
                 continue
             elif not isinstance(value, str) or len(value) > 64_000:
                 raise ValueError(f"{key} must be bounded text")

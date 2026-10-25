@@ -31,6 +31,10 @@ class AdvancedPythonApiTest {
             assertTrue(path.documentation.isNotBlank())
         }
         assertEquals("Screen", screen.signature)
+        val clipboard = api.members.single { it.name == "clipboard" }
+        assertFalse(clipboard.callable)
+        assertEquals("Clipboard", clipboard.signature)
+        assertTrue(clipboard.documentation.isNotBlank())
         assertEquals(PythonApiCompletionEdit(6, 8, "screen", 12), screen.completion("macro.sc", 8, 2))
         assertFalse(api.members.any { it.name == "_Macro" })
     }

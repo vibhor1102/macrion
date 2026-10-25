@@ -54,4 +54,22 @@ class AdvancedDeviceActionsTest {
             verifyNoInteractions(executor)
         } finally { Dispatchers.resetMain() }
     }
+
+    @Test fun `clipboard payloads preserve optional paste text and platform outcomes`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val executor = mock<AndroidActionExecutor>()
+            val actions = AdvancedDeviceActions(executor)
+            whenever(executor.copyToClipboard("Report")).thenReturn(true, false)
+            val copy = JSONObject().put("text", "Report")
+            assertTrue(JSONObject(actions.execute("clipboard_copy", copy) {}).getBoolean("completed"))
+            assertFalse(JSONObject(actions.execute("clipboard_copy", copy) {}).getBoolean("completed"))
+            whenever(executor.clearClipboard()).thenReturn(true)
+            assertTrue(JSONObject(actions.execute("clipboard_clear", JSONObject()) {}).getBoolean("completed"))
+            whenever(executor.pasteClipboard(null)).thenReturn(false)
+            whenever(executor.pasteClipboard("")).thenReturn(true)
+            assertFalse(JSONObject(actions.execute("clipboard_paste", JSONObject().put("text", JSONObject.NULL)) {}).getBoolean("completed"))
+            assertTrue(JSONObject(actions.execute("clipboard_paste", JSONObject().put("text", "")) {}).getBoolean("completed"))
+        } finally { Dispatchers.resetMain() }
+    }
 }

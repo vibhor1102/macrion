@@ -89,6 +89,15 @@ interface AndroidActionExecutor: Dumpable {
      */
     fun writeTextOnFocusedItem(text: String, validate: Boolean): Boolean
 
+    /** Replace the device clipboard with plain text; true means the request returned without rejection. */
+    fun copyToClipboard(text: String): Boolean
+
+    /** Clear the device clipboard. Older Android versions replace it with empty plain text. */
+    fun clearClipboard(): Boolean
+
+    /** Optionally copy [text] first, then ask the focused accessibility field to paste. Never reads clipboard text. */
+    fun pasteClipboard(text: String? = null): Boolean
+
     /**
      * Launch a new activity.
      *

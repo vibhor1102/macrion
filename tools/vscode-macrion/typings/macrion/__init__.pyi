@@ -2,7 +2,19 @@
 from typing import Any, Callable, ContextManager, Mapping, Sequence, TypedDict
 from pathlib import Path
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "TextMatch", "NumberReading"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading"]
+
+class Clipboard:
+    """Device clipboard operations, obtained from macro.clipboard. These use normal action turns and preserve Android rejection as False."""
+    def copy(self, text: str) -> bool:
+        """Replace the device clipboard with plain text, e.g. a diagnostic report. True means the request returned without rejection; content is not read back or restored automatically. Android may display its normal clipboard preview."""
+        ...
+    def clear(self) -> bool:
+        """Clear the device clipboard; on Android 8 and older replace it with empty text instead. Return whether the request was accepted."""
+        ...
+    def paste(self, text: str | None = None) -> bool:
+        """Paste into the focused accessibility field using ACTION_PASTE. Optional text is copied first, even if no accessible destination is found; None leaves the current clipboard unchanged. Returns Android's paste acceptance. This differs from write_text, which replaces the whole field. Custom game fields may not expose paste. Clipboard text is never read into Python."""
+        ...
 
 class Point:
     """An immutable position in actual screen pixels; detection never applies reference scaling twice."""
@@ -292,6 +304,10 @@ class _Macro:
     @property
     def screen(self) -> Screen:
         """The live screen source. Capture a Frame to inspect one fixed picture."""
+        ...
+    @property
+    def clipboard(self) -> Clipboard:
+        """Copy or clear the device clipboard, or paste into an accessible focused field. Useful for exporting reports while using scrcpy. Operations are explicit and never automatically inspect or restore unrelated clipboard contents."""
         ...
     def start_routine(self, name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
         """Start an independent parallel routine. It survives the calling group and ends with this macro run. Extra arguments are passed to function."""
