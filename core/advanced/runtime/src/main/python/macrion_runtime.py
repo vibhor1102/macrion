@@ -10,10 +10,14 @@ not the final public authoring API.
 """
 
 from contextlib import AbstractContextManager
+from typing import Generic, TypeVar
 import math
 import threading
 import time
 import traceback
+
+
+_Result = TypeVar("_Result")
 
 
 class GroupCancelled(BaseException):
@@ -72,7 +76,13 @@ class WorkHandle:
             self.done.wait(0.02 if remaining is None else min(remaining, 0.02))
 
 
-class _ExecutionGroup(AbstractContextManager):
+class ExecutionGroup(AbstractContextManager, Generic[_Result]):
+    """An admitted action turn and the unchanged result of its entry check.
+
+    Obtain groups from macro.execution_group(). The body must explicitly guard
+    its actions with allowed or entry_result; a false check cannot skip a Python
+    with-block automatically.
+    """
     def __init__(self, runtime, name, policy, entry_check):
         if policy not in ("wait", "cancel", "concurrent"):
             raise ValueError(f"Unknown execution policy: {policy}")
@@ -236,7 +246,7 @@ class Runtime:
         True and entry_result remains None.
         """
         self._check_callback()
-        return _ExecutionGroup(self, name, policy, entry_check)
+        return ExecutionGroup(self, name, policy, entry_check)
 
     def run(self, timeout=None):
         return self.wait(timeout)

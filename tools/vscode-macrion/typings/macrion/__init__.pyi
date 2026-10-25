@@ -1,8 +1,32 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
-from typing import Any, Callable, ContextManager, Mapping, Sequence, TypedDict
+from typing import Any, Callable, Generic, Literal, Mapping, ParamSpec, Sequence, TypeVar, TypedDict, overload
 from pathlib import Path
+from threading import Event
+from types import TracebackType
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
+
+_Result = TypeVar("_Result")
+_Params = ParamSpec("_Params")
+
+class WorkHandle:
+    """Managed routine or child work, returned by start_routine/parallel. Function return values are not collected. Read status for progress and join() to wait cooperatively."""
+    name: str
+    status: Literal["pending", "running", "completed", "cancelled", "stopped", "error"]
+    error: str | None
+    done: Event
+    def join(self, timeout: float | None = None) -> bool:
+        """Wait for completion, returning True when done or False on timeout (seconds). Cooperates with Stop and group cancellation in managed work; cannot join itself. Use join rather than done.wait while inside a routine."""
+        ...
+
+class ExecutionGroup(Generic[_Result]):
+    """A coordinated action sequence from macro.execution_group(). A false entry check does not skip the Python body: guard actions explicitly. Children drain before the group releases its turn."""
+    name: str
+    policy: Literal["wait", "cancel", "concurrent"]
+    allowed: bool
+    entry_result: _Result | None
+    def __enter__(self) -> ExecutionGroup[_Result]: ...
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> Literal[False]: ...
 
 class Clipboard:
     """Device clipboard operations, obtained from macro.clipboard. These use normal action turns and preserve Android rejection as False."""
@@ -286,7 +310,7 @@ class _Region(TypedDict):
     right: int
     bottom: int
 
-class _GroupCancelled(Exception): ...
+class _GroupCancelled(BaseException): ...
 class _Macro:
     GroupCancelled: type[_GroupCancelled]
     @property
@@ -309,19 +333,28 @@ class _Macro:
     def clipboard(self) -> Clipboard:
         """Copy or clear the device clipboard, or paste into an accessible focused field. Useful for exporting reports while using scrcpy. Operations are explicit and never automatically inspect or restore unrelated clipboard contents."""
         ...
-    def start_routine(self, name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
-        """Start an independent parallel routine. It survives the calling group and ends with this macro run. Extra arguments are passed to function."""
+    def start_routine(self, name: str, function: Callable[_Params, Any], /, *args: _Params.args, **kwargs: _Params.kwargs) -> WorkHandle:
+        """Start an independent parallel routine and return its WorkHandle (status, error, join). It survives the calling group and ends with this macro run. Extra arguments are checked against and passed to function; its return value is discarded."""
         ...
-    def parallel(self, name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
-        """Start parallel work owned by the current execution group. The group waits for it and cancels it with its other work."""
+    def parallel(self, name: str, function: Callable[_Params, Any], /, *args: _Params.args, **kwargs: _Params.kwargs) -> WorkHandle:
+        """Start parallel work owned by the current execution group and return its WorkHandle. Extra arguments are checked against function. The group waits for it and cancels it with its other work; function return values are discarded."""
         ...
-    def execution_group(self, name: str, policy: str = "wait", entry_check: Callable[[], Any] | None = None) -> ContextManager[Any]:
-        """Coordinate a screen-action sequence: wait (default), cancel, or concurrent. Standalone actions automatically take their own Wait turn; use a group to keep a sequence together. entry_check runs once after admission; inspect the returned group's allowed and entry_result fields before acting."""
+    @overload
+    def execution_group(self, name: str, policy: Literal["wait", "cancel", "concurrent"] = "wait", entry_check: None = None) -> ExecutionGroup[None]:
+        """Coordinate a screen-action sequence: wait (default), cancel, or concurrent. Standalone actions automatically take their own Wait turn; use a group to keep a sequence together. An optional entry_check runs once after admission; guard actions with allowed or entry_result. Without a check, allowed is True and entry_result is None."""
         ...
-    def check(self, predicate: Callable[[], Any]) -> Any:
+    @overload
+    def execution_group(self, name: str, policy: Literal["wait", "cancel", "concurrent"] = "wait", *, entry_check: Callable[[], _Result]) -> ExecutionGroup[_Result]:
+        """Recheck on admission and retain the predicate's original return value in entry_result. Check entry_result is not None before accessing a match; allowed alone cannot narrow another field's type. Cancelled groups raise macro.GroupCancelled after owned children drain."""
+        ...
+    @overload
+    def execution_group(self, name: str, policy: Literal["wait", "cancel", "concurrent"], entry_check: Callable[[], _Result]) -> ExecutionGroup[_Result]:
+        """The entry check can also be passed as the third positional argument; it retains the same result type and cancellation behavior."""
+        ...
+    def check(self, predicate: Callable[[], _Result]) -> _Result:
         """Evaluate a synchronous predicate once and return its value, with cancellation checks."""
         ...
-    def wait_for(self, predicate: Callable[[], Any], timeout: float, poll_interval: float = 0.02) -> Any:
+    def wait_for(self, predicate: Callable[[], _Result], timeout: float, poll_interval: float = 0.02) -> _Result | None:
         """Check immediately, then poll until predicate returns a truthy value or timeout expires. Durations are seconds; return the successful value or None."""
         ...
     def sleep(self, seconds: float) -> None:

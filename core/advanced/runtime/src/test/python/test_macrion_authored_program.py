@@ -129,6 +129,59 @@ class Bridge:
 
 
 class AuthoredProgramTests(unittest.TestCase):
+    def test_exported_work_types_preserve_entry_values_and_owned_child_lifetime(self):
+        result, output, bridge = self.run_program('''
+            import threading
+            from macrion import ExecutionGroup, WorkHandle
+
+            assert "ExecutionGroup" in __import__("macrion").__all__
+            assert "WorkHandle" in __import__("macrion").__all__
+            assert ExecutionGroup[dict[str, int]].__origin__ is ExecutionGroup
+            assert not issubclass(macro.GroupCancelled, Exception)
+            ready = threading.Event()
+            observed = {"value": 42}
+
+            def child(*, name: str, function: int):
+                assert name == "payload name" and function == 42
+                while not ready.is_set():
+                    macro.sleep(0.001)
+                return "return values are deliberately not collected"
+
+            def play():
+                assert macro.check(lambda: observed) is observed
+                assert macro.check(lambda: 0) == 0
+                assert macro.wait_for(lambda: observed, timeout=0) is observed
+                assert macro.wait_for(lambda: 0, timeout=0) is None
+                with macro.execution_group("Act", entry_check=lambda: observed) as group:
+                    assert isinstance(group, ExecutionGroup)
+                    assert group.allowed and group.entry_result is observed
+                    worker = macro.parallel("Owned", child, name="payload name", function=42)
+                    assert isinstance(worker, WorkHandle) and worker.name == "Owned"
+                    assert not worker.join(timeout=0)
+                    ready.set()
+                # The group cannot finish before its owned child drains.
+                assert worker.done.is_set() and worker.join(timeout=0)
+                assert worker.status == "completed" and worker.error is None
+                assert not hasattr(worker, "result")
+                with macro.execution_group("No condition") as group:
+                    assert group.allowed and group.entry_result is None
+                with macro.execution_group("False condition", "wait", lambda: 0) as group:
+                    assert not group.allowed and group.entry_result == 0
+                annotated: ExecutionGroup[dict[str, int]] = macro.execution_group(
+                    "Annotated", entry_check=lambda: observed)
+                assert isinstance(annotated, ExecutionGroup)
+                macro.report("Typed work retains runtime behavior")
+
+            routine = macro.start_routine("Main", play)
+            assert isinstance(routine, WorkHandle)
+            assert routine.join(timeout=2) and routine.done.is_set()
+            assert routine.status == "completed" and routine.error is None
+        ''')
+        self.assertEqual("completed", result["status"], output.errors)
+        self.assertEqual([], output.errors)
+        self.assertEqual(["Typed work retains runtime behavior"], output.messages)
+        self.assertEqual([], bridge.requests)
+
     def test_screen_frame_and_pixel_types_work_from_the_implicit_macro_and_sdk_imports(self):
         def reply(operation, payload):
             if operation == "capture_frame":

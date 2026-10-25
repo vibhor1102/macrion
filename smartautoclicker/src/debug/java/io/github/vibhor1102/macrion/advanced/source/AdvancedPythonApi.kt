@@ -34,7 +34,9 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                 add(PythonApiMember(match.groupValues[1], match.groupValues[2], false))
             }
         }
-    }.sortedBy { it.name }
+        // The language service consumes every overload. The compact fallback
+        // catalog needs one completion row and one introductory hint per method.
+    }.distinctBy { it.name }.sortedBy { it.name }
 
     fun cursor(source: CharSequence, offset: Int): PythonApiCursor {
         val end = offset.coerceIn(0, source.length)

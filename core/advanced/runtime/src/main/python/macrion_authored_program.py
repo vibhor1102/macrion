@@ -19,7 +19,7 @@ import traceback
 import types
 
 from macrion_capabilities import Capabilities, CapabilityError
-from macrion_runtime import GroupCancelled, MacroStopped, Runtime
+from macrion_runtime import ExecutionGroup, GroupCancelled, MacroStopped, Runtime, WorkHandle
 from macrion_screen import Screen, Frame, PixelColor, Template, Match, Point, Bounds, Layout, Insets, ScreenInfo
 from macrion_touch import SwipePoint, swipe_paths
 from macrion_clipboard import Clipboard
@@ -339,7 +339,8 @@ def _execute_source(source, snapshot, output, bridge, project_directory, paths):
         sdk.SwipePoint = SwipePoint
         sdk.Clipboard = Clipboard
         sdk.TextMatch, sdk.NumberReading = TextMatch, NumberReading
-        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading"]
+        sdk.ExecutionGroup, sdk.WorkHandle = ExecutionGroup, WorkHandle
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "Match", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

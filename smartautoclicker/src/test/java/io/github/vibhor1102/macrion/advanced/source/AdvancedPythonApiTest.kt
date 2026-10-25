@@ -48,6 +48,23 @@ class AdvancedPythonApiTest {
         }
     }
 
+    @Test fun `overloaded group hints remain one documented completion while work returns typed handles`() {
+        assertEquals(api.members.size, api.members.map { it.name }.distinct().size)
+        val group = api.members.single { it.name == "execution_group" }
+        assertEquals("execution_group(name, policy=\"wait\", entry_check=None) → ExecutionGroup[None]", group.signature)
+        assertTrue(group.documentation.contains("entry_check"))
+        assertEquals("execution_group", at("macro.execution_group('Battle', entry_check=").call?.name)
+        for (name in listOf("start_routine", "parallel")) {
+            val operation = api.members.single { it.name == name }
+            assertTrue(operation.signature.endsWith("→ WorkHandle"))
+            assertTrue(operation.signature.contains("*args, **kwargs"))
+            assertTrue(operation.documentation.contains("WorkHandle"))
+        }
+        assertEquals("check(predicate) → _Result", api.members.single { it.name == "check" }.signature)
+        assertTrue(api.members.single { it.name == "wait_for" }.signature.endsWith("→ _Result | None"))
+        assertFalse(api.members.any { it.name in listOf("join", "__enter__", "__exit__") })
+    }
+
     @Test fun `raw screen readers suggest the corresponding owned targets`() {
         for ((name, kind) in listOf("read_text" to "textTargets", "read_string" to "textTargets", "read_number" to "numberTargets")) {
             val resource = at("macro.screen.$name(target='Gol").resource

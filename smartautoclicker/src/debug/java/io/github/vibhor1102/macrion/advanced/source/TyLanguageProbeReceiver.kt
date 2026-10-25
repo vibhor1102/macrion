@@ -95,6 +95,76 @@ private fun runLanguageChecks(binary: File, directory: File, report: JSONObject)
         completion("template size yields integer pixels", "width, height = macro.screen.template_size('ready')\nwidth.", setOf("bit_length"))
         completion("authored class", "class Patrol:\n    def run(self, rounds: int) -> None:\n        pass\npatrol = Patrol()\npatrol.", setOf("run"))
         completion("owned helper module", "from helper import Unit\nunit = Unit()\nunit.", setOf("move"))
+        completion("typed routine handle", "def worker(count: int) -> None:\n    pass\nhandle = macro.start_routine('Worker', worker, 2)\nhandle.",
+            setOf("name", "status", "error", "done", "join"))
+        completion("typed group child handle", "def child() -> None:\n    pass\nwith macro.execution_group('Battle'):\n    handle = macro.parallel('Child', child)\n    handle.",
+            setOf("status", "error", "join"))
+        completion("execution group properties", "with macro.execution_group('Battle') as group:\n    group.",
+            setOf("name", "policy", "allowed", "entry_result"))
+        val observation = "from macrion import Match\ndef observe() -> Match | None:\n    return macro.screen.find('ready')\n"
+        completion("entry match retains predicate type", observation +
+            "with macro.execution_group('Battle', entry_check=observe) as group:\n    match = group.entry_result\n    if match is not None:\n        match.",
+            setOf("score", "bounds", "center", "click"))
+        completion("positional entry match retains predicate type", observation +
+            "with macro.execution_group('Battle', 'wait', observe) as group:\n    match = group.entry_result\n    if match is not None:\n        match.",
+            setOf("score", "bounds", "click"))
+        completion("check retains predicate result type", "value = macro.check(lambda: 'ready')\nvalue.", setOf("upper", "strip"))
+        completion("wait retains successful match type", observation +
+            "match = macro.wait_for(observe, timeout=2)\nif match is not None:\n    match.", setOf("score", "bounds", "click"))
+
+        val validWork = """
+            from macrion import ExecutionGroup, Match, WorkHandle
+            def worker(name: str, function: int) -> None:
+                pass
+            def observe() -> Match | None:
+                return macro.screen.find('ready')
+            handle: WorkHandle = macro.start_routine('Main', worker, name='Battle', function=2)
+            with macro.execution_group('Observe', entry_check=observe) as group:
+                typed: ExecutionGroup[Match | None] = group
+                if group.entry_result is not None:
+                    group.entry_result.click()
+                child: WorkHandle = macro.parallel('Child', worker, name='Telemetry', function=1)
+                finished: bool = child.join(timeout=1)
+            with macro.execution_group('No condition') as unconditional:
+                empty: None = unconditional.entry_result
+            with macro.execution_group('Explicit None', entry_check=None) as explicit_none:
+                also_empty: None = explicit_none.entry_result
+            single: str = macro.check(lambda: 'ready')
+            waited: str | None = macro.wait_for(lambda: 'ready', timeout=0)
+            try:
+                macro.sleep(0)
+            except macro.GroupCancelled:
+                pass
+        """.trimIndent() + "\n"
+        server.document(validWork)
+        val workErrors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        checks.put(JSONObject().put("name", "typed work accepts valid arguments and result annotations")
+            .put("passed", (0 until workErrors.length()).none { workErrors.getJSONObject(it).optInt("severity") == 1 })
+            .put("messages", JSONArray((0 until workErrors.length()).map { workErrors.getJSONObject(it).optString("message").take(240) })))
+
+        val invalidWork = """
+            def worker(count: int, *, label: str) -> None:
+                pass
+            macro.start_routine('Wrong type', worker, 'two', label='Battle')
+            macro.parallel('Missing argument', worker, 2)
+            macro.start_routine('Wrong keyword', worker, 2, label='Battle', unknown=True)
+            macro.parallel('Wrong keyword type', worker, 2, label=3)
+            macro.execution_group('Wrong policy', policy='pause')
+            handle = macro.start_routine('Correct', worker, 2, label='Battle')
+            handle.join(timeout='soon')
+            checked: int = macro.check(lambda: 'ready')
+            waited: int | None = macro.wait_for(lambda: 'ready', timeout=0)
+        """.trimIndent() + "\n"
+        server.document(invalidWork)
+        val invalidWorkErrors = server.request("textDocument/diagnostic", server.documentParams()).optJSONArray("items") ?: JSONArray()
+        val workErrorLines = (0 until invalidWorkErrors.length()).mapNotNull { index ->
+            invalidWorkErrors.getJSONObject(index).takeIf { it.optInt("severity") == 1 }
+                ?.getJSONObject("range")?.getJSONObject("start")?.getInt("line")
+        }.toSet()
+        checks.put(JSONObject().put("name", "typed work rejects bad arguments and result assignments")
+            .put("passed", workErrorLines.containsAll(setOf(2, 3, 4, 5, 6, 8, 9, 10)))
+            .put("errorLines", JSONArray(workErrorLines.sorted()))
+            .put("messages", JSONArray((0 until invalidWorkErrors.length()).map { invalidWorkErrors.getJSONObject(it).optString("message").take(240) })))
 
         val call = "macro.tap("
         server.document(call)
