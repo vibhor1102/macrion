@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from macrion_authored_program import _Macro, run_source
 from macrion_capabilities import Capabilities, CapabilityError
-from macrion_runtime import Runtime
+from macrion_runtime import GroupCancelled, Runtime
 from macrion_screen import Bounds, Template
 from test_macrion_authored_program import Output
 from test_macrion_capabilities import Bridge, envelope
@@ -34,6 +34,8 @@ class CaptureTemplateTests(unittest.TestCase):
 
     def reply(self, operation, payload):
         with self.host_lock:
+            if operation == "template_catalog":
+                return envelope(self.catalog())
             if operation == "capture_frame":
                 self.frames[payload["frame"]] = deepcopy(self.current)
                 return envelope(dict(frame=payload["frame"], width=8, height=6))
@@ -89,6 +91,102 @@ class CaptureTemplateTests(unittest.TestCase):
                              (len(self.pixels(mask["target"])[0]), len(self.pixels(mask["target"]))))
         self.observed.append((query["target"], deepcopy(pixels)))
         return dict(left=0, top=0, right=len(pixels[0]), bottom=len(pixels), score=.95)
+
+    def cancel_host_mutation(self, operation, *, commit=True, terminal_status="cancelled", after_recovery=None):
+        """Cancel a real group while its dispatched mutation awaits a host reply."""
+        applied, handled, recovered = threading.Event(), threading.Event(), threading.Event()
+        held = []
+        original_reply, original_submit = self.bridge.reply, self.bridge.submit
+        self.bridge.reply = None
+
+        def submit(op, payload):
+            request = original_submit(op, payload)
+            if op == operation and not applied.is_set():
+                value = original_reply(op, json.loads(payload)) if commit else envelope(None)
+                held.append((request, value))
+                applied.set()
+            else:
+                self.bridge.complete(request, original_reply(op, json.loads(payload)))
+            return request
+
+        def mutate():
+            try:
+                with self.runtime.execution_group("Learn screen"):
+                    if operation == "capture_template":
+                        self.screen.capture_template("portrait", region=Bounds(0, 0, 2, 2))
+                    else:
+                        self.screen.clear_template("portrait")
+                    self.fail("The cancelled mutation returned to its group body")
+            except GroupCancelled:
+                handled.set()
+
+        def recover():
+            with self.runtime.execution_group("Recover", policy="cancel"):
+                if after_recovery is not None:
+                    after_recovery()
+                recovered.set()
+
+        self.bridge.submit = submit
+        self.runtime.start_routine("Learning", mutate)
+        try:
+            self.assertTrue(applied.wait(1))
+            self.runtime.start_routine("Recovery", recover)
+            self.assertTrue(self.bridge.cancel_received.wait(1))
+            self.assertFalse(handled.is_set())
+            self.assertFalse(recovered.is_set(), "Recovery overtook an undrained host operation")
+        finally:
+            for request, value in held:
+                self.bridge.complete(request, value if terminal_status == "ok" else envelope(status="cancelled"))
+        try:
+            result = self.runtime.run(timeout=3)
+            self.assertEqual("completed", result["status"], result)
+            self.assertTrue(handled.is_set())
+            self.assertTrue(recovered.is_set())
+            self.assertEqual({}, self.bridge._pending)
+        finally:
+            self.bridge.submit, self.bridge.reply = original_submit, original_reply
+
+    def test_cancelled_capture_with_a_committed_host_image_refreshes_before_searching(self):
+        observed = []
+        self.cancel_host_mutation("capture_template", after_recovery=lambda:
+            observed.append(self.screen.find(Template("portrait"))))
+        self.assertEqual(Bounds(0, 0, 2, 2), observed[0].bounds)
+        self.assertEqual((2, 2), self.screen.template_size("portrait"))
+        self.assertEqual(["capture_template", "template_catalog", "find_images", "template_size"],
+                         [op for _, op, _ in self.bridge.requests])
+
+    def test_cancelled_clear_with_a_success_reply_cannot_keep_authorizing_the_removed_image(self):
+        self.screen.capture_template("portrait", region=Bounds(0, 0, 2, 2))
+        self.cancel_host_mutation("clear_template", terminal_status="ok")
+        before = len(self.bridge.requests)
+        with self.assertRaisesRegex(ValueError, "Unknown owned"):
+            self.capabilities.detect_images({"learned": dict(target="portrait")})
+        self.assertEqual(["template_catalog"], [op for _, op, _ in self.bridge.requests[before:]])
+        self.assertEqual((1, 1), self.screen.template_size("ready"))
+
+    def test_cancelled_capture_before_host_commit_does_not_publish_a_phantom_image(self):
+        self.cancel_host_mutation("capture_template", commit=False)
+        before = len(self.bridge.requests)
+        with self.assertRaisesRegex(ValueError, "Unknown owned"):
+            self.capabilities.detect_screen({"learned": dict(kind="image", target="portrait")})
+        self.assertEqual(["template_catalog"], [op for _, op, _ in self.bridge.requests[before:]])
+        self.assertEqual({}, self.learned)
+
+    def test_failed_catalog_refresh_remains_retryable_instead_of_hiding_a_committed_capture(self):
+        self.cancel_host_mutation("capture_template")
+        original_reply = self.bridge.reply
+
+        def invalid_catalog(op, args):
+            if op == "template_catalog":
+                return envelope(dict(captureGeneration=True, capturedNames=["portrait"]))
+            return original_reply(op, args)
+
+        self.bridge.reply = invalid_catalog
+        with self.assertRaisesRegex(CapabilityError, "invalid captured-image catalog"):
+            self.screen.find("portrait")
+        self.bridge.reply = original_reply
+        self.assertIsNotNone(self.macro.detect_image("portrait"))
+        self.assertEqual(2, sum(op == "template_catalog" for _, op, _ in self.bridge.requests))
 
     def test_live_capture_returns_normal_template_and_names_and_variants_resolve_the_latest_image(self):
         earlier_settings = Template("portrait", similarity=.8)

@@ -168,6 +168,14 @@ internal class ScreenProofCapabilities(
             "template_size" -> templateSize(arguments)
             "capture_template" -> captureTemplate(arguments)
             "clear_template" -> clearTemplate(arguments)
+            "template_catalog" -> withContext(nativeDispatcher) {
+                nativeMutex.withLock {
+                    require(arguments.length() == 0) { "The captured-image catalog takes no arguments." }
+                    detectionCheckpoint()
+                    check(initialized) { "The screen session is not ready." }
+                    captureCatalog(JSONObject()).toString()
+                }
+            }
             "screen_details" -> screenDetails(arguments)
             "read_text" -> readText(arguments)
             "screen_pixels" -> screenPixels(arguments)

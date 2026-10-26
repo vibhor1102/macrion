@@ -53,6 +53,34 @@ class RunImageCaptureTest {
         .put("color_tolerance", JSONObject.NULL).put("limit", 1)
     private fun size(name: String) = JSONObject().put("target", name).put("scale", 1.0)
 
+    @Test fun `catalog observes current committed names without acquiring or changing pixels`() = runTest {
+        val f = fixture()
+        try {
+            val empty = f.execute("template_catalog", JSONObject())
+            assertEquals(0L, empty.getLong("captureGeneration"))
+            assertEquals(0, empty.getJSONArray("capturedNames").length())
+            assertEquals(0, f.captures)
+            f.execute("capture_template", capture())
+            val count = f.captures
+            val named = f.execute("template_catalog", JSONObject())
+            assertEquals(1L, named.getLong("captureGeneration"))
+            assertEquals(listOf("portrait"), (0 until named.getJSONArray("capturedNames").length())
+                .map { named.getJSONArray("capturedNames").getString(it) })
+            f.execute("find_images", search("portrait"))
+            val pixels = f.templates.last()
+            f.execute("template_catalog", JSONObject())
+            assertFalse(pixels.isRecycled)
+            f.execute("clear_template", JSONObject().put("target", "portrait"))
+            val cleared = f.execute("template_catalog", JSONObject())
+            assertEquals(2L, cleared.getLong("captureGeneration"))
+            assertEquals(0, cleared.getJSONArray("capturedNames").length())
+            assertEquals(count + 1, f.captures) // Only the explicit search acquired another picture.
+            expectFailure<IllegalArgumentException> {
+                f.execute("template_catalog", JSONObject().put("target", "portrait"))
+            }
+        } finally { f.close() }
+    }
+
     @Test fun `live captures replace names across search inspection and image checks without changing saved assets`() = runTest {
         val f = fixture()
         try {

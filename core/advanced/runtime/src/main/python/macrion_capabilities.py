@@ -36,11 +36,14 @@ class Capabilities:
         self._targets_lock = threading.Lock()
         self._captured_names = frozenset()
         self._capture_generation = 0
+        self._capture_invalidation = 0
+        self._capture_reconciled = 0
 
     def detect_image(self, target, *, threshold=None, region=None, layout=None, _rich=False):
         return self._detect_target("image", target, threshold=threshold, region=region, layout=layout, rich=_rich)
 
     def require_owned_target(self, target):
+        self._reconcile_capture_catalog()
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned image target: {target}")
 
@@ -122,7 +125,7 @@ class Capabilities:
 
     def clear_template(self, name):
         self._template_name(name)
-        result = self._request("clear_template", dict(target=name))
+        result = self._mutate_capture("clear_template", dict(target=name))
         if (not isinstance(result, dict) or set(result) != {"cleared", "captureGeneration", "capturedNames"}
                 or type(result["cleared"]) is not bool):
             raise CapabilityError("Host image cleanup returned invalid metadata")
@@ -158,6 +161,32 @@ class Capabilities:
                 self._capture_generation, self._captured_names = generation, names
                 self._targets = self._saved_targets | names
 
+    def _mutate_capture(self, operation, payload):
+        try:
+            return self._request(operation, payload)
+        except GroupCancelled:
+            # The request has drained, but cancellation can conceal a host
+            # commit. Other routines must refresh before trusting local names.
+            # Whole-run Stop needs no refresh: it discards all captured pixels.
+            with self._targets_lock:
+                self._capture_invalidation += 1
+            raise
+
+    def _reconcile_capture_catalog(self):
+        with self._targets_lock:
+            invalidation = self._capture_invalidation
+            if invalidation == self._capture_reconciled:
+                return
+        result = self._request("template_catalog", {})
+        if not isinstance(result, dict) or set(result) != {"captureGeneration", "capturedNames"}:
+            raise CapabilityError("Host returned invalid captured-image catalog metadata")
+        names = self._capture_catalog(result)
+        self._publish_capture_catalog(result["captureGeneration"], names)
+        with self._targets_lock:
+            # An older refresh cannot acknowledge a cancellation which drained
+            # after that refresh began. A failed/cancelled refresh stays dirty.
+            self._capture_reconciled = max(self._capture_reconciled, invalidation)
+
     def capture_template(self, name, region=None, *, frame=None, dimensions=None):
         self._template_name(name)
         payload = dict(target=name)
@@ -170,7 +199,7 @@ class Capabilities:
             payload["region"] = region
         if frame is not None:
             payload["frame"] = frame
-        result = self._request("capture_template", payload)
+        result = self._mutate_capture("capture_template", payload)
         if (not isinstance(result, dict) or set(result) != {"target", "width", "height", "frameWidth", "frameHeight", "captureGeneration", "capturedNames"}
                 or result["target"] != name or any(type(result[key]) is not int or not 0 < result[key] <= _MAX_REGION_COORDINATE
                     for key in ("width", "height", "frameWidth", "frameHeight"))):
@@ -242,6 +271,8 @@ class Capabilities:
         return self._detect_target("number", target, region=region, layout=layout, rich=_rich)
 
     def _detect_target(self, kind, target, *, threshold=None, min_similarity=None, region=None, layout=None, rich=False):
+        if kind == "image":
+            self.require_owned_target(target)
         if not isinstance(target, str) or target not in self._targets:
             raise ValueError(f"Unknown owned {kind} target: {target}")
         payload = {"target": target}
@@ -275,8 +306,7 @@ class Capabilities:
             if not isinstance(spec, dict) or not {"target"} <= spec.keys() <= {"target", "threshold", "region", "layout"}:
                 raise ValueError("An image specification requires target and optional threshold, region and layout")
             target = spec["target"]
-            if not isinstance(target, str) or target not in self._targets:
-                raise ValueError(f"Unknown owned image target: {target}")
+            self.require_owned_target(target)
             validated[alias] = {"target": target}
             if "threshold" in spec:
                 threshold = spec["threshold"]
@@ -316,6 +346,8 @@ class Capabilities:
             if not isinstance(kind, str) or kind not in ("image", "color", "text", "number"):
                 raise ValueError("A screen check kind must be image, color, text or number")
             target = spec["target"]
+            if kind == "image":
+                self.require_owned_target(target)
             if not isinstance(target, str) or target not in self._targets:
                 raise ValueError(f"Unknown owned {kind} target: {target}")
             validated[alias] = {"kind": kind, "target": target}
