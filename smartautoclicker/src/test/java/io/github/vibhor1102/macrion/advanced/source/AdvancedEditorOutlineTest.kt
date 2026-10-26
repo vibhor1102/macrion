@@ -12,10 +12,10 @@ import org.junit.Test
 
 class AdvancedEditorOutlineTest {
     @Test
-    fun `first flow replaces the implicit empty Startup selection`() {
+    fun `first flow replaces the implicit empty program selection`() {
         val controller = AdvancedEditorOutlineController()
         val initial = controller.update(analysis("pass\n", statement("pass\n", "statement/0", "Pass", "pass")))
-        assertEquals("Startup", initial.selectedUnit!!.title)
+        assertEquals("program.py", initial.selectedUnit!!.title)
         val source = "pass\ndef flow():\n    pass\nmacro.start_routine('Battle', flow)\n"
         val flow = function(source, "statement/1", "flow", "def flow():\n    pass",
             statement(source, "statement/1/body/0", "Pass", "pass"))
@@ -26,7 +26,7 @@ class AdvancedEditorOutlineTest {
     }
 
     @Test
-    fun `explicit Startup selection is preserved when a flow appears`() {
+    fun `explicit program selection is preserved when a flow appears`() {
         val controller = AdvancedEditorOutlineController()
         val initial = controller.update(analysis("pass\n", statement("pass\n", "statement/0", "Pass", "pass")))
         controller.selectUnit(initial.selectedUnit!!.key)
@@ -35,7 +35,7 @@ class AdvancedEditorOutlineTest {
             statement(source, "statement/1/body/0", "Pass", "pass"))
         val state = controller.update(analysis(source, statement(source, "statement/0", "Pass", "pass"),
             flow, launch(source, "statement/2", "Battle", "flow")))
-        assertEquals("Startup", state.selectedUnit!!.title)
+        assertEquals("program.py", state.selectedUnit!!.title)
         assertEquals(null, state.selectedUnit!!.functionName)
     }
 
@@ -242,7 +242,7 @@ class AdvancedEditorOutlineTest {
         val initial = controller.update(analysis(source, condition))
         val branch = initial.rows.filterIsInstance<AdvancedEditorOutlineRow.Branch>().single()
         val focused = controller.focusBlock(branch.blockKey)
-        assertEquals(listOf("Startup", "If · Else"), focused.focusPath.map { it.title })
+        assertEquals(listOf("program.py", "If · Else"), focused.focusPath.map { it.title })
         assertEquals(listOf("Stop macro"), focused.rows.filterIsInstance<AdvancedEditorOutlineRow.Step>().map { it.summary })
         assertEquals(0, focused.rows.first().depth)
         assertEquals(initial.rows.map { it.key }, controller.clearFocus().rows.map { it.key })
@@ -265,7 +265,7 @@ class AdvancedEditorOutlineTest {
         assertEquals("Collect reward", row.summary)
         assertEquals(AdvancedEditorSymbol.GROUP, row.symbol)
         val body = state.rows.filterIsInstance<AdvancedEditorOutlineRow.Add>().first()
-        assertEquals(listOf("Startup", "Collect reward"), controller.focusBlock(body.blockKey).focusPath.map { it.title })
+        assertEquals(listOf("program.py", "Collect reward"), controller.focusBlock(body.blockKey).focusPath.map { it.title })
     }
 
     @Test
@@ -350,7 +350,7 @@ class AdvancedEditorOutlineTest {
         assertEquals("Skipped", branch.label)
         assertEquals("Else", branch.block.label)
         assertEquals("if group.allowed:", row.statement.title)
-        assertEquals(listOf("Startup", "Run · Skipped"), controller.focusBlock(branch.blockKey).focusPath.map { it.title })
+        assertEquals(listOf("program.py", "Run · Skipped"), controller.focusBlock(branch.blockKey).focusPath.map { it.title })
     }
 
     @Test

@@ -253,7 +253,7 @@ class AdvancedEditorOutlineController {
                 as? PythonSourceValue.TextLiteral ?: return@mapNotNull null
             name.name to label.value
         }.groupBy({ it.first }, { it.second })
-        return listOf(AdvancedEditorUnit(PROGRAM_KEY, "Startup", null, emptyList(), null, root)) +
+        return listOf(AdvancedEditorUnit(PROGRAM_KEY, "program.py", null, emptyList(), null, root)) +
             root.statements.mapNotNull { statement ->
                 if (statement.kind !in functionKinds) return@mapNotNull null
                 val name = functionHeader.find(statement.title)?.groupValues?.get(1)
