@@ -167,6 +167,7 @@ internal class ScreenProofCapabilities(
             "find_image_set" -> findImageSet(arguments)
             "template_size" -> templateSize(arguments)
             "capture_template" -> captureTemplate(arguments)
+            "clear_template" -> clearTemplate(arguments)
             "screen_details" -> screenDetails(arguments)
             "read_text" -> readText(arguments)
             "screen_pixels" -> screenPixels(arguments)
@@ -469,8 +470,8 @@ internal class ScreenProofCapabilities(
                     detectionCheckpoint()
                     capturedImages.adopt(name, owned, width, height, crop)
                     adopted = true
-                    JSONObject().put("target", name).put("width", owned.width).put("height", owned.height)
-                        .put("frameWidth", width).put("frameHeight", height).toString()
+                    captureCatalog(JSONObject().put("target", name).put("width", owned.width).put("height", owned.height)
+                        .put("frameWidth", width).put("frameHeight", height)).toString()
                 } finally {
                     if (!adopted) owned.recycle()
                 }
@@ -478,6 +479,24 @@ internal class ScreenProofCapabilities(
                 if (retained == null) frame.recycle()
             }
         }
+    }
+
+    private suspend fun clearTemplate(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            check(initialized) { "The screen session is not ready." }
+            require(arguments.keys().asSequence().toSet() == setOf("target")) {
+                "Clearing a run-local image needs only its name."
+            }
+            val name = arguments.get("target") as? String ?: error("A captured image needs a name.")
+            captureCatalog(JSONObject().put("cleared", capturedImages.clear(name))).toString()
+        }
+    }
+
+    /** Snapshot under nativeMutex so late replies cannot resurrect cleared names in the worker. */
+    private fun captureCatalog(result: JSONObject): JSONObject {
+        val catalog = capturedImages.catalog()
+        return result.put("captureGeneration", catalog.generation).put("capturedNames", JSONArray(catalog.names))
     }
 
     /** Retained copies never hold the recorder or detector while the author inspects them. */

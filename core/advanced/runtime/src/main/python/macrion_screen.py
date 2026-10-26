@@ -757,6 +757,10 @@ class Screen(_TextReader):
         """Capture a current region as a run-local named image, returning a normal Template."""
         return _capture_template(self._capabilities, name, region)
 
+    def clear_template(self, name):
+        """Release a run-local capture; a shadowed saved image becomes visible again."""
+        return self._capabilities.clear_template(name.resource if isinstance(name, Template) else name)
+
     def pixels(self, points):
         """Read 1–1024 actual pixel positions from one current screenshot, in input order."""
         colors = self._capabilities.screen_pixels(_pixel_positions(points))

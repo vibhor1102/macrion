@@ -31,8 +31,11 @@ class Capabilities:
     def __init__(self, runtime, bridge, targets=("ready", "done")):
         self._runtime = runtime
         self._bridge = bridge
-        self._targets = frozenset(targets)
+        self._saved_targets = frozenset(targets)
+        self._targets = self._saved_targets
         self._targets_lock = threading.Lock()
+        self._captured_names = frozenset()
+        self._capture_generation = 0
 
     def detect_image(self, target, *, threshold=None, region=None, layout=None, _rich=False):
         return self._detect_target("image", target, threshold=threshold, region=region, layout=layout, rich=_rich)
@@ -108,13 +111,55 @@ class Capabilities:
     def screen_details(self):
         return self._request("screen_details", {})
 
-    def capture_template(self, name, region=None, *, frame=None, dimensions=None):
+    @staticmethod
+    def _template_name(name):
         if not isinstance(name, str) or not name.strip() or len(name) > 160 or "\0" in name:
             raise ValueError("A captured image needs a nonblank name of at most 160 characters without NUL")
         try:
             name.encode("utf-8")
         except UnicodeError as error:
             raise ValueError("A captured image name must be valid Unicode") from error
+
+    def clear_template(self, name):
+        self._template_name(name)
+        result = self._request("clear_template", dict(target=name))
+        if (not isinstance(result, dict) or set(result) != {"cleared", "captureGeneration", "capturedNames"}
+                or type(result["cleared"]) is not bool):
+            raise CapabilityError("Host image cleanup returned invalid metadata")
+        names = self._capture_catalog(result)
+        if name in names:
+            raise CapabilityError("Host image cleanup did not remove its named capture")
+        self._publish_capture_catalog(result["captureGeneration"], names)
+        return result["cleared"]
+
+    def _capture_catalog(self, result):
+        generation, names = result["captureGeneration"], result["capturedNames"]
+        if (type(generation) is not int or not 0 <= generation <= 9_223_372_036_854_775_807
+                or not isinstance(names, list) or len(names) > 64):
+            raise CapabilityError("Host returned an invalid captured-image catalog")
+        try:
+            for name in names:
+                self._template_name(name)
+        except ValueError as error:
+            raise CapabilityError("Host returned an invalid captured-image name") from error
+        owned = frozenset(names)
+        if len(owned) != len(names) or len(owned) > generation:
+            raise CapabilityError("Host returned an inconsistent captured-image catalog")
+        return owned
+
+    def _publish_capture_catalog(self, generation, names):
+        # Every reply describes the complete bounded set at its host commit.
+        # Delayed replies may finish normally, but never overwrite newer names
+        # or retain an unbounded history of captures that have been cleared.
+        with self._targets_lock:
+            if generation == self._capture_generation and names != self._captured_names:
+                raise CapabilityError("Host changed a captured-image catalog without a new revision")
+            if generation > self._capture_generation:
+                self._capture_generation, self._captured_names = generation, names
+                self._targets = self._saved_targets | names
+
+    def capture_template(self, name, region=None, *, frame=None, dimensions=None):
+        self._template_name(name)
         payload = dict(target=name)
         if region is not None:
             region = self._region(region)
@@ -126,7 +171,7 @@ class Capabilities:
         if frame is not None:
             payload["frame"] = frame
         result = self._request("capture_template", payload)
-        if (not isinstance(result, dict) or set(result) != {"target", "width", "height", "frameWidth", "frameHeight"}
+        if (not isinstance(result, dict) or set(result) != {"target", "width", "height", "frameWidth", "frameHeight", "captureGeneration", "capturedNames"}
                 or result["target"] != name or any(type(result[key]) is not int or not 0 < result[key] <= _MAX_REGION_COORDINATE
                     for key in ("width", "height", "frameWidth", "frameHeight"))):
             raise CapabilityError("Host image capture returned invalid metadata")
@@ -137,10 +182,10 @@ class Capabilities:
                 or region is not None and (region["right"] > frame_size[0] or region["bottom"] > frame_size[1])
                 or result["width"] * result["height"] > 4 * 1024 * 1024):
             raise CapabilityError("Host image capture returned inconsistent dimensions")
-        # Publish only successful names, without losing another routine's new
-        # name. Immutable snapshots keep ordinary membership reads independent.
-        with self._targets_lock:
-            self._targets = self._targets | {name}
+        names = self._capture_catalog(result)
+        if name not in names:
+            raise CapabilityError("Host did not publish the captured image name")
+        self._publish_capture_catalog(result["captureGeneration"], names)
 
     def capture_frame(self, frame_id):
         try:

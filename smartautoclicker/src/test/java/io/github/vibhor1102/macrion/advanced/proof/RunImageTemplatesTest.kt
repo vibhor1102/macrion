@@ -58,6 +58,32 @@ class RunImageTemplatesTest {
         } finally { images.close(); invalid.recycle() }
     }
 
+    @Test fun `clear releases pixels and both budgets while repeated clears are harmless`() {
+        val images = RunImageTemplates(maxImages = 1, maxPixels = 4, maxImagePixels = 4)
+        val first = bitmap()
+        val next = bitmap()
+        try {
+            assertEquals(RunImageTemplates.Catalog(0, emptyList()), images.catalog())
+            assertFalse(images.clear("absent"))
+            images.adopt("first", first, 6, 4, Rect(0, 0, 2, 2))
+            assertEquals(RunImageTemplates.Catalog(1, listOf("first")), images.catalog())
+            assertThrows(IllegalStateException::class.java) { images.checkCapacity("next", 2, 2) }
+            assertTrue(images.clear("first"))
+            assertTrue(first.isRecycled)
+            assertNull(images.get("first"))
+            assertFalse(images.clear("first"))
+            assertEquals(RunImageTemplates.Catalog(2, emptyList()), images.catalog())
+            images.adopt("next", next, 6, 4, Rect(0, 0, 2, 2))
+            assertSame(next, images.get("next")!!.bitmap)
+            images.close()
+            assertTrue(next.isRecycled)
+            assertThrows(IllegalStateException::class.java) { images.clear("next") }
+        } finally {
+            images.close()
+            listOf(first, next).forEach { if (!it.isRecycled) it.recycle() }
+        }
+    }
+
     @Test fun `names and per-image aggregate and count limits are checked independently`() {
         for (name in listOf("", "   ", "x".repeat(161), "bad\u0000name")) {
             assertThrows(IllegalArgumentException::class.java) { RunImageTemplates.validateName(name) }

@@ -183,6 +183,60 @@ class RunImageCaptureTest {
         } finally { release.complete(Unit); f.beforeCapture = {}; f.close() }
     }
 
+    @Test fun `clear waits for an active search then restores the saved image without acquiring pixels`() = runTest {
+        val f = fixture()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        try {
+            f.execute("capture_frame", JSONObject().put("frame", frameId))
+            f.execute("capture_template", capture("button"))
+            f.execute("find_images", search("button"))
+            val original = f.templates.last()
+            var held = false
+            f.beforeCapture = {
+                if (!held) { held = true; entered.complete(Unit); release.await() }
+            }
+            val finding = async { f.execute("find_images", search("button")) }
+            entered.await()
+            val capturesBeforeClear = f.captures
+            val clearing = async { f.execute("clear_template", JSONObject().put("target", "button")) }
+            runCurrent()
+            assertFalse(clearing.isCompleted)
+            assertFalse(original.isRecycled)
+            release.complete(Unit)
+            finding.await()
+            assertTrue(clearing.await().getBoolean("cleared"))
+            assertEquals(capturesBeforeClear + 1, f.captures) // Only the suspended search acquired pixels.
+            assertTrue(original.isRecycled)
+            val captured = f.execute("frame_pixels", JSONObject().put("frame", frameId)
+                .put("points", JSONArray().put(JSONArray().put(0).put(0))))
+            assertEquals(0xFF0000, captured.getJSONArray("colors").getInt(0))
+            assertFalse(f.execute("clear_template", JSONObject().put("target", "button")).getBoolean("cleared"))
+            assertFalse(f.execute("clear_template", JSONObject().put("target", "color")).getBoolean("cleared"))
+            f.execute("find_images", search("button"))
+            assertEquals(Color.GREEN, f.templates.last().getPixel(0, 0))
+        } finally { release.complete(Unit); f.beforeCapture = {}; f.close() }
+    }
+
+    @Test fun `clearing a runtime-only name fails subsequent searches until it is captured again`() = runTest {
+        val f = fixture()
+        try {
+            f.execute("capture_template", capture())
+            assertTrue(f.execute("clear_template", JSONObject().put("target", "portrait")).getBoolean("cleared"))
+            val count = f.captures
+            expectFailure<IllegalArgumentException> { f.execute("find_images", search("portrait")) }
+            assertEquals(count, f.captures)
+            f.source.eraseColor(Color.BLUE)
+            f.execute("capture_template", capture())
+            f.execute("find_images", search("portrait"))
+            assertEquals(Color.BLUE, f.templates.last().getPixel(0, 0))
+            for (request in listOf(JSONObject(), JSONObject().put("target", ""),
+                    JSONObject().put("target", "portrait").put("extra", true))) {
+                expectFailure<IllegalArgumentException> { f.execute("clear_template", request) }
+            }
+        } finally { f.close() }
+    }
+
     @Test fun `bad names regions frame handles and non-image collisions fail before capture`() = runTest {
         val f = fixture()
         try {

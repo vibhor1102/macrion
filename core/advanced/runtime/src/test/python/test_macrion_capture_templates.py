@@ -26,6 +26,7 @@ class CaptureTemplateTests(unittest.TestCase):
         self.frames = {}
         self.observed = []
         self.host_lock = threading.RLock()
+        self.capture_generation = 0
         self.bridge = Bridge(self.reply)
         self.capabilities = Capabilities(self.runtime, self.bridge, targets=self.saved)
         self.macro = _Macro(self.runtime, self.capabilities, {}, Output())
@@ -39,6 +40,11 @@ class CaptureTemplateTests(unittest.TestCase):
             if operation == "release_frame":
                 self.frames.pop(payload["frame"], None)
                 return envelope(dict(released=True))
+            if operation == "clear_template":
+                cleared = self.learned.pop(payload["target"], None) is not None
+                if cleared:
+                    self.capture_generation += 1
+                return envelope(dict(cleared=cleared, **self.catalog()))
             if operation == "capture_template":
                 frame = self.frames[payload["frame"]] if "frame" in payload else self.current
                 area = payload.get("region", dict(left=0, top=0, right=8, bottom=6))
@@ -46,8 +52,11 @@ class CaptureTemplateTests(unittest.TestCase):
                     return envelope(status="error", message="Region outside the screen")
                 self.learned[payload["target"]] = [row[area["left"]:area["right"]]
                     for row in frame[area["top"]:area["bottom"]]]
+                self.capture_generation += 1
                 return envelope(dict(target=payload["target"], width=area["right"] - area["left"],
-                    height=area["bottom"] - area["top"], frameWidth=8, frameHeight=6))
+                    height=area["bottom"] - area["top"], frameWidth=8, frameHeight=6, **self.catalog()))
+            if operation in ("find_images", "template_size", "detect_image") and payload["target"] not in (self.saved.keys() | self.learned.keys()):
+                return envelope(status="error", message="Unknown owned or captured image")
             if operation == "find_image_set":
                 return envelope(dict(width=8, height=6, matches=[self.hit(query) for query in payload["images"]]))
             if operation == "find_images":
@@ -68,6 +77,9 @@ class CaptureTemplateTests(unittest.TestCase):
 
     def pixels(self, name):
         return self.learned[name] if name in self.learned else self.saved[name]
+
+    def catalog(self):
+        return dict(captureGeneration=self.capture_generation, capturedNames=list(self.learned))
 
     def hit(self, query):
         pixels = self.pixels(query["target"])
@@ -146,6 +158,120 @@ class CaptureTemplateTests(unittest.TestCase):
             Screen(next_capabilities).find("portrait")
         next_runtime.run()
 
+    def test_clear_restores_saved_images_and_releases_runtime_only_names_without_changing_matches(self):
+        self.assertFalse(self.screen.clear_template("ready"))
+        self.assertFalse(self.screen.clear_template("missing"))
+        configured = self.screen.capture_template("ready", region=Bounds(0, 0, 2, 2))
+        old_match = self.screen.find(configured)
+        before = len(self.bridge.requests)
+        self.assertTrue(self.screen.clear_template(configured))
+        self.assertEqual(["clear_template"], [op for _, op, _ in self.bridge.requests[before:]])
+        self.assertEqual((1, 1), self.screen.template_size(configured))
+        self.assertEqual(Bounds(0, 0, 2, 2), old_match.bounds)
+        self.assertEqual([[999]], self.saved["ready"])
+        learned = self.screen.capture_template("portrait", region=Bounds(0, 0, 2, 2))
+        self.assertTrue(self.screen.clear_template("portrait"))
+        self.assertFalse(self.screen.clear_template("portrait"))
+        with self.assertRaisesRegex(ValueError, "Unknown owned"):
+            self.screen.find(learned)
+        self.screen.capture_template("portrait", region=Bounds(0, 0, 3, 2))
+        self.assertEqual((3, 2), self.screen.template_size(learned))
+
+    def test_clear_validates_names_and_requires_an_explicit_boolean_host_reply(self):
+        for name in (None, "", "  ", "x" * 161, "bad\0name", "bad\ud800name"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.screen.clear_template(name)
+        self.assertEqual([], self.bridge.requests)
+        for result in (None, {}, dict(cleared=1, **self.catalog()), dict(cleared="true", **self.catalog()),
+                       dict(cleared=True, extra=1, **self.catalog()),
+                       dict(cleared=True, captureGeneration=2, capturedNames=["portrait"])):
+            self.bridge.reply = lambda *_: envelope(result)
+            with self.subTest(result=result), self.assertRaises(CapabilityError):
+                self.screen.clear_template("portrait")
+
+    def test_clear_discards_name_history_while_saved_resources_stay_available(self):
+        for index in range(80):
+            captured = self.screen.capture_template(f"temporary_{index}", region=Bounds(0, 0, 2, 2))
+            self.assertTrue(self.screen.clear_template(captured))
+        self.assertEqual({}, self.learned)
+        self.assertEqual(frozenset(self.saved), self.capabilities._targets)
+        self.assertEqual(frozenset(), self.capabilities._captured_names)
+        with self.assertRaises(ValueError):
+            self.capabilities.require_owned_target("temporary_0")
+        self.assertEqual((1, 1), self.screen.template_size("ready"))
+
+    def test_conflicting_same_revision_catalogs_do_not_replace_successful_names(self):
+        self.screen.capture_template("portrait", region=Bounds(0, 0, 2, 2))
+        self.bridge.reply = lambda *_: envelope(dict(cleared=False, captureGeneration=1, capturedNames=["other"]))
+        with self.assertRaisesRegex(CapabilityError, "without a new revision"):
+            self.screen.clear_template("absent")
+        self.capabilities.require_owned_target("portrait")
+        with self.assertRaises(ValueError):
+            self.capabilities.require_owned_target("other")
+
+    def test_delayed_clear_reply_cannot_forget_a_newer_capture_from_another_routine(self):
+        self.screen.capture_template("portrait", region=Bounds(0, 0, 2, 2))
+        applied = threading.Event()
+        held = []
+        original_reply, original_submit = self.bridge.reply, self.bridge.submit
+        self.bridge.reply = None
+
+        def submit(operation, payload):
+            request = original_submit(operation, payload)
+            result = original_reply(operation, json.loads(payload))
+            if operation == "clear_template":
+                held.append((request, result))
+                applied.set()
+            else:
+                self.bridge.complete(request, result)
+            return request
+
+        self.bridge.submit = submit
+        outcomes = []
+        self.runtime.start_routine("Clear older image", lambda: outcomes.append(self.screen.clear_template("portrait")))
+        try:
+            self.assertTrue(applied.wait(1))
+            self.screen.capture_template("portrait", region=Bounds(0, 0, 3, 2))
+        finally:
+            for request, result in held:
+                self.bridge.complete(request, result)
+        result = self.runtime.run(timeout=3)
+        self.assertEqual("completed", result["status"], result)
+        self.assertEqual([True], outcomes)
+        self.assertEqual((3, 2), self.screen.template_size("portrait"))
+        self.assertEqual({}, self.bridge._pending)
+
+    def test_delayed_capture_reply_cannot_restore_pixels_cleared_by_another_routine(self):
+        applied = threading.Event()
+        held, returned = [], []
+        original_reply, original_submit = self.bridge.reply, self.bridge.submit
+        self.bridge.reply = None
+
+        def submit(operation, payload):
+            request = original_submit(operation, payload)
+            result = original_reply(operation, json.loads(payload))
+            if operation == "capture_template":
+                held.append((request, result))
+                applied.set()
+            else:
+                self.bridge.complete(request, result)
+            return request
+
+        self.bridge.submit = submit
+        self.runtime.start_routine("Earlier capture", lambda: returned.append(self.screen.capture_template("portrait")))
+        try:
+            self.assertTrue(applied.wait(1))
+            self.assertTrue(self.screen.clear_template("portrait"))
+        finally:
+            for request, result in held:
+                self.bridge.complete(request, result)
+        result = self.runtime.run(timeout=3)
+        self.assertEqual("completed", result["status"], result)
+        self.assertEqual(1, len(returned))
+        with self.assertRaisesRegex(ValueError, "Unknown owned"):
+            self.screen.find(returned[0])
+        self.assertEqual({}, self.bridge._pending)
+
     def test_bad_names_and_regions_are_rejected_before_any_host_request(self):
         for name in (None, 1, "", "  ", "x" * 161, "bad\0name", "bad\ud800name"):
             with self.subTest(name=name), self.assertRaises(ValueError):
@@ -173,9 +299,13 @@ class CaptureTemplateTests(unittest.TestCase):
             self.screen.find("unknown")
 
     def test_malformed_host_metadata_cannot_publish_a_new_resource_name(self):
-        valid = dict(target="portrait", width=2, height=2, frameWidth=8, frameHeight=6)
+        valid = dict(target="portrait", width=2, height=2, frameWidth=8, frameHeight=6,
+                     captureGeneration=1, capturedNames=["portrait"])
         for reply in (None, True, {}, dict(valid, target="foreign"), dict(valid, width=True), dict(valid, width=3),
-                      dict(valid, frameWidth=1), dict(valid, height=0), dict(valid, extra=1)):
+                      dict(valid, frameWidth=1), dict(valid, height=0), dict(valid, extra=1),
+                      dict(valid, captureGeneration=True), dict(valid, captureGeneration=0),
+                      dict(valid, capturedNames=["portrait", "portrait"]), dict(valid, capturedNames=[]),
+                      dict(valid, capturedNames=[str(index) for index in range(65)])):
             self.bridge.reply = lambda *_: envelope(reply)
             with self.subTest(reply=reply), self.assertRaises(CapabilityError):
                 self.screen.capture_template("portrait", region=Bounds(0, 0, 2, 2))
@@ -186,7 +316,7 @@ class CaptureTemplateTests(unittest.TestCase):
         original_reply = self.bridge.reply
         with self.screen.capture() as frame:
             self.bridge.reply = lambda op, payload: envelope(dict(target="portrait", width=2, height=2,
-                frameWidth=9, frameHeight=6)) if op == "capture_template" else original_reply(op, payload)
+                frameWidth=9, frameHeight=6, captureGeneration=1, capturedNames=["portrait"])) if op == "capture_template" else original_reply(op, payload)
             with self.assertRaisesRegex(CapabilityError, "inconsistent"):
                 frame.capture_template("portrait", region=Bounds(0, 0, 2, 2))
             with self.assertRaises(ValueError):
@@ -226,9 +356,13 @@ def play():
         frame.capture_template("portrait", region=Bounds(0, 0, 3, 2))
     assert macro.screen.template_size(learned) == (3, 2)
     assert macro.screen.find(learned) is not None
+    assert macro.screen.clear_template(learned) is True
+    assert macro.screen.clear_template("portrait") is False
+    assert macro.screen.template_size("ready") == (1, 1)
 macro.start_routine("Use learned template", play)
 '''
         result = run_source(source, json.dumps(dict(id="learned", name="Learned", revision=1, targets=["ready"], settings={})), output, self.bridge)
         self.assertEqual("completed", result["status"], output.errors)
+        self.assertEqual({}, self.learned)
         self.assertEqual({}, self.frames)
         self.assertEqual({}, self.bridge._pending)

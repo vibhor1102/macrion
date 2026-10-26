@@ -215,6 +215,9 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("macro.screen.capture_template('opponent', region=")
         awaitEditor { intelligence.lastHint.signature?.contains("region") == true }
         record("Sora run-local capture region help", intelligence.lastHint.signature?.contains("name") == true)
+        source("macro.screen.clear_template(")
+        awaitEditor { intelligence.lastHint.signature?.let { "name" in it && "bool" in it } == true }
+        record("Sora learned-image cleanup help", intelligence.lastHint.signature?.let { "name" in it && "bool" in it } == true)
         source("template = macro.screen.text_template('Continue')\ntemplate.")
         record("Sora reusable text template completion", completions().map { it.label.toString() }
             .containsAll(listOf("text", "similarity", "segment", "case_sensitive", "with_options")))

@@ -14,9 +14,16 @@ internal class RunImageTemplates(
     private val maxImagePixels: Long = 4L * 1024 * 1024,
 ) : AutoCloseable {
     data class Image(val bitmap: Bitmap, val geometry: AdvancedImageGeometry)
+    data class Catalog(val generation: Long, val names: List<String>)
     private val images = mutableMapOf<String, Image>()
     private var pixels = 0L
     private var closed = false
+    private var generation = 0L
+
+    fun catalog(): Catalog {
+        check(!closed) { "The image capture session has ended." }
+        return Catalog(generation, images.keys.toList())
+    }
 
     fun get(name: String): Image? {
         check(!closed) { "The image capture session has ended." }
@@ -31,7 +38,7 @@ internal class RunImageTemplates(
         require(width > 0 && height > 0 && size <= maxImagePixels) { "The captured image exceeds its pixel budget." }
         val previous = images[name]?.bitmap?.let { it.width.toLong() * it.height } ?: 0L
         check((name in images || images.size < maxImages) && size <= maxPixels - pixels + previous) {
-            "Too many run-local image pixels. Reuse an existing name or capture a smaller region."
+            "Too many run-local image pixels. Clear or reuse a name, or capture a smaller region."
         }
     }
 
@@ -45,9 +52,24 @@ internal class RunImageTemplates(
         checkCapacity(name, owned.width, owned.height)
         val previous = images[name]
         require(previous?.bitmap !== owned) { "A replacement capture must own new pixels." }
+        check(generation < Long.MAX_VALUE) { "The image capture revision limit was reached." }
         images[name] = Image(owned, geometry)
+        generation++
         pixels += owned.width.toLong() * owned.height - (previous?.bitmap?.let { it.width.toLong() * it.height } ?: 0L)
         previous?.bitmap?.recycle()
+    }
+
+    /** Caller holds the same screen mutex as searches; saved assets have separate ownership. */
+    fun clear(name: String): Boolean {
+        check(!closed) { "The image capture session has ended." }
+        validateName(name)
+        val previous = images[name] ?: return false
+        check(generation < Long.MAX_VALUE) { "The image capture revision limit was reached." }
+        images.remove(name)
+        generation++
+        pixels -= previous.bitmap.width.toLong() * previous.bitmap.height
+        previous.bitmap.recycle()
+        return true
     }
 
     override fun close() {
