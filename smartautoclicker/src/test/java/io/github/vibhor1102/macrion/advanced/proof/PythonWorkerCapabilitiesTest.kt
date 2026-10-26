@@ -80,6 +80,7 @@ class PythonWorkerCapabilitiesTest {
             Triple("capture_template", "{\"frame\":\"$frame\",\"target\":\"opponent\"}", "{\"target\":\"opponent\",\"width\":100,\"height\":200,\"frameWidth\":100,\"frameHeight\":200,\"captureGeneration\":1,\"capturedNames\":[\"opponent\"]}"),
             Triple("clear_template", "{\"target\":\"opponent\"}", "{\"cleared\":true,\"captureGeneration\":2,\"capturedNames\":[]}"),
             Triple("template_catalog", "{}", "{\"captureGeneration\":2,\"capturedNames\":[]}"),
+            Triple("toast", "{\"message\":\"Battle complete\"}", "{\"completed\":true}"),
             Triple("frame_pixels", "{\"frame\":\"$frame\",\"points\":[[12,34]]}", "{\"colors\":[16711680]}"),
             Triple("template_size", "{\"frame\":\"$frame\",\"target\":\"button\",\"scale\":1.0}", "{\"width\":10,\"height\":8,\"frameWidth\":100,\"frameHeight\":200}"),
             Triple("timed_swipe", "{\"paths\":[[{\"x\":10,\"y\":20,\"holdMs\":80,\"speed\":20},{\"x\":30,\"y\":40,\"holdMs\":70,\"speed\":20}]]}", "{\"completed\":true}"),

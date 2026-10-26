@@ -30,6 +30,12 @@ internal class AdvancedDeviceActions(private val executor: AndroidActionExecutor
                 "clipboard_clear" -> executor.clearClipboard()
                 "clipboard_paste" -> executor.pasteClipboard(args.optionalText("text"))
                 "system_action" -> GlobalActionRequest.fromKey(args.getString("action")).perform(executor)
+                "toast" -> {
+                    require(args.keys().asSequence().toSet() == setOf("message")) { "A toast needs only its message." }
+                    val message = requireNotNull(args.opt("message") as? String) { "A toast message must be text." }
+                    require(message.length <= 64_000) { "The toast message is too large." }
+                    executor.showToast(message)
+                }
                 "external_action" -> { executor.fireExternalAction(args.getString("name")); true }
                 "notify" -> {
                     val title = args.getString("title")

@@ -23,6 +23,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.util.AndroidRuntimeException
 import android.util.Log
+import android.widget.Toast
 
 import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureExecutor
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
@@ -126,6 +127,17 @@ internal class AndroidActionExecutorImpl @Inject constructor(
     override fun pasteClipboard(text: String?): Boolean {
         val service = accessibilityService ?: return false
         return textExecutor.pasteClipboard(service, text)
+    }
+
+    override fun showToast(message: String): Boolean {
+        val service = accessibilityService ?: return false
+        return try {
+            Toast.makeText(service.applicationContext, message, Toast.LENGTH_SHORT).show()
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "Can't show toast.", error)
+            false
+        }
     }
 
     override fun startActivity(intent: Intent) {

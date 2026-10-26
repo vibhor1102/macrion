@@ -20,6 +20,9 @@ class AdvancedPythonApiTest {
         assertEquals("tap(x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0) → bool",
             api.members.single { it.name == "tap" }.signature)
         assertTrue(api.members.single { it.name == "tap" }.documentation.contains("actual pixels"))
+        val toast = api.members.single { it.name == "toast" }
+        assertEquals("toast(message) → bool", toast.signature)
+        assertTrue(toast.documentation.contains("visible delivery"))
         assertTrue(api.members.single { it.name == "tap" }.documentation.contains("jitter=8*layout.scale"))
         val stop = api.members.single { it.name == "stop_macro" }
         assertEquals("stop_macro() → Never", stop.signature)

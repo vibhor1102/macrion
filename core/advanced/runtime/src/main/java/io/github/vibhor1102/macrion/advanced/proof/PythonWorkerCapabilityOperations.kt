@@ -4,7 +4,7 @@ package io.github.vibhor1102.macrion.advanced.proof
 /** Shared by worker admission and Android device-action routing. */
 object PythonWorkerCapabilityOperations {
     val deviceActions: Set<String> = setOf(
-        "write_text", "system_action", "external_action", "notify", "play_sound",
+        "write_text", "system_action", "external_action", "notify", "toast", "play_sound",
         "capture_screenshot", "send_intent",
         "clipboard_copy", "clipboard_clear", "clipboard_paste",
     )

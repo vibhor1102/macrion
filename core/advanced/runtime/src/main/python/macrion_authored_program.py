@@ -208,6 +208,10 @@ class _Macro:
     def notify(self, title, message, importance=3):
         return self._device_action("notify", title=title, message=message, importance=importance)
 
+    def toast(self, message):
+        """Request a brief Android text toast without waiting for it to disappear."""
+        return self._device_action("toast", message=message)
+
     def play_sound(self, uri):
         return self._device_action("play_sound", uri=uri)
 

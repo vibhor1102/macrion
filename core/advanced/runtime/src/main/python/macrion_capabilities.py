@@ -569,6 +569,7 @@ class Capabilities:
             "system_action": {"action"},
             "external_action": {"name"},
             "notify": {"title", "message", "importance"},
+            "toast": {"message"},
             "play_sound": {"uri"},
             "capture_screenshot": {"folder_uri", "folder_name"},
             "send_intent": {"action", "broadcast", "component", "data", "flags", "extras"},

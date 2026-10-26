@@ -643,6 +643,9 @@ class _Macro:
     def notify(self, title: str, message: str, importance: int = 3) -> Any:
         """Show an Android notification with a title and message. importance defaults to 3 (normal)."""
         ...
+    def toast(self, message: str) -> bool:
+        """Request a short Android text toast for a brief status message, without waiting for it to disappear. Return True if submission succeeds, False if the service is unavailable or submission fails; True does not guarantee visible delivery. Android controls placement, duration, rate limits and text truncation (two lines on Android 12+). Uses the same managed action turn as other device actions. Prefer report/print for durable detail and notify for an actionable notification."""
+        ...
     def play_sound(self, uri: str) -> Any:
         """Play the sound at the supplied Android content URI."""
         ...

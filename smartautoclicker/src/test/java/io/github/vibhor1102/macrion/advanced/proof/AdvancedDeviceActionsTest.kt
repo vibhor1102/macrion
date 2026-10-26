@@ -24,6 +24,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AdvancedDeviceActionsTest {
+    @Test fun `toast requests reuse the shared executor and preserve submission outcomes`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val executor = mock<AndroidActionExecutor>()
+            val actions = AdvancedDeviceActions(executor)
+            whenever(executor.showToast("Battle complete")).thenReturn(true, false)
+            val query = JSONObject().put("message", "Battle complete")
+            assertTrue(JSONObject(actions.execute("toast", query) {}).getBoolean("completed"))
+            assertFalse(JSONObject(actions.execute("toast", query) {}).getBoolean("completed"))
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun `invalid or ended-session toast requests never reach the shared executor`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val executor = mock<AndroidActionExecutor>()
+            val actions = AdvancedDeviceActions(executor)
+            for (query in listOf(JSONObject(), JSONObject().put("message", 5),
+                    JSONObject().put("message", "x".repeat(64_001)),
+                    JSONObject().put("message", "Status").put("extra", true))) {
+                assertTrue(runCatching { actions.execute("toast", query) {} }.exceptionOrNull() is IllegalArgumentException)
+            }
+            assertTrue(runCatching {
+                actions.execute("toast", JSONObject().put("message", "Status")) { error("Session ended") }
+            }.exceptionOrNull() is IllegalStateException)
+            verifyNoInteractions(executor)
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun `saved screenshot outcomes remain truthful across the worker boundary`() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         try {

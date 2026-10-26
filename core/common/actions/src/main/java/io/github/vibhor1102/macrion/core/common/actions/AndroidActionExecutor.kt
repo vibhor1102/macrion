@@ -99,6 +99,9 @@ interface AndroidActionExecutor: Dumpable {
     /** Optionally copy [text] first, then ask the focused accessibility field to paste. Never reads clipboard text. */
     fun pasteClipboard(text: String? = null): Boolean
 
+    /** Request a short system text toast. True confirms submission, not visible delivery. */
+    fun showToast(message: String): Boolean
+
     /**
      * Launch a new activity.
      *
