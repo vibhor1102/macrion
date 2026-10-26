@@ -224,12 +224,7 @@ class AdvancedMacroLibraryViewModel(
         private const val DUPLICATE_ID = "advanced.library.duplicateId"
         private const val DELETE_ID = "advanced.library.deleteId"
         private const val DELETE_NAME = "advanced.library.deleteName"
-        private val INITIAL_SOURCE = """
-            from macrion import macro
-            def flow():
-                pass
-
-            macro.start_routine("Flow", flow)
-        """.trimIndent() + "\n"
+        // macro is built in, and program.py already owns its managed execution context.
+        private const val INITIAL_SOURCE = "pass\n"
     }
 }
