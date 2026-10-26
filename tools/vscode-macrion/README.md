@@ -1,5 +1,13 @@
 # Macrion for VS Code
 
+> Dedicated computer/IDE integration is deferred. This directory retains the
+> prototype for possible later reuse; the connection entry is hidden from the
+> current phone editor. Use the phone Python editor directly or through scrcpy.
+> See [Advanced Python authoring](../../docs/development/advanced-python.md).
+> The shared `typings/` definitions remain in active use by the phone editor.
+
+## Retained prototype workflow
+
 Edit an Advanced macro as ordinary local files using VS Code’s Python ecosystem. This internal alpha client does not execute macros on the computer or remotely press Play.
 
 1. Install the supplied `.vsix` through **Extensions → … → Install from VSIX**. Install Microsoft’s **Python** and **Pylance** extensions for Python completion.
