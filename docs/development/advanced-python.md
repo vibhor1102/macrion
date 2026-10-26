@@ -9,37 +9,35 @@ Python completion, argument help, diagnostics and resource suggestions. Dedicate
 computer connections and IDE integration are deferred. External IDE text can be
 pasted into the phone editor.
 
-## Start with one routine
+## Start directly in program.py
 
 `program.py` is the entry point. `macro` is already available in every authored
-module; no import is required for it. Define an ordinary Python function, then
-start it as a routine:
+module; no import is required for it. The entry point is already the first
+routine, so simple macros need no function or launch wrapper:
 
 ```python
-def collect_rewards():
-    for _ in range(10):
-        button = macro.screen.find("collect", timeout=5)
-        if button is None:
-            macro.report("No collect button appeared")
-            return
-        button.click()
-        if not macro.screen.wait("collect", timeout=5):
-            macro.report("The button stayed visible; stopping this routine")
-            return
-
-macro.start_routine("Collect rewards", collect_rewards)
+for _ in range(10):
+    button = macro.screen.find("collect", timeout=5)
+    if button is None:
+        macro.report("No collect button appeared")
+        break
+    button.click()
+    if not macro.screen.wait("collect", timeout=5):
+        macro.report("The button stayed visible; ending this program")
+        break
 ```
 
 Before running, capture an image target in this macro and replace `"collect"`
 with its resource key. Resource completion displays friendly names and inserts
 the key. A display name is not automatically a resource key.
 
-Later code snippets are fragments to use inside a routine. Keep the
-`start_routine` call in `program.py`; imports and helper definitions remain normal
-module-level Python.
+Later code snippets can run directly in `program.py`, or in helpers it calls.
+Use ordinary functions to organize larger workflows and `start_routine` when
+independent work should run alongside the program.
 
-The routine finishes after ten passes or an early return. Stop ends the current
-run; a new Play starts the program again. Saving code does not run it, and edits
+The program finishes after ten passes or an early break. Explicitly launched
+watchers keep running after it finishes. Stop ends the whole run; a new Play
+starts the program again. Saving code does not run it, and edits
 apply on the next Play. Exposed setting values can change during an existing run.
 
 All Python timing arguments use **seconds**. `find(..., timeout=5)` waits for an
@@ -176,7 +174,8 @@ recording, or `swipe_path` / `multi_swipe` with `SwipePoint` for timed finger pa
 
 ## Add coordination only when needed
 
-A function runs in its caller. A routine runs independently. An execution group
+A function runs in its caller. `program.py` is the first routine; explicitly
+started routines run independently alongside it. An execution group
 coordinates a related sequence with other routines; it is not another function
 or a separate macro. Standalone actions already receive individual Wait turns.
 

@@ -345,11 +345,10 @@ def _execute_source(source, snapshot, output, bridge, project_directory, paths):
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.
         sys.modules[module_name] = module
-        exec(code, module.__dict__, module.__dict__)
+        runtime.start_program(lambda: exec(code, module.__dict__, module.__dict__))
     except MacroStopped:
-        # Startup can request Stop itself, or reach a checkpoint after a peer
-        # stopped. Preserve that control flow and drain all started work; a
-        # known peer error has already emitted its separate macro_error event.
+        # Stop can win while preparing/starting the program. Once started, its
+        # own Stop and errors follow the shared managed-work path instead.
         runtime.stop_macro()
         return runtime.run()
     except BaseException:

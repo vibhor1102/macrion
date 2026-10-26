@@ -61,6 +61,20 @@ macro.start_routine("Main", work)
         self.assertEqual("completed", self.run_project()["status"], self.output.errors)
         self.assertEqual(["lazy import"], self.output.messages)
 
+    def test_program_and_imported_helper_initialization_share_the_managed_action_context(self):
+        self.write({"program.py": '''import actions
+actions.touch()
+''', "actions.py": '''macro.tap(1, 2, delay_after=0)
+def touch():
+    macro.tap(3, 4, delay_after=0)
+'''})
+        bridge = Bridge(lambda *_: {"completed": True})
+        result = run_project(str(self.root), self.snapshot, self.output, bridge)
+        self.assertEqual("completed", result["status"], self.output.errors)
+        self.assertEqual(dict(status="completed"), result["program"])
+        self.assertEqual([("tap", {"x": 1, "y": 2}), ("tap", {"x": 3, "y": 4})], bridge.requests)
+        self.assertNotIn("actions", sys.modules)
+
     def test_namespace_packages_and_importlib_work_without_custom_import_syntax(self):
         self.write({"program.py": '''from importlib import import_module
 helper = import_module("army_logic.helpers")

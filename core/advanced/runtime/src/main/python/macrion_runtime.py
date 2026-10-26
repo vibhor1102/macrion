@@ -197,7 +197,7 @@ class ExecutionGroup(AbstractContextManager, Generic[_Result]):
 
 
 class Runtime:
-    """Owns peer routines, group turns and serialized capability operations."""
+    """Owns the program, peer routines, group turns and capability operations."""
 
     def __init__(self, on_event=None):
         if on_event is not None and not callable(on_event):
@@ -211,11 +211,30 @@ class Runtime:
         self._event_lock = threading.Lock()
         self._sequence = 0
         self._routines = []
+        self._program = None
         self._active_groups = []
         self._group_queue = []
         self._closed = False
         self._stop_requested = False
         self._error = None
+
+    def start_program(self, function):
+        """Start the authored entry point as managed work, alongside explicit peers.
+
+        Its identity is separate from user routine names. Finishing the program
+        does not stop independent peers, and no public name is reserved for it.
+        """
+        if not callable(function):
+            raise TypeError("The program body must be callable")
+        self.checkpoint()
+        handle = WorkHandle("program.py", self)
+        with self._condition:
+            if self._closed or self._program is not None:
+                raise RuntimeError("The program has already started or finished")
+            self._macro_token.checkpoint()
+            self._program = handle
+        self._start_work(handle, function, (), {}, (), self._macro_token, peer=True, program=True)
+        return handle
 
     def start_routine(self, name, function, /, *args, **kwargs):
         """Start macro-owned work, independent of the caller's group lifetime.
@@ -275,7 +294,8 @@ class Runtime:
             raise RuntimeError("A routine cannot wait for the entire macro containing itself")
         deadline = None if timeout is None else time.monotonic() + self._seconds(timeout, "Wait timeout")
         with self._condition:
-            while any(not handle.done.is_set() for handle in self._routines):
+            while (self._program is not None and not self._program.done.is_set()
+                   or any(not handle.done.is_set() for handle in self._routines)):
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     raise TimeoutError("Managed work is still running")
@@ -289,6 +309,11 @@ class Runtime:
                     for item in self._routines
                 ],
             }
+            if self._program is not None:
+                result["program"] = {
+                    "status": self._program.status,
+                    **({"error": self._program.error} if self._program.error else {}),
+                }
             if self._error:
                 result["error"] = self._error
             return result
@@ -411,14 +436,16 @@ class Runtime:
                 self._local.in_action = False
                 self._action_lock.release()
 
-    def _start_work(self, handle, function, args, kwargs, groups, token, peer):
+    def _start_work(self, handle, function, args, kwargs, groups, token, peer, program=False):
+        kind = "program" if program else "routine" if peer else "child"
+
         def body():
             self._local.handle = handle
             self._local.groups = list(groups)
             self._local.token = token
             handle.status = "running"
             try:
-                self._emit("routine_started" if peer else "child_started", name=handle.name)
+                self._emit(f"{kind}_started", name=handle.name)
                 self.checkpoint()
                 function(*args, **kwargs)
                 self.checkpoint()
@@ -434,7 +461,7 @@ class Runtime:
             finally:
                 try:
                     self._emit(
-                        "routine_finished" if peer else "child_finished",
+                        f"{kind}_finished",
                         name=handle.name,
                         status=handle.status,
                         **({"error": handle.error} if handle.error else {}),

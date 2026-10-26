@@ -572,7 +572,7 @@ class _Macro:
         """Copy or clear the device clipboard, or paste into an accessible focused field. Useful for exporting reports while using scrcpy. Operations are explicit and never automatically inspect or restore unrelated clipboard contents."""
         ...
     def start_routine(self, name: str, function: Callable[_Params, Any], /, *args: _Params.args, **kwargs: _Params.kwargs) -> WorkHandle:
-        """Start an independent parallel routine and return its WorkHandle (status, error, join). It survives the calling group and ends with this macro run. Extra arguments are checked against and passed to function; its return value is discarded."""
+        """Start an independent parallel routine and return its WorkHandle (status, error, join). program.py already runs as the first routine; finishing it does not stop these peers. A peer survives the calling group and ends with this macro run. Extra arguments are checked against and passed to function; its return value is discarded."""
         ...
     def parallel(self, name: str, function: Callable[_Params, Any], /, *args: _Params.args, **kwargs: _Params.kwargs) -> WorkHandle:
         """Start parallel work owned by the current execution group and return its WorkHandle. Extra arguments are checked against function. The group waits for it and cancels it with its other work; function return values are discarded."""
