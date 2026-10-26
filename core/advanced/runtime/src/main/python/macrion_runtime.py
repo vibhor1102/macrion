@@ -79,8 +79,9 @@ class WorkHandle:
         if self.thread is threading.current_thread():
             raise RuntimeError("Managed work cannot join itself")
         runtime = self._runtime
-        if getattr(runtime._local, "handle", None) is None:
-            return self.done.wait(timeout)
+        # Startup is authored work too. A raw Event.wait here would ignore
+        # whole-run Stop until the target happened to finish, then return to
+        # later startup statements as though the join had succeeded normally.
         deadline = None if timeout is None else time.monotonic() + runtime._seconds(timeout, "Join timeout")
         while True:
             runtime.checkpoint()

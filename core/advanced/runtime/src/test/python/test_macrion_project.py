@@ -175,6 +175,35 @@ raise AssertionError("Startup continued after Stop")
         self.assertEqual("Watcher drained", cleanup.read_text())
         self.assertEqual([], self.output.errors)
 
+    def test_joining_a_stopped_peer_from_an_imported_startup_helper_unwinds_the_program(self):
+        after = self.root.parent / (self.root.name + "-after-join")
+        cleanup = self.root.parent / (self.root.name + "-join-cleanup")
+        self.addCleanup(lambda: after.unlink(missing_ok=True))
+        self.addCleanup(lambda: cleanup.unlink(missing_ok=True))
+        self.write({"program.py": f'''from pathlib import Path
+from startup import wait_for_worker
+def stop_now():
+    macro.stop_macro()
+worker = macro.start_routine("Stopper", stop_now)
+# A raw event wait is used only to establish the controlled stopped state.
+assert worker.done.wait(1)
+try:
+    wait_for_worker(worker)
+    Path({str(after)!r}).write_text("Join ignored Stop")
+except Exception:
+    Path({str(after)!r}).write_text("Stop became an ordinary error")
+finally:
+    Path({str(cleanup)!r}).write_text("Join cleanup")
+''', "startup.py": '''def wait_for_worker(worker):
+    return worker.join(timeout=0)
+'''})
+        result = self.run_project()
+        self.assertEqual("stopped", result["status"], self.output.errors)
+        self.assertFalse(after.exists())
+        self.assertEqual("Join cleanup", cleanup.read_text())
+        self.assertEqual([], self.output.errors)
+        self.assertNotIn("startup", sys.modules)
+
     def test_source_directory_handles_larger_programs_than_the_old_inline_message_limit(self):
         self.write({"program.py": "#" + "x" * 140_000 + "\nmacro.report('large source')\n"})
         self.assertEqual("completed", self.run_project()["status"], self.output.errors)

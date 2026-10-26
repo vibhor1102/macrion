@@ -18,7 +18,7 @@ class WorkHandle:
     error: str | None
     done: Event
     def join(self, timeout: float | None = None) -> bool:
-        """Wait for completion, returning True when done or False on timeout (seconds). Cooperates with Stop and group cancellation in managed work; cannot join itself. Use join rather than done.wait while inside a routine."""
+        """Wait for completion, returning True when done or False on a finite nonnegative timeout (seconds). Cooperates with Stop in startup and routines, and with the caller's group cancellation. Stop unwinds the caller even if this handle has already finished; it is not successful completion or a timeout. Cannot join itself. Use join rather than raw done.wait for cancellable authored waits."""
         ...
 
 class ExecutionGroup(Generic[_Result]):

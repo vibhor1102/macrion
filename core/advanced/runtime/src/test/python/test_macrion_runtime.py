@@ -82,6 +82,63 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(watcher_ended.is_set())
         self.assertEqual("stopped", watcher_handle.status)
 
+    def test_startup_join_observes_stop_even_when_the_target_already_finished(self):
+        runtime = self.runtime()
+        stopped = runtime.start_routine("Stopper", runtime.stop_macro)
+        self.assertTrue(stopped.done.wait(2))
+        with self.assertRaises(MacroStopped):
+            stopped.join(timeout=0)
+        self.finish(runtime, "stopped")
+
+    def test_startup_join_can_stop_without_waiting_for_uncooperative_target_completion(self):
+        runtime = self.runtime()
+        started, release, joining = threading.Event(), threading.Event(), threading.Event()
+
+        def target():
+            started.set()
+            # This ordinary Python wait intentionally has no runtime checkpoints.
+            # Its bound also prevents a failed contract from hanging the suite.
+            release.wait(2)
+
+        handle = runtime.start_routine("Uncooperative peer", target)
+        self.assertTrue(started.wait(2))
+        original_wait = handle.done.wait
+
+        def wait(timeout=None):
+            joining.set()
+            return original_wait(timeout)
+
+        def stop():
+            if joining.wait(2):
+                runtime.stop_macro()
+
+        control = threading.Thread(target=stop, daemon=True)
+        control.start()
+        try:
+            with patch.object(handle.done, "wait", side_effect=wait), self.assertRaises(MacroStopped):
+                handle.join()
+            self.assertFalse(handle.done.is_set(), "Join waited for the target instead of observing Stop")
+        finally:
+            release.set()
+            control.join(2)
+        self.assertFalse(control.is_alive())
+        self.finish(runtime, "stopped")
+
+    def test_startup_join_uses_the_same_timeout_validation_and_completion_contract_as_routines(self):
+        runtime = self.runtime()
+        release = threading.Event()
+        handle = runtime.start_routine("Pending peer", lambda: release.wait(2))
+        try:
+            self.assertFalse(handle.join(timeout=0))
+            for timeout in (-1, float("nan"), float("inf")):
+                with self.subTest(timeout=timeout), self.assertRaises(ValueError):
+                    handle.join(timeout)
+        finally:
+            release.set()
+        self.assertTrue(handle.join(timeout=2))
+        self.assertEqual("completed", handle.status)
+        self.finish(runtime)
+
     def test_default_wait_keeps_entire_sequences_together(self):
         started = threading.Event()
         queued = threading.Event()
