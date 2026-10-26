@@ -17,11 +17,11 @@
 #include "text_recognizer.hpp"
 #include "../ocr_probe_debug.hpp"
 #include "paddle_ctc_input.hpp"
-#include "paddle_ctc_words.hpp"
+#include "paddle_ctc_decode.hpp"
 #include "../../../../logs/log.h"
 
 #include <opencv2/imgproc.hpp>
-#include <fstream>
+#include <stdexcept>
 
 using namespace smartautoclicker;
 
@@ -59,8 +59,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
 
     auto it = alphabetRecognizers.find(recognitionModelId);
     if (it == alphabetRecognizers.end()) {
-        LOGE("TextRecognizer", "Unknown model id: %s", recognitionModelId.c_str());
-        return {};
+        throw std::runtime_error("OCR recognition model is not loaded: " + recognitionModelId);
     }
     auto& recognizer = it->second;
 
@@ -83,11 +82,16 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         extractor.set_light_mode(true);
 
         ncnn::Mat output;
-        extractor.input("in0", input);
+        if (extractor.input("in0", input) != 0) {
+            throw std::runtime_error("OCR recognition could not accept its input");
+        }
         int result = extractor.extract("out0", output);
         if (result != 0) {
-            LOGE("TextRecognizer","Inference failed");
-            continue;
+            throw std::runtime_error("OCR recognition inference failed");
+        }
+        if (output.empty() || output.w <= 0 || output.h <= 0 || output.c != 1 ||
+                output.elempack != 1 || output.elemsize != sizeof(float) || (output.dims != 2 && output.dims != 3)) {
+            throw std::runtime_error("OCR recognition returned an invalid probability tensor");
         }
 
         // 3. Decode
@@ -151,69 +155,14 @@ TextRecognizerResult TextRecognizer::decode(
         const ncnn::Mat& output)
 {
 
-    const int numClasses = output.w;
     const int sequenceLength = output.h;
+    auto decoded = decodePaddleCtc(dictionary, sequenceLength, output.w, isRtlAlphabet, includeWordPositions,
+        [&](int t) { return output.row(t); });
+    LOGD("TextRecognizer", "\"%s\" (conf=%.3f)", decoded.text.c_str(), decoded.confidence);
 
-    float totalConfidence = 0.f;
-    int confidenceCount = 0;
-    int previousIndex = 0;
-    int activeToken = -1;
-    std::vector<CtcTextToken> alignedTokens;
-
-    tokens.clear();
-    for (int t = 0; t < sequenceLength; t++) {
-        const float* scores = output.row(t);
-        int bestIndex = 0;
-        float bestScore = scores[0];
-
-        for (int c = 1; c < numClasses; c++) {
-            if (scores[c] > bestScore) {
-                bestScore = scores[c];
-                bestIndex = c;
-            }
-        }
-
-        if (bestIndex == 0) { // blank token
-            previousIndex = 0;
-            activeToken = -1;
-            continue;
-        }
-
-        if (bestIndex == previousIndex) {
-            if (activeToken >= 0) alignedTokens[activeToken].end = t + 1;
-            continue;
-        }
-        previousIndex = bestIndex;
-        activeToken = -1;
-
-        if (bestIndex >= 0 && static_cast<size_t>(bestIndex) < dictionary.size()) {
-            tokens.push_back(dictionary[bestIndex]);
-            if (includeWordPositions) {
-                alignedTokens.push_back({dictionary[bestIndex], t, t + 1, bestScore});
-                activeToken = static_cast<int>(alignedTokens.size()) - 1;
-            }
-            totalConfidence += bestScore;
-            confidenceCount++;
-        }
-    }
-
-    // Reverse token order for RTL alphabets
-    if (isRtlAlphabet) std::reverse(tokens.begin(), tokens.end());
-
-    std::string recognizedText;
-    size_t totalLen = 0;
-    for (const auto& t : tokens) totalLen += t.size();
-    recognizedText.reserve(totalLen);
-    for (const auto& token : tokens) {
-        recognizedText += token;
-    }
-
-    float confidence = confidenceCount > 0 ? totalConfidence / static_cast<float>(confidenceCount) : 0.f;
-    LOGD("TextRecognizer", "\"%s\" (conf=%.3f)", recognizedText.c_str(), confidence);
-
-    TextRecognizerResult result{boundingBox, recognizedText, confidence};
+    TextRecognizerResult result{boundingBox, std::move(decoded.text), decoded.confidence};
     if (includeWordPositions && sequenceLength > 0) {
-        for (const auto& word : paddleCtcWords(alignedTokens, sequenceLength, resizedWidth, isRtlAlphabet)) {
+        for (const auto& word : paddleCtcWords(decoded.alignedTokens, sequenceLength, resizedWidth, isRtlAlphabet)) {
             cv::Rect box = boundingBox;
             if (rotatedClockwise) {
                 // x in the rotated crop runs from the bottom to the top of the original crop.

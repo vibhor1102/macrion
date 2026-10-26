@@ -34,6 +34,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @LargeTest
 @RunWith(AndroidJUnit4::class)
@@ -110,6 +111,75 @@ class NumberMatcherTests {
             assertFalse("Auto must not guess the separators for ${testCase.expectedValue}", automatic.isDetected)
             assertNull("An unsuccessful parse must not publish a sentinel number", automatic.numberDetected)
         }
+    }
+
+    @Test
+    fun detection_UnknownRecognizerIsAnErrorAndTheLoadedRecognizerRemainsUsable() {
+        val area = TestImage.NumberConditionsScreen.numberTestCases[0].detectionArea
+        assertNumberDetected(TestImage.NumberConditionsScreen.numberTestCases[0])
+        val rawError = runCatching { testedDetector.readText("NOT_LOADED", area) }.exceptionOrNull()
+        assertTrue("Raw OCR silently accepted an unloaded recognizer: $rawError",
+            rawError?.message.orEmpty().contains("recognition model is not loaded"))
+        val checkError = runCatching { testedDetector.detectText("42", "NOT_LOADED", area, 80) }.exceptionOrNull()
+        assertTrue("A saved text check silently accepted an unloaded recognizer: $checkError",
+            checkError?.message.orEmpty().contains("recognition model is not loaded"))
+        assertTrue("The valid recognizer stopped working after a refused request", testedDetector.readText("LATIN", area).isNotEmpty())
+        assertNumberDetected(TestImage.NumberConditionsScreen.numberTestCases[0])
+    }
+
+    @Test
+    fun detection_RecognitionFailureIsNotAnAbsentNumberOrRawTextObservation() {
+        withRecognitionOverride({ directory ->
+            // A valid graph/model with an unavailable requested output makes
+            // inference fail after model initialization succeeds.
+            val parameters = File(directory, "rec.ncnn.param")
+            val original = parameters.readText()
+            assertTrue("The test model no longer exposes out0", Regex("\\bout0\\b").containsMatchIn(original))
+            parameters.writeText(original.replace(Regex("\\bout0\\b"), "test_missing_output"))
+        }) {
+            assertOcrFailure("inference failed")
+        }
+    }
+
+    @Test
+    fun detection_IncompatibleDictionaryIsAnErrorInsteadOfAPartialRecognition() {
+        withRecognitionOverride({ directory -> File(directory, "dict.txt").writeText("A\n") }) {
+            assertOcrFailure("does not match its character dictionary")
+        }
+    }
+
+    private fun assertOcrFailure(message: String) {
+        val area = TestImage.NumberConditionsScreen.numberTestCases[0].detectionArea
+        val raw = runCatching { testedDetector.readText("LATIN", area) }.exceptionOrNull()
+        assertTrue("Raw OCR hid the expected $message failure: $raw", raw?.message.orEmpty().contains(message))
+        val numeric = runCatching { testedDetector.detectNumber(area, 0) }.exceptionOrNull()
+        assertTrue("Number detection hid the expected $message failure: $numeric", numeric?.message.orEmpty().contains(message))
+        val text = runCatching { testedDetector.detectText("42", "LATIN", area, 80) }.exceptionOrNull()
+        assertTrue("Text detection hid the expected $message failure: $text", text?.message.orEmpty().contains(message))
+    }
+
+    private fun withRecognitionOverride(modify: (File) -> Unit, block: () -> Unit) {
+        val example = TestImage.NumberConditionsScreen.numberTestCases[0]
+        assertNumberDetected(example) // Establish OCR works before deliberately breaking its copied model.
+        val (detection, recognition) = context.extractTestOcrModels()
+        val copy = File(context.cacheDir, "test-ocr-failure-${System.nanoTime()}")
+        try {
+            assertTrue(copy.mkdirs())
+            for (filename in listOf("rec.ncnn.param", "rec.ncnn.bin", "dict.txt")) {
+                File(recognition.getValue("LATIN"), filename).copyTo(File(copy, filename))
+            }
+            modify(copy)
+            assertTrue("The deliberate failure fixture must load before inference",
+                testedDetector.loadTextDetectionModels(detection, mapOf("LATIN" to copy.absolutePath)))
+            block()
+        } finally {
+            try {
+                assertTrue("The original OCR models could not be restored", testedDetector.loadTextDetectionModels(detection, recognition))
+            } finally {
+                copy.deleteRecursively()
+            }
+        }
+        assertNumberDetected(example)
     }
 
     private fun assertNumberDetected(testCase: NumberTestCase) {

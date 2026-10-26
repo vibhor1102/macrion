@@ -78,9 +78,6 @@ namespace smartautoclicker {
         cv::Mat resizedBuffer;
         /** Reusable buffer for padding, pre-allocated to max size in init. */
         cv::Mat paddedBuffer;
-        /** Reusable buffer for text tokens.*/
-        std::vector<std::string> tokens;
-
         /**
          * Preprocesses a single image crop for the recognition model.
          * Handles resizing and normalization.

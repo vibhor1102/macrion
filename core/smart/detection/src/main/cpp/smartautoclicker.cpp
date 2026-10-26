@@ -308,8 +308,10 @@ extern "C" {
                     nativeRecognitionModelId,
                     cv::Rect(x, y, width, height),
                     threshold));
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
         } catch (...) {
-            throwRuntimeException(env, "Invalid detection arguments for text detection");
+            throwRuntimeException(env, "Text detection failed in the native engine");
         }
 
         env->ReleaseStringUTFChars(conditionText, nativeConditionText);
@@ -335,8 +337,10 @@ extern "C" {
                     cv::Rect(x, y, width, height),
                     threshold,
                     static_cast<NumberFormat>(numberFormat)));
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
         } catch (...) {
-            throwRuntimeException(env, "Invalid detection arguments for number detection");
+            throwRuntimeException(env, "Number detection failed in the native engine");
         }
 
         return nullptr;

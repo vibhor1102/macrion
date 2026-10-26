@@ -49,8 +49,10 @@ class NativeTextPhraseTest {
             val reported = requireNotNull(summary).groupValues[1].toInt()
             assertEquals("Every reported contract must have passed", reported, output.lineSequence().count { it.startsWith("PASS ") })
             assertTrue("The existing native OCR contract coverage was reduced", reported >= 37)
-            for (name in listOf("number parsing shared grammar", "number parsing failures and locale")) {
-                assertTrue("Missing native numeric contract: $name\n$output", output.lineSequence().any { it == "PASS $name" })
+            for (name in listOf("number parsing shared grammar", "number parsing failures and locale",
+                "CTC decode repeat and blank alignment", "CTC decode UTF-8 RTL and duplicate dictionary entries",
+                "CTC decode absence versus invalid output")) {
+                assertTrue("Missing native OCR contract: $name\n$output", output.lineSequence().any { it == "PASS $name" })
             }
         } finally {
             temporaryDirectory.deleteRecursively()

@@ -2,6 +2,7 @@
 
 #include "detector/matching/text/text_line_candidates.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_dictionary.hpp"
+#include "detector/matching/text/recognition/paddle_ctc_decode.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_input.hpp"
 #include "detector/matching/text/recognition/paddle_ctc_words.hpp"
 #include "detector/matching/text/ocr_input_geometry.hpp"
@@ -720,6 +721,83 @@ void numberParsingRejectsSentinelsOverflowAndInvalidFormatsAndIgnoresGlobalLocal
     require(!parseOcrNumber("1,234", NumberFormat::AUTO), "Changing locale must not resolve an ambiguous Auto reading");
 }
 
+void ctcDecodingPreservesBlankSeparationRepeatedLabelsAndWordAlignments() {
+    const std::vector<std::string> dictionary{"", "A", "B", " "};
+    const std::vector<std::vector<float>> probabilities{
+        {1.f, 0.f, 0.f, 0.f}, {0.f, .9f, 0.f, 0.f}, {0.f, .7f, 0.f, 0.f},
+        {.99f, 0.f, 0.f, 0.f}, {0.f, .8f, 0.f, 0.f}, {0.f, 0.f, 0.f, .5f},
+        {0.f, 0.f, .6f, 0.f}, {0.f, 0.f, .4f, 0.f},
+    };
+    const auto decode = [&](bool aligned) {
+        return smartautoclicker::decodePaddleCtc(dictionary, probabilities.size(), dictionary.size(), false, aligned,
+            [&](int row) { return probabilities[row].data(); });
+    };
+    const auto plain = decode(false);
+    const auto aligned = decode(true);
+    require(plain.text == "AA B" && aligned.text == plain.text, "A blank separates repeated CTC characters");
+    require(std::abs(plain.confidence - .7f) < 1e-6 && aligned.confidence == plain.confidence,
+            "CTC confidence counts emitted labels once, preserving its existing first-emission policy");
+    require(plain.alignedTokens.empty() && aligned.alignedTokens.size() == 4,
+            "Word positions are optional and do not change recognized text/confidence");
+    const auto& first = aligned.alignedTokens[0];
+    const auto& second = aligned.alignedTokens[1];
+    const auto& last = aligned.alignedTokens[3];
+    require(first.text == "A" && first.begin == 1 && first.end == 3 && second.begin == 4 && second.end == 5 &&
+            last.text == "B" && last.begin == 6 && last.end == 8,
+            "Repeated CTC emissions extend their existing aligned token without duplicating it");
+    const auto words = smartautoclicker::paddleCtcWords(aligned.alignedTokens, probabilities.size(), 320, false);
+    require(words.size() == 2 && words[0].text == "AA" && words[1].text == "B",
+            "Decoded labels must remain compatible with model-aligned word geometry");
+}
+
+void ctcDecodingPreservesUtf8RtlAndDuplicateDictionaryEntries() {
+    const std::vector<std::string> dictionary{"", "ب", "ا", " ", " "};
+    const std::vector<std::vector<float>> probabilities{{0, .8f, 0, 0, 0}, {0, 0, .9f, 0, 0},
+        {0, 0, 0, .9f, 0}, {0, 0, 0, 0, .9f}};
+    const auto result = smartautoclicker::decodePaddleCtc(dictionary, probabilities.size(), dictionary.size(), true, true,
+        [&](int row) { return probabilities[row].data(); });
+    require(result.text == "  اب", "RTL reverses token order once, preserving UTF-8 bytes and distinct space labels");
+    require(result.alignedTokens.size() == 4 && result.alignedTokens[0].text == "ب" && result.alignedTokens[1].text == "ا",
+            "Aligned tokens stay in tensor order for the separate RTL word mapping");
+}
+
+void ctcDecodingDistinguishesRealBlankSequencesFromInvalidModelOutput() {
+    using smartautoclicker::decodePaddleCtc;
+    const std::vector<std::string> dictionary{"", "A"};
+    const std::vector<float> blank{1.f, 0.f};
+    const auto empty = decodePaddleCtc(dictionary, 3, 2, false, true, [&](int) { return blank.data(); });
+    require(empty.text.empty() && empty.confidence == 0 && empty.alignedTokens.empty(),
+            "Successful blank recognition remains an ordinary empty observation");
+    for (const auto& shape : std::vector<std::pair<int, int>>{{0, 2}, {-1, 2}, {1, 0}, {1, 1}, {1, 3}}) {
+        bool rejected = false;
+        int rows = 0;
+        try { decodePaddleCtc(dictionary, shape.first, shape.second, false, false,
+            [&](int) { ++rows; return blank.data(); }); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected && rows == 0, "Invalid CTC shapes/dictionary lengths must fail before reading tensor memory");
+    }
+    bool rejected = false;
+    try { decodePaddleCtc(std::vector<std::string>{"not blank", "A"}, 1, 2, false, false,
+        [&](int) { return blank.data(); }); }
+    catch (const std::runtime_error&) { rejected = true; }
+    require(rejected, "CTC label zero must agree with the blank dictionary entry");
+    rejected = false;
+    try { decodePaddleCtc(dictionary, 1, 2, false, false, [](int) -> const float* { return nullptr; }); }
+    catch (const std::runtime_error&) { rejected = true; }
+    require(rejected, "An absent probability row must be an error, not an empty string");
+    for (const float invalid : {-.1f, 1.1f, std::numeric_limits<float>::infinity(),
+            -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        const std::vector<float> scores{1.f, invalid};
+        rejected = false;
+        try { decodePaddleCtc(dictionary, 1, 2, false, false, [&](int) { return scores.data(); }); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "Invalid probabilities must fail even when the winning label would be blank");
+    }
+    const std::vector<float> valid{0.f, .95f};
+    const auto recovered = decodePaddleCtc(dictionary, 1, 2, false, false, [&](int) { return valid.data(); });
+    require(recovered.text == "A", "A failed decode must not poison a later valid observation");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -740,6 +818,9 @@ int main(int argc, char** argv) {
         {"recognition confidence", phraseConfidenceIsTheWeakestRecognizedWord},
         {"CTC CRLF and blank labels", dictionaryKeepsCtcBlankRawEntriesAndTrailingSpace},
         {"CTC raw duplicate labels", dictionaryDoesNotTrimOrDeduplicateEntries},
+        {"CTC decode repeat and blank alignment", ctcDecodingPreservesBlankSeparationRepeatedLabelsAndWordAlignments},
+        {"CTC decode UTF-8 RTL and duplicate dictionary entries", ctcDecodingPreservesUtf8RtlAndDuplicateDictionaryEntries},
+        {"CTC decode absence versus invalid output", ctcDecodingDistinguishesRealBlankSequencesFromInvalidModelOutput},
         {"CTC aligned word extents", wordPositionsUseCtcTimeRatherThanEqualCharacterWidths},
         {"CTC word padding and RTL", wordPositionsExcludePaddingAndPreserveLogicalRtlOrder},
         {"CTC vertical word mapping and invalid intervals", wordPixelExtentsAccountForClockwiseVerticalCrops},
