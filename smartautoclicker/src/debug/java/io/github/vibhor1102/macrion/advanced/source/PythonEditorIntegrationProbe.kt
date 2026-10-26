@@ -373,6 +373,16 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         record("Sora search-click returns typed matches", completions().map { it.label.toString() }
             .containsAll(listOf("bounds", "score", "center", "click_point")))
         for ((name, call) in listOf(
+            "tap" to "macro.tap(1, 2, jitter=",
+            "image click" to "macro.screen.click('image_1', jitter=",
+            "text click" to "macro.screen.click_text('Continue', jitter=",
+            "match click" to "match = macro.screen.find('image_1')\nif match is not None:\n    match.click(jitter=",
+        )) {
+            source(call)
+            awaitEditor { intelligence.lastHint.signature?.contains("jitter") == true }
+            record("Sora $name position variation help", intelligence.lastHint.signature?.contains("jitter") == true)
+        }
+        for ((name, call) in listOf(
             "tap" to "macro.tap(1, 2, delay_before=",
             "swipe" to "macro.swipe(1, 2, 3, 4, delay_before=",
             "recorded gesture" to "macro.gesture('collect_reward', delay_before=",

@@ -17,8 +17,10 @@ class AdvancedPythonApiTest {
     @Test fun `shared stub exposes public operations and simplifies nested parameter annotations`() {
         assertTrue(api.members.map { it.name }.containsAll(listOf("tap", "gesture", "detect_image", "detect_text",
             "detect_color", "detect_number", "start_routine", "wait_for", "GroupCancelled", "CapabilityError")))
-        assertEquals("tap(x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1) → bool",
+        assertEquals("tap(x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0) → bool",
             api.members.single { it.name == "tap" }.signature)
+        assertTrue(api.members.single { it.name == "tap" }.documentation.contains("actual pixels"))
+        assertTrue(api.members.single { it.name == "tap" }.documentation.contains("jitter=8*layout.scale"))
         assertEquals("check_images(images, predicate) → dict[str, TargetMatch | None] | None",
             api.members.single { it.name == "check_images" }.signature)
         assertTrue(api.members.single { it.name == "detect_number" }.signature.endsWith("→ NumberTargetMatch | None"))

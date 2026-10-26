@@ -165,13 +165,13 @@ class _Macro:
 
         return matches if self._runtime.check(evaluate) else None
 
-    def tap(self, x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+    def tap(self, x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0):
         if isinstance(x, Point):
             if y is not None:
                 raise ValueError("A Point already contains x and y; supply duration by keyword")
             x, y = math.floor(x.x + 0.5), math.floor(x.y + 0.5)
         return self._capabilities.perform_tap(x, y, duration, repeat=repeat,
-                                              delay_before=delay_before, delay_after=delay_after)
+                                              delay_before=delay_before, delay_after=delay_after, jitter=jitter)
 
     def swipe(self, start_x, start_y, end_x=None, end_y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
         if isinstance(start_x, Point) or isinstance(start_y, Point):

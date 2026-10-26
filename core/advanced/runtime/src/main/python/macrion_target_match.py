@@ -35,8 +35,8 @@ class TargetMatch(Mapping):
     def threshold(self):
         return self._values.get("threshold")
 
-    def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
-        return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
+    def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0):
+        return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after, jitter=jitter)
 
     def __getitem__(self, key):
         return self._values[key]

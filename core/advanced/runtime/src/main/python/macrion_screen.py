@@ -326,9 +326,9 @@ class Match:
         """The frozen actual-pixel destination, including the Template's click offset."""
         return self.center if self._click_point is None else self._click_point
 
-    def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+    def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0):
         """Click the recorded destination; repeats/delays use the normal gesture lane."""
-        return self._click(self.click_point, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
+        return self._click(self.click_point, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after, jitter=jitter)
 
 
 def _match_click_point(template, bounds, width, height, default_layout):
@@ -498,45 +498,45 @@ def _pixel_positions(points, dimensions=None):
 
 
 class _TextReader:
-    def _click_search(self, search, value, options, duration, repeat, delay_before, delay_after):
-        repeat, delay_before, delay_after = self._capabilities.click_options(duration, repeat, delay_before, delay_after)
+    def _click_search(self, search, value, options, duration, repeat, delay_before, delay_after, jitter):
+        repeat, delay_before, delay_after, jitter = self._capabilities.click_options(duration, repeat, delay_before, delay_after, jitter)
         found = search(value, **options)
         if found:
             matches = (found,) if isinstance(found, Match) else found
-            self._capabilities.click_matches(matches, duration, repeat, delay_before, delay_after)
+            self._capabilities.click_matches(matches, duration, repeat, delay_before, delay_after, jitter)
         return found
 
-    def click(self, image, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click(self, image, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Find an image then click its recorded destination; return the Match or None."""
-        return self._click_search(self.find, image, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find, image, search_options, duration, repeat, delay_before, delay_after, jitter)
 
-    def click_multi(self, image, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click_multi(self, image, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Find image occurrences then click each in order; return the matches or an empty list."""
-        return self._click_search(self.find_multi, image, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find_multi, image, search_options, duration, repeat, delay_before, delay_after, jitter)
 
-    def click_all(self, images, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click_all(self, images, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Click only when all images are observed together; return input-aligned matches or None."""
-        return self._click_search(self.find_all, images, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find_all, images, search_options, duration, repeat, delay_before, delay_after, jitter)
 
-    def click_any(self, images, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click_any(self, images, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Click every present image in input order; preserve None slots in the returned results."""
-        return self._click_search(self.find_any, images, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find_any, images, search_options, duration, repeat, delay_before, delay_after, jitter)
 
-    def click_text(self, text, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click_text(self, text, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Find text then click its recorded position; return the scored Match or None."""
-        return self._click_search(self.find_text, text, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find_text, text, search_options, duration, repeat, delay_before, delay_after, jitter)
 
-    def click_multi_text(self, text, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click_multi_text(self, text, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Click accepted text occurrences in search order; return their matches or an empty list."""
-        return self._click_search(self.find_multi_text, text, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find_multi_text, text, search_options, duration, repeat, delay_before, delay_after, jitter)
 
-    def click_all_text(self, texts, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click_all_text(self, texts, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Click only when all texts are observed together; return input-aligned matches or None."""
-        return self._click_search(self.find_all_text, texts, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find_all_text, texts, search_options, duration, repeat, delay_before, delay_after, jitter)
 
-    def click_any_text(self, texts, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, **search_options):
+    def click_any_text(self, texts, *, duration=None, repeat=1, delay_before=0, delay_after=0.1, jitter=0, **search_options):
         """Click every present text in input order; preserve absent slots in the returned results."""
-        return self._click_search(self.find_any_text, texts, search_options, duration, repeat, delay_before, delay_after)
+        return self._click_search(self.find_any_text, texts, search_options, duration, repeat, delay_before, delay_after, jitter)
 
     def find_text(self, text, *, similarity=_UNSET, segment=_UNSET, case_sensitive=_UNSET,
                   region=None, alphabet=None, layout=None, whitelist=None, blacklist=None, scale=1):

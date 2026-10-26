@@ -9,6 +9,7 @@ terminal reply before a Python execution group can release its turn.
 
 import json
 import math
+import random
 import time
 
 from macrion_gestures import validate_recorded_strokes
@@ -76,9 +77,9 @@ class Capabilities:
             payload["rotation"] = rotation
         return self._request("template_size", payload)
 
-    def click_point(self, point, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+    def click_point(self, point, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0):
         return self.perform_tap(point.x, point.y, duration, repeat=repeat,
-                                delay_before=delay_before, delay_after=delay_after)
+                                delay_before=delay_before, delay_after=delay_after, jitter=jitter)
 
     def find_image_set(self, images, frame=None):
         payload = dict(images=images)
@@ -322,9 +323,9 @@ class Capabilities:
             payload.append({"path": stroke["path"], "durationMs": duration, "startMs": round(start * 1000)})
         return dict(strokes=payload, **options)
 
-    def perform_tap(self, x, y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
+    def perform_tap(self, x, y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0):
         return self._perform_gesture("Tap", "tap", self._tap_payload(x, y, duration),
-                                     repeat, delay_before, delay_after)
+                                     repeat, delay_before, delay_after, jitter=jitter)
 
     def perform_swipe(self, start_x, start_y, end_x, end_y, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
         return self._perform_gesture("Swipe", "swipe", self._swipe_payload(start_x, start_y, end_x, end_y, duration),
@@ -338,22 +339,28 @@ class Capabilities:
         return self._perform_gesture("Waypoint swipe", "timed_swipe", dict(paths=paths),
                                      repeat, delay_before, delay_after)
 
-    def _perform_gesture(self, name, operation, payload, repeat, delay_before, delay_after):
-        return self._perform_gestures(name, operation, (payload,), repeat, delay_before, delay_after)
+    def _perform_gesture(self, name, operation, payload, repeat, delay_before, delay_after, *, jitter=0):
+        return self._perform_gestures(name, operation, (payload,), repeat, delay_before, delay_after, jitter=jitter)
 
-    def click_options(self, duration, repeat, delay_before, delay_after):
+    def click_options(self, duration, repeat, delay_before, delay_after, jitter=0):
         """Validate before a search so invalid input cannot wait or capture first."""
         self._tap_payload(0, 0, duration)
-        return self._gesture_options(repeat, delay_before, delay_after)
+        return (*self._gesture_options(repeat, delay_before, delay_after), self._click_jitter(jitter))
 
-    def click_matches(self, matches, duration, repeat, delay_before, delay_after):
+    def click_matches(self, matches, duration, repeat, delay_before, delay_after, jitter=0):
         # Detach all recorded destinations before waiting for their action turn.
         # Keep duplicates and the search order, including all repeats of each
         # match before continuing to the next. No recapture is implicit.
         payloads = tuple(self._tap_payload(match.click_point.x, match.click_point.y, duration)
                          for match in matches if match is not None)
         if payloads and repeat:
-            self._perform_gestures("Click search results", "tap", payloads, repeat, delay_before, delay_after)
+            self._perform_gestures("Click search results", "tap", payloads, repeat, delay_before, delay_after, jitter=jitter)
+
+    @staticmethod
+    def _click_jitter(value):
+        if type(value) not in (int, float) or not 0 <= value <= _MAX_REGION_COORDINATE:
+            raise ValueError("Click jitter must be a finite nonnegative amount in actual pixels")
+        return float(value)
 
     @classmethod
     def _gesture_options(cls, repeat, delay_before, delay_after):
@@ -361,17 +368,33 @@ class Capabilities:
             raise ValueError("Gesture repeat must be a nonnegative 32-bit integer")
         return repeat, cls._gesture_delay(delay_before), cls._gesture_delay(delay_after)
 
-    def _perform_gestures(self, name, operation, payloads, repeat, delay_before, delay_after):
+    def _perform_gestures(self, name, operation, payloads, repeat, delay_before, delay_after, *, jitter=0):
         # Detach and validate every argument before acquiring a turn or sending
         # the first repetition. The host's request/cancel/drain path is shared
         # with single gestures; repetitions never queue ahead of completion.
         repeat, delay_before, delay_after = self._gesture_options(repeat, delay_before, delay_after)
+        jitter = self._click_jitter(jitter)
 
         def perform():
+            if jitter and repeat and payloads:
+                # Read geometry once, within the action turn, without capturing
+                # pixels. Do not turn an invalid base point into a valid click
+                # merely because its random displacement happens to point inward.
+                width, height = self.screen_dimensions()
+                if any(not (0 <= payload["x"] < width and 0 <= payload["y"] < height) for payload in payloads):
+                    raise ValueError("The base click position must be inside the screen")
             for payload in payloads:
                 for _ in range(repeat):
                     self._runtime.sleep(delay_before)
-                    self._gesture_completed(self._request(operation, payload))
+                    destination = payload
+                    if jitter:
+                        # Each axis/repeat starts at the immutable observation;
+                        # offsets have already resolved. Clamp only the final
+                        # randomized destination, not the stored match or path.
+                        destination = dict(payload,
+                            x=min(width - 1, max(0, math.floor(payload["x"] + random.uniform(-jitter, jitter) + 0.5))),
+                            y=min(height - 1, max(0, math.floor(payload["y"] + random.uniform(-jitter, jitter) + 0.5))))
+                    self._gesture_completed(self._request(operation, destination))
                     self._runtime.sleep(delay_after)
             return True
 

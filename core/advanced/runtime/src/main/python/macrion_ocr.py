@@ -21,8 +21,8 @@ class TextMatch:
     def center(self):
         return self.bounds.center
 
-    def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1):
-        return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after)
+    def click(self, duration=None, *, repeat=1, delay_before=0, delay_after=0.1, jitter=0):
+        return self._click(self.center, duration, repeat=repeat, delay_before=delay_before, delay_after=delay_after, jitter=jitter)
 
 
 @dataclass(frozen=True, slots=True)
