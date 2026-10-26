@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later
-from typing import Any, Callable, Generic, Iterator, Literal, Mapping, ParamSpec, Sequence, TypeVar, TypedDict, overload
+from typing import Any, Callable, Generic, Iterator, Literal, Mapping, Never, ParamSpec, Sequence, TypeVar, TypedDict, overload
 from pathlib import Path
 from threading import Event
 from types import TracebackType
@@ -649,7 +649,7 @@ class _Macro:
     def report(self, message: str) -> None:
         """Append a message to the macro run log."""
         ...
-    def stop_macro(self) -> None:
-        """End all routines and launched work in this macro run. Keep the overlay and macro loaded."""
+    def stop_macro(self) -> Never:
+        """Stop this entire run and unwind the caller, including startup and imported helpers. Does not return to later statements. Ordinary Python finally blocks still run; started peers and submitted Android work drain. Stop is control flow outside Exception, distinct from GroupCancelled and capability failures. Keep the overlay and macro loaded."""
         ...
 macro: _Macro

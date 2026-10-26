@@ -2807,6 +2807,14 @@ macro.start_routine("Play", play)
         self.assertEqual("stopped", result["status"])
         self.assertEqual([], output.errors)
 
+    def test_startup_stop_never_returns_to_following_python_statements(self):
+        for request in ("macro.stop_macro()", "def stop_now():\n    macro.stop_macro()\nstop_now()"):
+            with self.subTest(request=request):
+                result, output, bridge = self.run_program(request + '\nraise AssertionError("Stop returned to startup")')
+                self.assertEqual("stopped", result["status"], output.errors)
+                self.assertEqual([], output.errors)
+                self.assertEqual([], bridge.requests)
+
     def test_async_and_generator_routine_bodies_cannot_report_false_completion(self):
         for definition in ('async def play():\n    return 1', 'def play():\n    yield 1'):
             with self.subTest(definition=definition):

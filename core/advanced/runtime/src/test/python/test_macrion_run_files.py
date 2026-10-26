@@ -101,7 +101,12 @@ assert macro.log_file.read_text() == "partial"
         self.assertIn("ValueError: failure marker", seen[0])
 
     def test_stop_preserves_explicitly_written_data_and_previous_console_entries(self):
-        result = self.run_code("(macro.data_dir / 'state.txt').write_text('saved')\nprint('before stop')\nmacro.stop_macro()\n")
+        result = self.run_code('''(macro.data_dir / 'state.txt').write_text('saved')
+print('before stop')
+macro.stop_macro()
+(macro.data_dir / 'state.txt').write_text('overwritten after Stop')
+print('unexpected output after Stop')
+''')
         self.assertEqual("stopped", result["status"], self.output.errors)
         self.assertEqual("saved", (self.data / "state.txt").read_text())
         self.assertEqual("before stop\n", (self.log / "console.log").read_text())

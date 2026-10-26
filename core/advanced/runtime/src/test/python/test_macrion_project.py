@@ -114,6 +114,67 @@ helper.report()
         self.assertIn(str(self.root / "army.py"), self.output.errors[0])
         self.assertIn("SyntaxError", self.output.errors[0])
 
+    def test_stop_from_imported_startup_unwinds_ordinary_handlers_and_retains_finally_cleanup(self):
+        after = self.root.parent / (self.root.name + "-after-stop")
+        cleanup = self.root.parent / (self.root.name + "-stop-cleanup")
+        self.addCleanup(lambda: after.unlink(missing_ok=True))
+        self.addCleanup(lambda: cleanup.unlink(missing_ok=True))
+        old_path, old_argv = sys.path[:], sys.argv[:]
+        old_main = sys.modules["__main__"]
+        sentinel = object()
+        old_macro = getattr(builtins, "macro", sentinel)
+        self.write({"program.py": f'''from pathlib import Path
+try:
+    import recovery
+except Exception:
+    Path({str(after)!r}).write_text("Stop was incorrectly caught as an error")
+else:
+    Path({str(after)!r}).write_text("Stop returned from its helper")
+finally:
+    Path({str(cleanup)!r}).write_text("Startup cleanup")
+''', "recovery/__init__.py": '''from .logic import stop_now
+stop_now()
+raise AssertionError("Stop returned to the imported package")
+''', "recovery/logic.py": '''def stop_now():
+    macro.stop_macro()
+    raise AssertionError("Stop returned inside an imported function")
+'''})
+        result = self.run_project()
+        self.assertEqual("stopped", result["status"], self.output.errors)
+        self.assertEqual([], self.output.errors)
+        self.assertFalse(after.exists())
+        self.assertEqual("Startup cleanup", cleanup.read_text())
+        self.assertNotIn("recovery", sys.modules)
+        self.assertNotIn("recovery.logic", sys.modules)
+        self.assertIs(old_macro, getattr(builtins, "macro", sentinel))
+        self.assertIs(old_main, sys.modules["__main__"])
+        self.assertEqual(old_path, sys.path)
+        self.assertEqual(old_argv, sys.argv)
+
+    def test_startup_stop_drains_previously_started_peers_before_returning(self):
+        cleanup = self.root.parent / (self.root.name + "-peer-cleanup")
+        self.addCleanup(lambda: cleanup.unlink(missing_ok=True))
+        self.write({"program.py": f'''import threading
+from pathlib import Path
+ready = threading.Event()
+def watcher():
+    try:
+        ready.set()
+        while True:
+            macro.sleep(.001)
+    finally:
+        Path({str(cleanup)!r}).write_text("Watcher drained")
+macro.start_routine("Watcher", watcher)
+assert ready.wait(1)
+macro.stop_macro()
+raise AssertionError("Startup continued after Stop")
+'''})
+        result = self.run_project()
+        self.assertEqual("stopped", result["status"], self.output.errors)
+        self.assertEqual([dict(name="Watcher", status="stopped")], result["routines"])
+        self.assertEqual("Watcher drained", cleanup.read_text())
+        self.assertEqual([], self.output.errors)
+
     def test_source_directory_handles_larger_programs_than_the_old_inline_message_limit(self):
         self.write({"program.py": "#" + "x" * 140_000 + "\nmacro.report('large source')\n"})
         self.assertEqual("completed", self.run_project()["status"], self.output.errors)

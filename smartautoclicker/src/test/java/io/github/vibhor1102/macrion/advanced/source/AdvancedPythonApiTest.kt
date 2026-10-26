@@ -21,6 +21,10 @@ class AdvancedPythonApiTest {
             api.members.single { it.name == "tap" }.signature)
         assertTrue(api.members.single { it.name == "tap" }.documentation.contains("actual pixels"))
         assertTrue(api.members.single { it.name == "tap" }.documentation.contains("jitter=8*layout.scale"))
+        val stop = api.members.single { it.name == "stop_macro" }
+        assertEquals("stop_macro() → Never", stop.signature)
+        assertTrue(stop.documentation.contains("startup"))
+        assertTrue(stop.documentation.contains("finally"))
         assertEquals("check_images(images, predicate) → dict[str, TargetMatch | None] | None",
             api.members.single { it.name == "check_images" }.signature)
         assertTrue(api.members.single { it.name == "detect_number" }.signature.endsWith("→ NumberTargetMatch | None"))

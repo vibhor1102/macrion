@@ -220,7 +220,11 @@ class _Macro:
                                    extras={} if extras is None else extras)
 
     def stop_macro(self):
-        return self._runtime.stop_macro()
+        self._runtime.stop_macro()
+        # The internal controller may request Stop from an unmanaged thread
+        # without unwinding that controller. Authored startup is different:
+        # Stop must not return to module-level code or an imported helper.
+        self._runtime.checkpoint()
 
     def report(self, message):
         self._runtime.checkpoint()
@@ -339,9 +343,9 @@ def _execute_source(source, snapshot, output, bridge, project_directory, paths):
         sys.modules[module_name] = module
         exec(code, module.__dict__, module.__dict__)
     except MacroStopped:
-        # A peer can stop the macro while module-level authored setup is still
-        # reaching a Macrion checkpoint. Preserve Stop as control flow; a known
-        # peer error has already emitted its separate macro_error event.
+        # Startup can request Stop itself, or reach a checkpoint after a peer
+        # stopped. Preserve that control flow and drain all started work; a
+        # known peer error has already emitted its separate macro_error event.
         runtime.stop_macro()
         return runtime.run()
     except BaseException:
