@@ -249,6 +249,8 @@ class Template:
     An optional mask selects nonblack pixels independently of mask alpha.
     Mask Templates use their own geometry/preprocessing; matching controls and
     nested mask metadata are ignored in that role. Variants change no resources.
+    A name uses the latest run-local capture when present; this object freezes
+    its settings, not the named image's pixels.
     """
     resource: str
     similarity: float = 0.7
@@ -449,6 +451,13 @@ def _template_size(capabilities, image, scale, layout, *, frame=None, dimensions
     return result["width"], result["height"]
 
 
+def _capture_template(capabilities, name, region, *, frame=None, dimensions=None):
+    if region is not None and not isinstance(region, Bounds):
+        raise ValueError("Use Bounds for the capture region in actual pixels")
+    capabilities.capture_template(name, region, frame=frame, dimensions=dimensions)
+    return Template(name)
+
+
 def _image_set_options(capabilities, images, region, similarity, scale, color_tolerance, layout,
                        dimensions=None, default_layout=None, method=_UNSET, grayscale=_UNSET):
     if not isinstance(images, (list, tuple)) or not 1 <= len(images) <= 64:
@@ -616,6 +625,12 @@ class Frame(_TextReader):
         with self._lock:
             return self._closed
 
+    def capture_template(self, name, *, region=None):
+        """Copy this fixed picture into a run-local name; a later capture replaces it."""
+        with self._lock:
+            self._require_open()
+            return _capture_template(self._capabilities, name, region, frame=self._id, dimensions=(self.width, self.height))
+
     def __enter__(self):
         with self._lock:
             self._require_open()
@@ -737,6 +752,10 @@ class Screen(_TextReader):
     def pixel(self, x, y=None):
         """Read a current RGB pixel. Use layout.point(...) for reference coordinates."""
         return self.pixels([x if isinstance(x, Point) and y is None else (x, y)])[0]
+
+    def capture_template(self, name, *, region=None):
+        """Capture a current region as a run-local named image, returning a normal Template."""
+        return _capture_template(self._capabilities, name, region)
 
     def pixels(self, points):
         """Read 1–1024 actual pixel positions from one current screenshot, in input order."""

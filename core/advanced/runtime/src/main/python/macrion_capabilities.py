@@ -10,6 +10,7 @@ terminal reply before a Python execution group can release its turn.
 import json
 import math
 import random
+import threading
 import time
 
 from macrion_gestures import validate_recorded_strokes
@@ -31,6 +32,7 @@ class Capabilities:
         self._runtime = runtime
         self._bridge = bridge
         self._targets = frozenset(targets)
+        self._targets_lock = threading.Lock()
 
     def detect_image(self, target, *, threshold=None, region=None, layout=None, _rich=False):
         return self._detect_target("image", target, threshold=threshold, region=region, layout=layout, rich=_rich)
@@ -105,6 +107,40 @@ class Capabilities:
 
     def screen_details(self):
         return self._request("screen_details", {})
+
+    def capture_template(self, name, region=None, *, frame=None, dimensions=None):
+        if not isinstance(name, str) or not name.strip() or len(name) > 160 or "\0" in name:
+            raise ValueError("A captured image needs a nonblank name of at most 160 characters without NUL")
+        try:
+            name.encode("utf-8")
+        except UnicodeError as error:
+            raise ValueError("A captured image name must be valid Unicode") from error
+        payload = dict(target=name)
+        if region is not None:
+            region = self._region(region)
+            if (region["right"] - region["left"]) * (region["bottom"] - region["top"]) > 4 * 1024 * 1024:
+                raise ValueError("The captured image exceeds its pixel budget")
+            if dimensions is not None and (region["right"] > dimensions[0] or region["bottom"] > dimensions[1]):
+                raise ValueError("The capture region must be inside the Frame")
+            payload["region"] = region
+        if frame is not None:
+            payload["frame"] = frame
+        result = self._request("capture_template", payload)
+        if (not isinstance(result, dict) or set(result) != {"target", "width", "height", "frameWidth", "frameHeight"}
+                or result["target"] != name or any(type(result[key]) is not int or not 0 < result[key] <= _MAX_REGION_COORDINATE
+                    for key in ("width", "height", "frameWidth", "frameHeight"))):
+            raise CapabilityError("Host image capture returned invalid metadata")
+        frame_size = result["frameWidth"], result["frameHeight"]
+        expected_size = frame_size if region is None else (region["right"] - region["left"], region["bottom"] - region["top"])
+        if ((result["width"], result["height"]) != expected_size
+                or dimensions is not None and dimensions != frame_size
+                or region is not None and (region["right"] > frame_size[0] or region["bottom"] > frame_size[1])
+                or result["width"] * result["height"] > 4 * 1024 * 1024):
+            raise CapabilityError("Host image capture returned inconsistent dimensions")
+        # Publish only successful names, without losing another routine's new
+        # name. Immutable snapshots keep ordinary membership reads independent.
+        with self._targets_lock:
+            self._targets = self._targets | {name}
 
     def capture_frame(self, frame_id):
         try:

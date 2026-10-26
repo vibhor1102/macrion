@@ -4,6 +4,7 @@ package io.github.vibhor1102.macrion.advanced.proof
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
@@ -75,6 +76,7 @@ internal class ScreenProofCapabilities(
     private val deviceActions = AdvancedDeviceActions(actions)
     private val nativeMutex = Mutex()
     private val retainedFrames = RetainedScreenFrames()
+    private val capturedImages = RunImageTemplates()
     private val gestureMutex = Mutex()
     private var gestureReleaseFailed = false
     private var detector: ImageDetector? = null
@@ -164,6 +166,7 @@ internal class ScreenProofCapabilities(
             "find_images" -> findImages(arguments)
             "find_image_set" -> findImageSet(arguments)
             "template_size" -> templateSize(arguments)
+            "capture_template" -> captureTemplate(arguments)
             "screen_details" -> screenDetails(arguments)
             "read_text" -> readText(arguments)
             "screen_pixels" -> screenPixels(arguments)
@@ -320,13 +323,18 @@ internal class ScreenProofCapabilities(
 
     private fun ownedImage(arguments: JSONObject): Bitmap {
         val id = arguments.opt("target") as? String ?: error("An image search needs a target key.")
-        return targets[id] ?: throw IllegalArgumentException("Unknown owned image target: $id")
+        return imageBitmap(id)
     }
+
+    private fun imageBitmap(id: String): Bitmap = capturedImages.get(id)?.bitmap ?: targets[id]
+        ?: throw IllegalArgumentException("Unknown owned or captured image: $id")
+
+    private fun imageGeometry(id: String) = capturedImages.get(id)?.geometry ?: targetGeometry[id]
 
     private fun resolveScoredImageCheck(arguments: JSONObject): ScoredImageCheck {
         val target = ownedImage(arguments)
         val id = arguments.getString("target")
-        val options = resolveScreenImageSearch(arguments, targetGeometry[id], target.width, target.height,
+        val options = resolveScreenImageSearch(arguments, imageGeometry(id), target.width, target.height,
             dimensions.x, dimensions.y, referenceLayout, ::rotatedTemplateSize)
         return ScoredImageCheck(target, options, resolveImageMask(arguments, options.width, options.height, dimensions.x, dimensions.y))
     }
@@ -349,7 +357,7 @@ internal class ScreenProofCapabilities(
         val grayscale = if (mask.has("grayscale")) {
             mask.get("grayscale") as? Boolean ?: throw IllegalArgumentException("Mask grayscale must be a boolean")
         } else false
-        val size = resolveScreenTemplateGeometry(mask, targetGeometry[mask.getString("target")],
+        val size = resolveScreenTemplateGeometry(mask, imageGeometry(mask.getString("target")),
             bitmap.width, bitmap.height, frameWidth, frameHeight, referenceLayout, ::rotatedTemplateSize)
         require(size.width == imageWidth && size.height == imageHeight) {
             "The transformed mask must have the same width and height as its image template"
@@ -370,7 +378,7 @@ internal class ScreenProofCapabilities(
                 arguments.get("frame") as? String ?: error("Invalid Frame ID.")) else null
             val width = frame?.width ?: dimensions.x
             val height = frame?.height ?: dimensions.y
-            val size = resolveScreenTemplateGeometry(arguments, targetGeometry[arguments.getString("target")],
+            val size = resolveScreenTemplateGeometry(arguments, imageGeometry(arguments.getString("target")),
                 target.width, target.height, width, height, referenceLayout, ::rotatedTemplateSize)
             resolveImageMask(arguments, size.width, size.height, width, height)
             detectionCheckpoint()
@@ -426,6 +434,49 @@ internal class ScreenProofCapabilities(
             }
             detectionCheckpoint()
             result.toString()
+        }
+    }
+
+    /** Atomically publish an independent region copy; saved assets and retained Frames stay untouched. */
+    private suspend fun captureTemplate(arguments: JSONObject): String = withContext(nativeDispatcher) {
+        nativeMutex.withLock {
+            detectionCheckpoint()
+            check(initialized) { "The screen session is not ready." }
+            val keys = arguments.keys().asSequence().toSet()
+            require("target" in keys && keys.all { it in setOf("target", "region", "frame") }) {
+                "Image capture accepts a name, an optional region and an optional Frame."
+            }
+            val name = arguments.get("target") as? String ?: error("A captured image needs a name.")
+            RunImageTemplates.validateName(name)
+            require(name !in colorTargets && name !in textTargets && name !in numberTargets) {
+                "A captured image cannot replace a color, text or number target."
+            }
+            val retained = if (arguments.has("frame")) retainedFrames.get(
+                arguments.get("frame") as? String ?: error("Invalid Frame ID.")) else null
+            val width = retained?.width ?: dimensions.x
+            val height = retained?.height ?: dimensions.y
+            val crop = if (arguments.has("region")) actualScreenRegion(arguments.get("region"), width, height)
+                else Rect(0, 0, width, height)
+            capturedImages.checkCapacity(name, crop.width(), crop.height())
+            val frame = retained ?: acquireScreenFrame()
+            try {
+                // Always allocate independent storage, including a full-frame crop.
+                // Closing its source Frame must never release this named image.
+                val owned = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888)
+                var adopted = false
+                try {
+                    Canvas(owned).drawBitmap(frame, crop, Rect(0, 0, crop.width(), crop.height()), null)
+                    detectionCheckpoint()
+                    capturedImages.adopt(name, owned, width, height, crop)
+                    adopted = true
+                    JSONObject().put("target", name).put("width", owned.width).put("height", owned.height)
+                        .put("frameWidth", width).put("frameHeight", height).toString()
+                } finally {
+                    if (!adopted) owned.recycle()
+                }
+            } finally {
+                if (retained == null) frame.recycle()
+            }
         }
     }
 
@@ -597,11 +648,11 @@ internal class ScreenProofCapabilities(
         require(arguments.keys().asSequence().all { it == "target" || it == "threshold" || it == "region" || it == "layout" }) {
             "An image check contains an unsupported option."
         }
-        val target = targets[targetName] ?: throw IllegalArgumentException("Unknown diagnostic target: $targetName")
+        val target = imageBitmap(targetName)
         return ImageCheck(
             target = target,
-            threshold = resolveScreenProofImageThreshold(arguments, targetThresholds.getValue(targetName)),
-            search = resolveScreenProofImageSearch(arguments, targetGeometry[targetName], dimensions.x, dimensions.y,
+            threshold = resolveScreenProofImageThreshold(arguments, targetThresholds[targetName] ?: AdvancedImageTarget.DEFAULT_THRESHOLD),
+            search = resolveScreenProofImageSearch(arguments, imageGeometry(targetName), dimensions.x, dimensions.y,
                 target.width, target.height, area, referenceLayout),
         )
     }
@@ -906,6 +957,7 @@ internal class ScreenProofCapabilities(
             if (closed) return@withLock
             closed = true
             retainedFrames.close()
+            capturedImages.close()
             detector?.close()
             detector = null
             targets.values.forEach(Bitmap::recycle)

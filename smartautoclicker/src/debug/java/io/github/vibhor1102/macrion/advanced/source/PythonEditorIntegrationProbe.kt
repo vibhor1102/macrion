@@ -204,6 +204,17 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
         source("with macro.screen.capture() as frame:\n    word = frame.read_text()[0].words[0]\n    word.")
         record("Sora aligned word observation properties and input", completions().map { it.label.toString() }
             .containsAll(listOf("text", "confidence", "bounds", "center", "click")))
+        for ((name, code) in listOf(
+            "live capture" to "learned = macro.screen.capture_template('opponent')\nlearned.",
+            "retained capture" to "with macro.screen.capture() as frame:\n    learned = frame.capture_template('opponent')\n    learned.",
+        )) {
+            source(code)
+            record("Sora $name returns a typed Template", completions().map { it.label.toString() }
+                .containsAll(listOf("resource", "with_options", "scale", "mask")))
+        }
+        source("macro.screen.capture_template('opponent', region=")
+        awaitEditor { intelligence.lastHint.signature?.contains("region") == true }
+        record("Sora run-local capture region help", intelligence.lastHint.signature?.contains("name") == true)
         source("template = macro.screen.text_template('Continue')\ntemplate.")
         record("Sora reusable text template completion", completions().map { it.label.toString() }
             .containsAll(listOf("text", "similarity", "segment", "case_sensitive", "with_options")))

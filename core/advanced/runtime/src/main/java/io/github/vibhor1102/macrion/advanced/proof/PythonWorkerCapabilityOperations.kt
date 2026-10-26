@@ -13,6 +13,6 @@ object PythonWorkerCapabilityOperations {
         "detect_image", "detect_images", "detect_color", "detect_text", "detect_number", "detect_screen",
         "tap", "swipe", "gesture", "timed_swipe", "read_setting",
         "capture_frame", "release_frame", "frame_pixels", "screen_pixels", "screen_info", "screen_details",
-        "find_images", "find_image_set", "template_size", "read_text",
+        "find_images", "find_image_set", "template_size", "capture_template", "read_text",
     )
 }
