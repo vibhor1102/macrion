@@ -31,12 +31,21 @@
 using namespace smartautoclicker;
 
 bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels) {
-    if (!recognitionModels.empty()) {
-        // Numeric OCR should not change alphabet when additional text models are loaded.
-        auto latin = recognitionModels.find("LATIN");
-        defaultRecognitionModelId = latin != recognitionModels.end() ? latin->first : recognitionModels.begin()->first;
-    }
-    return textLocator->init(detectionModelPath) && textRecognizer->init(recognitionModels);
+    if (recognitionModels.empty()) return false;
+
+    // A lazy alphabet expansion can fail while other recognizers still work.
+    // Stage the complete pipeline before replacing any live model or numeric
+    // alphabet; returning false or throwing leaves the previous pipeline usable.
+    auto locator = std::make_unique<TextDetector>();
+    auto recognizer = std::make_unique<TextRecognizer>();
+    if (!locator->init(detectionModelPath) || !recognizer->init(recognitionModels)) return false;
+
+    const auto latin = recognitionModels.find("LATIN");
+    std::string defaultModel = latin != recognitionModels.end() ? latin->first : recognitionModels.begin()->first;
+    textLocator.swap(locator);
+    textRecognizer.swap(recognizer);
+    defaultRecognitionModelId.swap(defaultModel);
+    return true;
 }
 
 bool TextMatcher::isInitialized() const {

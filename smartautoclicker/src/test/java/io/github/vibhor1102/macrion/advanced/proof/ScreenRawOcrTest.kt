@@ -185,6 +185,31 @@ class ScreenRawOcrTest {
         } finally { f.close() }
     }
 
+    @Test fun `failed native alphabet expansion keeps old reads available and retries the missing alphabet`() = runTest {
+        val f = fixture()
+        try {
+            f.read()
+            f.modelLoadSucceeds = false
+            val failure = runCatching { f.read(JSONObject().put("alphabet", "ARABIC")) }.exceptionOrNull()
+            assertTrue(failure?.message.orEmpty().contains("could not be loaded"))
+            assertEquals(1, f.captures)
+            assertEquals(1, f.releases)
+            f.read() // The previous Latin model remains available without another load.
+            assertEquals(listOf("LATIN", "LATIN"), f.alphabets)
+            assertEquals(2, f.loads.size)
+
+            f.modelLoadSucceeds = true
+            f.read(JSONObject().put("alphabet", "ARABIC"))
+            f.read()
+            assertEquals(listOf(setOf("LATIN"), setOf("LATIN", "ARABIC"), setOf("LATIN", "ARABIC")), f.loads)
+            assertEquals(listOf(setOf(OCRAlphabet.LATIN), setOf(OCRAlphabet.LATIN, OCRAlphabet.ARABIC),
+                setOf(OCRAlphabet.LATIN, OCRAlphabet.ARABIC)), f.requested)
+            assertEquals(listOf("LATIN", "LATIN", "ARABIC", "LATIN"), f.alphabets)
+            assertEquals(4, f.captures)
+            assertEquals(4, f.releases)
+        } finally { f.close() }
+    }
+
     @Test fun `bad options and unknown targets fail before capture or model preparation`() = runTest {
         val f = fixture()
         try {
@@ -225,7 +250,10 @@ class ScreenRawOcrTest {
         whenever(recorder.acquireLatestBitmapCopy()).thenAnswer {
             f.captures++; checkNotNull(f.image.copy(Bitmap.Config.ARGB_8888, false))
         }
-        whenever(engine.loadTextDetectionModels(any(), any())).thenReturn(true)
+        whenever(engine.loadTextDetectionModels(any(), any())).thenAnswer { invocation ->
+            f.loads += invocation.getArgument<Map<String, String>>(1).keys.toSet()
+            f.modelLoadSucceeds
+        }
         doAnswer { f.pinned = it.getArgument(0); null }.whenever(engine).setScreenBitmap(any(), any())
         doAnswer { f.releases++; null }.whenever(engine).releaseScreenBitmap(any())
         whenever(engine.readText(any(), any())).thenAnswer { invocation ->
@@ -256,6 +284,8 @@ class ScreenRawOcrTest {
         var releases = 0
         var pinned: Bitmap? = null
         var modelAvailable = true
+        var modelLoadSucceeds = true
+        val loads = mutableListOf<Set<String>>()
         val requested = mutableListOf<Set<OCRAlphabet>>()
         val areas = mutableListOf<Rect>()
         val alphabets = mutableListOf<String>()

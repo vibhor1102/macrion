@@ -52,7 +52,7 @@ namespace smartautoclicker {
         /** Stores the result of the most recent match operation. */
         TextMatchingResult currentMatchingResult;
 
-        /** Identifier of the first loaded recognition model, used for generic matching (like numbers). */
+        /** Numeric recognizer: Latin when loaded, otherwise the first available model. */
         std::string defaultRecognitionModelId;
 
         /**

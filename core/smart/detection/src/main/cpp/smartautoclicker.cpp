@@ -23,6 +23,7 @@
 #include <opencv2/imgproc/imgproc.hpp>
 #include <string>
 #include <map>
+#include <stdexcept>
 
 #include "jni/jni.hpp"
 #include "detector/detector.hpp"
@@ -31,6 +32,32 @@
 using namespace smartautoclicker;
 
 namespace {
+    std::string copyJavaString(JNIEnv* env, jstring value) {
+        if (!value) throw std::invalid_argument("OCR model identifiers and paths must be strings");
+        const char* chars = env->GetStringUTFChars(value, nullptr);
+        if (!chars) throw std::runtime_error("OCR model text could not be read");
+        try {
+            std::string copy(chars);
+            env->ReleaseStringUTFChars(value, chars);
+            return copy;
+        } catch (...) {
+            env->ReleaseStringUTFChars(value, chars);
+            throw;
+        }
+    }
+
+    std::string copyJavaStringElement(JNIEnv* env, jobjectArray array, jsize index) {
+        auto value = static_cast<jstring>(env->GetObjectArrayElement(array, index));
+        try {
+            std::string copy = copyJavaString(env, value);
+            env->DeleteLocalRef(value);
+            return copy;
+        } catch (...) {
+            if (value) env->DeleteLocalRef(value);
+            throw;
+        }
+    }
+
     jobject newNativeTextBlock(JNIEnv* env, jclass type, jmethodID constructor, const TextRecognizerResult& block) {
         auto bytes = env->NewByteArray(static_cast<jsize>(block.text.size()));
         if (!bytes) return nullptr;
@@ -107,36 +134,29 @@ extern "C" {
             jobjectArray recognitionModelIds,
             jobjectArray recognitionModelPaths
     ) {
-        const char* nativeDetectionPath = env->GetStringUTFChars(detectionModelPath, nullptr);
-
-        // Convert parallel arrays back to std::map<std::string, std::string>
-        std::map<std::string, std::string> recognitionModels;
-        jsize length = env->GetArrayLength(recognitionModelIds);
-
-        for (jsize i = 0; i < length; i++) {
-            auto key = (jstring) env->GetObjectArrayElement(recognitionModelIds, i);
-            auto value = (jstring) env->GetObjectArrayElement(recognitionModelPaths, i);
-
-            const char* nativeKey = env->GetStringUTFChars(key, nullptr);
-            const char* nativeValue = env->GetStringUTFChars(value, nullptr);
-
-            recognitionModels[nativeKey] = std::string(nativeValue);
-
-            env->ReleaseStringUTFChars(key, nativeKey);
-            env->ReleaseStringUTFChars(value, nativeValue);
-            env->DeleteLocalRef(key);
-            env->DeleteLocalRef(value);
+        try {
+            if (!recognitionModelIds || !recognitionModelPaths ||
+                    env->GetArrayLength(recognitionModelIds) != env->GetArrayLength(recognitionModelPaths)) {
+                throw std::invalid_argument("OCR recognition model identifiers and paths must correspond");
+            }
+            const std::string detectionPath = copyJavaString(env, detectionModelPath);
+            std::map<std::string, std::string> recognitionModels;
+            const jsize length = env->GetArrayLength(recognitionModelIds);
+            for (jsize i = 0; i < length; ++i) {
+                const auto key = copyJavaStringElement(env, recognitionModelIds, i);
+                const auto value = copyJavaStringElement(env, recognitionModelPaths, i);
+                if (!recognitionModels.emplace(key, value).second) {
+                    throw std::invalid_argument("OCR recognition model identifiers must be distinct");
+                }
+            }
+            auto detector = getDetectorFromJavaRef(env, self);
+            return detector && detector->loadModels(detectionPath, recognitionModels) ? JNI_TRUE : JNI_FALSE;
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "OCR model loading failed in the native engine");
         }
-
-        auto detector = getDetectorFromJavaRef(env, self);
-        bool result = false;
-        if (detector) {
-            result = detector->loadModels(nativeDetectionPath, recognitionModels);
-        }
-
-        env->ReleaseStringUTFChars(detectionModelPath, nativeDetectionPath);
-
-        return result ? JNI_TRUE : JNI_FALSE;
+        return JNI_FALSE;
     }
 
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setScreenImage(

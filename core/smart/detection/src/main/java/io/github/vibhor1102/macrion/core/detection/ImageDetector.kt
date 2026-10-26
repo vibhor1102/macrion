@@ -37,6 +37,8 @@ interface ImageDetector : AutoCloseable {
 
     /**
      * Loads the text detection models for the detector.
+     * Replace the OCR pipeline only after every requested model loads successfully.
+     * A false result or model-load exception preserves any previously working pipeline.
      *
      * @param detectionModelPath Path on the filesystem to the detection model folder. Must contain det.ncnn.bin &
      * det.ncnn.param files

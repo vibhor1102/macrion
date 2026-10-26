@@ -148,6 +148,32 @@ class NumberMatcherTests {
         }
     }
 
+    @Test
+    fun detection_FailedModelReplacementPreservesLoadedTextAndNumericRecognition() {
+        val example = TestImage.NumberConditionsScreen.numberTestCases[0]
+        assertNumberDetected(example)
+        val (detection, recognition) = context.extractTestOcrModels()
+        val missing = File(context.cacheDir, "missing-ocr-model-${System.nanoTime()}").absolutePath
+        assertFalse(File(missing).exists())
+        for ((candidateDetection, candidateRecognition) in listOf(
+            missing to recognition,
+            detection to (recognition + ("ARABIC" to missing)),
+            detection to mapOf("ARABIC" to missing),
+            detection to (recognition + ("ZZ_MISSING" to missing)),
+            detection to emptyMap(),
+        )) {
+            assertFalse("The invalid candidate pipeline unexpectedly loaded",
+                testedDetector.loadTextDetectionModels(candidateDetection, candidateRecognition))
+            assertTrue("A failed replacement discarded the working Latin recognizer",
+                testedDetector.readText("LATIN", example.detectionArea).isNotEmpty())
+            assertTrue("A failed replacement broke saved text checks",
+                testedDetector.detectText("42", "LATIN", example.detectionArea, 80).isDetected)
+            assertNumberDetected(example)
+        }
+        assertTrue(testedDetector.loadTextDetectionModels(detection, recognition))
+        assertNumberDetected(example)
+    }
+
     private fun assertOcrFailure(message: String) {
         val area = TestImage.NumberConditionsScreen.numberTestCases[0].detectionArea
         val raw = runCatching { testedDetector.readText("LATIN", area) }.exceptionOrNull()
