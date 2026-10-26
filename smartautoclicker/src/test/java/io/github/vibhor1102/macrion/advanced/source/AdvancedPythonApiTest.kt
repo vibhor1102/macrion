@@ -16,7 +16,7 @@ class AdvancedPythonApiTest {
 
     @Test fun `shared stub exposes public operations and simplifies nested parameter annotations`() {
         assertTrue(api.members.map { it.name }.containsAll(listOf("tap", "gesture", "detect_image", "detect_text",
-            "detect_color", "detect_number", "start_routine", "wait_for", "GroupCancelled")))
+            "detect_color", "detect_number", "start_routine", "wait_for", "GroupCancelled", "CapabilityError")))
         assertEquals("tap(x, y=None, duration=None, *, repeat=1, delay_before=0, delay_after=0.1) → bool",
             api.members.single { it.name == "tap" }.signature)
         assertEquals("check_images(images, predicate) → dict[str, TargetMatch | None] | None",
@@ -24,6 +24,7 @@ class AdvancedPythonApiTest {
         assertTrue(api.members.single { it.name == "detect_number" }.signature.endsWith("→ NumberTargetMatch | None"))
         assertTrue(api.members.single { it.name == "detect_text" }.signature.endsWith("→ TextTargetMatch | None"))
         assertFalse(api.members.single { it.name == "GroupCancelled" }.callable)
+        assertFalse(api.members.single { it.name == "CapabilityError" }.callable)
         val screen = api.members.single { it.name == "screen" }
         assertFalse(screen.callable)
         for (name in listOf("data_dir", "log_dir", "log_file")) {
@@ -146,6 +147,11 @@ class AdvancedPythonApiTest {
         assertEquals(PythonApiCompletionEdit(6, 8, "tap", 9), tap.completion("macro.ta (100, 200)", 8, 2))
         val cancelled = api.members.single { it.name == "GroupCancelled" }
         assertEquals("GroupCancelled", cancelled.completion("macro.G", 7, 1).text)
+        assertTrue(cancelled.documentation.contains("control flow"))
+        val failed = api.members.single { it.name == "CapabilityError" }
+        assertEquals("CapabilityError", failed.completion("macro.Cap", 9, 3).text)
+        assertTrue(failed.documentation.contains("failed Android/screen operation"))
+        assertTrue(failed.documentation.contains("Stop"))
     }
 
     @Test fun `phone and desktop share resource argument fixtures including nested calls and string exclusions`() {

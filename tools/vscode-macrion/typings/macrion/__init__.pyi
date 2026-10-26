@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import Event
 from types import TracebackType
 
-__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "TargetMatch", "TextTargetMatch", "NumberTargetMatch", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
+__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "TargetMatch", "TextTargetMatch", "NumberTargetMatch", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle", "CapabilityError"]
 
 _Result = TypeVar("_Result")
 _Params = ParamSpec("_Params")
@@ -530,8 +530,18 @@ class _Region(TypedDict):
     bottom: int
 
 class _GroupCancelled(BaseException): ...
+
+class CapabilityError(Exception):
+    """An Android/screen operation failed, distinct from an absent detection or an ordinary timeout. Catch with except macro.CapabilityError or import from macrion. Catch outside an execution group to release its turn before recovery; use fresh observations before retrying because a failed operation may already have affected the app. No automatic retry or rollback occurs. Stop and macro.GroupCancelled are separate control flow, not subclasses of this error. Local invalid arguments use ordinary ValueError/TypeError; operations documented to return Android rejection as False retain that contract."""
+    ...
+
+_CapabilityError = CapabilityError
+
 class _Macro:
     GroupCancelled: type[_GroupCancelled]
+    """An execution group was cancelled. Catch outside its with-block to return to detection. This is control flow, not an ordinary Exception; whole-run Stop remains separate."""
+    CapabilityError: type[_CapabilityError]
+    """A failed Android/screen operation, distinct from absence or a timeout. Catch outside the execution group before authored recovery; Stop and GroupCancelled are not caught. Also importable as macrion.CapabilityError."""
     @property
     def data_dir(self) -> Path:
         """This macro's private persistent data directory. Use ordinary Path/open/JSON operations, e.g. (macro.data_dir / 'state.json').write_text(...). Files survive Stop/Play and source saves; different macros have separate directories. Python variables are not automatically persisted."""

@@ -81,6 +81,7 @@ class _Macro:
     """Session-bound facade; users can catch cancellation outside a group."""
 
     GroupCancelled = GroupCancelled
+    CapabilityError = CapabilityError
 
     def __init__(self, runtime, capabilities, settings, output, reference=None, paths=None):
         self._runtime = runtime
@@ -330,7 +331,8 @@ def _execute_source(source, snapshot, output, bridge, project_directory, paths):
         sdk.TextTemplate = TextTemplate
         sdk.TargetMatch, sdk.TextTargetMatch, sdk.NumberTargetMatch = TargetMatch, TextTargetMatch, NumberTargetMatch
         sdk.ExecutionGroup, sdk.WorkHandle = ExecutionGroup, WorkHandle
-        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "TargetMatch", "TextTargetMatch", "NumberTargetMatch", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle"]
+        sdk.CapabilityError = CapabilityError
+        sdk.__all__ = ["macro", "Screen", "Frame", "PixelColor", "Template", "TextTemplate", "Match", "TargetMatch", "TextTargetMatch", "NumberTargetMatch", "Point", "Bounds", "Layout", "Insets", "ScreenInfo", "SwipePoint", "Clipboard", "TextMatch", "NumberReading", "ExecutionGroup", "WorkHandle", "CapabilityError"]
         sys.modules["macrion"] = sdk
         # Standard Python helpers such as dataclasses resolve a class's module
         # through sys.modules. Retain the module until every managed peer drains.

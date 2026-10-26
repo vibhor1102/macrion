@@ -34,7 +34,9 @@ internal class AdvancedPythonApi(stub: String, resourceParameters: String = "{}"
                 add(PythonApiMember(name, signature, !property, documentation))
             }
             ATTRIBUTE.matchEntire(line)?.let { match ->
-                add(PythonApiMember(match.groupValues[1], match.groupValues[2], false))
+                val documentation = lines.getOrNull(index + 1)?.trim()?.takeIf { it.startsWith("\"\"\"") }
+                    ?.removeSurrounding("\"\"\"").orEmpty()
+                add(PythonApiMember(match.groupValues[1], match.groupValues[2], false, documentation))
             }
         }
         // The language service consumes every overload. The compact fallback

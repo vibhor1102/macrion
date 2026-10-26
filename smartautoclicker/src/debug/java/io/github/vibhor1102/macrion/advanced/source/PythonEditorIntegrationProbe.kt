@@ -66,6 +66,16 @@ internal fun runPythonEditorIntegrationProbe(context: Context, checks: JSONArray
 
         source("macro.")
         record("Sora implicit macro completion", completions().any { it.label.toString() == "tap" })
+        source("macro.Cap")
+        record("Sora authored capability error completion", completions().any { it.label.toString() == "CapabilityError" })
+        source("from macrion import CapabilityError\n" +
+            "try:\n    macro.screen.find('image_1')\nexcept macro.CapabilityError as error:\n    macro.report(str(error))\n" +
+            "try:\n    macro.screen.read_number()\nexcept CapabilityError:\n    macro.report('Read failed')\n")
+        record("Sora public capability error handlers have no false errors", onEditorThread {
+            val diagnostics = mutableListOf<DiagnosticRegion>()
+            editor.diagnostics?.queryInRegion(diagnostics, 0, editor.text.length)
+            diagnostics.none { it.severity == DiagnosticRegion.SEVERITY_ERROR }
+        })
         source("macro.data_dir.")
         record("Sora persistent Path completion", completions().map { it.label.toString() }
             .containsAll(listOf("read_text", "write_text", "mkdir", "exists")))
