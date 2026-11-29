@@ -23,7 +23,6 @@ import androidx.room.withTransaction
 import io.github.vibhor1102.macrion.core.base.extensions.mapList
 import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.base.prepareDatabaseListUpdate
-import io.github.vibhor1102.macrion.core.dumb.data.database.DumbActionType
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioDao
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioStatsEntity
@@ -168,15 +167,14 @@ class DumbScenarioDataSource @Inject constructor(
             addList = dumbScenarioDao::addDumbActions,
             updateList = dumbScenarioDao::updateDumbActions,
             removeList = dumbScenarioDao::deleteDumbActions,
-        )
-
-        val currentDbActions = dumbScenarioDao.getDumbActions(scenarioDbId)
-        actions.filterIsInstance<DumbAction.DumbSplitAction>().forEach { splitAction ->
-            val matchingEntity = currentDbActions.find {
-                it.priority == splitAction.priority && it.type == DumbActionType.SPLIT_ACTION
+        ) { newIds, added, updated, _ ->
+            added.filterIsInstance<DumbAction.DumbSplitAction>().forEach { group ->
+                val actionDbId = newIds.getValue(checkNotNull(group.id.tempId))
+                updateDumbSplitActionItems(actionDbId, group.subActions)
             }
-                ?: return@forEach
-            updateDumbSplitActionItems(matchingEntity.id, splitAction.subActions)
+            updated.filterIsInstance<DumbAction.DumbSplitAction>().forEach { group ->
+                updateDumbSplitActionItems(group.id.databaseId, group.subActions)
+            }
         }
     }
 

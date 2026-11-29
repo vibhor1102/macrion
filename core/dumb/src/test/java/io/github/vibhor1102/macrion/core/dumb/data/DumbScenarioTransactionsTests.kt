@@ -5,6 +5,7 @@
 package io.github.vibhor1102.macrion.core.dumb.data
 
 import android.database.sqlite.SQLiteConstraintException
+import android.graphics.Point
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -89,6 +90,53 @@ class DumbScenarioTransactionsTests {
 
         assertEquals(12L, dataSource.getDumbScenario(saved.id.databaseId)?.stats?.startCount)
     }
+
+    @Test
+    fun splitActionsWithEqualPriorityKeepTheirOwnChildren() = runTest {
+        val scenario = newScenario()
+        val first = splitGroup(scenario.id, 10L, "First")
+        val second = splitGroup(scenario.id, 20L, "Second")
+        dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(first, second)))
+
+        val saved = dataSource.getAllDumbScenarios.first().single()
+        val groups = saved.dumbActions.filterIsInstance<DumbAction.DumbSplitAction>().associateBy { it.name }
+        assertEquals(
+            mapOf("First" to listOf("First tap 1", "First tap 2"), "Second" to listOf("Second tap 1", "Second tap 2")),
+            groups.mapValues { (_, group) -> group.subActions.map { it.name } },
+        )
+
+        val editedGroups = groups.values.reversed().map { group ->
+            val children = group.subActions.filterIsInstance<DumbAction.DumbClick>()
+            group.copy(subActions = children.reversed().map { it.copy(name = "${it.name} edited") })
+        }
+        dataSource.updateDumbScenario(saved.copy(dumbActions = editedGroups))
+
+        val updated = checkNotNull(dataSource.getDumbScenario(saved.id.databaseId))
+        val updatedGroups = updated.dumbActions.filterIsInstance<DumbAction.DumbSplitAction>().associateBy { it.name }
+        assertEquals(
+            editedGroups.associate { group -> group.id to group.subActions.map { it.id to it.name } },
+            updatedGroups.values.associate { group -> group.id to group.subActions.map { it.id to it.name } },
+        )
+    }
+
+    private fun splitGroup(scenarioId: Identifier, temporaryId: Long, name: String) =
+        DumbAction.DumbSplitAction(
+            id = Identifier(tempId = temporaryId),
+            scenarioId = scenarioId,
+            name = name,
+            subActions = (1..2).map { index ->
+                DumbAction.DumbClick(
+                    id = Identifier(tempId = temporaryId + index),
+                    scenarioId = scenarioId,
+                    name = "$name tap $index",
+                    repeatCount = 1,
+                    isRepeatInfinite = false,
+                    repeatDelayMs = 0,
+                    position = Point(index, index),
+                    pressDurationMs = 100,
+                )
+            },
+        )
 
     private fun newScenario(): DumbScenario {
         val scenarioId = Identifier(tempId = 1)
