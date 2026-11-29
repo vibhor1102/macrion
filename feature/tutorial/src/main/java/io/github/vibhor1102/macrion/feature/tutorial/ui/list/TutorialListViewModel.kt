@@ -22,7 +22,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
-import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay

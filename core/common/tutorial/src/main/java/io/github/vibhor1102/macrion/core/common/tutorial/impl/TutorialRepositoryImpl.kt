@@ -24,7 +24,7 @@ import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario

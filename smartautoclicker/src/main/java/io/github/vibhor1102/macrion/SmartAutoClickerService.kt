@@ -31,7 +31,7 @@ import io.github.vibhor1102.macrion.core.base.extensions.requestFilterKeyEvents
 import io.github.vibhor1102.macrion.core.base.extensions.startForegroundMediaProjectionServiceCompat
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
-import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityMetricsMonitor

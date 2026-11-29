@@ -14,18 +14,20 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.common.accessibility.domain
 
-import kotlinx.coroutines.flow.StateFlow
+plugins {
+    alias(libs.plugins.buzbuz.androidLibrary)
+    alias(libs.plugins.buzbuz.flavour)
+    alias(libs.plugins.buzbuz.hilt)
+}
 
+android {
+    namespace = "io.github.vibhor1102.macrion.core.session"
+}
 
-interface LocalAccessibilityServiceConnection {
+dependencies {
+    implementation(libs.kotlinx.coroutines.core)
 
-    val localServiceFlow: StateFlow<LocalAccessibilityService?>
-
-    fun onAccessibilityServiceStarted(service: LocalAccessibilityService)
-    fun onAccessibilityServiceStopped()
-
-    fun isServiceStarted(): Boolean = localServiceFlow.value != null
-    fun getLocalService(): LocalAccessibilityService? = localServiceFlow.value
+    implementation(project(":core:dumb"))
+    implementation(project(":core:smart:domain"))
 }

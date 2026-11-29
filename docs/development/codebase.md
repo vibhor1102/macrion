@@ -1,0 +1,25 @@
+# Finding your way around Macrion
+
+The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inherited Gradle module name. Android entry points and app-level wiring live there. Feature modules own user workflows. Core modules own the models, engines, and infrastructure those workflows share.
+
+| To change | Start with | Follow it into |
+| --- | --- | --- |
+| Scenario list, launch, or the active scenario | [`ScenarioActivity`, `ScenarioViewModel`, and `LocalService`](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion) | [`core:scenario-session`](../../core/scenario-session) for the connection between the accessibility service and callers |
+| Simple scenario actions or playback | [`feature:dumb-config`](../../feature/dumb-config) for editing | [`core:dumb`](../../core/dumb) for models, persistence, and playback. “Dumb” is the inherited name for Simple scenarios. |
+| Smart scenario events, conditions, or actions | [`feature:smart-config`](../../feature/smart-config) for editing | [`core:smart:domain`](../../core/smart/domain) for scenario models and repository operations |
+| What happens when a Smart scenario runs | [`core:smart:processing`](../../core/smart/processing) for screen capture, frame processing, and action dispatch | [`core:smart:detection`](../../core/smart/detection) for native recognition and [`core:common:actions`](../../core/common/actions) for dispatching Android actions |
+| Floating toolbars, navigation, or shared controls | [`core:common:overlays`](../../core/common/overlays) for overlay windows and lifecycle | [`core:common:ui`](../../core/common/ui) for shared UI components |
+| Backup export, import, or compatibility review | [`feature:backup`](../../feature/backup) for ZIP I/O, review, and scenario codecs | [Backup tests](../../feature/backup/src/test/java/io/github/vibhor1102/macrion/feature/backup/data) and [Smart scenario deserializers](../../core/smart/database/src/main/java/io/github/vibhor1102/macrion/core/database/serialization) for saved representations |
+| App preferences | [`SettingsViewModel`](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/settings/SettingsViewModel.kt) | [`core:common:settings`](../../core/common/settings) for DataStore keys, defaults, and reads and writes |
+
+## Follow a scenario through the code
+
+1. The scenario screen requests any required permissions and asks the active service to launch the scenario. Android starts `SmartAutoClickerService` when the accessibility service connects. It exposes the active `LocalService` to callers through `core:scenario-session`.
+2. `LocalService` opens the overlay and starts the appropriate engine. Simple scenarios use `DumbEngine`. Smart scenarios use `SmartProcessingRepository` and `DetectorEngine`, then `ScenarioProcessor` evaluates conditions and dispatches actions.
+3. Editors save through their feature repository and the matching scenario data source. Smart scenarios store their Room entities and migrations in [`core:smart:database`](../../core/smart/database). Simple scenarios keep Room code in [`core:dumb/data/database`](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/database).
+
+## Verify a change
+
+Host-side tests live beside the code they exercise in `src/test`. Start with the module in the table, then check its direct callers when a contract changes. Use the [deployment helper](../../scripts/DEPLOY_DEBUG.md) for local focused tests and the Android emulator.
+
+The Room schemas, preference keys, and ZIP entry names and versions describe data users already have. Treat changes to any of them as compatibility work. Backup fixtures cover both Macrion and Klick’r archives. Use them when changing serialization and import behavior.

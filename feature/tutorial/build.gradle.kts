@@ -44,7 +44,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.room.ktx)
 
-    implementation(project(":core:common:accessibility"))
+    implementation(project(":core:scenario-session"))
     implementation(project(":core:common:navigation"))
     implementation(project(":core:common:base"))
     implementation(project(":core:common:bitmaps"))

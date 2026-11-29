@@ -28,7 +28,6 @@ rootProject.name = "Macrion"
 
 includeBuild("build-logic")
 
-include(":core:common:accessibility")
 include(":core:common:actions")
 include(":core:common:android")
 include(":core:common:base")
@@ -42,6 +41,7 @@ include(":core:common:settings")
 include(":core:common:tutorial")
 include(":core:common:ui")
 include(":core:dumb")
+include(":core:scenario-session")
 include(":core:smart:database")
 include(":core:smart:debugging")
 include(":core:smart:detection")

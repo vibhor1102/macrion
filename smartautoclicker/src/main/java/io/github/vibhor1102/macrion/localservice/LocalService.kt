@@ -27,7 +27,7 @@ import android.util.Log
 import android.view.KeyEvent
 
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
-import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityService
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityService
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario

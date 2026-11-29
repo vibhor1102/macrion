@@ -14,10 +14,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.common.accessibility.di
+package io.github.vibhor1102.macrion.core.session.di
 
-import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
-import io.github.vibhor1102.macrion.core.common.accessibility.impl.LocalAccessibilityServiceConnectionImpl
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
+import io.github.vibhor1102.macrion.core.session.impl.LocalAccessibilityServiceConnectionImpl
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn

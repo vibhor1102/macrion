@@ -206,7 +206,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.common.java8)
 
-    implementation(project(":core:common:accessibility"))
+    implementation(project(":core:scenario-session"))
     implementation(project(":core:common:actions"))
     implementation(project(":core:common:base"))
     implementation(project(":core:common:bitmaps"))

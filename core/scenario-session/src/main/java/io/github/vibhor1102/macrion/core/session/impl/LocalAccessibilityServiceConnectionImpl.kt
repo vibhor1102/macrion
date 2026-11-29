@@ -14,10 +14,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.common.accessibility.impl
+package io.github.vibhor1102.macrion.core.session.impl
 
-import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityService
-import io.github.vibhor1102.macrion.core.common.accessibility.domain.LocalAccessibilityServiceConnection
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityService
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update

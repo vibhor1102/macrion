@@ -15,7 +15,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.common.accessibility.domain
+package io.github.vibhor1102.macrion.core.session.domain
 
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
