@@ -223,7 +223,7 @@ internal class Repository @Inject internal constructor(
         val candidates = removedPath.filter(String::isNotEmpty).distinct()
         if (candidates.isEmpty()) return
         val referencedPaths = dataSource.getReferencedImagePaths(candidates)
-        val deletedPaths = candidates.filterNot { it in referencedPaths }
+        val deletedPaths = conditionImageWrites.deferDeletionOfRetainedPaths(candidates.filterNot { it in referencedPaths })
 
         Log.d(TAG, "Removed conditions count: ${removedPath.size}; Unused bitmaps after removal: ${deletedPaths.size}")
         if (deletedPaths.isNotEmpty()) bitmapRepository.deleteImageConditionBitmaps(deletedPaths)

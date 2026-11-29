@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.feature.backup.R
 import io.github.vibhor1102.macrion.feature.backup.data.BackupExportPlan
 import io.github.vibhor1102.macrion.feature.backup.domain.Backup
 import io.github.vibhor1102.macrion.feature.backup.domain.BackupRepository
+import io.github.vibhor1102.macrion.feature.backup.domain.PreparedBackupExport
 import dagger.hilt.android.lifecycle.HiltViewModel
 
 import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
@@ -36,14 +37,12 @@ import io.github.vibhor1102.macrion.feature.backup.data.ImportIssue
 import io.github.vibhor1102.macrion.feature.backup.data.ImportIssueKind
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -58,7 +57,7 @@ class BackupViewModel @Inject constructor(
 
     private var isImportMode: Boolean = false
     private var klickrCompatibleExport: Boolean = false
-    private var preparedKlickrExport: BackupExportPlan? = null
+    private var preparedKlickrExport: PreparedBackupExport? = null
     private var preparedImport: BackupImportPlan? = null
     private var backupJob: Job? = null
 
@@ -83,14 +82,14 @@ class BackupViewModel @Inject constructor(
         backupJob = null
         discardReviewedImport()
         _backupState.value = null
-        preparedKlickrExport = null
+        discardReviewedExport()
         klickrCompatibleExport = false
     }
 
     fun setKlickrCompatibleExport(context: Context, enabled: Boolean) {
-        if (isImportMode) return
+        if (isImportMode || backupJob?.isActive == true) return
         klickrCompatibleExport = enabled
-        preparedKlickrExport = null
+        discardReviewedExport()
         _backupState.value = getInitialState(context, isImport = false)
     }
 
@@ -102,19 +101,18 @@ class BackupViewModel @Inject constructor(
         if (isImportMode || !klickrCompatibleExport) return
 
         if (backupJob?.isActive == true) return
+        discardReviewedExport()
         _backupState.value = getCompatibilityAnalysisState(context)
         backupJob = viewModelScope.launch {
             try {
-                val plan = withContext(Dispatchers.IO) {
-                    repository.prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = true)
-                }
+                val plan = repository.prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = true)
                 preparedKlickrExport = plan
-                _backupState.value = getCompatibilityReviewState(context, plan)
+                _backupState.value = getCompatibilityReviewState(context, plan.value)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                discardReviewedExport()
                 reportBackupError(context, isImport = false, error)
-                preparedKlickrExport = null
             }
         }
     }
@@ -166,16 +164,19 @@ class BackupViewModel @Inject constructor(
                         restorePreparedImport(context, plan, allowPartial = false)
                     }
                 } else {
-                    val screenSize = displayConfigManager.displayConfig.sizePx
-                    val backupFlow = preparedKlickrExport?.let { plan ->
-                        repository.createPreparedScenarioBackup(uri, plan, screenSize)
-                    } ?: repository.createNativeScenarioBackup(
-                        uri,
-                        dumbScenarios,
-                        smartScenarios,
-                        screenSize,
-                    )
-                    backupFlow.collect { backup -> updateBackupState(context, backup, false) }
+                    val prepared = preparedKlickrExport
+                    preparedKlickrExport = null
+                    try {
+                        val screenSize = displayConfigManager.displayConfig.sizePx
+                        val backupFlow = if (prepared != null) {
+                            repository.createPreparedScenarioBackup(uri, prepared, screenSize)
+                        } else {
+                            repository.createNativeScenarioBackup(uri, dumbScenarios, smartScenarios, screenSize)
+                        }
+                        backupFlow.collect { backup -> updateBackupState(context, backup, false) }
+                    } finally {
+                        prepared?.let(repository::releasePreparedExport)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -274,9 +275,15 @@ class BackupViewModel @Inject constructor(
         preparedImport = null
     }
 
+    private fun discardReviewedExport() {
+        preparedKlickrExport?.let(repository::releasePreparedExport)
+        preparedKlickrExport = null
+    }
+
     override fun onCleared() {
         backupJob?.cancel()
         discardReviewedImport()
+        discardReviewedExport()
         super.onCleared()
     }
 

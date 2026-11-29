@@ -135,6 +135,30 @@ class RepositoryTests {
     }
 
     @Test
+    fun retainedImagesWaitForTheLastReaderAndAreCheckedAgainBeforeDeletion() = runTest {
+        val shared = "Condition_11.png"
+        val restored = "Condition_22.png"
+        val paths = listOf(shared, restored)
+        val first = conditionImageWrites.retainForRead(paths = { it }) { paths }
+        val second = conditionImageWrites.retainForRead(paths = { it }) { listOf(shared) }
+        mockWhen(mockConditionDao.getReferencedImagePaths(paths)).thenReturn(emptySet())
+
+        repository.discardUnreferencedConditionImages(paths)
+
+        verifyNoInteractions(mockBitmapManager)
+        mockWhen(mockConditionDao.getReferencedImagePaths(listOf(restored))).thenReturn(setOf(restored))
+        val firstRelease = first.release()
+        assertEquals(listOf(restored), firstRelease)
+        repository.discardUnreferencedConditionImages(firstRelease)
+        assertTrue(first.release().isEmpty())
+        verifyNoInteractions(mockBitmapManager)
+
+        mockWhen(mockConditionDao.getReferencedImagePaths(listOf(shared))).thenReturn(emptySet())
+        repository.discardUnreferencedConditionImages(second.release())
+        verify(mockBitmapManager).deleteImageConditionBitmaps(listOf(shared))
+    }
+
+    @Test
     fun legacyImageWithSharedReferencesCanRetryAfterADatabaseFailure() = runTest {
         val path = "Condition_123"
         val dimensions = Rect(1, 2, 11, 22)

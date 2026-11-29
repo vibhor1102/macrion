@@ -36,13 +36,21 @@ import io.github.vibhor1102.macrion.feature.backup.data.BackupProgress
 import io.github.vibhor1102.macrion.feature.backup.data.BackupError
 import io.github.vibhor1102.macrion.feature.backup.data.KlickrCompatibilityProjector
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
+import io.github.vibhor1102.macrion.feature.backup.data.smart.exportedConditionImagePaths
 import dagger.hilt.android.qualifiers.ApplicationContext
 
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
+
+internal typealias PreparedBackupExport = ConditionImageWrites.Retained<BackupExportPlan>
 
 @Singleton
 class BackupRepository @Inject constructor(
@@ -51,7 +59,7 @@ class BackupRepository @Inject constructor(
     private val dumbRepository: IDumbRepository,
     private val smartDatabase: ClickDatabase,
     private val smartRepository: IRepository,
-    conditionImageWrites: ConditionImageWrites,
+    private val conditionImageWrites: ConditionImageWrites,
 ) {
 
     private val backupEngine: BackupEngine = BackupEngine(
@@ -61,6 +69,7 @@ class BackupRepository @Inject constructor(
     )
 
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)
+    private val imageCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     internal suspend fun prepareScenarioImport(uri: Uri): BackupImportPlan = importPreparer.prepare(uri)
 
@@ -81,37 +90,47 @@ class BackupRepository @Inject constructor(
         screenSize: Point,
     ) = flow {
         val plan = prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = false)
-        emitAll(createPreparedScenarioBackup(zipFileUri, plan, screenSize))
+        try {
+            emitAll(createPreparedScenarioBackup(zipFileUri, plan, screenSize))
+        } finally {
+            releasePreparedExport(plan)
+        }
     }
 
     internal suspend fun prepareScenarioBackup(
         dumbScenarioIds: List<Long>,
         smartScenarioIds: List<Long>,
         klickrCompatible: Boolean,
-    ): BackupExportPlan {
+    ): PreparedBackupExport {
         val dumbScenarios = dumbScenarioIds.mapNotNull {
             dumbDatabase.dumbScenarioDao().getDumbScenariosWithAction(it)
         }
-        val smartScenarios = smartScenarioIds.mapNotNull {
-            smartDatabase.scenarioDao().getCompleteScenario(it)
+        return conditionImageWrites.retainForRead(
+            paths = { plan -> plan.smartScenarios.asSequence().flatMap { it.exportedConditionImagePaths() }.asIterable() },
+        ) {
+            withContext(Dispatchers.IO) {
+                val smartScenarios = smartScenarioIds.mapNotNull {
+                    smartDatabase.scenarioDao().getCompleteScenario(it)
+                }
+                if (klickrCompatible) KlickrCompatibilityProjector.createPlan(dumbScenarios, smartScenarios)
+                else BackupExportPlan(dumbScenarios, smartScenarios, BackupArchiveFormat.MACRION_NATIVE)
+            }
         }
+    }
 
-        return if (klickrCompatible) {
-            KlickrCompatibilityProjector.createPlan(dumbScenarios, smartScenarios)
-        } else {
-            BackupExportPlan(
-                dumbScenarios = dumbScenarios,
-                smartScenarios = smartScenarios,
-                format = BackupArchiveFormat.MACRION_NATIVE,
-            )
+    internal fun releasePreparedExport(plan: PreparedBackupExport) {
+        val candidates = plan.release()
+        if (candidates.isNotEmpty()) imageCleanupScope.launch {
+            smartRepository.discardUnreferencedConditionImages(candidates)
         }
     }
 
     internal fun createPreparedScenarioBackup(
         zipFileUri: Uri,
-        plan: BackupExportPlan,
+        prepared: PreparedBackupExport,
         screenSize: Point,
     ) = channelFlow {
+        val plan = prepared.value
         require(
             plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
         ) { "A Klick'r-compatible export requires an explicit compatibility profile." }

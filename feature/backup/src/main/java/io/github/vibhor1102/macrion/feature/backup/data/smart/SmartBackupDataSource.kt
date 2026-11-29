@@ -84,26 +84,12 @@ internal class SmartBackupDataSource(
     override fun getBackupAdditionalFilesPaths(
         scenario: CompleteScenario,
         format: BackupArchiveFormat,
-    ): Set<BackupAdditionalFile> =
-        buildSet {
-            scenario.events.forEach { completeEvent ->
-                if (completeEvent.event.type == EventType.IMAGE_EVENT) {
-                    completeEvent.conditions.forEach { condition ->
-                        if (condition.type == ConditionType.ON_IMAGE_DETECTED) {
-                            val path = condition.path!!
-                            add(BackupAdditionalFile(
-                                sourcePath = path,
-                                archivePath = if (format == BackupArchiveFormat.MACRION_NATIVE) {
-                                    path.withMacrionSubExtension()
-                                } else {
-                                    path
-                                },
-                            ))
-                        }
-                    }
-                }
-            }
-        }
+    ): Set<BackupAdditionalFile> = scenario.exportedConditionImagePaths().mapTo(mutableSetOf()) { path ->
+        BackupAdditionalFile(
+            sourcePath = path,
+            archivePath = if (format == BackupArchiveFormat.MACRION_NATIVE) path.withMacrionSubExtension() else path,
+        )
+    }
 
     override fun getBackupZipFolderName(scenario: CompleteScenario): String =
         scenario.backupFolderName()
@@ -221,6 +207,12 @@ internal class SmartBackupDataSource(
             ConditionType.ON_TEXT_DETECTED -> false
         }
 }
+
+internal fun CompleteScenario.exportedConditionImagePaths(): Sequence<String> = events.asSequence()
+    .filter { it.event.type == EventType.IMAGE_EVENT }
+    .flatMap { it.conditions.asSequence() }
+    .filter { it.type == ConditionType.ON_IMAGE_DETECTED }
+    .map { checkNotNull(it.path) }
 
 private fun CompleteScenario.withArchivePaths(format: BackupArchiveFormat): CompleteScenario =
     if (format == BackupArchiveFormat.MACRION_NATIVE) mapConditionPaths(String::withMacrionSubExtension) else this
