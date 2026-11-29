@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent
 
+import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 
 import android.content.ComponentName
@@ -303,13 +304,10 @@ class IntentDialog(
         onSelected: (DropdownItem) -> Unit,
     ) {
         var expanded by remember { mutableStateOf(false) }
-        androidx.compose.runtime.LaunchedEffect(expanded) {
-            io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.record(
-                if (expanded) io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_OPENED
-                else io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_CLOSED,
-                "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentDialog",
-            )
-        }
+        RecordDropdownVisibility(
+            expanded = expanded,
+            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentDialog",
+        )
         ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
             OutlinedTextField(
                 value = stringResource(selected.title),

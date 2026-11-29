@@ -29,6 +29,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 
 internal data class DebugReportSortOption<T>(
@@ -46,13 +47,10 @@ internal fun <T> DebugReportSortMenu(
     onSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    androidx.compose.runtime.LaunchedEffect(expanded) {
-        io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.record(
-            if (expanded) io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_OPENED
-            else io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_CLOSED,
-            "DebugReportSortMenu",
-        )
-    }
+    RecordDropdownVisibility(
+        expanded = expanded,
+        component = "DebugReportSortMenu",
+    )
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,

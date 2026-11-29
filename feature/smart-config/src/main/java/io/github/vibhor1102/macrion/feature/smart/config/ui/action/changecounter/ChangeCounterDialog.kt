@@ -6,6 +6,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinat
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.CoordinateChoice
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selection.ScreenConditionSelectionDialog
 
+import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 
 import android.util.Log
@@ -158,13 +159,10 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun OperandField(ui: ChangeCounterUiState) {
         var expanded by remember { mutableStateOf(false) }
-        androidx.compose.runtime.LaunchedEffect(expanded) {
-            io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.record(
-                if (expanded) io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_OPENED
-                else io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_CLOSED,
-                "io.github.vibhor1102.macrion.feature.smart.config.ui.action.changecounter.ChangeCounterDialog",
-            )
-        }
+        RecordDropdownVisibility(
+            expanded = expanded,
+            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.changecounter.ChangeCounterDialog",
+        )
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

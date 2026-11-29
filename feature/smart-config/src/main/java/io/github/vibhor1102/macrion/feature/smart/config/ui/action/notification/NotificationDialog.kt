@@ -1,6 +1,7 @@
 /* Copyright (C) 2024 Kevin Buzeau; Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.notification
 
+import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 
 import android.util.Log
@@ -165,13 +166,10 @@ class NotificationDialog(
         onSelected: (NotificationImportanceItem) -> Unit,
     ) {
         var expanded by remember { mutableStateOf(false) }
-        androidx.compose.runtime.LaunchedEffect(expanded) {
-            io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.record(
-                if (expanded) io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_OPENED
-                else io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_CLOSED,
-                "io.github.vibhor1102.macrion.feature.smart.config.ui.action.notification.NotificationDialog",
-            )
-        }
+        RecordDropdownVisibility(
+            expanded = expanded,
+            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.action.notification.NotificationDialog",
+        )
         ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
             OutlinedTextField(
                 value = stringResource(selected.title), onValueChange = {}, readOnly = true,

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.viewModels
+import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionAnimatedDescription
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -137,13 +138,10 @@ class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContex
         var value by rememberSaveable(state.value) { mutableStateOf(state.value.toNaturalDisplayString()) }
         var focused by remember { mutableStateOf(false) }
         var menuExpanded by remember { mutableStateOf(false) }
-        androidx.compose.runtime.LaunchedEffect(menuExpanded) {
-            io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.record(
-                if (menuExpanded) io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_OPENED
-                else io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics.Event.DROPDOWN_CLOSED,
-                "io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ScenarioConfigContent",
-            )
-        }
+        RecordDropdownVisibility(
+            expanded = menuExpanded,
+            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ScenarioConfigContent",
+        )
         LaunchedEffect(state.value, state.unit, state.isEnabled, focused) {
             if (!focused && state.isEnabled) value = state.value.toNaturalDisplayString()
         }
