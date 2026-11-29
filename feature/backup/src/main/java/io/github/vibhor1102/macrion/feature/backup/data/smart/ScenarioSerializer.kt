@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.withoutMacrionSubEx
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_FORMAT_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 import io.github.vibhor1102.macrion.feature.backup.data.base.ScenarioBackupSerializer
+import io.github.vibhor1102.macrion.feature.backup.data.base.mapConditionPaths
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -104,15 +105,7 @@ internal class ScenarioSerializer : ScenarioBackupSerializer<ScenarioBackup> {
 private fun io.github.vibhor1102.macrion.core.database.entity.CompleteScenario.withRestoredInternalPaths(
     format: BackupArchiveFormat,
 ): io.github.vibhor1102.macrion.core.database.entity.CompleteScenario =
-    if (format != BackupArchiveFormat.MACRION_NATIVE) this else copy(
-        events = events.map { event ->
-            event.copy(
-                conditions = event.conditions.map { condition ->
-                    condition.copy(path = condition.path?.withoutMacrionSubExtension())
-                }
-            )
-        }
-    )
+    if (format == BackupArchiveFormat.MACRION_NATIVE) mapConditionPaths(String::withoutMacrionSubExtension) else this
 
 /** Tag for logs. */
 private const val TAG = "ScenarioDeserializer"

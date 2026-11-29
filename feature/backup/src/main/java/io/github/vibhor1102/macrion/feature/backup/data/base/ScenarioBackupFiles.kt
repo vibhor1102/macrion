@@ -95,3 +95,11 @@ internal const val LEGACY_CONDITION_BACKUP_MATCH_REGEX =
 
 private fun String.forFormat(format: BackupArchiveFormat): String =
     if (format == BackupArchiveFormat.MACRION_NATIVE) withMacrionSubExtension() else this
+
+internal fun CompleteScenario.mapConditionPaths(transform: (String) -> String): CompleteScenario = copy(
+    events = events.map { event ->
+        event.copy(conditions = event.conditions.map { condition ->
+            condition.copy(path = condition.path?.let(transform))
+        })
+    },
+)

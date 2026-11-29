@@ -67,6 +67,7 @@ class SmartBackupDataSourceTests {
     fun restoreResolvesEqualFilenamesUsingTheirArchiveFolders() {
         val staging = temporaryFolder.newFolder("staging")
         val destination = temporaryFolder.newFolder("restored")
+        destination.resolve("Condition_1.png").writeBytes(byteArrayOf(4))
         val dataSource = SmartBackupDataSource(staging)
         val format = BackupArchiveFormat.MACRION_NATIVE
         val archive = ByteArrayOutputStream()
@@ -119,14 +120,14 @@ class SmartBackupDataSourceTests {
             }
         }
         dataSource.verifyExtractedScenarios(Point(1080, 1920))
-        dataSource.commitValidAdditionalFiles(destination)
-
-        val paths = dataSource.validBackups.associate { scenario ->
+        val restored = dataSource.commitValidAdditionalFiles(destination)
+        val paths = restored.associate { scenario ->
             scenario.scenario.id to requireNotNull(scenario.events.single().conditions.single().path)
         }
         assertEquals(assetByScenario.keys, paths.keys)
         assertNotEquals(paths[1], paths[2])
         assertEquals(paths[1], paths[3])
+        assertArrayEquals(byteArrayOf(4), destination.resolve("Condition_1.png").readBytes())
         paths.forEach { (id, path) ->
             assertArrayEquals(assetByScenario.getValue(id), destination.resolve(path).readBytes())
         }

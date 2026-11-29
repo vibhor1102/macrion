@@ -195,13 +195,13 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                 importDumbDataSource.verifyExtractedScenarios(screenSize)
                 importSmartDataSource.verifyExtractedScenarios(screenSize)
                 coroutineContext.ensureActive()
-                importSmartDataSource.commitValidAdditionalFiles(appDataDir)
+                val restoredSmartScenarios = importSmartDataSource.commitValidAdditionalFiles(appDataDir)
 
                 Log.i(TAG, "Inserting extracted scenarios into database")
 
                 progress.onCompleted(
                     importDumbDataSource.validBackups,
-                    importSmartDataSource.validBackups,
+                    restoredSmartScenarios,
                     importDumbDataSource.failureCount + importSmartDataSource.failureCount,
                     importSmartDataSource.screenCompatWarning,
                     0,

@@ -4,11 +4,9 @@
  */
 package io.github.vibhor1102.macrion.feature.backup.data.base
 
-import io.github.vibhor1102.macrion.core.bitmaps.CONDITION_FILE_PREFIX
 import io.github.vibhor1102.macrion.feature.backup.data.ext.readAndCopyEntryFile
 import java.io.File
 import java.util.zip.ZipInputStream
-import kotlin.random.Random
 
 /** Keeps the ZIP folder as part of an imported image's identity until scenario paths are rewritten. */
 internal class StagedConditionImages(private val directory: File) {
@@ -22,7 +20,7 @@ internal class StagedConditionImages(private val directory: File) {
             archiveName.withoutMacrionSubExtension()
         } else archiveName
         val original = resolveContainedFile(directory, originalName)
-        val extracted = if (original.exists()) reserveAlternateName(original.extension) else original
+        val extracted = if (original.exists()) directory.reserveConditionImage(original.extension) else original
         zip.readAndCopyEntryFile(extracted)
         val resolvedName = if (extracted != original && original.hasSameContents(extracted)) {
             extracted.delete()
@@ -38,13 +36,5 @@ internal class StagedConditionImages(private val directory: File) {
         resolveContainedFile(directory, originalName)
         return localNameByArchivePath["$folder/$originalName"]
             ?: localNamesByOriginalName[originalName]?.singleOrNull()
-    }
-
-    private fun reserveAlternateName(extension: String): File {
-        val suffix = if (extension.isEmpty()) "" else ".$extension"
-        while (true) {
-            val candidate = File(directory, "$CONDITION_FILE_PREFIX${Random.nextLong()}$suffix")
-            if (candidate.createNewFile()) return candidate
-        }
     }
 }

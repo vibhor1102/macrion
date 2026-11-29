@@ -1,6 +1,7 @@
 package io.github.vibhor1102.macrion.feature.backup.data.base
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -39,21 +40,33 @@ class StagedImportFilesTests {
         assertArrayEquals(contents, destination.resolve("shared.png").readBytes())
     }
 
-    @Test(expected = IOException::class)
-    fun conflictingExistingFileRejectsAndRollsBackNewFiles() {
+    @Test
+    fun conflictingExistingFileIsPreservedAndImportedFileIsRenamed() {
         val staging = temporaryFolder.newFolder("staging")
         val destination = temporaryFolder.newFolder("destination")
-        staging.resolve("new.png").writeBytes(byteArrayOf(1))
         val original = ByteArray(DEFAULT_BUFFER_SIZE * 2 + 1)
         val changed = original.copyOf().apply { this[lastIndex] = 1 }
         staging.resolve("conflict.png").writeBytes(changed)
         destination.resolve("conflict.png").writeBytes(original)
 
+        val renamedPaths = commitStagedFiles(staging, destination, listOf("conflict.png"))
+
+        assertArrayEquals(original, destination.resolve("conflict.png").readBytes())
+        assertArrayEquals(changed, destination.resolve(renamedPaths.getValue("conflict.png")).readBytes())
+    }
+
+    @Test(expected = IOException::class)
+    fun missingStagedFileRollsBackOnlyNewFiles() {
+        val staging = temporaryFolder.newFolder("staging")
+        val destination = temporaryFolder.newFolder("destination")
+        staging.resolve("already-used.png").writeBytes(byteArrayOf(1))
+        destination.resolve("already-used.png").writeBytes(byteArrayOf(2))
+
         try {
-            commitStagedFiles(staging, destination, listOf("new.png", "conflict.png"))
+            commitStagedFiles(staging, destination, listOf("already-used.png", "missing.png"))
         } finally {
-            assertFalse(destination.resolve("new.png").exists())
-            assertArrayEquals(original, destination.resolve("conflict.png").readBytes())
+            assertEquals(listOf("already-used.png"), destination.listFiles()?.map { it.name })
+            assertArrayEquals(byteArrayOf(2), destination.resolve("already-used.png").readBytes())
         }
     }
 

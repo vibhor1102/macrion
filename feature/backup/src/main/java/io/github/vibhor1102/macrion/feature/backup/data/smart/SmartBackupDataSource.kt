@@ -38,6 +38,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.backupFolderName
 import io.github.vibhor1102.macrion.feature.backup.data.base.scenarioBackupFileName
 import io.github.vibhor1102.macrion.feature.backup.data.base.withMacrionSubExtension
 import io.github.vibhor1102.macrion.feature.backup.data.base.commitStagedFiles
+import io.github.vibhor1102.macrion.feature.backup.data.base.mapConditionPaths
 import io.github.vibhor1102.macrion.feature.backup.data.base.StagedConditionImages
 
 import java.io.File
@@ -182,14 +183,18 @@ internal class SmartBackupDataSource(
     }
 
     /** Move only assets referenced by scenarios which passed verification into live app storage. */
-    fun commitValidAdditionalFiles(destinationDir: File) {
+    fun commitValidAdditionalFiles(destinationDir: File): List<CompleteScenario> {
         val referencedPaths = validBackups
             .flatMap { scenario -> scenario.events }
             .flatMap { event -> event.conditions }
             .filter { condition -> condition.type == ConditionType.ON_IMAGE_DETECTED }
             .mapNotNull(ConditionEntity::path)
             .toSet()
-        commitStagedFiles(appDataDir, destinationDir, referencedPaths)
+        val renamedPaths = commitStagedFiles(appDataDir, destinationDir, referencedPaths)
+        if (renamedPaths.isEmpty()) return validBackups
+        return validBackups.map { scenario ->
+            scenario.mapConditionPaths { path -> renamedPaths[path] ?: path }
+        }
     }
 
     private fun ConditionEntity.isScreenCondition(): Boolean =
@@ -218,15 +223,7 @@ internal class SmartBackupDataSource(
 }
 
 private fun CompleteScenario.withArchivePaths(format: BackupArchiveFormat): CompleteScenario =
-    if (format != BackupArchiveFormat.MACRION_NATIVE) this else copy(
-        events = events.map { event ->
-            event.copy(
-                conditions = event.conditions.map { condition ->
-                    condition.copy(path = condition.path?.withMacrionSubExtension())
-                }
-            )
-        }
-    )
+    if (format == BackupArchiveFormat.MACRION_NATIVE) mapConditionPaths(String::withMacrionSubExtension) else this
 
 /** Tag for logs. */
 private const val TAG = "SmartBackupEngine"
