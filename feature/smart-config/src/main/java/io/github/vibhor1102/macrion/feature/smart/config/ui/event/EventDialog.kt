@@ -173,7 +173,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
         Row(Modifier.fillMaxWidth().height(116.dp), verticalAlignment = Alignment.CenterVertically) {
             LazyRow(Modifier.weight(1f).fillMaxHeight()) {
                 itemsIndexed(items, key = { _, item -> item.condition.id.databaseId.takeIf { it != 0L } ?: -requireNotNull(item.condition.id.tempId) }) { index, item ->
-                    EventImageConditionCard(item, viewModel::getConditionBitmap) { showImageConditionsBriefMenu(index) }
+                    EventImageConditionCard(item, viewModel::loadConditionBitmap) { showImageConditionsBriefMenu(index) }
                 }
             }
             Spacer(Modifier.width(8.dp))
@@ -307,15 +307,18 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
 @Composable
 private fun EventImageConditionCard(
     uiCondition: io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiScreenCondition,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> kotlinx.coroutines.Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onClick: () -> Unit,
 ) {
-    var bitmap by remember(uiCondition.condition.id) { mutableStateOf<Bitmap?>(null) }
-    var bitmapFailed by remember(uiCondition.condition.id) { mutableStateOf(false) }
     val imageCondition = uiCondition.condition as? ScreenCondition.Image
-    DisposableEffect(imageCondition) {
-        val loadingJob = imageCondition?.let { image -> bitmapProvider(image) { loaded -> bitmap = loaded; bitmapFailed = loaded == null } }
-        onDispose { loadingJob?.cancel() }
+    var bitmap by remember(imageCondition) { mutableStateOf<Bitmap?>(null) }
+    var bitmapFailed by remember(imageCondition) { mutableStateOf(false) }
+    LaunchedEffect(imageCondition) {
+        if (imageCondition != null) {
+            val loaded = bitmapProvider(imageCondition)
+            bitmap = loaded
+            bitmapFailed = loaded == null
+        }
     }
     Box(Modifier.size(108.dp).padding(horizontal = 4.dp, vertical = 4.dp)) {
         OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxSize(), elevation = CardDefaults.outlinedCardElevation(defaultElevation = 2.dp)) {

@@ -137,7 +137,7 @@ class ScenarioListHost(
             ComposeScenarioList(
                 uiState = uiState,
                         searchQuery = searchQuery,
-                        bitmapProvider = scenarioListViewModel::getConditionBitmap,
+                        bitmapProvider = scenarioListViewModel::loadConditionBitmap,
                         onSearchQueryChanged = { query ->
                             searchQuery = query
                             scenarioListViewModel.updateSearchQuery(query)

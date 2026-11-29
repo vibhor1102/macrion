@@ -33,12 +33,11 @@ import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
-import io.github.vibhor1102.macrion.feature.smart.config.utils.getImageConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 
 import dagger.hilt.android.lifecycle.HiltViewModel
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -200,15 +199,8 @@ class ScenarioListViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Get the bitmap corresponding to a condition.
-     * Loading is async and the result notified via the onBitmapLoaded argument.
-     *
-     * @param condition the condition to load the bitmap of.
-     * @param onBitmapLoaded the callback notified upon completion.
-     */
-    fun getConditionBitmap(condition: ScreenCondition.Image, onBitmapLoaded: (Bitmap?) -> Unit): Job =
-        getImageConditionBitmap(bitmapRepository, condition, onBitmapLoaded)
+    suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
+        bitmapRepository.getConditionBitmap(condition)
 
     private fun ScenarioListUiState.Type.toMenuUiState(
         scenarioItems: List<ScenarioListUiState.Item>,

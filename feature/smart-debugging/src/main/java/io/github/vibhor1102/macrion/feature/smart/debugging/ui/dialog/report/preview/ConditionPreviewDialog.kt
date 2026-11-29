@@ -39,7 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +64,6 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperatio
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
-import kotlinx.coroutines.Job
 
 internal data class ConditionPreviewData(
     val condition: Condition,
@@ -76,20 +75,16 @@ internal data class ConditionPreviewData(
 internal fun ConditionPreviewDialog(
     data: ConditionPreviewData,
     onDismiss: () -> Unit,
-    bitmapProvider: ((ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?)? = null,
+    bitmapProvider: (suspend (ScreenCondition.Image) -> Bitmap?)? = null,
 ) {
-    var currentBitmap by remember(data.condition.id) { mutableStateOf(data.bitmap) }
-    var currentBitmapFailed by remember(data.condition.id) { mutableStateOf(data.bitmapFailed) }
+    var currentBitmap by remember(data) { mutableStateOf(data.bitmap) }
+    var currentBitmapFailed by remember(data) { mutableStateOf(data.bitmapFailed) }
 
-    DisposableEffect(data.condition.id) {
-        if (currentBitmap == null && !currentBitmapFailed && data.condition is ScreenCondition.Image && bitmapProvider != null) {
-            val job = bitmapProvider(data.condition) { loaded ->
-                currentBitmap = loaded
-                currentBitmapFailed = loaded == null
-            }
-            onDispose { job?.cancel() }
-        } else {
-            onDispose { }
+    LaunchedEffect(data) {
+        if (data.bitmap == null && !data.bitmapFailed && data.condition is ScreenCondition.Image && bitmapProvider != null) {
+            val loaded = bitmapProvider(data.condition)
+            currentBitmap = loaded
+            currentBitmapFailed = loaded == null
         }
     }
 

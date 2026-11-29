@@ -20,8 +20,7 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.feature.smart.config.utils.getImageConditionBitmap
-import kotlinx.coroutines.Job
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 import javax.inject.Inject
 
 
@@ -29,13 +28,6 @@ class ScreenConditionSelectionViewModel @Inject constructor(
     private val bitmapRepository: BitmapRepository,
 ) : ViewModel() {
 
-    /**
-     * Get the bitmap corresponding to a condition.
-     * Loading is async and the result notified via the onBitmapLoaded argument.
-     *
-     * @param condition the condition to load the bitmap of.
-     * @param onBitmapLoaded the callback notified upon completion.
-     */
-    fun getConditionBitmap(condition: ScreenCondition.Image, onBitmapLoaded: (Bitmap?) -> Unit): Job =
-        getImageConditionBitmap(bitmapRepository, condition, onBitmapLoaded)
+    suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
+        bitmapRepository.getConditionBitmap(condition)
 }

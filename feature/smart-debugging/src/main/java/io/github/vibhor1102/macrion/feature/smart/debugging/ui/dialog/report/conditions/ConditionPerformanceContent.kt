@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +42,6 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.sor
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.preview.ConditionPreviewData
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.preview.ConditionPreviewDialog
-import kotlinx.coroutines.Job
 
 class ConditionPerformanceContent(appContext: Context) : NavBarDialogContent(appContext) {
     private val viewModel: ConditionPerformanceViewModel by viewModels(
@@ -80,7 +78,7 @@ class ConditionPerformanceContent(appContext: Context) : NavBarDialogContent(app
                 )
                 is ConditionPerformanceUiState.Available -> ConditionPerformanceList(
                     entries = state.entries,
-                    bitmapProvider = viewModel::getConditionBitmap,
+                    bitmapProvider = viewModel::loadConditionBitmap,
                     onThumbnailClick = { entry, bitmap, bitmapFailed ->
                         previewData = ConditionPreviewData(entry.condition, bitmap, bitmapFailed)
                     },
@@ -110,7 +108,7 @@ class ConditionPerformanceContent(appContext: Context) : NavBarDialogContent(app
                 ConditionPreviewDialog(
                     data = data,
                     onDismiss = { previewData = null },
-                    bitmapProvider = viewModel::getConditionBitmap,
+                    bitmapProvider = viewModel::loadConditionBitmap,
                 )
             }
         }
@@ -124,7 +122,7 @@ class ConditionPerformanceContent(appContext: Context) : NavBarDialogContent(app
 @Composable
 private fun ConditionPerformanceList(
     entries: List<ConditionPerformanceEntry>,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onThumbnailClick: (ConditionPerformanceEntry, Bitmap?, Boolean) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -150,19 +148,18 @@ private fun ConditionPerformanceList(
 @Composable
 private fun ConditionPerformanceItem(
     entry: ConditionPerformanceEntry,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onThumbnailClick: (ConditionPerformanceEntry, Bitmap?, Boolean) -> Unit,
 ) {
-    var bitmap by remember(entry.condition.id) { mutableStateOf<Bitmap?>(null) }
-    var bitmapFailed by remember(entry.condition.id) { mutableStateOf(false) }
-    DisposableEffect(entry.condition) {
-        val job = (entry.condition as? ScreenCondition.Image)?.let { condition ->
-            bitmapProvider(condition) { loadedBitmap ->
-                bitmap = loadedBitmap
-                bitmapFailed = loadedBitmap == null
-            }
+    val imageCondition = entry.condition as? ScreenCondition.Image
+    var bitmap by remember(imageCondition) { mutableStateOf<Bitmap?>(null) }
+    var bitmapFailed by remember(imageCondition) { mutableStateOf(false) }
+    LaunchedEffect(imageCondition) {
+        if (imageCondition != null) {
+            val loaded = bitmapProvider(imageCondition)
+            bitmap = loaded
+            bitmapFailed = loaded == null
         }
-        onDispose { job?.cancel() }
     }
     val fulfilledCount = formatCount(entry.fulfilledCount)
     val checkCount = formatCount(entry.checkCount)

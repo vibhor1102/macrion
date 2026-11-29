@@ -97,13 +97,13 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int) : Bitmap? {
         if (!path.endsWith(FILE_EXTENSION_PNG)) return null
 
-        val file = File(appDataDir, path)
-        if (!file.exists()) {
-            Log.e(TAG, "Invalid path $path, bitmap file can't be found.")
-            return null
-        }
-
         return withContext(ioDispatcher) {
+            val file = File(appDataDir, path)
+            if (!file.exists()) {
+                Log.e(TAG, "Invalid path $path, bitmap file can't be found.")
+                return@withContext null
+            }
+
             try {
                 val options = BitmapFactory.Options().apply {
                     inJustDecodeBounds = true

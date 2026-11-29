@@ -10,7 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +37,6 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.preview.ConditionPreviewData
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.preview.ConditionPreviewDialog
-import kotlinx.coroutines.Job
 
 class DebugConditionContent(
     appContext: Context,
@@ -65,7 +64,7 @@ class DebugConditionContent(
                 DebugConditionContentUiState.Loading -> ReportLoading()
                 is DebugConditionContentUiState.Available -> ConditionOccurrenceList(
                     items = state.items,
-                    bitmapProvider = viewModel::getConditionBitmap,
+                    bitmapProvider = viewModel::loadConditionBitmap,
                     onThumbnailClick = { screenItem, bitmap, bitmapFailed ->
                         previewData = ConditionPreviewData(screenItem.condition, bitmap, bitmapFailed)
                     },
@@ -78,7 +77,7 @@ class DebugConditionContent(
                 ConditionPreviewDialog(
                     data = data,
                     onDismiss = { previewData = null },
-                    bitmapProvider = viewModel::getConditionBitmap,
+                    bitmapProvider = viewModel::loadConditionBitmap,
                 )
             }
         }
@@ -88,7 +87,7 @@ class DebugConditionContent(
 @Composable
 private fun ConditionOccurrenceList(
     items: List<EventOccurrenceItem>,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onThumbnailClick: (EventOccurrenceItem.Screen, Bitmap?, Boolean) -> Unit,
     onTriggerThumbnailClick: (TriggerCondition) -> Unit,
 ) {
@@ -132,19 +131,18 @@ private fun ConditionOccurrenceList(
 @Composable
 private fun ScreenConditionOccurrenceItem(
     item: EventOccurrenceItem.Screen,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onThumbnailClick: (EventOccurrenceItem.Screen, Bitmap?, Boolean) -> Unit,
 ) {
-    var bitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
-    var bitmapFailed by remember(item.id) { mutableStateOf(false) }
-    DisposableEffect(item) {
-        val job = (item.condition as? ScreenCondition.Image)?.let { condition ->
-            bitmapProvider(condition) { loadedBitmap ->
-                bitmap = loadedBitmap
-                bitmapFailed = loadedBitmap == null
-            }
+    val imageCondition = item.condition as? ScreenCondition.Image
+    var bitmap by remember(imageCondition) { mutableStateOf<Bitmap?>(null) }
+    var bitmapFailed by remember(imageCondition) { mutableStateOf(false) }
+    LaunchedEffect(imageCondition) {
+        if (imageCondition != null) {
+            val loaded = bitmapProvider(imageCondition)
+            bitmap = loaded
+            bitmapFailed = loaded == null
         }
-        onDispose { job?.cancel() }
     }
     ScreenConditionResultRow(
         state = ScreenConditionResultState(item, bitmap, bitmapFailed),

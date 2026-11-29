@@ -35,7 +35,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +59,6 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.to
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.scenarios.list.model.getTimeSinceString
-import kotlinx.coroutines.Job
 
 private typealias ScenarioItem = ScenarioListUiState.Item.ScenarioItem
 private typealias ValidScenario = ScenarioListUiState.Item.ScenarioItem.Valid
@@ -160,7 +159,7 @@ private fun DumbDetails(item: DumbScenarioItem, onCopy: () -> Unit, onDelete: ()
 @Composable
 private fun SmartDetails(
     item: SmartScenarioItem,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -215,7 +214,7 @@ private fun Stat(icon: Int, text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun EventCard(
     item: EventItem,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
 ) {
     OutlinedCard(Modifier.width(100.dp).height(100.dp)) {
         ConditionPreview(item.firstCondition, bitmapProvider, Modifier.fillMaxWidth().weight(1f))
@@ -247,7 +246,7 @@ private fun EventStat(icon: Int, text: String) {
 @Composable
 private fun ConditionPreview(
     condition: ScreenCondition?,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -257,9 +256,9 @@ private fun ConditionPreview(
             is ScreenCondition.Image -> {
                 var bitmap by remember(condition) { mutableStateOf<Bitmap?>(null) }
                 var loaded by remember(condition) { mutableStateOf(false) }
-                DisposableEffect(condition) {
-                    val job = bitmapProvider(condition) { bitmap = it; loaded = true }
-                    onDispose { job?.cancel() }
+                LaunchedEffect(condition) {
+                    bitmap = bitmapProvider(condition)
+                    loaded = true
                 }
                 if (bitmap != null) Image(bitmap!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 else if (loaded) ErrorPreview()
@@ -300,7 +299,7 @@ private fun ConditionColorPreview(color: Int) {
 @Composable
 internal fun ScenarioListItem(
     item: ScenarioListUiState.Item.ScenarioItem,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onLaunch: (ScenarioListUiState.Item.ScenarioItem) -> Unit,
     onExpand: (ScenarioListUiState.Item.ScenarioItem.Valid) -> Unit,
     onExport: (ScenarioListUiState.Item.ScenarioItem.Valid) -> Unit,

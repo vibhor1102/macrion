@@ -136,10 +136,9 @@ class ConditionCopyDialog(
     @Composable
     private fun ConditionPreview(condition: UiScreenCondition, modifier: Modifier) {
         val source = condition.condition
-        var bitmap by remember(source.id) { mutableStateOf<Bitmap?>(null) }
-        DisposableEffect(source.id) {
-            val job = if (source is ScreenCondition.Image) viewModel.getConditionBitmap(source) { bitmap = it } else null
-            onDispose { job?.cancel() }
+        var bitmap by remember(source) { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(source) {
+            if (source is ScreenCondition.Image) bitmap = viewModel.loadConditionBitmap(source)
         }
         Box(modifier.clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {

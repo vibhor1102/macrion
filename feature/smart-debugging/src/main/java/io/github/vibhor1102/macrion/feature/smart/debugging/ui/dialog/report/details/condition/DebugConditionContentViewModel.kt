@@ -22,9 +22,6 @@ import androidx.annotation.DrawableRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
-import io.github.vibhor1102.macrion.core.base.di.Dispatcher
-import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
-import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
@@ -50,9 +47,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.utils.findWithId
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugDuration
 
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -60,17 +55,13 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import io.github.vibhor1102.macrion.core.base.extensions.toNaturalString
 import javax.inject.Inject
-import kotlin.coroutines.cancellation.CancellationException
 
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebugConditionContentViewModel @Inject constructor(
     @ApplicationContext context: Context,
-    @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
-    @param:Dispatcher(Main) private val mainDispatcher: CoroutineDispatcher,
     private val smartRepository: IRepository,
     private val bitmapRepository: BitmapRepository,
 ) : ViewModel() {
@@ -94,22 +85,8 @@ class DebugConditionContentViewModel @Inject constructor(
             initialValue = DebugConditionContentUiState.Loading,
         )
 
-    /**
-     * Get the bitmap corresponding to a condition.
-     * Loading is async and the result notified via the onBitmapLoaded argument.
-     *
-     * @param condition the condition to load the bitmap of.
-     * @param onBitmapLoaded the callback notified upon completion.
-     */
-    fun getConditionBitmap(condition: ScreenCondition.Image, onBitmapLoaded: (Bitmap?) -> Unit): Job =
-        viewModelScope.launch(ioDispatcher) {
-            try {
-                val bitmap = bitmapRepository.getConditionBitmap(condition)
-                withContext(mainDispatcher) { onBitmapLoaded(bitmap) }
-            } catch (_: CancellationException) {
-                withContext(mainDispatcher) { onBitmapLoaded(null) }
-            }
-        }
+    suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
+        bitmapRepository.getConditionBitmap(condition)
 
 
     fun setOccurrence(scenarioId: Long, occurrence: DebugReportEventOccurrence) {

@@ -39,11 +39,10 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepositor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.getIconRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.getIconRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiScreenCondition
-import io.github.vibhor1102.macrion.feature.smart.config.utils.getImageConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -108,8 +107,8 @@ class EventDialogViewModel @Inject constructor(
         return scenario to event
     }
 
-    fun getConditionBitmap(condition: ScreenCondition.Image, onBitmapLoaded: (Bitmap?) -> Unit): Job =
-        getImageConditionBitmap(bitmapRepository, condition, onBitmapLoaded)
+    suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
+        bitmapRepository.getConditionBitmap(condition)
 
     fun setEventName(newName: String) {
         updateEditedEvent { oldValue -> oldValue.copyBase(name = newName) }

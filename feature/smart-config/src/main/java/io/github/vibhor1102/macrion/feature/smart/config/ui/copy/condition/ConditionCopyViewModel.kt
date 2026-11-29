@@ -37,11 +37,10 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.unr
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiTriggerCondition
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.eventchildren.FixEventChildrenCopyDialog
-import io.github.vibhor1102.macrion.feature.smart.config.utils.getImageConditionBitmap
+import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -128,8 +127,8 @@ class ConditionCopyViewModel @Inject constructor(
         searchQuery.value = query
     }
 
-    fun getConditionBitmap(condition: ScreenCondition.Image, onBitmapLoaded: (Bitmap?) -> Unit): Job =
-        getImageConditionBitmap(bitmapRepository, condition, onBitmapLoaded)
+    suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
+        bitmapRepository.getConditionBitmap(condition)
 
     fun getConditionsCopy(): List<Condition> =
         uiState.value?.items?.mapNotNull { item ->

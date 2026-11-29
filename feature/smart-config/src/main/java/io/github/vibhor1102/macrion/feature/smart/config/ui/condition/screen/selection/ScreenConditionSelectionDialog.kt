@@ -114,10 +114,9 @@ class ScreenConditionSelectionDialog(
 
     @Composable private fun ConditionPreview(item: UiScreenCondition, modifier: Modifier) {
         val condition = item.condition
-        var bitmap by remember(condition.id) { mutableStateOf<Bitmap?>(null) }
-        DisposableEffect(condition.id) {
-            val job = if (condition is ScreenCondition.Image) viewModel.getConditionBitmap(condition) { bitmap = it } else null
-            onDispose { job?.cancel() }
+        var bitmap by remember(condition) { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(condition) {
+            if (condition is ScreenCondition.Image) bitmap = viewModel.loadConditionBitmap(condition)
         }
         Box(modifier.clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {

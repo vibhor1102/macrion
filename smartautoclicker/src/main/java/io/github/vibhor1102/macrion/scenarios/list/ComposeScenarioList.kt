@@ -39,14 +39,13 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.scenarios.list.adapter.ScenarioListItem
 import io.github.vibhor1102.macrion.scenarios.list.adapter.ScenarioSortControls
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
-import kotlinx.coroutines.Job
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComposeScenarioList(
     uiState: ScenarioListUiState?,
     searchQuery: String,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onSearchQueryChanged: (String) -> Unit,
     onSearchRequested: () -> Unit,
     onCancel: () -> Unit,
@@ -145,7 +144,7 @@ private fun ScenarioToolbarButton(icon: Int, label: Int, enabled: Boolean, onCli
 @Composable
 private fun ScenarioListContentItem(
     item: ScenarioListUiState.Item,
-    bitmapProvider: (ScreenCondition.Image, (Bitmap?) -> Unit) -> Job?,
+    bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onLaunch: (ScenarioListUiState.Item.ScenarioItem) -> Unit,
     onExpand: (ScenarioListUiState.Item.ScenarioItem.Valid) -> Unit,
     onExport: (ScenarioListUiState.Item.ScenarioItem.Valid) -> Unit,
