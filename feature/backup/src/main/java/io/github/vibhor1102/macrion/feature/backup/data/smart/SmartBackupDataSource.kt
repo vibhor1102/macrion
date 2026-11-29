@@ -38,9 +38,10 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.backupFolderName
 import io.github.vibhor1102.macrion.feature.backup.data.base.scenarioBackupFileName
 import io.github.vibhor1102.macrion.feature.backup.data.base.withMacrionSubExtension
 import io.github.vibhor1102.macrion.feature.backup.data.base.commitStagedFiles
-import io.github.vibhor1102.macrion.feature.backup.data.base.resolveContainedFile
+import io.github.vibhor1102.macrion.feature.backup.data.base.StagedConditionImages
 
 import java.io.File
+import java.util.zip.ZipInputStream
 
 internal class SmartBackupDataSource(
     private val appDataDir: File,
@@ -54,6 +55,7 @@ internal class SmartBackupDataSource(
     private val nativeConditionUnzipMatchRegex = MACRION_CONDITION_BACKUP_MATCH_REGEX.toRegex()
     /** Regex matching a legacy condition file (raw pixels) into its folder in a backup archive. */
     private val legacyConditionUnzipMatchRegex = LEGACY_CONDITION_BACKUP_MATCH_REGEX.toRegex()
+    private val stagedImages = StagedConditionImages(appDataDir)
 
     var screenCompatWarning = false
         private set
@@ -63,12 +65,20 @@ internal class SmartBackupDataSource(
     override fun isScenarioBackupFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean =
         fileName.matches(if (format == BackupArchiveFormat.MACRION_NATIVE) nativeScenarioUnzipMatchRegex else scenarioUnzipMatchRegex)
 
-    override fun isScenarioBackupAdditionalFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean =
-        if (format == BackupArchiveFormat.MACRION_NATIVE) {
+    override fun extractAdditionalFileFromZip(
+        zipStream: ZipInputStream,
+        fileName: String,
+        format: BackupArchiveFormat,
+    ): Boolean {
+        val isConditionImage = if (format == BackupArchiveFormat.MACRION_NATIVE) {
             fileName.matches(nativeConditionUnzipMatchRegex)
         } else {
             fileName.matches(conditionUnzipMatchRegex) || fileName.matches(legacyConditionUnzipMatchRegex)
         }
+        if (!isConditionImage) return false
+        stagedImages.extract(zipStream, fileName, format)
+        return true
+    }
 
     override fun getBackupAdditionalFilesPaths(
         scenario: CompleteScenario,
@@ -114,10 +124,14 @@ internal class SmartBackupDataSource(
             version = portableDatabaseVersion ?: DATABASE_VERSION,
         )
 
-    override fun verifyExtractedBackup(backup: ScenarioBackup, screenSize: Point): CompleteScenario? {
+    override fun verifyExtractedBackup(
+        backup: ScenarioBackup,
+        screenSize: Point,
+        archiveFolder: String,
+    ): CompleteScenario? {
         Log.i(TAG, "Verifying smart scenario ${backup.scenario.scenario.id}")
 
-        backup.scenario.events.forEach { event ->
+        val resolvedEvents = backup.scenario.events.map { event ->
             if (event.actions.isEmpty()) {
                 Log.w(TAG, "Invalid scenario, action list is empty.")
                 return null
@@ -142,14 +156,16 @@ internal class SmartBackupDataSource(
                 }
             }
 
-            event.conditions.forEach { condition ->
-                if (condition.type == ConditionType.ON_IMAGE_DETECTED && (
-                            condition.path == null ||
-                                !resolveContainedFile(appDataDir, condition.path!!).exists())) {
+            val resolvedConditions = event.conditions.map conditionMapping@ { condition ->
+                if (condition.type != ConditionType.ON_IMAGE_DETECTED) return@conditionMapping condition
+                val localName = condition.path?.let { stagedImages.resolve(archiveFolder, it) }
+                if (localName == null) {
                     Log.w(TAG, "Invalid screen condition, ${condition.path} file does not exist.")
                     return null
                 }
+                condition.copy(path = localName)
             }
+            event.copy(conditions = resolvedConditions)
         }
 
         if (!screenCompatWarning) {
@@ -162,7 +178,7 @@ internal class SmartBackupDataSource(
         }
 
         Log.i(TAG, "Smart scenario is valid, has warnings: $screenCompatWarning")
-        return backup.scenario
+        return backup.scenario.copy(events = resolvedEvents)
     }
 
     /** Move only assets referenced by scenarios which passed verification into live app storage. */

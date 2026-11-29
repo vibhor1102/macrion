@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.feature.backup.data.smart
 
+import android.graphics.Point
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.vibhor1102.macrion.core.base.gesture.SwipeNode
@@ -37,13 +38,16 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_FORMAT_NAME
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -58,6 +62,75 @@ class SmartBackupDataSourceTests {
 
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun restoreResolvesEqualFilenamesUsingTheirArchiveFolders() {
+        val staging = temporaryFolder.newFolder("staging")
+        val destination = temporaryFolder.newFolder("restored")
+        val dataSource = SmartBackupDataSource(staging)
+        val format = BackupArchiveFormat.MACRION_NATIVE
+        val archive = ByteArrayOutputStream()
+        val assetName = "Condition_1.macrion.png"
+        val assetByScenario = mapOf(1L to byteArrayOf(1), 2L to byteArrayOf(2), 3L to byteArrayOf(1))
+        val stagedScenarios = mutableMapOf<Long, File>()
+
+        ZipOutputStream(archive).use { zip ->
+            assetByScenario.forEach { (id, bytes) ->
+                val backup = ScenarioBackup(
+                    format = MACRION_FORMAT_NAME,
+                    version = DATABASE_VERSION,
+                    screenWidth = 1080,
+                    screenHeight = 1920,
+                    scenario = CompleteScenario(
+                        scenario = ScenarioEntity(id, "Scenario $id", 600, 0.0, false),
+                        counters = emptyList(),
+                        events = listOf(CompleteEventEntity(
+                            event = EventEntity(id, id, "Event", 1, 0, true, EventType.IMAGE_EVENT),
+                            conditions = listOf(ConditionEntity(
+                                id, id, "Image", ConditionType.ON_IMAGE_DETECTED, 0,
+                                shouldBeDetected = true, path = assetName,
+                                areaLeft = 0, areaTop = 0, areaRight = 20, areaBottom = 20,
+                                threshold = 4, detectionType = 1,
+                            )),
+                            actions = listOf(CompleteActionEntity(
+                                action = ActionEntity(id = id, eventId = id, name = "Wait", type = ActionType.PAUSE, pauseDuration = 200),
+                                intentExtras = emptyList(), eventsToggle = emptyList(),
+                            )),
+                        )),
+                    ),
+                )
+                val json = temporaryFolder.newFile().apply {
+                    outputStream().use { ScenarioSerializer().serialize(backup, it) }
+                }
+                zip.putNextEntry(ZipEntry("$id/$id.macrion.json"))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("$id/$assetName"))
+                zip.write(bytes)
+                zip.closeEntry()
+                stagedScenarios[id] = json
+            }
+        }
+
+        ZipInputStream(archive.toByteArray().inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.forEach { entry ->
+                val id = entry.name.substringBefore('/').toLong()
+                val scenarioJson = stagedScenarios[id].takeIf { entry.name.endsWith(".json") }
+                assertTrue(dataSource.extractFromZip(zip, entry.name, format, scenarioJson))
+            }
+        }
+        dataSource.verifyExtractedScenarios(Point(1080, 1920))
+        dataSource.commitValidAdditionalFiles(destination)
+
+        val paths = dataSource.validBackups.associate { scenario ->
+            scenario.scenario.id to requireNotNull(scenario.events.single().conditions.single().path)
+        }
+        assertEquals(assetByScenario.keys, paths.keys)
+        assertNotEquals(paths[1], paths[2])
+        assertEquals(paths[1], paths[3])
+        paths.forEach { (id, path) ->
+            assertArrayEquals(assetByScenario.getValue(id), destination.resolve(path).readBytes())
+        }
+    }
 
     @Test
     fun assetExtractionRejectsDestinationOutsideStagingDirectory() {

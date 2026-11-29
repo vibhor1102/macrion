@@ -37,7 +37,7 @@ internal fun commitStagedFiles(
     }
 }
 
-private fun File.hasSameContents(other: File): Boolean {
+internal fun File.hasSameContents(other: File): Boolean {
     var remaining = length()
     if (!other.isFile || remaining != other.length()) return false
 

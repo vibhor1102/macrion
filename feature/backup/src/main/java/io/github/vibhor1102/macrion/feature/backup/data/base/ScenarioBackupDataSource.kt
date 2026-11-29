@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.feature.backup.data.base
 import android.graphics.Point
 import android.util.Log
 
-import io.github.vibhor1102.macrion.feature.backup.data.ext.readAndCopyEntryFile
 import io.github.vibhor1102.macrion.feature.backup.data.ext.writeEntryFile
 
 import java.io.File
@@ -31,7 +30,7 @@ internal data class BackupAdditionalFile(val sourcePath: String, val archivePath
 
 internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private val appDataDir: File) {
 
-    private val loadedBackups: MutableList<Backup> = mutableListOf()
+    private val loadedBackups = mutableListOf<Pair<String, Backup>>()
 
     private val _validBackups: MutableList<BackupScenario> = mutableListOf()
     val validBackups: List<BackupScenario> = _validBackups
@@ -44,15 +43,13 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
 
     abstract fun isScenarioBackupFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean
 
-    abstract fun isScenarioBackupAdditionalFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean
-
     protected abstract fun createBackupFromScenario(
         scenario: BackupScenario,
         screenSize: Point,
         format: BackupArchiveFormat,
         portableDatabaseVersion: Int?,
     ): Backup
-    protected abstract fun verifyExtractedBackup(backup: Backup, screenSize: Point): BackupScenario?
+    protected abstract fun verifyExtractedBackup(backup: Backup, screenSize: Point, archiveFolder: String): BackupScenario?
 
     protected abstract fun getBackupFileName(scenario: BackupScenario, format: BackupArchiveFormat): String
     protected abstract fun getBackupZipFolderName(scenario: BackupScenario): String
@@ -101,13 +98,9 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
                 return false
             }
 
-            loadedBackups.add(backup)
+            loadedBackups.add(fileName.substringBeforeLast('/') to backup)
 
             return true
-        }
-
-        if (!isScenarioBackupAdditionalFileZipEntry(fileName, format)) {
-            return false
         }
 
         return extractAdditionalFileFromZip(zipStream, fileName, format)
@@ -119,41 +112,19 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
      * @param zipStream the input stream the get the file from.
      * @param fileName the additional file name.
      */
-    private fun extractAdditionalFileFromZip(
+    protected open fun extractAdditionalFileFromZip(
         zipStream: ZipInputStream,
         fileName: String,
         format: BackupArchiveFormat,
-    ): Boolean {
-        val startIndex = fileName.lastIndexOf('/') + 1
-        if (startIndex <= 0) {
-            Log.w(TAG, "Invalid additional file path.")
-            return false
-        }
-
-        val archiveName = fileName.substring(startIndex)
-        val assetName = if (format == BackupArchiveFormat.MACRION_NATIVE) {
-            archiveName.withoutMacrionSubExtension()
-        } else {
-            archiveName
-        }
-        val additionalFile = resolveContainedFile(appDataDir, assetName)
-
-        if (additionalFile.exists()) {
-            Log.d(TAG, "Additional file $fileName already exist, skip it.")
-            return true
-        }
-
-        zipStream.readAndCopyEntryFile(additionalFile)
-        return true
-    }
+    ): Boolean = false
 
     /**
      * Verifies if all smart scenario extracted are correctly formed.
      * This should be done after opening the whole zip file because conditions files are checked.
      */
     fun verifyExtractedScenarios(screenSize: Point) {
-        loadedBackups.forEach { backup ->
-            val scenario = verifyExtractedBackup(backup, screenSize)
+        loadedBackups.forEach { (archiveFolder, backup) ->
+            val scenario = verifyExtractedBackup(backup, screenSize, archiveFolder)
             if (scenario != null) _validBackups.add(scenario)
             else failureCount++
         }

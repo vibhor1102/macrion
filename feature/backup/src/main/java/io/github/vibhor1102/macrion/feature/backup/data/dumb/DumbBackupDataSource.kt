@@ -46,9 +46,6 @@ internal class DumbBackupDataSource(
     override fun isScenarioBackupFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean =
         fileName.matches(if (format == BackupArchiveFormat.MACRION_NATIVE) nativeScenarioUnzipMatchRegex else scenarioUnzipMatchRegex)
 
-    override fun isScenarioBackupAdditionalFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean =
-        false
-
     override fun getBackupZipFolderName(scenario: DumbScenarioWithActions): String =
         scenario.backupFolderName()
 
@@ -74,7 +71,11 @@ internal class DumbBackupDataSource(
             version = if (format == BackupArchiveFormat.MACRION_NATIVE) DUMB_DATABASE_VERSION else 1,
         )
 
-    override fun verifyExtractedBackup(backup: DumbScenarioBackup, screenSize: Point): DumbScenarioWithActions? {
+    override fun verifyExtractedBackup(
+        backup: DumbScenarioBackup,
+        screenSize: Point,
+        archiveFolder: String,
+    ): DumbScenarioWithActions? {
         Log.i(TAG, "Verifying dumb scenario ${backup.dumbScenario.scenario.id}")
 
         if (backup.dumbScenario.dumbActions.isEmpty()) {
