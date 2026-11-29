@@ -10,9 +10,10 @@ Run these checks on a build that includes the screen capture, Simple editor, and
 
 - Copy a multi-touch action into another Simple scenario. Reopen the copy and verify each stroke is present. Reorder or rename strokes within a disposable group, save, then verify the other group's strokes are unchanged.
 - Start Smart detection and stop playback. End screen sharing, grant capture again from the toolbar, and confirm the same Smart scenario detects the saved image.
+- Capture the same static area in a disposable draft and discard it. Reopen and run the saved Smart scenario to confirm its original image still matches. Capture the result on the same screen used for the saved condition.
 - Export and restore a disposable Smart scenario. Confirm its condition thumbnail appears when expanded in the scenario list and reopened in the editor. If timing permits, cancel a separate import during analysis and confirm its disposable scenario was never added.
 
-## Checks running on 52d496ba4
+## Checks on 52d496ba4
 
 - Create a disposable Simple scenario with a Wait action and a disposable Smart scenario with an image condition and a Wait action. Reopen both, then copy them and verify their names and contents. Confirm the Smart copy can start and stop through the overlay.
 - Capture the same static area in a new Smart draft and discard the draft. Run the saved scenario again and confirm its original image still matches.
@@ -23,4 +24,4 @@ Run these checks on a build that includes the screen capture, Simple editor, and
 | Started (UTC) | Build | Result |
 | --- | --- | --- |
 | 2026-11-29 07:09:12 | `fd3719c3b` | Passed Simple editing and playback, Smart image detection, and native ZIP round-trip. Evidence and report are under `.gradle/emulator-qa/tech-debt-final/`. |
-| 2026-11-29 12:09:39 | `52d496ba4` | Running on `emulator-5554` in a separate Hydrogen thread. Evidence and report will be under `.gradle/emulator-qa/tech-debt-52d496ba4/`. |
+| 2026-11-29 12:09:39 | `52d496ba4` | Passed creation, copying, Smart overlay playback, and native ZIP restore on `emulator-5554`. Draft discard was confirmed, but the follow-up image match was interrupted by the system UI. Import analysis finished before cancellation could be exercised. Restore evidence shows the event and its action and condition counts. The actual thumbnail is still queued for inspection. Report and evidence are under `.gradle/emulator-qa/tech-debt-52d496ba4/`. |
