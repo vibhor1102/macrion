@@ -99,8 +99,10 @@ class QSTileLauncherActivity : ComponentActivity() {
             onMandatoryDenied = ::finish,
             onAllGranted = {
                 Log.i(TAG, "All permissions are granted, start scenario")
-                viewModel.launchDumbScenario(scenarioId)
-                finish()
+                lifecycleScope.launch {
+                    viewModel.launchDumbScenario(scenarioId)
+                    finish()
+                }
             }
         )
     }

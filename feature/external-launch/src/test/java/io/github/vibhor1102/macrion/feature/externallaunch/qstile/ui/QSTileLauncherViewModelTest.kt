@@ -4,6 +4,8 @@ package io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -20,6 +22,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QSTileLauncherViewModelTest {
+    @Test
+    fun simpleLaunchWaitsForLookupAndDispatchBeforeReturning() = runTest {
+        val scenarios = mockk<DumbRepository>()
+        val launches = mockk<ExternalLaunchRepository>(relaxed = true)
+        val viewModel = QSTileLauncherViewModel(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            qsTileRepository = launches,
+            permissionController = mockk(),
+            smartRepository = mockk(),
+            dumbRepository = scenarios,
+            settingsRepository = mockk(),
+            appComponentsProvider = mockk(),
+        )
+        val scenario = mockk<DumbScenario>()
+        val lookupStarted = CompletableDeferred<Unit>()
+        val releaseLookup = CompletableDeferred<DumbScenario>()
+        coEvery { scenarios.getDumbScenario(42L) } coAnswers {
+            lookupStarted.complete(Unit)
+            releaseLookup.await()
+        }
+
+        val launcher = launch { viewModel.launchDumbScenario(42L) }
+        lookupStarted.await()
+        assertFalse(launcher.isCompleted)
+        verify(exactly = 0) { launches.launchDumbScenario(any()) }
+
+        releaseLookup.complete(scenario)
+        launcher.join()
+        verify(exactly = 1) { launches.launchDumbScenario(scenario) }
+    }
+
     @Test
     fun captureGrantRemainsAvailableWhenTheFirstActivityStopsDuringLookup() = runTest {
         val scenarios = mockk<IRepository>()

@@ -20,7 +20,6 @@ package io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui
 import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
@@ -38,7 +37,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlinx.coroutines.withContext
 
@@ -87,11 +85,9 @@ class QSTileLauncherViewModel @Inject constructor(
         return true
     }
 
-    fun launchDumbScenario(scenarioId: Long) {
-        viewModelScope.launch(ioDispatcher) {
-            val scenario = dumbRepository.getDumbScenario(scenarioId) ?: return@launch
-            qsTileRepository.launchDumbScenario(scenario)
-        }
+    internal suspend fun launchDumbScenario(scenarioId: Long) {
+        val scenario = withContext(ioDispatcher) { dumbRepository.getDumbScenario(scenarioId) } ?: return
+        qsTileRepository.launchDumbScenario(scenario)
     }
 
     fun isEntireScreenCaptureForced(): Boolean =
