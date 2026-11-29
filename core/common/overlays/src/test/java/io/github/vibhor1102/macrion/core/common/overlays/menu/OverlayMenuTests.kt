@@ -23,6 +23,7 @@ import android.graphics.Point
 import android.os.Build
 import android.util.DisplayMetrics
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -55,6 +56,7 @@ import org.mockito.ArgumentMatchers.any
 import org.mockito.Mock
 import org.mockito.Mockito.*
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.argumentCaptor
 import org.robolectric.annotation.Config
 import org.mockito.Mockito.`when` as mockWhen
 
@@ -99,6 +101,7 @@ class OverlayMenuTests {
             setMenuItemViewEnabled(view, enabled, clickable)
         }
         fun isUserOverlayVisibleForTest(): Boolean = isUserOverlayVisible
+        fun dispatchDisplaySizeChangedForTest() = onDisplaySizeChanged()
         fun finishShowAnimationForTest() {
             lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         }
@@ -398,6 +401,34 @@ class OverlayMenuTests {
         verify(menuView, never()).isTucked = false
         verify(menuView, atLeastOnce()).visibility = View.VISIBLE
         verifyNoInteractions(mockOverlayMenuPositionDataSource)
+    }
+
+    @Test
+    fun tuckedTabIgnoresTouchReleaseAfterDisplaySizeChanges() {
+        mockWhen(mockResources.displayMetrics).thenReturn(DisplayMetrics().apply { density = 1f })
+        val menuView = mock(ComposeOverlayMenuHost::class.java)
+        mockViewsFromImpl(menuView)
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        menu.create(mockContext)
+        menu.start()
+        menu.tuckMenu()
+
+        val touchCaptor = argumentCaptor<(MotionEvent) -> Boolean>()
+        verify(menuView).onTuckedTouch = touchCaptor.capture()
+        val touch = touchCaptor.firstValue
+        val down = mock(MotionEvent::class.java)
+        val up = mock(MotionEvent::class.java)
+        mockWhen(down.actionMasked).thenReturn(MotionEvent.ACTION_DOWN)
+        mockWhen(up.actionMasked).thenReturn(MotionEvent.ACTION_UP)
+
+        touch(down)
+        menu.dispatchDisplaySizeChangedForTest()
+        touch(up)
+        verify(menuView, never()).performClick()
+
+        touch(down)
+        touch(up)
+        verify(menuView).performClick()
     }
 
     @Test
