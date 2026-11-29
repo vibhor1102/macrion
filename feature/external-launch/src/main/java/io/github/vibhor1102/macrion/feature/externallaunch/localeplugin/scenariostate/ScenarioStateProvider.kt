@@ -26,23 +26,14 @@ internal class ScenarioStateProvider @Inject constructor(
     private val externalLaunchRepository: ExternalLaunchRepository,
 ) {
     suspend fun getSnapshot(): ScenarioStateSnapshot = withContext(ioDispatcher) {
-        val smartScenarioId = externalLaunchRepository.getSmartScenarioId()
-        val dumbScenarioId = if (smartScenarioId == null) externalLaunchRepository.getDumbScenarioId() else null
-        val scenarioId = smartScenarioId ?: dumbScenarioId
+        val status = externalLaunchRepository.readScenarioStatus()
+        val scenario = status.scenario
         val scenarioName = when {
-            smartScenarioId != null -> smartRepository.getScenario(smartScenarioId)?.name.orEmpty()
-            dumbScenarioId != null -> dumbRepository.getDumbScenario(dumbScenarioId)?.name.orEmpty()
-            else -> ""
+            scenario == null -> ""
+            scenario.isSmart -> smartRepository.getScenario(scenario.id)?.name.orEmpty()
+            else -> dumbRepository.getDumbScenario(scenario.id)?.name.orEmpty()
         }
 
-        ScenarioStateSnapshot(
-            scenarioName = scenarioName,
-            state = ScenarioState.from(
-                isScenarioOpen = scenarioId != null,
-                isRunning = externalLaunchRepository.isScenarioRunning(),
-                isOverlayHidden = externalLaunchRepository.isOverlayHidden(),
-                isSettingsOpen = externalLaunchRepository.isScenarioConfigurationOpen(),
-            ),
-        )
+        ScenarioStateSnapshot(scenarioName, status.state)
     }
 }

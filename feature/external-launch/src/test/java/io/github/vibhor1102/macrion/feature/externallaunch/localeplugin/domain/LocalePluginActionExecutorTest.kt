@@ -157,7 +157,7 @@ class LocalePluginActionExecutorTest {
     fun `dumb launch leaves the already running scenario untouched`() {
         val scenario = mockk<DumbScenario>()
         every { scenario.id } returns Identifier(databaseId = 7L)
-        every { externalLaunchRepository.isDumbScenarioRunning(7L) } returns true
+        every { externalLaunchRepository.isDumbScenarioLoaded(7L) } returns true
 
         executor.launchDumb(ResolvedLocalePluginAction.LaunchDumb(scenario))
 

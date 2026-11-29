@@ -76,7 +76,7 @@ class ExternalLaunchRepository @Inject constructor(
     private val coroutineScopeIo: CoroutineScope =
         CoroutineScope(SupervisorJob() + ioDispatcher)
 
-    private var actionHandler: ExternalLaunchActionHandler? = null
+    @Volatile private var actionHandler: ExternalLaunchActionHandler? = null
     private var lastPublishedScenarioStatus: PublishedScenarioStatus? = null
 
     private val tileDisplayInfo: Flow<QSTileDisplayInfo> = qsTileConfigDataSource.getQSTileScenarioInfo()
@@ -127,16 +127,7 @@ class ExternalLaunchRepository @Inject constructor(
     /** Ask every active Locale/Tasker host to query the current scenario condition again. */
     @Synchronized
     fun notifyScenarioStateChanged() {
-        val scenarioId = getSmartScenarioId() ?: getDumbScenarioId()
-        val status = PublishedScenarioStatus(
-            scenarioId = scenarioId,
-            state = ScenarioState.from(
-                isScenarioOpen = scenarioId != null,
-                isRunning = isScenarioRunning(),
-                isOverlayHidden = isOverlayHidden(),
-                isSettingsOpen = isScenarioConfigurationOpen(),
-            ),
-        )
+        val status = readScenarioStatus()
         if (status == lastPublishedScenarioStatus) return
         Log.d(TAG, "Scenario status changed: $lastPublishedScenarioStatus -> $status; requesting requery")
         lastPublishedScenarioStatus = status
@@ -148,20 +139,33 @@ class ExternalLaunchRepository @Inject constructor(
         )
     }
 
+    internal fun readScenarioStatus(): PublishedScenarioStatus {
+        val handler = actionHandler
+        val smartId = handler?.getSmartScenarioId()
+        val scenario = if (smartId != null) {
+            OpenScenario(smartId, isSmart = true)
+        } else {
+            handler?.getDumbScenarioId()?.let { OpenScenario(it, isSmart = false) }
+        }
+        return PublishedScenarioStatus(
+            scenario = scenario,
+            state = ScenarioState.from(
+                isScenarioOpen = scenario != null,
+                isRunning = handler?.isScenarioRunning() == true,
+                isOverlayHidden = handler?.isOverlayHidden() == true,
+                isSettingsOpen = handler?.isScenarioConfigurationOpen() == true,
+            ),
+        )
+    }
+
     internal fun getLastScenarioDetails(): Pair<Long?, Boolean?> =
         qsTileDisplayInfo.value?.scenarioId to qsTileDisplayInfo.value?.isSmart
 
     internal fun isAccessibilityServiceStarted(): Boolean =
         actionHandler?.isRunning() ?: false
 
-    internal fun isScenarioRunning(): Boolean =
-        actionHandler?.isScenarioRunning() ?: false
-
     internal fun isOverlayVisible(): Boolean =
         actionHandler?.isOverlayVisible() ?: false
-
-    internal fun isOverlayHidden(): Boolean =
-        actionHandler?.isOverlayHidden() ?: false
 
     /** True while the user is editing the currently loaded scenario. */
     internal fun isScenarioConfigurationOpen(): Boolean =
@@ -176,7 +180,7 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun getDumbScenarioId(): Long? =
         actionHandler?.getDumbScenarioId()
 
-    internal fun isDumbScenarioRunning(scenarioId: Long): Boolean =
+    internal fun isDumbScenarioLoaded(scenarioId: Long): Boolean =
         actionHandler?.isRunning() == true && actionHandler?.getDumbScenarioId() == scenarioId
 
     internal fun launchDumbScenario(scenario: DumbScenario) =
@@ -226,8 +230,10 @@ class ExternalLaunchRepository @Inject constructor(
     }
 }
 
-private data class PublishedScenarioStatus(
-    val scenarioId: Long?,
+internal data class OpenScenario(val id: Long, val isSmart: Boolean)
+
+internal data class PublishedScenarioStatus(
+    val scenario: OpenScenario?,
     val state: ScenarioState,
 )
 

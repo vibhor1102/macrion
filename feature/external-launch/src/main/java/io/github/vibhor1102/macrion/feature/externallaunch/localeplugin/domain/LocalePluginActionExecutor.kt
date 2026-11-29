@@ -57,7 +57,7 @@ internal class LocalePluginActionExecutor @Inject constructor(
     fun executeRunCurrent() = externalLaunchRepository.runCurrentScenario()
 
     fun launchDumb(action: ResolvedLocalePluginAction.LaunchDumb) {
-        if (externalLaunchRepository.isDumbScenarioRunning(action.scenario.id.databaseId)) return
+        if (externalLaunchRepository.isDumbScenarioLoaded(action.scenario.id.databaseId)) return
         externalLaunchRepository.replaceDumbScenario(action.scenario)
     }
 
