@@ -148,23 +148,18 @@ class LocalService(
         dumbEngine.isRunning.value || smartProcessingRepository.isDetectionActive()
 
     init {
-        combine(dumbEngine.isRunning, smartProcessingRepository.detectionState) { dumbIsRunning, smartState ->
-            dumbIsRunning || smartState == DetectionState.DETECTING
-        }.onEach { isRunning ->
-            notificationController.updateNotification(context, isRunning, !overlayManager.isOverlayStackHidden())
+        combine(
+            dumbEngine.isRunning,
+            smartProcessingRepository.detectionState,
+            overlayManager.isStackHidden,
+        ) { dumbIsRunning, smartState, isStackHidden ->
+            notificationController.updateNotification(
+                context,
+                isRunning = dumbIsRunning || smartState == DetectionState.DETECTING,
+                isMenuVisible = !isStackHidden,
+            )
             onScenarioStateChanged()
         }.launchIn(serviceScope)
-
-        overlayManager.isStackHidden
-            .onEach { isStackHidden ->
-                notificationController.updateNotification(
-                    context,
-                    dumbEngine.isRunning.value || smartProcessingRepository.isRunning(),
-                    !isStackHidden
-                )
-                onScenarioStateChanged()
-            }
-            .launchIn(serviceScope)
 
         overlayManager.backStackTopFlow
             .onEach { onScenarioStateChanged() }

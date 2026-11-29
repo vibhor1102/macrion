@@ -65,7 +65,6 @@ class QSTileService : TileService() {
     private var mainCoroutineScope: CoroutineScope? = null
     private var collectJob: Job? = null
 
-    private var isTileAdded: Boolean = false
     private var isListening: Boolean = false
 
     override fun onCreate() {
@@ -80,12 +79,6 @@ class QSTileService : TileService() {
         collectJob = mainCoroutineScope?.launch {
             qsTileRepository.qsTileDisplayInfo.collect(::updateTile)
         }
-    }
-
-    // Called when the user adds your tile.
-    override fun onTileAdded() {
-        Log.d(TAG, "onTileAdded")
-        isTileAdded = true
     }
 
     // Called when your app can update your tile.
@@ -104,10 +97,11 @@ class QSTileService : TileService() {
     // Called when the user taps on your tile in an active or inactive state.
     override fun onClick() {
         Log.d(TAG, "onClick")
-        val (scenarioId, isSmart) = qsTileRepository.getLastScenarioDetails()
-        if (scenarioId == null || isSmart == null) return
+        val tile = qsTileRepository.qsTileDisplayInfo.value ?: return
+        val scenarioId = tile.scenarioId ?: return
+        val isSmart = tile.isSmart ?: return
 
-        when (qsTileRepository.qsTileDisplayInfo.value?.tileState) {
+        when (tile.tileState) {
             Tile.STATE_ACTIVE ->
                 qsTileRepository.stopScenarios()
             Tile.STATE_INACTIVE ->
@@ -121,12 +115,6 @@ class QSTileService : TileService() {
         }
         // Starting behind the keyguard can stop/restart a permission activity mid-request.
         if (isLocked) unlockAndRun { launch() } else launch()
-    }
-
-    // Called when the user removes your tile.
-    override fun onTileRemoved() {
-        Log.d(TAG, "onTileRemoved")
-        isTileAdded = false
     }
 
     override fun onDestroy() {

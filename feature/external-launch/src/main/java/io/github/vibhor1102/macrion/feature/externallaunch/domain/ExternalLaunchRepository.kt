@@ -158,9 +158,6 @@ class ExternalLaunchRepository @Inject constructor(
         )
     }
 
-    internal fun getLastScenarioDetails(): Pair<Long?, Boolean?> =
-        qsTileDisplayInfo.value?.scenarioId to qsTileDisplayInfo.value?.isSmart
-
     internal fun isAccessibilityServiceStarted(): Boolean =
         actionHandler?.isRunning() ?: false
 
@@ -181,7 +178,7 @@ class ExternalLaunchRepository @Inject constructor(
         actionHandler?.getDumbScenarioId()
 
     internal fun isDumbScenarioLoaded(scenarioId: Long): Boolean =
-        actionHandler?.isRunning() == true && actionHandler?.getDumbScenarioId() == scenarioId
+        actionHandler?.let { it.isRunning() && it.getDumbScenarioId() == scenarioId } ?: false
 
     internal fun launchDumbScenario(scenario: DumbScenario) =
         actionHandler?.launchDumbScenario(scenario)
