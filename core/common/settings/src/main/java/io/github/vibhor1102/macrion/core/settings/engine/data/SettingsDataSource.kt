@@ -45,6 +45,9 @@ internal class SettingsDataSource @Inject constructor(
     internal companion object {
         const val PREFERENCES_FILE_NAME = "settings"
         const val DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED = false
+        const val DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS = 60
+        const val DEFAULT_MAX_TOLERATED_DIFFERENCE = 20
+        const val DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE = 10
 
         val KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN = booleanPreferencesKey("showOverlaysOnLockScreen")
 
@@ -179,12 +182,15 @@ internal class SettingsDataSource @Inject constructor(
             preferences[KEY_HAS_SEEN_ADVANCED_WARNING] = seen
         }
 
-    internal fun maxToleratedDifference(): Flow<Int> =
-        dataStore.data.map { preferences -> preferences[KEY_MAX_TOLERATED_DIFFERENCE] ?: 20 }
+    internal fun effectiveMaxToleratedDifference(): Flow<Int> = dataStore.data.map { preferences ->
+        val configured = preferences[KEY_MAX_TOLERATED_DIFFERENCE]
+            .takeIf { preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] == true }
+        configured ?: DEFAULT_MAX_TOLERATED_DIFFERENCE
+    }
 
     internal suspend fun setMaxToleratedDifference(difference: Int) =
         dataStore.edit { preferences ->
-            preferences[KEY_MAX_TOLERATED_DIFFERENCE] = difference.coerceIn(20, 50)
+            preferences[KEY_MAX_TOLERATED_DIFFERENCE] = difference.coerceIn(DEFAULT_MAX_TOLERATED_DIFFERENCE, 50)
         }
 
     internal fun isToolbarAutoHideEnabled(): Flow<Boolean> =
@@ -211,15 +217,18 @@ internal class SettingsDataSource @Inject constructor(
         }
 
     internal fun toolbarAutoHideDelaySeconds(): Flow<Int> =
-        dataStore.data.map { preferences -> preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] ?: 60 }
+        dataStore.data.map { preferences -> preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] ?: DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS }
 
     internal suspend fun setToolbarAutoHideDelaySeconds(seconds: Int) =
         dataStore.edit { preferences ->
             preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] = seconds
         }
 
-    internal fun screenshotRateLimitPerMinute(): Flow<Int> =
-        dataStore.data.map { preferences -> preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE] ?: 10 }
+    internal fun effectiveScreenshotRateLimitPerMinute(): Flow<Int> = dataStore.data.map { preferences ->
+        val configured = preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE]
+            .takeIf { preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] == true }
+        configured ?: DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE
+    }
 
     internal suspend fun setScreenshotRateLimitPerMinute(limit: Int) =
         dataStore.edit { preferences ->

@@ -24,13 +24,16 @@ import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortSetti
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
 import io.github.vibhor1102.macrion.core.settings.engine.data.ScenarioSortSettingsDataSource
 import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource
+import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_MAX_TOLERATED_DIFFERENCE
+import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE
+import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS
 import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +43,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
-// TODO: Cleanup those state flows, this should be done by the caller
+// Cache preferences used by synchronous callers. Flow-only callers observe DataStore directly.
 @Singleton
 internal class SettingsRepositoryImpl @Inject constructor(
     @Dispatcher(HiltCoroutineDispatchers.IO) ioDispatcher: CoroutineDispatcher,
@@ -66,30 +69,26 @@ internal class SettingsRepositoryImpl @Inject constructor(
         .stateIn(coroutineScope, SharingStarted.Eagerly, false)
     override val isEntireScreenCaptureForcedFlow: Flow<Boolean> = _isEntireScreenCaptureForcedFlow
 
-    private val _isFilterScenarioUiEnabled: StateFlow<Boolean> = dataSource.isFilterScenarioUiEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val isFilterScenarioUiEnabledFlow: Flow<Boolean> = _isFilterScenarioUiEnabled
+    override val isFilterScenarioUiEnabledFlow: Flow<Boolean> =
+        dataSource.isFilterScenarioUiEnabled().distinctUntilChanged()
 
-    private val _isScenarioSwitcherEnabled: StateFlow<Boolean> = dataSource.isScenarioSwitcherEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val isScenarioSwitcherEnabledFlow: Flow<Boolean> = _isScenarioSwitcherEnabled
+    override val isScenarioSwitcherEnabledFlow: Flow<Boolean> =
+        dataSource.isScenarioSwitcherEnabled().distinctUntilChanged()
 
     override suspend fun isScenarioSwitcherEnabled(): Boolean =
-        dataSource.isScenarioSwitcherEnabled().first()
+        isScenarioSwitcherEnabledFlow.first()
 
-    private val _isHomeButtonEnabled: StateFlow<Boolean> = dataSource.isHomeButtonEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val isHomeButtonEnabledFlow: Flow<Boolean> = _isHomeButtonEnabled
+    override val isHomeButtonEnabledFlow: Flow<Boolean> =
+        dataSource.isHomeButtonEnabled().distinctUntilChanged()
 
     override suspend fun isHomeButtonEnabled(): Boolean =
-        dataSource.isHomeButtonEnabled().first()
+        isHomeButtonEnabledFlow.first()
 
-    private val _isStopConfirmationEnabled: StateFlow<Boolean> = dataSource.isStopConfirmationEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val isStopConfirmationEnabledFlow: Flow<Boolean> = _isStopConfirmationEnabled
+    override val isStopConfirmationEnabledFlow: Flow<Boolean> =
+        dataSource.isStopConfirmationEnabled().distinctUntilChanged()
 
     override suspend fun isStopConfirmationEnabled(): Boolean =
-        dataSource.isStopConfirmationEnabled().first()
+        isStopConfirmationEnabledFlow.first()
 
     private val _isInputBlockWorkaroundEnabledFlow: StateFlow<Boolean> = dataSource.isInputBlockWorkaroundEnabled()
         .stateIn(coroutineScope, SharingStarted.Eagerly, false)
@@ -131,12 +130,8 @@ internal class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
-    private val _maxToleratedDifferenceFlow: StateFlow<Int> = combine(
-        dataSource.areAdvancedSettingsEnabled(),
-        dataSource.maxToleratedDifference(),
-    ) { areAdvancedEnabled, maxDiff ->
-        if (areAdvancedEnabled) maxDiff else 20
-    }.stateIn(coroutineScope, SharingStarted.Eagerly, 20)
+    private val _maxToleratedDifferenceFlow: StateFlow<Int> = dataSource.effectiveMaxToleratedDifference()
+        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_MAX_TOLERATED_DIFFERENCE)
     override val maxToleratedDifferenceFlow: Flow<Int> = _maxToleratedDifferenceFlow
 
     override fun getMaxToleratedDifference(): Int = _maxToleratedDifferenceFlow.value
@@ -147,12 +142,8 @@ internal class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
-    private val _screenshotRateLimitPerMinuteFlow: StateFlow<Int> = combine(
-        dataSource.areAdvancedSettingsEnabled(),
-        dataSource.screenshotRateLimitPerMinute(),
-    ) { areAdvancedEnabled, limit ->
-        if (areAdvancedEnabled) limit else 10
-    }.stateIn(coroutineScope, SharingStarted.Eagerly, 10)
+    private val _screenshotRateLimitPerMinuteFlow: StateFlow<Int> = dataSource.effectiveScreenshotRateLimitPerMinute()
+        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE)
     override val screenshotRateLimitPerMinuteFlow: Flow<Int> = _screenshotRateLimitPerMinuteFlow
 
     override fun getScreenshotRateLimitPerMinute(): Int = _screenshotRateLimitPerMinuteFlow.value
@@ -187,7 +178,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
     }
 
     private val _toolbarAutoHideDelaySecondsFlow: StateFlow<Int> = dataSource.toolbarAutoHideDelaySeconds()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, 120)
+        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS)
     override val toolbarAutoHideDelaySecondsFlow: Flow<Int> = _toolbarAutoHideDelaySecondsFlow
 
     override fun getToolbarAutoHideDelaySeconds(): Int = _toolbarAutoHideDelaySecondsFlow.value

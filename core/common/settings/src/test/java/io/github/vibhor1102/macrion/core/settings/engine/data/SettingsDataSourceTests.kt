@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +22,28 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class SettingsDataSourceTests {
+
+    @Test
+    fun disablingAdvancedSettingsUsesDefaultsAndRetainsConfiguredValues() = runTest {
+        val settings = SettingsDataSource(ApplicationProvider.getApplicationContext(), Dispatchers.IO)
+        settings.setMaxToleratedDifference(35)
+        settings.setScreenshotRateLimitPerMinute(25)
+
+        assertEquals(20, settings.effectiveMaxToleratedDifference().first())
+        assertEquals(10, settings.effectiveScreenshotRateLimitPerMinute().first())
+
+        settings.setAdvancedSettingsEnabled(true)
+        assertEquals(35, settings.effectiveMaxToleratedDifference().first())
+        assertEquals(25, settings.effectiveScreenshotRateLimitPerMinute().first())
+
+        settings.setAdvancedSettingsEnabled(false)
+        assertEquals(20, settings.effectiveMaxToleratedDifference().first())
+        assertEquals(10, settings.effectiveScreenshotRateLimitPerMinute().first())
+
+        settings.setAdvancedSettingsEnabled(true)
+        assertEquals(35, settings.effectiveMaxToleratedDifference().first())
+        assertEquals(25, settings.effectiveScreenshotRateLimitPerMinute().first())
+    }
 
     @Test
     fun toolbarToggleUsesTheSameDefaultAsReadsAndKeepsEveryConcurrentEdit() = runTest {
