@@ -6,10 +6,10 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 ## Next pass
 
-Run these checks on a build that includes the screen capture, Simple editor, and backup review changes.
+Run these checks on a build that includes the capture recovery, scenario startup, and backup image restore changes.
 
-- Copy a multi-touch action into another Simple scenario. Reopen the copy and verify each stroke is present. Reorder or rename strokes within a disposable group, save, then verify the other group's strokes are unchanged.
-- Start Smart detection and stop playback. End screen sharing, grant capture again from the toolbar, and confirm the same Smart scenario detects the saved image.
+- Start and stop a disposable Simple scenario through the floating toolbar. Reopen it and verify the saved actions are present.
+- Start Smart detection and stop playback. Rotate the emulator and confirm detection still runs when it returns to the original orientation. If Android exposes an end-sharing control, use it, then grant capture again from the toolbar and confirm the same Smart scenario detects the saved image.
 - Capture the same static area in a disposable draft and discard it. Reopen and run the saved Smart scenario to confirm its original image still matches. Capture the result on the same screen used for the saved condition.
 - Export and restore a disposable Smart scenario. Confirm its condition thumbnail appears when expanded in the scenario list and reopened in the editor. If timing permits, cancel a separate import during analysis and confirm its disposable scenario was never added.
 
@@ -25,4 +25,4 @@ Run these checks on a build that includes the screen capture, Simple editor, and
 | --- | --- | --- |
 | 2026-11-29 07:09:12 | `fd3719c3b` | Passed Simple editing and playback, Smart image detection, and native ZIP round-trip. Evidence and report are under `.gradle/emulator-qa/tech-debt-final/`. |
 | 2026-11-29 12:09:39 | `52d496ba4` | Passed creation, copying, Smart overlay playback, and native ZIP restore on `emulator-5554`. Draft discard was confirmed, but the follow-up image match was interrupted by the system UI. Import analysis finished before cancellation could be exercised. Restore evidence shows the event and its action and condition counts. The actual thumbnail is still queued for inspection. Report and evidence are under `.gradle/emulator-qa/tech-debt-52d496ba4/`. |
-| 2026-11-29 17:09:57 | `5ebe5ea1d` | Separate Hydrogen pass in progress on `emulator-5554`. Report and evidence are under `.gradle/emulator-qa/tech-debt-5ebe5ea1d/`. |
+| 2026-11-29 17:09:57 | `5ebe5ea1d` | Verified two strokes in a copied Simple multi-touch action and two Smart detection start/stop cycles with a saved condition bitmap loaded. Android did not expose an end-sharing control in the notification shade. Draft discard and the ZIP round-trip were not exercised. Report and evidence are under `.gradle/emulator-qa/tech-debt-5ebe5ea1d/`. |
