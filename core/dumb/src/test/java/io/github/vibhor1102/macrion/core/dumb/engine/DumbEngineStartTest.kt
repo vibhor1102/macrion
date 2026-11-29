@@ -87,4 +87,30 @@ class DumbEngineStartTest {
         assertFalse(engine.isRunning.value)
         engine.release()
     }
+
+    @Test fun usageLookupAndActionFailuresAllowAnotherPlay() = runTest {
+        val repository = mock<IDumbRepository>()
+        whenever(repository.markAsUsed(scenario.id)).thenThrow(IllegalStateException("Test usage write failure"))
+        whenever(repository.getDumbScenario(1))
+            .thenThrow(IllegalStateException("Test scenario read failure"))
+            .thenReturn(scenario)
+        val executor = mock<DumbActionExecutor>()
+        whenever(executor.executeDumbAction(action, false))
+            .thenThrow(IllegalStateException("Test action failure"))
+            .thenReturn(Unit)
+        val engine = DumbEngine(repository, executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
+        try {
+            engine.init(scenario)
+            repeat(3) {
+                engine.startDumbScenario()
+                assertTrue(engine.isRunning.value)
+                runCurrent()
+                assertFalse(engine.isRunning.value)
+            }
+            verify(executor, times(2)).executeDumbAction(action, false)
+            verify(executor).onScenarioLoopFinished()
+        } finally {
+            engine.release()
+        }
+    }
 }

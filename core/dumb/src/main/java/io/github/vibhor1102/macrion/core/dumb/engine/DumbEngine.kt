@@ -28,11 +28,13 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -58,6 +60,9 @@ class DumbEngine @Inject constructor(
 
     /** Coroutine scope for the dumb scenario processing. */
     private var processingScope: CoroutineScope? = null
+    private val logProcessingFailure = CoroutineExceptionHandler { _, error ->
+        Log.e(TAG, "Simple scenario work failed", error)
+    }
     private var startJob: Job? = null
     private var executionGeneration = 0L
     /** Job for the scenario auto stop. */
@@ -85,7 +90,7 @@ class DumbEngine @Inject constructor(
         dumbActionExecutor.setUnblockWorkaround(settingsRepository.isInputBlockWorkaroundEnabled())
         dumbScenarioDbId.value = dumbScenario.id.databaseId
 
-        processingScope = CoroutineScope(ioDispatcher)
+        processingScope = CoroutineScope(ioDispatcher + SupervisorJob() + logProcessingFailure)
         processingScope?.launch {
             dumbRepository.markAsUsed(dumbScenario.id)
         }
@@ -152,40 +157,38 @@ class DumbEngine @Inject constructor(
 
     /** Called under this engine's monitor; no database or gesture work runs inside it. */
     private fun startEngine(scenario: DumbScenario, generation: Long) {
-        if (scenario.dumbActions.isEmpty()) {
+        val scope = processingScope
+        if (scope == null || scenario.dumbActions.isEmpty()) {
             stopDumbScenario()
             return
         }
         Log.d(TAG, "startDumbScenario ${scenario.id} with ${scenario.dumbActions.size} actions")
-        if (!scenario.isDurationInfinite) timeoutJob = startTimeoutJob(scenario.maxDurationMin, generation)
-        executionJob = startScenarioExecutionJob(scenario, generation)
+        val timeout = if (scenario.isDurationInfinite) null else scope.launch(start = CoroutineStart.LAZY) {
+            delay(scenario.maxDurationMin.minutes)
+            stopIfCurrent(generation)
+        }
+        val execution = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                scenario.repeat {
+                    scenario.dumbActions.forEach { action ->
+                        dumbActionExecutor.executeDumbAction(action, scenario.randomize)
+                    }
+                    dumbActionExecutor.onScenarioLoopFinished()
+                }
+            } finally {
+                stopIfCurrent(generation)
+            }
+        }
+        timeoutJob = timeout
+        executionJob = execution
+        timeout?.start()
+        execution.start()
     }
 
     @Synchronized
     private fun stopIfCurrent(generation: Long) {
         if (generation == executionGeneration) stopDumbScenario()
     }
-
-    private fun startTimeoutJob(timeoutDurationMinutes: Int, generation: Long): Job? =
-        processingScope?.launch {
-            Log.d(TAG, "startTimeoutJob: timeoutDurationMinutes=$timeoutDurationMinutes")
-            delay(timeoutDurationMinutes.minutes.inWholeMilliseconds)
-
-            stopIfCurrent(generation)
-        }
-
-    private fun startScenarioExecutionJob(dumbScenario: DumbScenario, generation: Long): Job? =
-        processingScope?.launch {
-            dumbScenario.repeat {
-                dumbScenario.dumbActions.forEach { dumbAction ->
-                    dumbActionExecutor.executeDumbAction(dumbAction, dumbScenario.randomize)
-                }
-
-                dumbActionExecutor.onScenarioLoopFinished()
-            }
-
-            stopIfCurrent(generation)
-        }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {
         val contentPrefix = prefix.addDumpTabulationLvl()
