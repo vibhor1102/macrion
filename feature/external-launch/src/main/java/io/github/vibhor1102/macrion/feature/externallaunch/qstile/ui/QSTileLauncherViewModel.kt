@@ -21,6 +21,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 
+import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
@@ -35,8 +36,6 @@ import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunch
 
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import kotlinx.coroutines.withContext
 
@@ -52,10 +51,8 @@ class QSTileLauncherViewModel @Inject constructor(
     private val appComponentsProvider: AppComponentsProvider,
 ) : ViewModel() {
 
-    internal data class ProjectionGrant(val resultCode: Int, val data: Intent, val scenarioId: Long)
-
-    private val _projectionGrant = MutableStateFlow<ProjectionGrant?>(null)
-    internal val projectionGrant = _projectionGrant.asStateFlow()
+    private val pendingProjection = PendingProjectionGrant<Long>()
+    internal val projectionGrant = pendingProjection.grant
 
     fun startPermissionFlowIfNeeded(activity: Context, onAllGranted: () -> Unit, onMandatoryDenied: () -> Unit, resumeExisting: Boolean = false) {
         permissionController.startPermissionsUiFlow(
@@ -75,12 +72,12 @@ class QSTileLauncherViewModel @Inject constructor(
     }
 
     internal fun storeProjectionGrant(resultCode: Int, data: Intent, scenarioId: Long) {
-        _projectionGrant.value = ProjectionGrant(resultCode, data, scenarioId)
+        pendingProjection.record(scenarioId, resultCode, data)
     }
 
-    internal suspend fun launchGrantedScenario(grant: ProjectionGrant): Boolean {
-        val scenario = withContext(ioDispatcher) { smartRepository.getScenario(grant.scenarioId) }
-        if (!_projectionGrant.compareAndSet(grant, null)) return false
+    internal suspend fun launchGrantedScenario(grant: PendingProjectionGrant.Grant<Long>): Boolean {
+        val scenario = withContext(ioDispatcher) { smartRepository.getScenario(grant.target) }
+        if (!pendingProjection.consume(grant)) return false
         if (scenario != null) qsTileRepository.launchSmartScenario(grant.resultCode, grant.data, scenario)
         return true
     }

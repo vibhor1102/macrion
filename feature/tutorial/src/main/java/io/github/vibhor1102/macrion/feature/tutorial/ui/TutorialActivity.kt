@@ -148,8 +148,8 @@ class TutorialActivity : ComponentActivity() {
 
         LaunchedEffect(Unit) {
             tutorialListViewModel.projectionGrant.filterNotNull().collect { grant ->
-                tutorialListViewModel.startGrantedTutorial(grant)
-                val destination = if (grant.tutorial == TutorialItem.Type.TIMER_REACHED_CONDITION) {
+                if (!tutorialListViewModel.startGrantedTutorial(grant)) return@collect
+                val destination = if (grant.target == TutorialItem.Type.TIMER_REACHED_CONDITION) {
                     TutorialDestination.TimingGame(nextId++)
                 } else {
                     TutorialDestination.ClickCountGame(nextId++)

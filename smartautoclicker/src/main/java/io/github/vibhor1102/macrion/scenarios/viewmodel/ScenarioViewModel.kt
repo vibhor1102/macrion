@@ -27,6 +27,7 @@ import androidx.core.content.PermissionChecker
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityRepository
@@ -42,9 +43,7 @@ import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
 import io.github.vibhor1102.macrion.feature.revenue.UserConsentState
 
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
@@ -67,14 +66,15 @@ class ScenarioViewModel @Inject constructor(
 
     internal var pendingPermissionItem: ScenarioListUiState.Item.ScenarioItem? = null
 
-    internal data class ProjectionGrant(val scenarioId: Long, val resultCode: Int, val data: Intent)
+    private val pendingProjection = PendingProjectionGrant<Long>()
+    internal val projectionGrant = pendingProjection.grant
 
-    private val _projectionGrant = MutableStateFlow<ProjectionGrant?>(null)
-    internal val projectionGrant = _projectionGrant.asStateFlow()
-
-    internal fun setProjectionGrant(grant: ProjectionGrant?) {
-        _projectionGrant.value = grant
+    internal fun storeProjectionGrant(scenarioId: Long, resultCode: Int, data: Intent) {
+        pendingProjection.record(scenarioId, resultCode, data)
     }
+
+    internal fun consumeProjectionGrant(grant: PendingProjectionGrant.Grant<Long>): Boolean =
+        pendingProjection.consume(grant)
 
     suspend fun getSmartScenario(id: Long): Scenario? = scenarioRepository.getScenario(id)
 

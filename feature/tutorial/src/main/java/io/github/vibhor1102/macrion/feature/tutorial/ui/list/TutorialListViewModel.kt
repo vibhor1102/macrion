@@ -21,6 +21,7 @@ import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
@@ -35,9 +36,7 @@ import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategoryUiState
 
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -53,13 +52,11 @@ class TutorialListViewModel @Inject constructor(
 
     internal var pendingPermissionTutorial: TutorialItem.Type? = null
 
-    internal data class ProjectionGrant(val tutorial: TutorialItem.Type, val resultCode: Int, val data: Intent)
-
-    private val _projectionGrant = MutableStateFlow<ProjectionGrant?>(null)
-    internal val projectionGrant = _projectionGrant.asStateFlow()
+    private val pendingProjection = PendingProjectionGrant<TutorialItem.Type>()
+    internal val projectionGrant = pendingProjection.grant
 
     internal fun storeProjectionGrant(tutorial: TutorialItem.Type, resultCode: Int, data: Intent) {
-        _projectionGrant.value = ProjectionGrant(tutorial, resultCode, data)
+        pendingProjection.record(tutorial, resultCode, data)
     }
 
     private val categoryStates = mutableMapOf<TutorialCategory.Type, StateFlow<TutorialCategoryUiState>>()
@@ -92,9 +89,10 @@ class TutorialListViewModel @Inject constructor(
         )
     }
 
-    internal fun startGrantedTutorial(grant: ProjectionGrant) {
-        _projectionGrant.value = null
-        tutorialRepository.startTutorial(grant.tutorial.toTutorialItem().getTutorial(), grant.resultCode, grant.data)
+    internal fun startGrantedTutorial(grant: PendingProjectionGrant.Grant<TutorialItem.Type>): Boolean {
+        if (!pendingProjection.consume(grant)) return false
+        tutorialRepository.startTutorial(grant.target.toTutorialItem().getTutorial(), grant.resultCode, grant.data)
+        return true
     }
 
     fun stopTutorial() {

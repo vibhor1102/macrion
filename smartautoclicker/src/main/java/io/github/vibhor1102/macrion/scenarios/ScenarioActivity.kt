@@ -114,7 +114,7 @@ class ScenarioActivity : ComponentActivity() {
         scenarioListHost.start()
 
         pendingProjectionScenarioId = savedInstanceState?.takeIf { it.containsKey(STATE_PROJECTION_SCENARIO_ID) }
-            ?.getLong(STATE_PROJECTION_SCENARIO_ID) ?: scenarioViewModel.projectionGrant.value?.scenarioId
+            ?.getLong(STATE_PROJECTION_SCENARIO_ID) ?: scenarioViewModel.projectionGrant.value?.target
         if (pendingProjectionScenarioId == null && scenarioViewModel.pendingPermissionItem == null) {
             scenarioViewModel.stopScenario()
         }
@@ -127,8 +127,8 @@ class ScenarioActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 scenarioViewModel.projectionGrant.filterNotNull().collect { grant ->
-                    val scenario = scenarioViewModel.getSmartScenario(grant.scenarioId)
-                    scenarioViewModel.setProjectionGrant(null)
+                    val scenario = scenarioViewModel.getSmartScenario(grant.target)
+                    if (!scenarioViewModel.consumeProjectionGrant(grant)) return@collect
                     clearProjectionRequest()
                     if (scenario != null) launchSmartScenario(grant.resultCode, grant.data, scenario)
                 }
@@ -231,7 +231,7 @@ class ScenarioActivity : ComponentActivity() {
             context = this,
             forceEntireScreen = scenarioViewModel.isEntireScreenCaptureForced(),
             onSuccess = { resultCode, data ->
-                scenarioViewModel.setProjectionGrant(ScenarioViewModel.ProjectionGrant(scenarioId, resultCode, data))
+                scenarioViewModel.storeProjectionGrant(scenarioId, resultCode, data)
             },
             onFailure = {
                 clearProjectionRequest()
