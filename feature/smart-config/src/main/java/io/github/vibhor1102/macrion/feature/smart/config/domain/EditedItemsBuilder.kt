@@ -20,41 +20,39 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Point
 import android.graphics.Rect
 import android.provider.Settings
 import androidx.annotation.ColorInt
-import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
-
-import io.github.vibhor1102.macrion.feature.smart.config.R
-import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.identifier.IdentifierCreator
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
-import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.Click.PositionType
+import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.core.domain.model.action.Notification
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
 import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
 import io.github.vibhor1102.macrion.core.domain.model.action.SetText
+import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
 import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
+import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
+import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
-import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
 
 class EditedItemsBuilder internal constructor(
     private val bitmapRepository: BitmapRepository,
@@ -67,13 +65,9 @@ class EditedItemsBuilder internal constructor(
     internal val actionsIdCreator = IdentifierCreator()
     private val intentExtrasIdCreator = IdentifierCreator()
     private val eventTogglesIdCreator = IdentifierCreator()
-    private val endConditionsIdCreator = IdentifierCreator()
-
-    /**
-     * Map of original condition list ids to copy condition ids.
-     * Will contain data only when creating an event from another one.
-     */
-    private val eventCopyConditionIdMap =  mutableMapOf<Identifier, Identifier>()
+    private val copier = DraftItemCopier(
+        eventsIdCreator, conditionsIdCreator, actionsIdCreator, intentExtrasIdCreator, eventTogglesIdCreator,
+    )
 
     /** Keep track of new images created during the edition session. */
     private val _newImageConditionsPaths: MutableList<String> = mutableListOf()
@@ -84,8 +78,6 @@ class EditedItemsBuilder internal constructor(
         conditionsIdCreator.resetIdCount()
         actionsIdCreator.resetIdCount()
         intentExtrasIdCreator.resetIdCount()
-        endConditionsIdCreator.resetIdCount()
-        eventCopyConditionIdMap.clear()
         _newImageConditionsPaths.clear()
     }
 
@@ -111,38 +103,6 @@ class EditedItemsBuilder internal constructor(
             conditions = mutableListOf(),
             actions = mutableListOf(),
         )
-
-    fun createNewImageEventFrom(from: ScreenEvent, scenarioId: Identifier = getEditedScenarioIdOrThrow()): ScreenEvent {
-        val eventId = eventsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = eventId,
-            scenarioId = scenarioId,
-            name = "" + from.name,
-            conditions = from.conditions.map { conditionOrig ->
-                val conditionCopy = createNewScreenConditionFrom(conditionOrig, eventId)
-                eventCopyConditionIdMap[conditionOrig.id] = conditionCopy.id
-                conditionCopy
-            },
-            actions = from.actions.map { createNewActionFrom(it, eventId) }
-        ).also { eventCopyConditionIdMap.clear() }
-    }
-
-    fun createNewTriggerEventFrom(from: TriggerEvent, scenarioId: Identifier = getEditedScenarioIdOrThrow()): TriggerEvent {
-        val eventId = eventsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = eventId,
-            scenarioId = scenarioId,
-            name = "" + from.name,
-            conditions = from.conditions.map { conditionOrig ->
-                val conditionCopy = createNewTriggerConditionFrom(conditionOrig, eventId)
-                eventCopyConditionIdMap[conditionOrig.id] = conditionCopy.id
-                conditionCopy
-            },
-            actions = from.actions.map { createNewActionFrom(it, eventId) }
-        ).also { eventCopyConditionIdMap.clear() }
-    }
 
     fun createNewColorCondition(context: Context, @ColorInt color: Int, detectionArea: Rect): ScreenCondition.Color {
         val id = conditionsIdCreator.generateNewIdentifier()
@@ -210,44 +170,6 @@ class EditedItemsBuilder internal constructor(
         )
     }
 
-    fun createNewScreenConditionFrom(condition: ScreenCondition, eventId: Identifier = getEditedEventIdOrThrow()): ScreenCondition =
-        when (condition) {
-            is ScreenCondition.Color -> createNewColorConditionFrom(condition, eventId)
-            is ScreenCondition.Image -> createNewImageConditionFrom(condition, eventId)
-            is ScreenCondition.Number -> createNewNumberConditionFrom(condition, eventId)
-            is ScreenCondition.Text -> createNewTextConditionFrom(condition, eventId)
-        }
-
-    private fun createNewColorConditionFrom(condition: ScreenCondition.Color, eventId: Identifier = getEditedEventIdOrThrow()): ScreenCondition.Color =
-        condition.copy(
-            id = conditionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + condition.name,
-        )
-
-    private fun createNewImageConditionFrom(condition: ScreenCondition.Image, eventId: Identifier = getEditedEventIdOrThrow()): ScreenCondition.Image =
-        condition.copy(
-            id = conditionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + condition.name,
-            path = "" + condition.path,
-        )
-
-    private fun createNewNumberConditionFrom(condition: ScreenCondition.Number, eventId: Identifier = getEditedEventIdOrThrow()): ScreenCondition.Number =
-        condition.copy(
-            id = conditionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + condition.name,
-        )
-
-    private fun createNewTextConditionFrom(condition: ScreenCondition.Text, eventId: Identifier = getEditedEventIdOrThrow()): ScreenCondition.Text =
-        condition.copy(
-            id = conditionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + condition.name,
-            text = "" + condition.text,
-        )
-
     fun createNewOnBroadcastReceived(context: Context): TriggerCondition.OnBroadcastReceived =
         TriggerCondition.OnBroadcastReceived(
             id = conditionsIdCreator.generateNewIdentifier(),
@@ -273,36 +195,6 @@ class EditedItemsBuilder internal constructor(
             name = defaultValues.conditionName(context),
             durationMs = 0,
             restartWhenReached = false,
-        )
-
-    fun createNewTriggerConditionFrom(condition: TriggerCondition, eventId: Identifier = getEditedEventIdOrThrow()): TriggerCondition =
-        when (condition) {
-            is TriggerCondition.OnBroadcastReceived -> createNewOnBroadcastReceivedFrom(condition, eventId)
-            is TriggerCondition.OnCounterCountReached -> createNewOnCounterReachedFrom(condition, eventId)
-            is TriggerCondition.OnTimerReached -> createNewOnTimerReachedFrom(condition, eventId)
-        }
-
-    private fun createNewOnBroadcastReceivedFrom(condition: TriggerCondition.OnBroadcastReceived, eventId: Identifier) =
-        condition.copy(
-            id = conditionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + condition.name,
-            intentAction = "" + condition.intentAction,
-        )
-
-    private fun createNewOnCounterReachedFrom(condition: TriggerCondition.OnCounterCountReached, eventId: Identifier) =
-        condition.copy(
-            id = conditionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + condition.name,
-            counterName = "" + condition.counterName,
-        )
-
-    private fun createNewOnTimerReachedFrom(condition: TriggerCondition.OnTimerReached, eventId: Identifier) =
-        condition.copy(
-            id = conditionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + condition.name,
         )
 
     fun createNewClick(context: Context): Click =
@@ -475,179 +367,14 @@ class EditedItemsBuilder internal constructor(
             priority = 0,
         )
 
-    fun createNewActionFrom(from: Action, eventId: Identifier = getEditedEventIdOrThrow()): Action = when (from) {
-        is Click -> createNewClickFrom(from, eventId)
-        is Swipe -> createNewSwipeFrom(from, eventId)
-        is Pause -> createNewPauseFrom(from, eventId)
-        is Intent -> createNewIntentFrom(from, eventId)
-        is ToggleEvent -> createNewToggleEventFrom(from, eventId)
-        is ChangeCounter -> createNewChangeCounterFrom(from, eventId)
-        is ExternalAction -> createNewExternalActionFrom(from, eventId)
-        is Notification -> createNewNotificationFrom(from, eventId)
-        is SystemAction -> createNewSystemActionFrom(from, eventId)
-        is SetText -> createNewSetTextFrom(from, eventId)
-        is PlaySound -> createNewPlaySoundFrom(from, eventId)
-        is CaptureScreenshot -> createNewCaptureScreenshotFrom(from, eventId)
-        is SplitAction -> createNewSplitActionFrom(from, eventId)
-    }
+    internal fun copyEvent(event: Event): Event =
+        copier.copyEvent(event, getEditedScenarioIdOrThrow())
 
-    private fun createNewSplitActionFrom(from: SplitAction, eventId: Identifier): SplitAction =
-        from.copy(
-            id = actionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + from.name,
-            subActions = from.subActions.map { createNewActionFrom(it, eventId) },
-        )
+    internal fun copyCondition(condition: Condition): Condition =
+        copier.copyCondition(condition, getEditedEventIdOrThrow())
 
-    private fun createNewClickFrom(from: Click, eventId: Identifier): Click {
-        val conditionId =
-            if (from.positionType == PositionType.ON_DETECTED_CONDITION) {
-                val mappedId = from.clickOnConditionId?.let { eventCopyConditionIdMap[it] }
-                mappedId ?: from.clickOnConditionId
-            } else null
-
-        return from.copy(
-            id = actionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + from.name,
-            clickOnConditionId = conditionId,
-        )
-    }
-
-    private fun createNewSwipeFrom(from: Swipe, eventId: Identifier): Swipe =
-        from.copy(
-            id = actionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + from.name,
-        )
-
-    private fun createNewPauseFrom(from: Pause, eventId: Identifier): Pause =
-        from.copy(
-            id = actionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + from.name,
-        )
-
-    private fun createNewIntentFrom(from: Intent, eventId: Identifier): Intent {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            intentAction = "" + from.intentAction,
-            componentName = from.componentName?.clone(),
-            extras = from.extras?.map { extra -> createNewIntentExtraFrom(extra, eventId) }
-        )
-    }
-
-    private fun createNewIntentExtraFrom(from: IntentExtra<out Any>, actionId: Identifier = getEditedActionIdOrThrow()): IntentExtra<out Any> =
-        from.copy(
-            id = intentExtrasIdCreator.generateNewIdentifier(),
-            actionId = actionId,
-            key = "" + from.key,
-        )
-
-    private fun createNewToggleEventFrom(from: ToggleEvent, eventId: Identifier): ToggleEvent {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        val eventsToggles = from.eventToggles.map { eventToggle ->
-            createEventToggleFrom(eventToggle, actionId)
-        }
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            eventToggles = eventsToggles,
-        )
-    }
-
-    private fun createEventToggleFrom(from: EventToggle, actionId: Identifier = getEditedActionIdOrThrow()): EventToggle =
-        from.copy(
-            id = eventTogglesIdCreator.generateNewIdentifier(),
-            actionId = actionId,
-        )
-
-    private fun createNewChangeCounterFrom(from: ChangeCounter, eventId: Identifier): ChangeCounter {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            operationValue = (from.operationValue as? CounterOperationValue.ConditionPosition)?.let {
-                it.copy(conditionId = eventCopyConditionIdMap[it.conditionId] ?: it.conditionId)
-            } ?: from.operationValue,
-            counterName = "" + from.counterName,
-        )
-    }
-
-    private fun createNewExternalActionFrom(from: ExternalAction, eventId: Identifier): ExternalAction =
-        from.copy(
-            id = actionsIdCreator.generateNewIdentifier(),
-            eventId = eventId,
-            name = "" + from.name,
-            externalActionName = "" + from.externalActionName,
-        )
-
-    private fun createNewNotificationFrom(from: Notification, eventId: Identifier): Notification {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            messageText = "" + from.messageText,
-        )
-    }
-
-    private fun createNewSystemActionFrom(from: SystemAction, eventId: Identifier): SystemAction {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            type = from.type,
-        )
-    }
-
-    private fun createNewSetTextFrom(from: SetText, eventId: Identifier): SetText {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            text = from.text,
-            validateInput = from.validateInput,
-        )
-    }
-
-    private fun createNewPlaySoundFrom(from: PlaySound, eventId: Identifier): PlaySound {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            soundUri = from.soundUri,
-            soundTitle = from.soundTitle,
-        )
-    }
-
-    private fun createNewCaptureScreenshotFrom(from: CaptureScreenshot, eventId: Identifier): CaptureScreenshot {
-        val actionId = actionsIdCreator.generateNewIdentifier()
-
-        return from.copy(
-            id = actionId,
-            eventId = eventId,
-            name = "" + from.name,
-            screenshotFolderUri = from.screenshotFolderUri,
-            screenshotFolderName = from.screenshotFolderName,
-        )
-    }
+    internal fun copyAction(action: Action): Action =
+        copier.copyAction(action, getEditedEventIdOrThrow())
 
     private fun getEditedScenarioIdOrThrow(): Identifier =
         editor.editedScenario.value?.id

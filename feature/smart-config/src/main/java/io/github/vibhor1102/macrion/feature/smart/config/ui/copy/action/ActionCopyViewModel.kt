@@ -119,7 +119,7 @@ class ActionCopyViewModel @Inject constructor(
     fun getActionsCopy(): List<Action> =
         uiState.value?.items?.mapNotNull { item ->
             if (item !is ActionCopyItem.ActionItem || !item.checked) return@mapNotNull null
-            item.uiAction.action.createCopy()
+            editionRepository.editedItemsBuilder.copyAction(item.uiAction.action)
         } ?: emptyList()
 
     fun actionCopyShouldWarnUser(copyActions: List<Action>): Boolean {
@@ -157,9 +157,6 @@ class ActionCopyViewModel @Inject constructor(
             editionRepository.upsertEditedAction()
         }
     }
-
-    private fun Action.createCopy(): Action =
-        editionRepository.editedItemsBuilder.createNewActionFrom(this)
 
     /** Creates copy items from a list of edited actions from this scenario. */
     private fun List<Action>.toCopyItems(context: Context, checked: Map<Identifier, ActionWithIndex>) = map { action ->

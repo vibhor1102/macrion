@@ -110,7 +110,7 @@ class EventCopyViewModel @Inject constructor(
             if (item !is EventCopyItem.EventItem || !item.checked) return@mapNotNull null
             item.uiEvent.event
         }.orEmpty()
-        return editionRepository.prepareCopy(selected.flatMap { it.conditions }) { selected.map { it.createCopy() } }
+        return editionRepository.prepareCopy(selected.flatMap { it.conditions }) { selected.map(editionRepository.editedItemsBuilder::copyEvent) }
     }
 
 
@@ -128,12 +128,6 @@ class EventCopyViewModel @Inject constructor(
             editionRepository.upsertEditedEvent()
         }
     }
-
-    private fun Event.createCopy(): Event =
-        when (this) {
-            is ScreenEvent -> editionRepository.editedItemsBuilder.createNewImageEventFrom(this)
-            is TriggerEvent -> editionRepository.editedItemsBuilder.createNewTriggerEventFrom(this)
-        }
 
     private fun List<Event>.toCopyItems(checked: Map<Identifier, Event>): List<EventCopyItem.EventItem> = map { event ->
         when (event) {

@@ -34,14 +34,13 @@ sealed class Condition : Identifiable, Completable {
 
     abstract fun hashCodeNoIds(): Int
 
-    @Suppress("USELESS_CAST") // Yet it is required by Android Studio
-    fun copyWithNewId(evtId: Identifier) = when (this) {
-        is TriggerCondition.OnBroadcastReceived -> (this as TriggerCondition.OnBroadcastReceived).copy(eventId = evtId)
-        is TriggerCondition.OnCounterCountReached -> (this as TriggerCondition.OnCounterCountReached).copy(eventId = evtId)
-        is TriggerCondition.OnTimerReached -> (this as TriggerCondition.OnTimerReached).copy(eventId = evtId)
-        is ScreenCondition.Color -> (this as ScreenCondition.Color).copy(eventId = evtId)
-        is ScreenCondition.Image -> (this as ScreenCondition.Image).copy(eventId = evtId)
-        is ScreenCondition.Number -> (this as ScreenCondition.Number).copy(eventId = evtId)
-        is ScreenCondition.Text -> (this as ScreenCondition.Text).copy(eventId = evtId)
+    fun copyForEvent(eventId: Identifier, id: Identifier = this.id): Condition = when (this) {
+        is TriggerCondition.OnBroadcastReceived -> copy(id = id, eventId = eventId)
+        is TriggerCondition.OnCounterCountReached -> copy(id = id, eventId = eventId)
+        is TriggerCondition.OnTimerReached -> copy(id = id, eventId = eventId)
+        is ScreenCondition.Color -> copy(id = id, eventId = eventId)
+        is ScreenCondition.Image -> copy(id = id, eventId = eventId)
+        is ScreenCondition.Number -> copy(id = id, eventId = eventId)
+        is ScreenCondition.Text -> copy(id = id, eventId = eventId)
     }
 }

@@ -135,7 +135,7 @@ class ConditionCopyViewModel @Inject constructor(
             if (item !is ConditionCopyItem.ConditionItem || !item.isChecked) return@mapNotNull null
             item.uiCondition.condition
         }.orEmpty()
-        return editionRepository.prepareCopy(selected) { selected.map { it.createCopy() } }
+        return editionRepository.prepareCopy(selected) { selected.map(editionRepository.editedItemsBuilder::copyCondition) }
     }
 
 
@@ -174,12 +174,6 @@ class ConditionCopyViewModel @Inject constructor(
             editionRepository.upsertEditedCondition()
         }
     }
-
-    private fun Condition.createCopy(): Condition =
-        when (this) {
-            is ScreenCondition -> editionRepository.editedItemsBuilder.createNewScreenConditionFrom(this)
-            is TriggerCondition -> editionRepository.editedItemsBuilder.createNewTriggerConditionFrom(this)
-        }
 
     private fun List<Condition>.toCopyItems(context: Context, checked: Map<Identifier, ConditionWithIndex>) = map { condition ->
         when (condition) {

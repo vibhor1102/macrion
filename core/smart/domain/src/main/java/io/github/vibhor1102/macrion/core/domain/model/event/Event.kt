@@ -56,7 +56,7 @@ sealed class Event: Identifiable, Completable {
     ): Event =
         when (this) {
             is ScreenEvent -> copy(id = id, scenarioId = scenarioId, name = name, conditionOperator = conditionOperator,
-                enabledOnStart = enabledOnStart, actions = actions, conditions = conditions as List<ScreenCondition.Image>)
+                enabledOnStart = enabledOnStart, actions = actions, conditions = conditions as List<ScreenCondition>)
             is TriggerEvent -> copy(id = id, scenarioId = scenarioId, name = name, conditionOperator = conditionOperator,
                 enabledOnStart = enabledOnStart, actions = actions, conditions = conditions as List<TriggerCondition>)
         }

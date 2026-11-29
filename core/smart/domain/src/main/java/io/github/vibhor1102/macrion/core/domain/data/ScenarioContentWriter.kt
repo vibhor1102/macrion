@@ -119,7 +119,7 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             currentEntities = database.conditionDao().getConditions(eventDbId),
             newItems = newConditions,
             mappingClosure = { condition ->
-                condition.copyWithNewId(evtId = Identifier(databaseId = eventDbId)).toEntity()
+                condition.copyForEvent(eventId = Identifier(databaseId = eventDbId)).toEntity()
             }
         )
         Log.d(TAG, "Conditions updater: $update")
