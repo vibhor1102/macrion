@@ -27,9 +27,10 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.mergeDetectedFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.validateBackupSchema
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.decodeFromStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
@@ -60,7 +61,9 @@ internal fun detectArchiveFormat(
 
                 val entryFormat = detectBackupEntryFormat(name)
                 archiveFormat = mergeDetectedFormat(archiveFormat, entryFormat)
-                val json = if (entryFormat != null && name.endsWith(".json")) zipStream.readJson() else null
+                val json = if (entryFormat != null && name.endsWith(".json")) {
+                    zipStream.checkingCancellation(context).readBackupJson()
+                } else null
 
                 if (json != null && entryFormat != null) {
                     if (name == MACRION_MANIFEST_FILE_NAME) {
@@ -111,15 +114,13 @@ private fun validateNativeManifest(manifest: JsonObject, allowFuture: Boolean) {
     }
 }
 
-private fun ZipInputStream.readJson(): JsonObject {
-    val bytes = readBytes()
-    return try {
-        Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: RuntimeException) {
-        throw MalformedBackupArchiveException()
-    }
+@OptIn(ExperimentalSerializationApi::class)
+private fun InputStream.readBackupJson(): JsonObject = try {
+    Json.decodeFromStream<JsonObject>(this)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: RuntimeException) {
+    throw MalformedBackupArchiveException()
 }
 
 /** Stop copying or decompressing at the next read after a backup operation is cancelled. */

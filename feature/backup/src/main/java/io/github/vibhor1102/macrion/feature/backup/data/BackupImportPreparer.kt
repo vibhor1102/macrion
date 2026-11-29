@@ -8,10 +8,12 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
 import java.io.File
 import java.util.UUID
 
+@OptIn(ExperimentalSerializationApi::class)
 internal class BackupImportPreparer(private val cacheDir: File, private val resolver: ContentResolver) {
     suspend fun prepare(uri: Uri): BackupImportPlan {
         val directory = File(cacheDir, "backup-review-${UUID.randomUUID()}")
@@ -39,7 +41,9 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                             val result = analyzer.analyze(json, entryFormat, name.startsWith("dumb-"))
                             issues += result.issues
                             scenarios[name] = result.json?.let { normalized ->
-                                File(directory, "scenario-${scenarios.size}.json").apply { writeText(normalized.toString()) }
+                                File(directory, "scenario-${scenarios.size}.json").apply {
+                                    outputStream().use { Json.encodeToStream(normalized, it) }
+                                }
                             }
                         }
                     }

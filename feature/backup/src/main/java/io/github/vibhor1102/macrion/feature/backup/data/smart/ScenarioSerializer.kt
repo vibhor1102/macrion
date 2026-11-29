@@ -33,8 +33,9 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.mapConditionPaths
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
-import kotlinx.serialization.json.jsonObject
 
 import java.io.InputStream
 import java.io.OutputStream
@@ -45,8 +46,6 @@ import java.io.OutputStream
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class ScenarioSerializer : ScenarioBackupSerializer<ScenarioBackup> {
-
-    private val json = Json { ignoreUnknownKeys = true }
 
     /**
      * Serialize a scenario.
@@ -71,7 +70,7 @@ internal class ScenarioSerializer : ScenarioBackupSerializer<ScenarioBackup> {
     override fun deserialize(jsonStream: InputStream, format: BackupArchiveFormat): ScenarioBackup? {
         Log.d(TAG, "Deserializing smart scenario")
 
-        val jsonBackup = json.parseToJsonElement(jsonStream.readBytes().toString(Charsets.UTF_8)).jsonObject
+        val jsonBackup = Json.decodeFromStream<JsonObject>(jsonStream)
         val declaredFormat = jsonBackup.getString("format")
         if (
             (format == BackupArchiveFormat.MACRION_NATIVE && declaredFormat != MACRION_FORMAT_NAME) ||

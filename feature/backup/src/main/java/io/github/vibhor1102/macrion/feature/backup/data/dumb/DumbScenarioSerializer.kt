@@ -49,8 +49,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
-import kotlinx.serialization.json.jsonObject
 
 import java.io.InputStream
 import java.io.OutputStream
@@ -80,7 +80,7 @@ internal class DumbScenarioSerializer : ScenarioBackupSerializer<DumbScenarioBac
     override fun deserialize(jsonStream: InputStream, format: BackupArchiveFormat): DumbScenarioBackup? {
         Log.d(TAG, "Deserializing dumb scenario")
 
-        val jsonBackup = Json.parseToJsonElement(jsonStream.readBytes().toString(Charsets.UTF_8)).jsonObject
+        val jsonBackup = Json.decodeFromStream<JsonObject>(jsonStream)
         val declaredFormat = jsonBackup.getString("format")
         if (
             (format == BackupArchiveFormat.MACRION_NATIVE && declaredFormat != MACRION_FORMAT_NAME) ||

@@ -5,6 +5,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FI
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.serialization.json.jsonPrimitive
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -18,6 +19,29 @@ class BackupArchiveDetectionTests {
             BackupArchiveFormat.MACRION_NATIVE,
             detectArchiveFormat(BackupZipFixtures.native),
         )
+    }
+
+    @Test
+    fun streamsUnicodeJsonWithoutConsumingTheNextZipEntry() {
+        val text = "猫🙂".repeat(8_192)
+        val archive = BackupZipFixtures.zip(
+            "12/12.json" to """{"version":23,"text":"$text"}""",
+            "dumb-56/56.json" to """{"version":1}""",
+        )
+        val entries = mutableListOf<String>()
+
+        val format = detectArchiveFormat(archive) { name, _, json ->
+            entries += name
+            if (name == "12/12.json") assertEquals(text, json?.get("text")?.jsonPrimitive?.content)
+        }
+
+        assertEquals(BackupArchiveFormat.KLICKR_COMPATIBLE, format)
+        assertEquals(listOf("12/12.json", "dumb-56/56.json"), entries)
+    }
+
+    @Test(expected = MalformedBackupArchiveException::class)
+    fun trailingJsonInAnEntryIsRejected() {
+        detectArchiveFormat(BackupZipFixtures.zip("12/12.json" to """{"version":23} {}"""))
     }
 
     @Test
