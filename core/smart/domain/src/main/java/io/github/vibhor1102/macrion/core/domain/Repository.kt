@@ -41,13 +41,11 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import kotlin.math.max
 
@@ -57,13 +55,10 @@ import kotlin.math.max
  * the application data folder.
  */
 internal class Repository @Inject internal constructor(
-    @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
+    @Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
     private val dataSource: ScenarioDataSource,
     private val bitmapRepository: BitmapRepository,
 ): IRepository {
-
-    private val coroutineScopeIo: CoroutineScope =
-        CoroutineScope(SupervisorJob() + ioDispatcher)
 
     override val scenarios: Flow<List<Scenario>>
         get() = dataSource.scenarios().mapList { it.toDomain() }
@@ -154,17 +149,12 @@ internal class Repository @Inject internal constructor(
         return dataSource.addCompleteScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)
     }
 
-    override fun addScenarioCopy(scenarioId: Long, copyName: String, onCopyCompleted: (Boolean) -> Unit) {
-        coroutineScopeIo.launch {
-            val (scenario, events, counters) = dataSource.getCompleteScenario(scenarioId)?.toDomain(cleanIds = true) ?: run {
-                onCopyCompleted(false)
-                return@launch
-            }
-
+    override suspend fun addScenarioCopy(scenarioId: Long, copyName: String): Long? =
+        withContext(ioDispatcher) {
+            val original = dataSource.getCompleteScenario(scenarioId) ?: return@withContext null
+            val (scenario, events, counters) = original.toDomain(cleanIds = true)
             dataSource.addCompleteScenario(scenario.copy(name = copyName), events, counters, ::clearRemovedConditionsBitmaps)
-            onCopyCompleted(true)
         }
-    }
 
     override suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean =
         dataSource.updateScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)

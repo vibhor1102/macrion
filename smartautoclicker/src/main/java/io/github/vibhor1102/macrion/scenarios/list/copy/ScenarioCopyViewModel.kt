@@ -16,66 +16,69 @@
  */
 package io.github.vibhor1102.macrion.scenarios.list.copy
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
-import io.github.vibhor1102.macrion.core.base.di.Dispatcher
-import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
-import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
-
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.flow.Flow
+import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class ScenarioCopyViewModel @Inject constructor(
-    @param:Dispatcher(Main) private val mainDispatcher: CoroutineDispatcher,
     private val smartRepository: IRepository,
-    private val dumbRepository: DumbRepository,
+    private val dumbRepository: IDumbRepository,
 ) : ViewModel() {
 
-    private val _copyName: MutableStateFlow<String?> = MutableStateFlow(null)
-    val copyName: StateFlow<String?> = _copyName.asStateFlow()
-    val copyNameError: Flow<Boolean> = _copyName
-        .map { it.isNullOrEmpty() }
+    private val _state = MutableStateFlow(ScenarioCopyState())
+    internal val state = _state.asStateFlow()
 
-    fun initializeCopyName(name: String) {
-        if (_copyName.value == null) _copyName.value = name
+    fun open(defaultName: String): Boolean {
+        if (_state.value.status == CopyStatus.Copying) return false
+        _state.value = ScenarioCopyState(name = defaultName)
+        return true
     }
 
     fun setCopyName(name: String) {
-        _copyName.value = name
+        if (_state.value.status == CopyStatus.Copying) return
+        _state.value = ScenarioCopyState(name = name)
     }
 
-    fun reset() {
-        _copyName.value = null
-    }
+    fun copyScenario(scenarioId: Long, isSmart: Boolean) {
+        val current = _state.value
+        if (!current.canSubmit) return
+        _state.value = current.copy(status = CopyStatus.Copying)
 
-    fun copyScenario(scenarioId: Long, isSmart: Boolean, onCompleted: () -> Unit) {
-        val name = _copyName.value
-        if (name.isNullOrEmpty()) return
-
-        if (isSmart) {
-            smartRepository.addScenarioCopy(scenarioId, name) { onSuccess ->
-                viewModelScope.launch(mainDispatcher) {
-                    onCompleted()
-                }
+        viewModelScope.launch {
+            val name = current.name.trim()
+            val copyId = try {
+                if (isSmart) smartRepository.addScenarioCopy(scenarioId, name)
+                else dumbRepository.addDumbScenarioCopy(scenarioId, name)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not copy scenario $scenarioId", error)
+                null
             }
-
-            return
-        }
-
-        dumbRepository.addDumbScenarioCopy(scenarioId, name) {
-            viewModelScope.launch(mainDispatcher) {
-                onCompleted()
-            }
+            val result = if (copyId == null) CopyStatus.Failed else CopyStatus.Copied
+            _state.value = current.copy(status = result)
         }
     }
 }
+
+internal data class ScenarioCopyState(
+    val name: String = "",
+    val status: CopyStatus = CopyStatus.Ready,
+) {
+    val canSubmit: Boolean
+        get() = name.isNotBlank() && (status == CopyStatus.Ready || status == CopyStatus.Failed)
+}
+
+internal enum class CopyStatus { Ready, Copying, Failed, Copied }
+
+private const val TAG = "ScenarioCopyViewModel"

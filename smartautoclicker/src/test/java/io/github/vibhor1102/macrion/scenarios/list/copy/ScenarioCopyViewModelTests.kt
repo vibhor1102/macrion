@@ -2,28 +2,68 @@
 package io.github.vibhor1102.macrion.scenarios.list.copy
 
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScenarioCopyViewModelTests {
 
+    private val smartRepository = mockk<IRepository>()
+    private val dumbRepository = mockk<IDumbRepository>()
+    private val viewModel = ScenarioCopyViewModel(smartRepository, dumbRepository)
+
     @Test
-    fun initializeCopyName_whenAlreadyEdited_preservesEditedName() {
-        val viewModel = ScenarioCopyViewModel(
-            mainDispatcher = UnconfinedTestDispatcher(),
-            smartRepository = mockk<IRepository>(),
-            dumbRepository = mockk<DumbRepository>(),
-        )
-        viewModel.initializeCopyName("Default copy")
-        viewModel.setCopyName("My copy")
+    fun smartCopyFailureKeepsNameAndCanRetry() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            coEvery { smartRepository.addScenarioCopy(3, "My copy") } returnsMany listOf(null, 12L)
+            viewModel.open("Default name")
+            viewModel.setCopyName("My copy")
 
-        viewModel.initializeCopyName("Default copy")
+            viewModel.copyScenario(3, isSmart = true)
+            advanceUntilIdle()
+            assertEquals(ScenarioCopyState("My copy", CopyStatus.Failed), viewModel.state.value)
 
-        assertEquals("My copy", viewModel.copyName.value)
+            viewModel.copyScenario(3, isSmart = true)
+            advanceUntilIdle()
+            assertEquals(ScenarioCopyState("My copy", CopyStatus.Copied), viewModel.state.value)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun simpleCopyRejectsDuplicateSubmissionAndReportsFailure() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val result = CompletableDeferred<Long?>()
+            coEvery { dumbRepository.addDumbScenarioCopy(7, "Simple copy") } coAnswers { result.await() }
+            viewModel.open("Simple copy")
+
+            viewModel.copyScenario(7, isSmart = false)
+            assertEquals(CopyStatus.Copying, viewModel.state.value.status)
+            viewModel.copyScenario(7, isSmart = false)
+            assertFalse(viewModel.open("Another scenario"))
+            result.complete(null)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { dumbRepository.addDumbScenarioCopy(7, "Simple copy") }
+            assertEquals(ScenarioCopyState("Simple copy", CopyStatus.Failed), viewModel.state.value)
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }

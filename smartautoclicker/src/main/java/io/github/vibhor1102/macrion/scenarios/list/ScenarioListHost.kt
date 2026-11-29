@@ -179,7 +179,6 @@ class ScenarioListHost(
                             ScenarioCopyDialog(
                                 scenarioId = currentDialog.item.getScenarioId(),
                                 isSmart = currentDialog.item is ScenarioListUiState.Item.ScenarioItem.Valid.Smart,
-                                defaultName = currentDialog.item.displayName,
                                 viewModel = scenarioCopyViewModel,
                                 onDismiss = ::dismissActiveDialog,
                             )
@@ -400,7 +399,9 @@ class ScenarioListHost(
     }
 
     private fun showCopyScenarioDialog(scenarioItem: ScenarioListUiState.Item.ScenarioItem.Valid) {
-        activeDialog = ActiveScenarioDialog.Copy(scenarioItem)
+        if (scenarioCopyViewModel.open(scenarioItem.displayName)) {
+            activeDialog = ActiveScenarioDialog.Copy(scenarioItem)
+        }
     }
 
     private fun startSettingsActivity() {
