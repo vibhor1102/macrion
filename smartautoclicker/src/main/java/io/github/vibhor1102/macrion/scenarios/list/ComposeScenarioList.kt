@@ -36,8 +36,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.scenarios.list.adapter.ScenarioListItem
-import io.github.vibhor1102.macrion.scenarios.list.adapter.ScenarioSortControls
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 
 @OptIn(ExperimentalMaterial3Api::class)

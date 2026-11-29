@@ -1,5 +1,5 @@
 /* Copyright (C) 2024 Kevin Buzeau; Copyright (C) 2026 Vibhor Goel */
-package io.github.vibhor1102.macrion.scenarios.list.adapter
+package io.github.vibhor1102.macrion.scenarios.list
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
