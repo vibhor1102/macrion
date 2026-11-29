@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 
 import java.io.IOException
+import kotlin.enums.enumEntries
 
 class PreferencesDataStore(
     context: Context,
@@ -74,8 +75,10 @@ class PreferencesDataStore(
         }
 }
 
-inline fun <reified T : Enum<T>> Preferences.getEnum(key: Preferences.Key<String>): T? =
-    get(key)?.let { stringValue -> enumValueOf<T>(stringValue) }
+inline fun <reified T : Enum<T>> Preferences.getEnum(key: Preferences.Key<String>): T? {
+    val stored = get(key) ?: return null
+    return enumEntries<T>().firstOrNull { it.name == stored }
+}
 
 inline fun <reified T : Enum<T>> MutablePreferences.setEnum(key: Preferences.Key<String>, value: T) =
     set(key, value.name)

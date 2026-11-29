@@ -88,7 +88,6 @@ internal class SettingsDataSource @Inject constructor(
             context = context,
             dispatcher = ioDispatcher,
             fileName = PREFERENCES_FILE_NAME,
-            migrations = listOf(LegacySettingsMigration(context, ioDispatcher))
         )
 
     internal fun showOverlaysOnLockScreen(): Flow<Boolean> = dataStore.data.map {

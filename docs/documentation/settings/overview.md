@@ -32,20 +32,14 @@ When **Show Scenarios filters** is enabled, the main dashboard exposes quick-fil
 ### Sort Criteria
 - **Name**: Alphabetical sorting by scenario name (A–Z or Z–A).
 - **Last Used**: Orders scenarios by their most recent execution timestamp.
-- **Date Created**: Orders scenarios by original creation date.
+- **Most Used**: Orders scenarios by their saved usage count.
 - **Inverted Order**: Reverses any of the above sort criteria.
 
 ---
 
-## Internal Storage & Migration Architecture
+## Preference Storage
 
-Macrion stores all configuration keys within the `settings` Preferences DataStore namespace. 
-
-### Backward Compatibility & Migration
-When upgrading from older versions or migrating historical Klick'r configurations:
-1. `LegacySettingsMigration` executes on the IO dispatcher before preferences are first read.
-2. Legacy `SharedPreferences` keys are read, mapped to their modern DataStore counterparts, and automatically committed.
-3. The legacy preference file is safely cleaned up once migration succeeds.
+Macrion stores general preferences in the `settings` DataStore and the scenario sort and visibility options in the `scenario_sort` DataStore. If a saved sort mode is unknown to this version, Macrion displays scenarios by name and keeps the saved value until you select another mode.
 
 ---
 
