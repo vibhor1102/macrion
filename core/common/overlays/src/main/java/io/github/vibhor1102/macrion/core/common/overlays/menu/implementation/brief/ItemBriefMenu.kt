@@ -47,7 +47,7 @@ abstract class ItemBriefMenu(
 
 
     /** The view binding for the position selector. */
-    protected lateinit var briefViewBinding: ItemsBriefOverlayViewBinding
+    protected lateinit var briefViewBinding: ItemBriefOverlayView
     /** Items currently displayed by the Compose carousel. */
     private var briefItems: List<ItemBrief> = emptyList()
     /** No item is focused until the list is populated, matching the former snap helper. */
@@ -56,7 +56,7 @@ abstract class ItemBriefMenu(
         EntryPoints.get(context.applicationContext, OverlaysEntryPoint::class.java).settingsRepository()
     }
 
-    protected open fun onOverlayViewCreated(binding: ItemsBriefOverlayViewBinding): Unit = Unit
+    protected open fun onOverlayViewCreated(binding: ItemBriefOverlayView): Unit = Unit
 
     @androidx.compose.runtime.Composable
     protected abstract fun ItemBriefContent(item: ItemBrief, orientation: Int, onClick: () -> Unit)
@@ -74,7 +74,7 @@ abstract class ItemBriefMenu(
     protected abstract fun onDeleteItemClicked(index: Int)
 
     override fun onCreateOverlayView(): View {
-        briefViewBinding = ItemsBriefOverlayViewBinding.inflate(
+        briefViewBinding = ItemBriefOverlayView.inflate(
             inflater = context.getSystemService(LayoutInflater::class.java),
             orientation = displayConfigManager.displayConfig.orientation,
             displayConfig = displayConfigManager.displayConfig,

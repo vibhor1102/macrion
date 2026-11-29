@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ItemBriefMenuFocusTest {
-    private val binding = mockk<ItemsBriefOverlayViewBinding>(relaxed = true)
+    private val binding = mockk<ItemBriefOverlayView>(relaxed = true)
     private lateinit var controls: ItemBriefControlsState
     private val a = item(1)
     private val b = item(2)
@@ -187,7 +187,7 @@ class ItemBriefMenuFocusTest {
     private fun item(id: Long) = ItemBrief(Identifier(databaseId = id), "Action $id")
 
     // No Compose pager is attached: list updates must synchronize focus on their own.
-    private class TestMenu(binding: ItemsBriefOverlayViewBinding, initialIndex: Int) : ItemBriefMenu(
+    private class TestMenu(binding: ItemBriefOverlayView, initialIndex: Int) : ItemBriefMenu(
         noItemText = R.string.item_brief_items_count_port,
         initialItemIndex = initialIndex,
     ) {
