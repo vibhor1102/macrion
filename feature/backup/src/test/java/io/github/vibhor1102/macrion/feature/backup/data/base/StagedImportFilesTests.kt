@@ -2,7 +2,6 @@ package io.github.vibhor1102.macrion.feature.backup.data.base
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -31,12 +30,13 @@ class StagedImportFilesTests {
     fun identicalExistingFileIsAccepted() {
         val staging = temporaryFolder.newFolder("staging")
         val destination = temporaryFolder.newFolder("destination")
-        staging.resolve("shared.png").writeBytes(byteArrayOf(1, 2, 3))
-        destination.resolve("shared.png").writeBytes(byteArrayOf(1, 2, 3))
+        val contents = ByteArray(DEFAULT_BUFFER_SIZE * 2 + 1) { index -> index.toByte() }
+        staging.resolve("shared.png").writeBytes(contents)
+        destination.resolve("shared.png").writeBytes(contents)
 
         commitStagedFiles(staging, destination, listOf("shared.png"))
 
-        assertTrue(destination.resolve("shared.png").exists())
+        assertArrayEquals(contents, destination.resolve("shared.png").readBytes())
     }
 
     @Test(expected = IOException::class)
@@ -44,14 +44,16 @@ class StagedImportFilesTests {
         val staging = temporaryFolder.newFolder("staging")
         val destination = temporaryFolder.newFolder("destination")
         staging.resolve("new.png").writeBytes(byteArrayOf(1))
-        staging.resolve("conflict.png").writeBytes(byteArrayOf(2))
-        destination.resolve("conflict.png").writeBytes(byteArrayOf(3))
+        val original = ByteArray(DEFAULT_BUFFER_SIZE * 2 + 1)
+        val changed = original.copyOf().apply { this[lastIndex] = 1 }
+        staging.resolve("conflict.png").writeBytes(changed)
+        destination.resolve("conflict.png").writeBytes(original)
 
         try {
             commitStagedFiles(staging, destination, listOf("new.png", "conflict.png"))
         } finally {
             assertFalse(destination.resolve("new.png").exists())
-            assertArrayEquals(byteArrayOf(3), destination.resolve("conflict.png").readBytes())
+            assertArrayEquals(original, destination.resolve("conflict.png").readBytes())
         }
     }
 
