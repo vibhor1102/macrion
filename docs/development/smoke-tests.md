@@ -6,7 +6,7 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 ## Next pass
 
-Run these checks on a build that includes the capture recovery, scenario startup, and backup image restore changes.
+Run these checks on a build that includes capture recovery, scenario startup, and coordinated condition-image cleanup during backup restore.
 
 - Start and stop `Final QA Simple` or another disposable Simple scenario through the floating toolbar. Expand its scenario card, verify the saved action, and locate the Play button on that expanded card before tapping it.
 - Start Smart detection and stop playback. Rotate on a screen that supports landscape, confirm the display changes orientation, and verify detection still runs after returning to portrait. If Android exposes an end-sharing control, use it, then grant capture again from the toolbar and confirm the same Smart scenario detects the saved image.
