@@ -119,16 +119,14 @@ internal class ScenarioProcessor(
             return
         }
 
+        processingState.snapshotPendingBroadcasts()
+
         // Handle all trigger events enabled during previous processing
         if (!processingState.areAllTriggerEventsDisabled()) {
             progressListener?.onEventsListProcessingStarted(EventType.Trigger)
             processTriggerEvents()
             progressListener?.onEventsProcessingCompleted(EventType.Trigger)
         }
-
-        // Reset any values that needs to be reset for each iteration
-        // After the triggers to let them handle changes, before the image processing to start capturing values before
-        processingState.clearIterationState()
 
         if (canDispatchGesture?.invoke() == false) return
 

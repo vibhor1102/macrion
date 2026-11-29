@@ -58,9 +58,7 @@ internal class ProcessingState(
         conditionLimitersState.clearConditionLimitersState()
     }
 
-    fun clearIterationState() {
-        broadcastsState.clearReceivedBroadcast()
-    }
+    fun snapshotPendingBroadcasts() = broadcastsState.snapshotPendingActions()
 
     private fun onEventEnabled(event: Event) {
         event.conditions.forEach { condition ->

@@ -16,8 +16,11 @@
  */
 package io.github.vibhor1102.macrion.core.processing.tests.processor
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
@@ -53,6 +56,7 @@ import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
@@ -545,6 +549,45 @@ class ProcessingTests {
 
         // Then: condition is checked on both frames — the expired cooldown does not block the second frame
         mockProcessingListener.verifyImageConditionProcessed(testCondition, true, processedCount = 2)
+    }
+
+    @Test
+    fun `Broadcast delivered during trigger processing is handled on the next frame`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenarioId = testsData.newScenarioId()
+        val eventId = testsData.newEventId()
+        val action = "io.github.vibhor1102.macrion.test.BROADCAST"
+        val condition = TriggerCondition.OnBroadcastReceived(
+            id = Identifier(databaseId = 1), eventId = eventId, name = "Broadcast", intentAction = action,
+        )
+        val event = testsData.newTestTriggerEvent(
+            eventId, scenarioId, conditions = listOf(condition), actions = listOf(testsData.newPauseAction(eventId)),
+        )
+        scenarioProcessor = createScenarioProcessor(testsData.newTestScenario(scenarioId, triggerEvents = listOf(event)))
+        val frame = testsData.newMockedScreenBitmap()
+        var delivered = false
+        doAnswer {
+            if (!delivered) {
+                delivered = true
+                context.sendBroadcast(Intent(action))
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        }.`when`(mockProcessingListener).onEventProcessingCompleted(eq(event), eq(false), any())
+        scenarioProcessor.onScenarioStart(context)
+
+        try {
+            scenarioProcessor.process(frame)
+            scenarioProcessor.process(frame)
+            scenarioProcessor.process(frame)
+
+            inOrder(mockProcessingListener).apply {
+                verify(mockProcessingListener).onEventProcessingCompleted(eq(event), eq(false), any())
+                verify(mockProcessingListener).onEventProcessingCompleted(eq(event), eq(true), any())
+                verify(mockProcessingListener).onEventProcessingCompleted(eq(event), eq(false), any())
+            }
+        } finally {
+            scenarioProcessor.onScenarioEnd()
+        }
     }
 
     @Test

@@ -24,8 +24,6 @@ import io.github.vibhor1102.macrion.core.base.SafeBroadcastReceiver
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 
-import java.util.concurrent.ConcurrentHashMap
-
 interface IBroadcastsState {
     fun isBroadcastReceived(condition: TriggerCondition.OnBroadcastReceived): Boolean
 }
@@ -34,44 +32,53 @@ internal class BroadcastsState(
     triggerEvents: List<TriggerEvent>,
 ): IBroadcastsState {
 
-    private val broadcastsState: ConcurrentHashMap<String, Boolean> = ConcurrentHashMap<String, Boolean>().apply {
+    private val monitoredActions: Set<String> = buildSet {
         triggerEvents.forEach { triggerEvent ->
             triggerEvent.conditions.forEach { triggerCondition ->
                 if (triggerCondition is TriggerCondition.OnBroadcastReceived) {
-                    put(triggerCondition.intentAction, false)
+                    add(triggerCondition.intentAction)
                 }
             }
         }
     }
 
+    private val pendingLock = Any()
+    private var pendingActions = mutableSetOf<String>()
+    private var actionsForIteration = emptySet<String>()
+
     private val broadcastFilter: IntentFilter = IntentFilter().apply {
-        broadcastsState.keys.forEach(::addAction)
+        monitoredActions.forEach(::addAction)
     }
 
     private val broadcastReceiver = object : SafeBroadcastReceiver(broadcastFilter) {
         override fun onReceive(context: Context?, intent: Intent?) {
-            intent?.action?.let { intentAction ->
-                broadcastsState[intentAction] = true
-            }
+            val action = intent?.action ?: return
+            if (action !in monitoredActions) return
+            synchronized(pendingLock) { pendingActions.add(action) }
         }
     }
 
     fun onProcessingStarted(context: Context) {
-        if (broadcastsState.isEmpty()) return
+        if (monitoredActions.isEmpty()) return
         broadcastReceiver.register(context)
     }
 
     fun onProcessingStopped() {
-        if (broadcastsState.isEmpty()) return
+        if (monitoredActions.isEmpty()) return
         broadcastReceiver.unregister()
+        synchronized(pendingLock) { pendingActions.clear() }
+        actionsForIteration = emptySet()
     }
 
     override fun isBroadcastReceived(condition: TriggerCondition.OnBroadcastReceived): Boolean =
-        broadcastsState[condition.intentAction] ?: false
+        condition.intentAction in actionsForIteration
 
-    fun clearReceivedBroadcast() {
-        broadcastsState.keys.forEach { key ->
-            broadcastsState[key] = false
+    /** All triggers in one iteration see the same broadcasts. New arrivals are held for the next iteration. */
+    fun snapshotPendingActions() {
+        if (monitoredActions.isEmpty()) return
+        actionsForIteration = synchronized(pendingLock) {
+            if (pendingActions.isEmpty()) emptySet()
+            else pendingActions.also { pendingActions = mutableSetOf() }
         }
     }
 }
