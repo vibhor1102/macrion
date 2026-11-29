@@ -6,6 +6,14 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 ## Next pass
 
+Run these checks on a build that includes the screen capture, Simple editor, and backup review changes.
+
+- Copy a multi-touch action into another Simple scenario. Reopen the copy and verify each stroke is present. Reorder or rename strokes within a disposable group, save, then verify the other group's strokes are unchanged.
+- Start Smart detection and stop playback. End screen sharing, grant capture again from the toolbar, and confirm the same Smart scenario detects the saved image.
+- Export and restore a disposable Smart scenario. Confirm its condition thumbnail appears when expanded in the scenario list and reopened in the editor. If timing permits, cancel a separate import during analysis and confirm its disposable scenario was never added.
+
+## Checks running on 52d496ba4
+
 - Create a disposable Simple scenario with a Wait action and a disposable Smart scenario with an image condition and a Wait action. Reopen both, then copy them and verify their names and contents. Confirm the Smart copy can start and stop through the overlay.
 - Capture the same static area in a new Smart draft and discard the draft. Run the saved scenario again and confirm its original image still matches.
 - Export the disposable fixtures to a Macrion ZIP. Cancel an import during analysis if the prompt stays open long enough, then import the ZIP again and confirm both fixtures are restored. Verify an action and the Smart image thumbnail.
@@ -15,3 +23,4 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 | Started (UTC) | Build | Result |
 | --- | --- | --- |
 | 2026-11-29 07:09:12 | `fd3719c3b` | Passed Simple editing and playback, Smart image detection, and native ZIP round-trip. Evidence and report are under `.gradle/emulator-qa/tech-debt-final/`. |
+| 2026-11-29 12:09:39 | `52d496ba4` | Running on `emulator-5554` in a separate Hydrogen thread. Evidence and report will be under `.gradle/emulator-qa/tech-debt-52d496ba4/`. |

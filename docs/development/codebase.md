@@ -22,4 +22,4 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 
 Host-side tests live beside the code they exercise in `src/test`. Start with the module in the table, then check its direct callers when a contract changes. Use the [deployment helper](../../scripts/DEPLOY_DEBUG.md) for local focused tests and the Android emulator.
 
-The Room schemas, preference keys, and ZIP entry names and versions describe data users already have. Treat changes to any of them as compatibility work. Backup fixtures cover both Macrion and Klick’r archives. Use them when changing serialization and import behavior.
+The Room schemas, preference keys, and ZIP entry names and versions describe data users already have. Treat changes to any of them as compatibility work. The backup tests generate Macrion and Klick’r archives and check them against independent readers. [Historical fixture coverage](maintenance-notes.md) lists the released-app archives still needed.
