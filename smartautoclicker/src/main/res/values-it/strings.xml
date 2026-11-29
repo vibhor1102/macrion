@@ -271,4 +271,6 @@
 
     <string name="settings_lock_screen_overlays_title">Mostra nella schermata di blocco</string>
     <string name="settings_lock_screen_overlays_desc">Mantieni il menù fluttuante visibile quando il dispositivo è bloccato.</string>
+    <string name="scenario_creation_error">Impossibile creare lo scenario. Riprova.</string>
+    <string name="scenario_copy_error">Impossibile copiare lo scenario. Riprova.</string>
 </resources>

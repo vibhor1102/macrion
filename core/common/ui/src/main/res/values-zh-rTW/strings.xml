@@ -86,4 +86,5 @@
     <string name="condition_operator_and">且</string>
     <string name="condition_operator_or">或</string>
     <string name="message_gesture_execution_paused">未確認觸控手勢。情境已暫停。</string>
+    <string name="error_dialog_message_scenario_saving">由於內部錯誤，情境無法保存。要繼續編輯還是放棄所有更改？</string>
 </resources>

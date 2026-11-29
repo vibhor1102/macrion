@@ -375,7 +375,6 @@
     <string name="warning_dialog_message_condition_delete_associated_action">Esta condição tem uma ou mais ações que se referem a ela. Excluir esta condição excluirá as ações associadas também.\nVocê tem certeza?</string>
     <string name="warning_dialog_message_close_without_saving">Você tem modificações não salvas, deseja descartá-las?</string>
 
-    <string name="error_dialog_message_scenario_saving">Seu cenário não pode ser salvo devido a um erro interno.\nVocê deseja modificar ou cancelar todas as suas alterações?</string>
     <string name="error_dialog_message_error_native_lib">Macrion está instalado incorretamente e não pode iniciar a detecção.\n\nSe você instalou de uma loja de aplicativos legítima, por favor, contate-nos no GitHub, pois isso ajudará a resolver esse problema.</string>
     <string name="error_dialog_message_screen_capture_unsupported">A tela do seu dispositivo não pode ser lida pelo Macrion devido a uma limitação do driver gráfico.\n\nInfelizmente, esta é uma restrição de hardware que não pode ser contornada. Por favor, entre em contato conosco no GitHub com o modelo do seu dispositivo para que possamos acompanhar os dispositivos afetados.</string>
 
@@ -654,4 +653,5 @@
     <string name="coordinate_top">Superior</string>
     <string name="coordinate_bottom">Inferior</string>
     <string name="toast_capture_requires_entire_screen">A captura foi interrompida porque a área compartilhada mudou. Permita capturar a tela inteira para continuar.</string>
+    <string name="toast_condition_image_save_failed">Não foi possível salvar a condição de imagem. Tente novamente.</string>
 </resources>

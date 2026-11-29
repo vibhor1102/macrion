@@ -268,7 +268,7 @@ class DumbMainMenu(
             if (!overlayManager.isCurrentOverlay(this)) return@saveEditions
             val errorDialog = context.createMacrionMessageDialog(
                 title = io.github.vibhor1102.macrion.core.ui.R.string.dialog_overlay_title_warning,
-                message = R.string.error_dialog_message_simple_scenario_saving,
+                message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,
                 confirmLabel = R.string.split_keep_editing,
                 cancelLabel = R.string.split_discard_confirm,
                 onConfirm = reopenEditor,

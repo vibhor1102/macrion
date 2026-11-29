@@ -164,4 +164,5 @@
         <item quantity="many">%d da configurare</item>
     </plurals>
     <string name="message_gesture_execution_paused">Gesto tattile non confermato. Scenario in pausa.</string>
+    <string name="error_dialog_message_scenario_saving">Il tuo scenario non può essere salvato a causa di un errore interno. \nVuoi modificarlo o annullare tutte le tue modifiche?</string>
 </resources>

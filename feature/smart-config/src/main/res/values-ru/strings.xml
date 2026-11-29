@@ -345,7 +345,6 @@
     <string name="warning_dialog_message_event_delete_associated_action">На это событие ссылаются одно или несколько действий. При удалении события связанные действия также будут удалены.\nВы уверены?</string>
     <string name="warning_dialog_message_condition_delete_associated_action">На это условие ссылаются одно или несколько действий. При удалении условия связанные действия также будут удалены.\nВы уверены?</string>
     <string name="warning_dialog_message_close_without_saving">У вас есть несохраненные изменения. Хотите их удалить?</string>
-    <string name="error_dialog_message_scenario_saving">Ваш сценарий не может быть сохранён из-за внутренней ошибки.\nХотите изменить его или отменить все изменения?</string>
     <string name="error_dialog_message_error_native_lib">Macrion установлен неправильно и не может запустить обнаружение.\n\nЕсли вы установили его из официального магазина приложений, свяжитесь с нами на GitHub — это поможет исправить проблему.</string>
     <string name="error_dialog_message_screen_capture_unsupported">Экран вашего устройства не может быть прочитан Macrion из-за ограничения графического драйвера.\n\nК сожалению, это аппаратное ограничение, которое невозможно обойти. Пожалуйста, свяжитесь с нами на GitHub, указав модель вашего устройства, чтобы мы могли отслеживать затронутые устройства.</string>
     <string name="content_desc_event_state">Состояние события</string>
@@ -566,4 +565,5 @@
     <string name="coordinate_top">Сверху</string>
     <string name="coordinate_bottom">Снизу</string>
     <string name="toast_capture_requires_entire_screen">Захват экрана остановлен из-за изменения области трансляции. Для продолжения разрешите захват всего экрана.</string>
+    <string name="toast_condition_image_save_failed">Не удалось сохранить условие изображения. Попробуйте ещё раз.</string>
 </resources>

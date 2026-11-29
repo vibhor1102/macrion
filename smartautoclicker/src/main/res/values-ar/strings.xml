@@ -301,4 +301,6 @@
 
     <string name="settings_lock_screen_overlays_title">الإظهار على شاشة القفل</string>
     <string name="settings_lock_screen_overlays_desc">إبقاء القائمة العائمة مرئية عندما يكون الجهاز مقفلاً.</string>
+    <string name="scenario_creation_error">تعذّر إنشاء السيناريو. حاول مرة أخرى.</string>
+    <string name="scenario_copy_error">تعذّر نسخ السيناريو. حاول مرة أخرى.</string>
 </resources>

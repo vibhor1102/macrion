@@ -366,7 +366,6 @@
     <string name="warning_dialog_message_close_without_saving">У вас є незбережені зміни, чи хочете ви їх відкинути?</string>
 
 
-    <string name="error_dialog_message_scenario_saving">Ваш сценарій не може бути збережений через внутрішню помилку.\nЧи хочете ви змінити його або скасувати всі ваші зміни?</string>
     <string name="error_dialog_message_error_native_lib">Macrion встановлено неправильно і не може запустити виявлення.\n\nЯкщо ви встановили його з легітимного магазину додатків, будь ласка, зв\'яжіться з нами на GitHub, оскільки це допоможе нам виправити цю проблему.</string>
     <string name="error_dialog_message_screen_capture_unsupported">Екран вашого пристрою не може бути зчитаний Macrion через обмеження графічного драйвера.\n\nНа жаль, це апаратне обмеження, яке неможливо обійти. Будь ласка, зв\'яжіться з нами на GitHub із зазначенням моделі вашого пристрою, щоб ми могли відстежувати уражені пристрої.</string>
 
@@ -669,4 +668,5 @@
     <string name="coordinate_top">Вгорі</string>
     <string name="coordinate_bottom">Внизу</string>
     <string name="toast_capture_requires_entire_screen">Захоплення екрана припинено, оскільки змінилася область трансляції. Щоб продовжити, дозвольте захоплення всього екрана.</string>
+    <string name="toast_condition_image_save_failed">Не вдалося зберегти умову зображення. Спробуйте ще раз.</string>
 </resources>

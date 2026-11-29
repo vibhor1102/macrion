@@ -272,4 +272,6 @@
 
     <string name="settings_lock_screen_overlays_title">Mostrar en la pantalla de bloqueo</string>
     <string name="settings_lock_screen_overlays_desc">Mantener el menú flotante visible cuando el dispositivo está bloqueado.</string>
+    <string name="scenario_creation_error">No se pudo crear el escenario. Inténtalo de nuevo.</string>
+    <string name="scenario_copy_error">No se pudo copiar el escenario. Inténtalo de nuevo.</string>
 </resources>

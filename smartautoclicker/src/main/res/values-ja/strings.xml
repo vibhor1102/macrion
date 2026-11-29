@@ -203,4 +203,6 @@
 
     <string name="settings_lock_screen_overlays_title">ロック画面に表示</string>
     <string name="settings_lock_screen_overlays_desc">端末がロックされている間もフローティング メニューを表示したままにします。</string>
+    <string name="scenario_creation_error">シナリオを作成できませんでした。もう一度お試しください。</string>
+    <string name="scenario_copy_error">シナリオをコピーできませんでした。もう一度お試しください。</string>
 </resources>

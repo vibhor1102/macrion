@@ -279,4 +279,6 @@
 
     <string name="settings_lock_screen_overlays_title">Показувати на екрані блокування</string>
     <string name="settings_lock_screen_overlays_desc">Залишати плаваюче меню видимим, коли пристрій заблоковано.</string>
+    <string name="scenario_creation_error">Не вдалося створити сценарій. Спробуйте ще раз.</string>
+    <string name="scenario_copy_error">Не вдалося скопіювати сценарій. Спробуйте ще раз.</string>
 </resources>

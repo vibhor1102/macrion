@@ -165,4 +165,5 @@
     <string name="condition_operator_and">Y</string>
     <string name="condition_operator_or">O</string>
     <string name="message_gesture_execution_paused">No se confirmó el gesto táctil. Escenario en pausa.</string>
+    <string name="error_dialog_message_scenario_saving">Su escenario no se puede guardar debido a un error interno.\n¿Quiere modificarlo o cancelar todas sus modificaciones?</string>
 </resources>

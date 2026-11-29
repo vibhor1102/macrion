@@ -274,4 +274,6 @@
 
     <string name="settings_lock_screen_overlays_title">Afficher sur l\'écran de verrouillage</string>
     <string name="settings_lock_screen_overlays_desc">Garder le menu flottant visible lorsque l\'appareil est verrouillé.</string>
+    <string name="scenario_creation_error">Impossible de créer le scénario. Réessayez.</string>
+    <string name="scenario_copy_error">Impossible de copier le scénario. Réessayez.</string>
 </resources>

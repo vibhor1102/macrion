@@ -212,7 +212,6 @@
     <string name="warning_dialog_message_event_delete_associated_action">このイベントを参照する操作があります。削除すると関連する操作も削除されます。\n削除してもよろしいですか。</string>
     <string name="warning_dialog_message_condition_delete_associated_action">この条件を参照する操作があります。削除すると関連する操作も削除されます。\n削除してもよろしいですか。</string>
     <string name="warning_dialog_message_close_without_saving">未保存の変更があります。破棄してもよろしいですか。</string>
-    <string name="error_dialog_message_scenario_saving">内部エラーのためシナリオを保存できません。編集を続行しますか。それともすべての変更を破棄しますか。</string>
     <string name="error_dialog_message_error_native_lib">Macrion が正しくインストールされていないため、検出を開始できません。\n\n正規のアプリケーション ストアからインストールした場合は、この問題の解決に役立つため、GitHub でご連絡ください。</string>
     <string name="error_dialog_message_screen_capture_unsupported">グラフィックドライバーの制限により、Macrion はこのデバイスの画面を読み取ることができません。\n\n残念ながら、これはハードウェアの制限であり回避できません。影響を受けるデバイスを追跡できるよう、デバイスのモデル名を添えて GitHub からご連絡ください。</string>
     <string name="content_desc_event_state">イベントの状態</string>
@@ -474,4 +473,5 @@
     <string name="coordinate_top">上</string>
     <string name="coordinate_bottom">下</string>
     <string name="toast_capture_requires_entire_screen">共有範囲が変わったため、画面キャプチャが停止しました。続行するには、画面全体のキャプチャを許可してください。</string>
+    <string name="toast_condition_image_save_failed">画像条件を保存できませんでした。もう一度お試しください。</string>
 </resources>

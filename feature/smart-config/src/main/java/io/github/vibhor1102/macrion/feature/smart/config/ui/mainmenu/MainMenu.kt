@@ -479,7 +479,7 @@ class MainMenu(
     private fun showScenarioSaveErrorDialog() {
         val errorDialog = context.createMacrionMessageDialog(
             title = R.string.dialog_overlay_title_warning,
-            message = R.string.error_dialog_message_scenario_saving,
+            message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,
             confirmLabel = R.string.generic_modify,
             cancelLabel = android.R.string.cancel,
             onConfirm = { showScenarioConfigDialog() },

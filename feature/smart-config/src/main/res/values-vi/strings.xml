@@ -329,7 +329,6 @@
     <string name="warning_dialog_message_condition_delete_associated_action">Sự kiện này có một hoặc nhiều hành động tham chiếu đến nó. Xóa Sự kiện này cũng sẽ xóa các hành động liên quan.\nBạn có chắc không?</string>
     <string name="warning_dialog_message_close_without_saving">Bạn có những sửa đổi chưa được lưu, bạn có muốn loại bỏ chúng không?</string>
     <string name="warning_dialog_message_delete">Bạn sắp xóa mục này, bạn có chắc chắn không?</string>
-    <string name="error_dialog_message_scenario_saving">Không thể lưu kịch bản của bạn do lỗi nội bộ.\nBạn có muốn sửa đổi nó hoặc hủy tất cả các sửa đổi của mình không?</string>
     <string name="error_dialog_message_error_native_lib">Macrion được cài đặt không chính xác và không thể bắt đầu phát hiện.\n\nNếu bạn đã cài đặt nó từ một cửa hàng ứng dụng hợp pháp, vui lòng liên hệ với chúng tôi trên GitHub vì nó sẽ giúp chúng tôi khắc phục vấn đề này.</string>
     <string name="error_dialog_message_screen_capture_unsupported">Macrion không thể đọc màn hình thiết bị của bạn do giới hạn trình điều khiển.\n\nThật không may, đây là một hạn chế về phần cứng không thể khắc phục được. Vui lòng liên hệ với chúng tôi trên GitHub kèm theo kiểu thiết bị của bạn để chúng tôi có thể theo dõi các thiết bị bị ảnh hưởng.</string>
     <string name="content_desc_event_state">Trạng thái của Sự kiện</string>
@@ -473,4 +472,5 @@
     <string name="coordinate_top">Trên</string>
     <string name="coordinate_bottom">Dưới</string>
     <string name="toast_capture_requires_entire_screen">Đã dừng chụp vì vùng chia sẻ thay đổi. Hãy cho phép chụp toàn bộ màn hình để tiếp tục.</string>
+    <string name="toast_condition_image_save_failed">Không thể lưu điều kiện hình ảnh. Hãy thử lại.</string>
 </resources>
