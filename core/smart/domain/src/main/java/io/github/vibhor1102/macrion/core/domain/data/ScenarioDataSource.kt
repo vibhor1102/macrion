@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
@@ -51,6 +52,9 @@ internal class ScenarioDataSource @Inject constructor(
 
     fun scenarios(): Flow<List<ScenarioWithEvents>> =
         database.scenarioDao().getScenariosWithEvents()
+
+    fun scenarioOverviews(): Flow<List<ScenarioOverviewRow>> =
+        database.scenarioDao().getScenarioOverviews()
 
     fun allTriggerEvents(): Flow<List<CompleteEventEntity>> =
         database.eventDao().getAllTriggerEventsFlow()

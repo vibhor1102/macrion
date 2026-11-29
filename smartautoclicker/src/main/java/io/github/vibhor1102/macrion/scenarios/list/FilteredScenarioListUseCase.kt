@@ -21,6 +21,7 @@ import android.content.Context
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
@@ -36,6 +37,7 @@ import io.github.vibhor1102.macrion.core.settings.domain.model.sortedByScenarioS
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.minutes
 
@@ -43,17 +45,15 @@ class FilteredScenarioListUseCase @Inject constructor(
     @ApplicationContext context: Context,
     dumbRepository: IDumbRepository,
     private val settingsRepository: SettingsRepository,
-    private val smartRepository: IRepository,
+    smartRepository: IRepository,
 ) {
 
     /** Dumb & Smart scenario together. */
     private val allScenarios: Flow<List<ScenarioListUiState.Item.ScenarioItem>> =
-        combine(dumbRepository.dumbScenarios, smartRepository.scenarios) { dumbList, smartList ->
-            mutableListOf<ScenarioListUiState.Item.ScenarioItem>().apply {
-                addAll(dumbList.map { it.toItem(context) })
-                addAll(smartList.map { it.toItem() })
-            }
-        }
+        combine(
+            dumbRepository.dumbScenarios.map { scenarios -> scenarios.map { it.toItem(context) } },
+            smartRepository.scenarioOverviews.map { scenarios -> scenarios.map { it.toItem() } },
+        ) { simpleItems, smartItems -> simpleItems + smartItems }
 
     /** Flow upon the list of Dumb & Smart scenarios, filtered with the search query and ordered with the sort config */
     operator fun invoke(searchQuery: Flow<String?>): Flow<List<ScenarioListUiState.Item>> =
@@ -86,27 +86,27 @@ class FilteredScenarioListUseCase @Inject constructor(
         }
 
 
-    private suspend fun Scenario.toItem(): ScenarioListUiState.Item.ScenarioItem =
-        if (eventCount == 0) ScenarioListUiState.Item.ScenarioItem.Empty.Smart(
-            scenario = this,
-            lastStartTimestamp = stats?.lastStartTimestampMs ?: 0,
-            startCount = stats?.startCount ?: 0
+    private fun ScenarioOverview.toItem(): ScenarioListUiState.Item.ScenarioItem =
+        if (scenario.eventCount == 0) ScenarioListUiState.Item.ScenarioItem.Empty.Smart(
+            scenario = scenario,
+            lastStartTimestamp = scenario.stats?.lastStartTimestampMs ?: 0,
+            startCount = scenario.stats?.startCount ?: 0,
         )
         else ScenarioListUiState.Item.ScenarioItem.Valid.Smart(
-            scenario = this,
-            eventsItems = smartRepository.getScreenEvents(id.databaseId).map { event ->
+            scenario = scenario,
+            eventsItems = screenEvents.map { event ->
                 ScenarioListUiState.Item.ScenarioItem.Valid.Smart.EventItem(
-                    id = event.id.databaseId,
+                    id = event.id,
                     eventName = event.name,
-                    actionsCount = event.actions.size,
-                    conditionsCount = event.conditions.size,
-                    firstCondition = if (event.conditions.isNotEmpty()) event.conditions.first() else null,
+                    actionsCount = event.actionCount,
+                    conditionsCount = event.conditionCount,
+                    firstCondition = event.firstCondition,
                 )
             },
-            triggerEventCount = smartRepository.getTriggerEvents(id.databaseId).size,
-            detectionQuality = detectionQuality,
-            lastStartTimestamp = stats?.lastStartTimestampMs ?: 0,
-            startCount = stats?.startCount ?: 0
+            triggerEventCount = triggerEventCount,
+            detectionQuality = scenario.detectionQuality,
+            lastStartTimestamp = scenario.stats?.lastStartTimestampMs ?: 0,
+            startCount = scenario.stats?.startCount ?: 0,
         )
 
     private fun DumbScenario.toItem(context: Context): ScenarioListUiState.Item.ScenarioItem =

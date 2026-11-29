@@ -22,7 +22,11 @@ import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioFolderEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
+import io.github.vibhor1102.macrion.core.database.entity.EventType
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
@@ -50,6 +54,23 @@ internal fun ScenarioWithEvents.toDomain(asDomain: Boolean = false) = Scenario(
     folders = scenario.folders.map { ScenarioFolder(it.name, it.eventIndex) },
     eventCount = events.size,
     stats = stats.toDomain(),
+)
+
+internal fun ScenarioOverviewRow.toDomain(): ScenarioOverview = ScenarioOverview(
+    scenario = scenario.toDomain().copy(eventCount = events.size, stats = stats.toDomain()),
+    screenEvents = events.filter { it.event.type == EventType.IMAGE_EVENT }
+        .sortedBy { it.event.priority }
+        .map { detail ->
+            val screenConditions = detail.conditions.mapNotNull { it.toDomain() as? ScreenCondition }
+            ScreenEventOverview(
+                id = detail.event.id,
+                name = detail.event.name,
+                actionCount = detail.actionIds.size,
+                conditionCount = screenConditions.size,
+                firstCondition = screenConditions.minByOrNull { it.priority },
+            )
+        },
+    triggerEventCount = events.count { it.event.type == EventType.TRIGGER_EVENT },
 )
 
 /** @return the scenario for this entity. */

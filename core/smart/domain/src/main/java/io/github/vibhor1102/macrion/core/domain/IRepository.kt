@@ -25,6 +25,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 
 import kotlinx.coroutines.flow.Flow
 
@@ -37,6 +38,7 @@ interface IRepository {
 
     /** The list of scenarios. */
     val scenarios: Flow<List<Scenario>>
+    val scenarioOverviews: Flow<List<ScenarioOverview>>
     /** All image events from all scenarios.  */
     val allScreenEvents: Flow<List<ScreenEvent>>
     /** All trigger events from all scenarios. */

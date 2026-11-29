@@ -27,6 +27,7 @@ import io.github.vibhor1102.macrion.core.database.SCENARIO_USAGE_TABLE
 
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
 
@@ -44,6 +45,10 @@ interface ScenarioDao {
     @Transaction
     @Query("SELECT * FROM scenario_table ORDER BY name ASC")
     fun getScenariosWithEvents(): Flow<List<ScenarioWithEvents>>
+
+    @Transaction
+    @Query("SELECT * FROM scenario_table ORDER BY name ASC")
+    fun getScenarioOverviews(): Flow<List<ScenarioOverviewRow>>
 
     /**
      * Get a scenario

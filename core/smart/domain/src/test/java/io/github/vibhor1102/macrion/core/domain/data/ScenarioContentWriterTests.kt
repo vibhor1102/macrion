@@ -12,8 +12,11 @@ import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.condition.ConditionTestsData
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -57,6 +60,17 @@ class ScenarioContentWriterTests {
             val replacement = editedEvent.conditions.single()
             assertNotEquals(oldCondition.id, replacement.id)
             assertEquals(replacement.id, editedEvent.actions.single().action.clickOnConditionId)
+
+            dataSource.markAsUsed(scenarioId)
+            val overview = dataSource.scenarioOverviews().first().single().toDomain()
+            assertEquals(savedScenario.name, overview.scenario.name)
+            assertEquals(1L, overview.scenario.stats?.startCount)
+            assertEquals(1, overview.scenario.eventCount)
+            val screenEvent = overview.screenEvents.single()
+            assertEquals(editedEvent.event.id, screenEvent.id)
+            assertEquals(1, screenEvent.actionCount)
+            assertEquals(1, screenEvent.conditionCount)
+            assertEquals("new.png", (screenEvent.firstCondition as ScreenCondition.Image).path)
         } finally {
             database.close()
         }

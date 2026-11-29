@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainTriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -63,6 +64,9 @@ internal class Repository @Inject internal constructor(
 
     override val scenarios: Flow<List<Scenario>>
         get() = dataSource.scenarios().mapList { it.toDomain() }
+
+    override val scenarioOverviews: Flow<List<ScenarioOverview>>
+        get() = dataSource.scenarioOverviews().mapList { it.toDomain() }
 
     override val allScreenEvents: Flow<List<ScreenEvent>>
         get() = dataSource.allImageEvents().mapList { it.toDomainScreenEvent() }

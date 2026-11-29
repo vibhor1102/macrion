@@ -21,6 +21,7 @@ import io.github.vibhor1102.macrion.core.base.ScenarioStats
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -45,7 +46,7 @@ import org.junit.Test
 class FilteredScenarioListUseCaseTest {
 
     private val dumbScenariosFlow = MutableStateFlow<List<DumbScenario>>(emptyList())
-    private val smartScenariosFlow = MutableStateFlow<List<Scenario>>(emptyList())
+    private val smartScenariosFlow = MutableStateFlow<List<ScenarioOverview>>(emptyList())
     private val sortSettingsFlow = MutableStateFlow(DEFAULT_SORT_SETTINGS)
     private val filterUiEnabledFlow = MutableStateFlow(false)
     private val searchQueryFlow = MutableStateFlow<String?>(null)
@@ -60,7 +61,7 @@ class FilteredScenarioListUseCaseTest {
     @Before
     fun setUp() {
         every { mockDumbRepository.dumbScenarios } returns dumbScenariosFlow
-        every { mockSmartRepository.scenarios } returns smartScenariosFlow
+        every { mockSmartRepository.scenarioOverviews } returns smartScenariosFlow
         every { mockSettingsRepository.scenarioSortSettings } returns sortSettingsFlow
         every { mockSettingsRepository.isFilterScenarioUiEnabledFlow } returns filterUiEnabledFlow
         useCase = FilteredScenarioListUseCase(
@@ -370,12 +371,14 @@ class FilteredScenarioListUseCaseTest {
         name: String,
         lastStart: Long = 0L,
         startCount: Long = 0L,
-    ): Scenario = mockk(relaxed = true) {
-        every { this@mockk.id } returns Identifier(databaseId = id)
-        every { this@mockk.name } returns name
-        every { eventCount } returns 0
-        every { stats } returns ScenarioStats(lastStartTimestampMs = lastStart, startCount = startCount)
-    }
+    ): ScenarioOverview = ScenarioOverview(
+        scenario = Scenario(
+            id = Identifier(databaseId = id),
+            name = name,
+            detectionQuality = 600,
+            stats = ScenarioStats(lastStartTimestampMs = lastStart, startCount = startCount),
+        ),
+    )
 
     private fun dumbScenario(
         id: Long,
