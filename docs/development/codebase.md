@@ -15,7 +15,7 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 ## Follow a scenario through the code
 
 1. The scenario list uses [`ScenarioOverviewRow`](../../core/smart/database/src/main/java/io/github/vibhor1102/macrion/core/database/entity/ScenarioOverviewRow.kt) for Smart event counts and previews. On launch, the screen requests permissions and asks the active service to load the scenario. Android starts `SmartAutoClickerService` when the accessibility service connects. It exposes `LocalService` through `core:scenario-session`.
-2. `LocalService` opens the overlay and starts the appropriate engine. Simple scenarios use `DumbEngine`. Smart scenarios use `SmartProcessingRepository` and `DetectorEngine`, then `ScenarioProcessor` evaluates conditions and dispatches actions.
+2. `LocalService` opens the overlay and starts the appropriate engine. Simple scenarios use `DumbEngine`. Smart scenarios use `SmartProcessingRepository` and `DetectorEngine`, then `ScenarioProcessor` evaluates conditions and dispatches actions. The Smart editor and detection engine both get settings, events, and counters from one [scenario read](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioDataSource.kt).
 3. Editors save through their feature repository and the matching scenario data source. [`ScenarioContentWriter`](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioContentWriter.kt) writes Smart events, conditions, actions, and counters inside one Room transaction. Smart Room entities and migrations live in [`core:smart:database`](../../core/smart/database). Simple Room code lives in [`core:dumb/data/database`](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/database).
 
 ## Verify a change
@@ -23,3 +23,5 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 Host-side tests live beside the code they exercise in `src/test`. Start with the module in the table, then check its direct callers when a contract changes. Use the [deployment helper](../../scripts/DEPLOY_DEBUG.md) for local focused tests and the Android emulator.
 
 The Room schemas, preference keys, and ZIP entry names and versions describe data users already have. Treat changes to any of them as compatibility work. The backup tests generate Macrion and Klick’r archives and check them against independent readers. [Historical fixture coverage](maintenance-notes.md) lists the released-app archives still needed.
+
+Backup import first copies the selected document into app-private storage. [Archive inspection](../../feature/backup/src/main/java/io/github/vibhor1102/macrion/feature/backup/data/BackupArchiveReader.kt) validates the format and checks whether the user needs to review compatibility warnings. Restore reads from that same snapshot, so the contents the user reviews are the contents Macrion restores.
