@@ -252,15 +252,13 @@ class MainMenuModel @Inject constructor(
     }
 
     fun startScenarioEdition(onEditionStarted: () -> Unit) {
-        // A pending save or discard can clear the draft while a reopened editor is using it.
+        // The toolbar owns one draft transition at a time, including opening the editor.
         if (editionUpdateJob?.isActive == true) return
 
-        scenarioDbId.value?.let { scenarioDatabaseId ->
-            viewModelScope.launch(Dispatchers.IO) {
-                // An editor window can be rejected after a draft is already open.
-                if (editionRepository.startEdition(scenarioDatabaseId)) {
-                    withContext(Dispatchers.Main) { onEditionStarted() }
-                }
+        val scenarioDatabaseId = scenarioDbId.value ?: return
+        editionUpdateJob = viewModelScope.launch(Dispatchers.IO) {
+            if (editionRepository.startEdition(scenarioDatabaseId)) {
+                withContext(Dispatchers.Main) { onEditionStarted() }
             }
         }
     }
