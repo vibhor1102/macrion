@@ -121,11 +121,12 @@ fun BackupDialog(
                         viewModel.setKlickrCompatibleExport(context, it)
                     },
                     onConfirm = { state ->
-                        when {
-                            state.canTryPartialImport -> viewModel.reviewPartialImport(context)
-                            state.importReviewReady -> viewModel.confirmPartialImport(context)
-                            state.compatibilityReviewReady -> launchDocumentPickerOrShowError()
-                            else -> dismiss()
+                        when (state.confirmation) {
+                            BackupConfirmation.REVIEW_PARTIAL_IMPORT -> viewModel.reviewPartialImport(context)
+                            BackupConfirmation.RESTORE_PARTIAL_IMPORT -> viewModel.confirmPartialImport(context)
+                            BackupConfirmation.SELECT_EXPORT_DESTINATION -> launchDocumentPickerOrShowError()
+                            BackupConfirmation.CLOSE -> dismiss()
+                            null -> Unit
                         }
                     },
                     onCancel = ::dismiss,

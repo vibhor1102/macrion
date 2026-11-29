@@ -8,7 +8,6 @@
  */
 package io.github.vibhor1102.macrion.feature.backup.ui
 
-import android.view.View
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -67,9 +66,9 @@ internal fun BackupDialogContent(
         )
         Spacer(Modifier.height(24.dp))
 
-        if (currentState.loadingVisibility == View.VISIBLE) {
+        if (currentState.isLoading) {
             CircularProgressIndicator(Modifier.size(72.dp))
-        } else if (currentState.iconStatusVisibility == View.VISIBLE && currentState.iconStatus != null) {
+        } else if (currentState.iconStatus != null) {
             val isDark = isSystemInDarkTheme()
             val iconTint = when (currentState.iconStatus) {
                 R.drawable.img_error -> MaterialTheme.colorScheme.error
@@ -85,16 +84,16 @@ internal fun BackupDialogContent(
             )
         }
 
-        if (currentState.fileSelectionVisibility == View.VISIBLE) {
+        if (currentState.fileSelectionText != null) {
             OutlinedButton(
                 onClick = { onFileSelection(currentState) },
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
             ) {
-                Text(currentState.fileSelectionText.orEmpty())
+                Text(currentState.fileSelectionText)
             }
         }
 
-        if (currentState.klickrCheckboxVisibility == View.VISIBLE) {
+        if (currentState.showKlickrOption) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -111,7 +110,7 @@ internal fun BackupDialogContent(
             }
         }
 
-        if (currentState.klickrExportWarningVisibility == View.VISIBLE) {
+        if (currentState.warnOnExportLoss) {
             Text(
                 text = stringResource(R.string.message_backup_klickr_compatibility_loss),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -120,16 +119,16 @@ internal fun BackupDialogContent(
             )
         }
 
-        if (currentState.textStatusVisibility == View.VISIBLE) {
+        if (currentState.textStatusText != null) {
             Text(
-                text = currentState.textStatusText.orEmpty(),
+                text = currentState.textStatusText,
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Start,
             )
         }
 
-        if (currentState.compatWarningVisibility == View.VISIBLE) {
+        if (currentState.warnOnScreenSize) {
             Text(
                 text = stringResource(R.string.message_backup_import_compatibility),
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
@@ -143,12 +142,12 @@ internal fun BackupDialogContent(
             horizontalArrangement = Arrangement.End,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextButton(onClick = onCancel, enabled = currentState.dialogCancelButtonEnabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = onCancel, enabled = currentState.cancelEnabled, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(android.R.string.cancel))
             }
             Button(
                 onClick = { onConfirm(currentState) },
-                enabled = currentState.dialogOkButtonEnabled,
+                enabled = currentState.confirmation != null,
                 modifier = Modifier.padding(start = 8.dp).heightIn(min = 48.dp),
             ) {
                 Text(currentState.confirmButtonText ?: stringResource(android.R.string.ok))

@@ -18,12 +18,9 @@ package io.github.vibhor1102.macrion.feature.backup.ui
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
-import android.view.View
+import android.util.Log
 
-import androidx.annotation.ColorInt
-import androidx.annotation.DrawableRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
@@ -37,9 +34,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
 import io.github.vibhor1102.macrion.feature.backup.data.ImportIssue
 import io.github.vibhor1102.macrion.feature.backup.data.ImportIssueKind
+import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -113,8 +113,8 @@ class BackupViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                reportBackupError(context, isImport = false, error)
                 preparedKlickrExport = null
-                _backupState.value = getErrorState(context, isImport = false, malformedArchive = false)
             }
         }
     }
@@ -155,9 +155,9 @@ class BackupViewModel @Inject constructor(
         if (backupJob?.isActive == true) return
         discardReviewedImport()
         backupJob = viewModelScope.launch {
-            if (isImport) {
-                _backupState.value = getImportAnalysisState(context)
-                try {
+            try {
+                if (isImport) {
+                    _backupState.value = getImportAnalysisState(context)
                     val plan = repository.prepareScenarioImport(uri)
                     if (plan.requiresReview) {
                         preparedImport = plan
@@ -165,39 +165,35 @@ class BackupViewModel @Inject constructor(
                     } else {
                         restorePreparedImport(context, plan, allowPartial = false)
                     }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) {
-                    _backupState.value = getErrorState(context, true, error is io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException)
-                }
-            } else {
-                val backupFlow = preparedKlickrExport?.let { plan ->
-                    repository.createPreparedScenarioBackup(
+                } else {
+                    val screenSize = displayConfigManager.displayConfig.sizePx
+                    val backupFlow = preparedKlickrExport?.let { plan ->
+                        repository.createPreparedScenarioBackup(uri, plan, screenSize)
+                    } ?: repository.createNativeScenarioBackup(
                         uri,
-                        plan,
-                        displayConfigManager.displayConfig.sizePx,
+                        dumbScenarios,
+                        smartScenarios,
+                        screenSize,
                     )
-                } ?: repository.createNativeScenarioBackup(
-                    uri,
-                    dumbScenarios,
-                    smartScenarios,
-                    displayConfigManager.displayConfig.sizePx,
-                )
-                backupFlow.collect { backup ->
-                    updateBackupState(context, backup, false)
+                    backupFlow.collect { backup -> updateBackupState(context, backup, false) }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                reportBackupError(context, isImport, error)
             }
         }
     }
 
     fun reviewPartialImport(context: Context) {
         val plan = preparedImport ?: return
-        if (_backupState.value?.canTryPartialImport != true || plan.recoverableCount == 0) return
+        if (_backupState.value?.confirmation != BackupConfirmation.REVIEW_PARTIAL_IMPORT || plan.recoverableCount == 0) return
         _backupState.value = getImportReviewState(context, plan, partial = true)
     }
 
     fun confirmPartialImport(context: Context) {
         val plan = preparedImport ?: return
-        if (_backupState.value?.importReviewReady != true || backupJob?.isActive == true) return
+        if (_backupState.value?.confirmation != BackupConfirmation.RESTORE_PARTIAL_IMPORT || backupJob?.isActive == true) return
         _backupState.value = getLoadingState(context, Backup.Loading(), true)
         backupJob = viewModelScope.launch {
             preparedImport = null
@@ -218,24 +214,33 @@ class BackupViewModel @Inject constructor(
                     )
                 }
             }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { _backupState.value = getErrorState(context, true, false) }
-        finally { plan.close() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            reportBackupError(context, isImport = true, error)
+        } finally {
+            plan.close()
+        }
+    }
+
+    private suspend fun reportBackupError(context: Context, isImport: Boolean, error: Exception) {
+        currentCoroutineContext().ensureActive()
+        Log.e(TAG, "Backup operation failed", error)
+        _backupState.value = getErrorState(context, isImport, error is MalformedBackupArchiveException)
     }
 
     private fun getImportAnalysisState(context: Context) = getLoadingState(context, Backup.Loading(), true).copy(
         textStatusText = context.getString(R.string.message_backup_import_analysis),
-        dialogCancelButtonEnabled = true,
+        cancelEnabled = true,
     )
 
     private fun getImportReviewState(context: Context, plan: BackupImportPlan, partial: Boolean) = BackupDialogUiState(
-        fileSelectionVisibility = View.GONE, loadingVisibility = View.GONE,
-        textStatusVisibility = View.VISIBLE, compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = View.GONE, klickrExportWarningVisibility = View.GONE,
-        klickrCompatibleChecked = false, iconStatusVisibility = View.VISIBLE,
-        iconStatus = R.drawable.ic_warning, dialogOkButtonEnabled = plan.recoverableCount > 0,
-        dialogCancelButtonEnabled = true, canTryPartialImport = !partial && plan.recoverableCount > 0,
-        importReviewReady = partial && plan.recoverableCount > 0,
+        iconStatus = R.drawable.ic_warning,
+        confirmation = when {
+            plan.recoverableCount == 0 -> null
+            partial -> BackupConfirmation.RESTORE_PARTIAL_IMPORT
+            else -> BackupConfirmation.REVIEW_PARTIAL_IMPORT
+        },
         confirmButtonText = context.getString(if (partial) R.string.button_backup_import_compatible else R.string.button_backup_try_partial),
         textStatusText = context.getString(when {
             partial -> R.string.message_backup_partial_review
@@ -296,16 +301,9 @@ class BackupViewModel @Inject constructor(
      * @return the initial state.
      */
     private fun getInitialState(context: Context, isImport: Boolean) = BackupDialogUiState(
-        fileSelectionVisibility = View.VISIBLE,
-        loadingVisibility = View.GONE,
-        textStatusVisibility = View.GONE,
-        compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = if (isImport) View.GONE else View.VISIBLE,
-        klickrExportWarningVisibility = if (!isImport && klickrCompatibleExport) View.VISIBLE else View.GONE,
+        showKlickrOption = !isImport,
+        warnOnExportLoss = !isImport && klickrCompatibleExport,
         klickrCompatibleChecked = klickrCompatibleExport,
-        iconStatusVisibility = View.VISIBLE,
-        dialogOkButtonEnabled = false,
-        dialogCancelButtonEnabled = true,
         requiresCompatibilityPreparation = !isImport && klickrCompatibleExport,
         fileSelectionText = if (isImport) context.getString(R.string.item_title_backup_import_select_file)
                             else context.getString(R.string.item_title_backup_create_select_file),
@@ -313,16 +311,9 @@ class BackupViewModel @Inject constructor(
     )
 
     private fun getCompatibilityAnalysisState(context: Context) = BackupDialogUiState(
-        fileSelectionVisibility = View.GONE,
-        loadingVisibility = View.VISIBLE,
-        textStatusVisibility = View.VISIBLE,
-        compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = View.GONE,
-        klickrExportWarningVisibility = View.VISIBLE,
+        isLoading = true,
+        warnOnExportLoss = true,
         klickrCompatibleChecked = true,
-        iconStatusVisibility = View.GONE,
-        dialogOkButtonEnabled = false,
-        dialogCancelButtonEnabled = true,
         textStatusText = context.getString(R.string.message_backup_klickr_compatibility_analysis),
     )
 
@@ -330,19 +321,12 @@ class BackupViewModel @Inject constructor(
         context: Context,
         plan: BackupExportPlan,
     ) = BackupDialogUiState(
-        fileSelectionVisibility = View.GONE,
-        loadingVisibility = View.GONE,
-        textStatusVisibility = View.VISIBLE,
-        compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = View.GONE,
-        klickrExportWarningVisibility = View.VISIBLE,
+        warnOnExportLoss = true,
         klickrCompatibleChecked = true,
-        iconStatusVisibility = View.VISIBLE,
         iconStatus = R.drawable.ic_warning,
-        iconTint = Color.YELLOW,
-        dialogOkButtonEnabled = plan.dumbScenarios.isNotEmpty() || plan.smartScenarios.isNotEmpty(),
-        dialogCancelButtonEnabled = true,
-        compatibilityReviewReady = true,
+        confirmation = BackupConfirmation.SELECT_EXPORT_DESTINATION.takeIf {
+            plan.dumbScenarios.isNotEmpty() || plan.smartScenarios.isNotEmpty()
+        },
         textStatusText = if (plan.omittedComponentCount == 0 && plan.excludedScenarioCount == 0) {
             context.getString(
                 R.string.message_backup_klickr_compatibility_review_without_loss,
@@ -371,32 +355,18 @@ class BackupViewModel @Inject constructor(
      * @return the loading state.
      */
     private fun getLoadingState(context: Context, backup: Backup.Loading, isImport: Boolean) = BackupDialogUiState(
-        fileSelectionVisibility = View.GONE,
-        loadingVisibility = View.VISIBLE,
-        textStatusVisibility = View.VISIBLE,
-        compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = View.GONE,
-        klickrExportWarningVisibility = if (!isImport && klickrCompatibleExport) View.VISIBLE else View.GONE,
+        isLoading = true,
+        warnOnExportLoss = !isImport && klickrCompatibleExport,
         klickrCompatibleChecked = klickrCompatibleExport,
-        iconStatusVisibility = View.GONE,
-        dialogOkButtonEnabled = false,
-        dialogCancelButtonEnabled = false,
+        cancelEnabled = false,
         textStatusText = if (isImport) context.getString(R.string.message_backup_import_progress, backup.progress ?: 0)
                          else context.getString(R.string.message_backup_create_progress, backup.progress ?: 0, backup.maxProgress ?: 0),
     )
 
     /** @return Get the verification backup UI state. */
     private fun getVerificationState(context: Context) = BackupDialogUiState(
-        fileSelectionVisibility = View.GONE,
-        loadingVisibility = View.VISIBLE,
-        textStatusVisibility = View.VISIBLE,
-        compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = View.GONE,
-        klickrExportWarningVisibility = View.GONE,
-        klickrCompatibleChecked = false,
-        iconStatusVisibility = View.GONE,
-        dialogOkButtonEnabled = false,
-        dialogCancelButtonEnabled = false,
+        isLoading = true,
+        cancelEnabled = false,
         textStatusText = context.getString(R.string.message_backup_import_verification)
     )
 
@@ -411,22 +381,11 @@ class BackupViewModel @Inject constructor(
         malformedArchive: Boolean,
         unsupportedSchema: Boolean = false,
     ) = BackupDialogUiState(
-        fileSelectionVisibility = View.GONE,
-        loadingVisibility = View.GONE,
-        textStatusVisibility = View.VISIBLE,
-        compatWarningVisibility = View.GONE,
-        klickrCheckboxVisibility = View.GONE,
-        klickrExportWarningVisibility = View.GONE,
-        klickrCompatibleChecked = false,
-        iconStatusVisibility = View.VISIBLE,
-        dialogOkButtonEnabled = false,
-        dialogCancelButtonEnabled = true,
         textStatusText = if (isImport && unsupportedSchema) context.getString(R.string.message_backup_import_unsupported_schema)
                          else if (isImport && malformedArchive) context.getString(R.string.message_backup_import_malformed)
                          else if (isImport) context.getString(R.string.message_backup_import_error)
                          else context.getString(R.string.message_backup_create_error),
         iconStatus = R.drawable.img_error,
-        iconTint = Color.RED,
     )
 
     /**
@@ -472,55 +431,20 @@ class BackupViewModel @Inject constructor(
             }
         }
 
-        val compatVisibility = if (backup.compatWarning) {
-            iconStatus = R.drawable.ic_warning
-            View.VISIBLE
-        } else {
-            View.GONE
-        }
+        if (backup.compatWarning) iconStatus = R.drawable.ic_warning
 
         return BackupDialogUiState(
-            fileSelectionVisibility = View.GONE,
-            loadingVisibility = View.GONE,
-            iconStatusVisibility = View.VISIBLE,
             iconStatus = iconStatus,
-            iconTint = if (iconStatus == R.drawable.ic_warning) Color.YELLOW else Color.GREEN,
-            textStatusVisibility = View.VISIBLE,
             textStatusText = textStatus,
-            compatWarningVisibility = compatVisibility,
-            klickrCheckboxVisibility = View.GONE,
-            klickrExportWarningVisibility = if (backup.klickrCompatibleExport) View.VISIBLE else View.GONE,
+            warnOnScreenSize = backup.compatWarning,
+            warnOnExportLoss = backup.klickrCompatibleExport,
             klickrCompatibleChecked = backup.klickrCompatibleExport,
-            dialogOkButtonEnabled = true,
-            dialogCancelButtonEnabled = false,
+            confirmation = BackupConfirmation.CLOSE,
+            cancelEnabled = false,
         )
     }
 }
 
-/** Ui state for the backup dialog. */
-data class BackupDialogUiState(
-    val fileSelectionVisibility: Int,
-    val loadingVisibility: Int,
-    val textStatusVisibility: Int,
-    val compatWarningVisibility: Int,
-    val klickrCheckboxVisibility: Int,
-    val klickrExportWarningVisibility: Int,
-    val klickrCompatibleChecked: Boolean,
-    val iconStatusVisibility: Int,
-
-    val dialogOkButtonEnabled: Boolean,
-    val dialogCancelButtonEnabled: Boolean,
-    val requiresCompatibilityPreparation: Boolean = false,
-    val compatibilityReviewReady: Boolean = false,
-    val canTryPartialImport: Boolean = false,
-    val importReviewReady: Boolean = false,
-    val confirmButtonText: String? = null,
-
-    val fileSelectionText: String? = null,
-    val textStatusText: String? = null,
-    @field:DrawableRes val iconStatus: Int? = null,
-    @field:ColorInt val iconTint: Int? = null,
-)
-
 /** Zip mime type. */
 private const val MIME_TYPE_ZIP = "application/zip"
+private const val TAG = "BackupViewModel"

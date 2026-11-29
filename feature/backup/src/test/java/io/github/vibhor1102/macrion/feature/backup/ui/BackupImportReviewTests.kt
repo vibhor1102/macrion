@@ -40,10 +40,10 @@ class BackupImportReviewTests {
             viewModel.initialize(context, true)
             viewModel.startBackup(context, Uri.parse("content://backup/test"), true)
             runCurrent()
-            assertTrue(viewModel.backupState.value!!.canTryPartialImport)
+            assertEquals(BackupConfirmation.REVIEW_PARTIAL_IMPORT, viewModel.backupState.value?.confirmation)
             verify(exactly = 0) { repository.restorePreparedScenarioBackup(any(), any(), any()) }
             viewModel.reviewPartialImport(context)
-            assertTrue(viewModel.backupState.value!!.importReviewReady)
+            assertEquals(BackupConfirmation.RESTORE_PARTIAL_IMPORT, viewModel.backupState.value?.confirmation)
             verify(exactly = 0) { repository.restorePreparedScenarioBackup(any(), any(), any()) }
             viewModel.confirmPartialImport(context)
             viewModel.confirmPartialImport(context) // A double tap must not restore twice.
@@ -85,7 +85,7 @@ class BackupImportReviewTests {
             model.startBackup(context, Uri.parse("content://backup/test"), true)
             runCurrent()
             verify(exactly = 1) { repository.restorePreparedScenarioBackup(plan, any(), false) }
-            assertFalse(model.backupState.value!!.canTryPartialImport)
+            assertEquals(BackupConfirmation.CLOSE, model.backupState.value?.confirmation)
             assertFalse(plan.directory.exists())
         } finally { plan.close(); Dispatchers.resetMain() }
     }
@@ -119,14 +119,14 @@ class BackupImportReviewTests {
             model.initialize(context, true)
             model.startBackup(context, Uri.parse("content://backup/next"), true)
             runCurrent()
-            assertTrue(model.backupState.value!!.canTryPartialImport)
+            assertEquals(BackupConfirmation.REVIEW_PARTIAL_IMPORT, model.backupState.value?.confirmation)
 
             finishReader.complete(Unit)
             runCurrent()
             assertFalse(activePlan.directory.exists())
             assertTrue(nextReview.source.isFile)
             model.reviewPartialImport(context)
-            assertTrue(model.backupState.value!!.importReviewReady)
+            assertEquals(BackupConfirmation.RESTORE_PARTIAL_IMPORT, model.backupState.value?.confirmation)
             model.reset()
             assertFalse(nextReview.directory.exists())
         } finally {
