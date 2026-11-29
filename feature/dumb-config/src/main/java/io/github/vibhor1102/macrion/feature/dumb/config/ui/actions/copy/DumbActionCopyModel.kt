@@ -21,7 +21,8 @@ import android.content.Context
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 
-import io.github.vibhor1102.macrion.core.base.extensions.mapList
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
 
@@ -44,8 +45,10 @@ class DumbActionCopyModel @Inject constructor(
 
     /** List of all actions available for copy */
     private val allCopyItems: Flow<List<DumbActionCopyItem>> = dumbEditionRepository.actionsToCopy
-        .mapList { dumbAction -> DumbActionCopyItem.DumbActionItem(dumbAction.toDumbActionDetails(context)) }
-        .filterIdentical()
+        .map { actions ->
+            actions.distinctBy { it.withoutStorageDetails() }
+                .map { action -> DumbActionCopyItem.DumbActionItem(action.toDumbActionDetails(context)) }
+        }
         .combine(dumbEditionRepository.editedDumbScenario) { actionsToCopy, scenario ->
             scenario ?: return@combine emptyList()
 
@@ -89,17 +92,21 @@ class DumbActionCopyModel @Inject constructor(
         searchQuery.value = query
     }
 
-    /** Remove all identical items from the list. */
-    private fun Flow<List<DumbActionCopyItem.DumbActionItem>>.filterIdentical() =
-        map { list ->
-            list.distinctBy { item ->
-                item.dumbActionDetails.name.hashCode() +
-                    item.dumbActionDetails.detailsText.hashCode() +
-                    item.dumbActionDetails.icon.hashCode() +
-                    item.dumbActionDetails.haveError.hashCode() +
-                    (item.dumbActionDetails.repeatCountText?.hashCode() ?: 0)
-            }
-        }
+}
+
+private val comparisonId = Identifier(tempId = 0)
+
+/** Compare the contents a user would copy, including the order and settings of each stroke. */
+private fun DumbAction.withoutStorageDetails(): DumbAction = when (this) {
+    is DumbAction.DumbClick -> copy(id = comparisonId, scenarioId = comparisonId, priority = 0)
+    is DumbAction.DumbSwipe -> copy(id = comparisonId, scenarioId = comparisonId, priority = 0)
+    is DumbAction.DumbPause -> copy(id = comparisonId, scenarioId = comparisonId, priority = 0)
+    is DumbAction.DumbSplitAction -> copy(
+        id = comparisonId,
+        scenarioId = comparisonId,
+        priority = 0,
+        subActions = subActions.map { it.withoutStorageDetails() },
+    )
 }
 
 /** Types of items in the action copy list. */
