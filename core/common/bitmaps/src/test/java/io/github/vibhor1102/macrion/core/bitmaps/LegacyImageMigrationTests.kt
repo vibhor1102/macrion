@@ -63,6 +63,18 @@ class LegacyImageMigrationTests {
     }
 
     @Test
+    fun incompleteRawImageStaysAvailableForRetryWithoutPublishingAPng() = runTest {
+        val pixelData = ByteArray(23)
+        val source = directory.newFile("Condition_123").apply { writeBytes(pixelData) }
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
+
+        assertNull(repository.migrateImageConditionBitmap(source.name, 3, 2))
+        assertArrayEquals(pixelData, source.readBytes())
+        assertEquals(listOf(source), directory.root.listFiles()?.toList())
+    }
+
+    @Test
     fun conversionPublishesAPngAndRetainsTheRawSourceForRetry() = runTest {
         val pixelData = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).let { bitmap ->
             bitmap.eraseColor(Color.MAGENTA)

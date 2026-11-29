@@ -145,29 +145,45 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     }
 
     /** Load a bitmap from pre 3.4.0 format (raw pixel data). */
-    suspend fun loadLegacyBitmap(path: String, width: Int, height: Int) : Bitmap? {
+    suspend fun loadLegacyBitmap(path: String, width: Int, height: Int): Bitmap? = withContext(ioDispatcher) {
         val file = File(appDataDir, path)
-        if (!file.exists()) {
+        if (!file.isFile) {
             Log.e(TAG, "Invalid path $path, bitmap file can't be found.")
-            return null
+            return@withContext null
         }
 
-        return withContext(ioDispatcher) {
-            FileInputStream(file).use {
-                Log.d(TAG, "Loading $path")
+        FileInputStream(file).channel.use { channel ->
+            Log.d(TAG, "Loading $path")
+            // Legacy images contain uncompressed ARGB_8888 pixels. Check the minimum size before allocating.
+            if (width <= 0 || height <= 0 || channel.size() / 4 < width.toLong() * height) {
+                Log.e(TAG, "Can't load image, size is invalid")
+                return@withContext null
+            }
 
-                val buffer = ByteBuffer.allocateDirect(it.channel.size().toInt())
-                it.channel.read(buffer)
-                buffer.position(0)
-
-                try {
-                    createBitmap(width, height).apply {
-                        copyPixelsFromBuffer(buffer)
+            val bitmap = try {
+                createBitmap(width, height)
+            } catch (invalidSize: IllegalArgumentException) {
+                Log.e(TAG, "Can't allocate legacy image", invalidSize)
+                return@withContext null
+            }
+            var decoded = false
+            try {
+                val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
+                while (pixels.hasRemaining()) {
+                    if (channel.read(pixels) == -1) {
+                        Log.e(TAG, "Can't load image, pixel data is incomplete")
+                        return@withContext null
                     }
-                } catch (rEx: RuntimeException) {
-                    Log.e(TAG, "Can't load image, size is invalid")
-                    null
                 }
+                pixels.flip()
+                bitmap.copyPixelsFromBuffer(pixels)
+                decoded = true
+                bitmap
+            } catch (invalidPixels: RuntimeException) {
+                Log.e(TAG, "Can't decode legacy image", invalidPixels)
+                null
+            } finally {
+                if (!decoded) bitmap.recycle()
             }
         }
     }

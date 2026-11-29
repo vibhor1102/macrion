@@ -65,7 +65,11 @@ internal class BitmapRepositoryImpl @Inject constructor(
         Log.d(TAG, "Migrating legacy bitmap $path")
 
         val legacyBitmap = conditionBitmapsDataSource.loadLegacyBitmap(path, width, height) ?: return null
-        return conditionBitmapsDataSource.saveBitmap(legacyBitmap, CONDITION_FILE_PREFIX)
+        return try {
+            conditionBitmapsDataSource.saveBitmap(legacyBitmap, CONDITION_FILE_PREFIX)
+        } finally {
+            legacyBitmap.recycle()
+        }
     }
 
     override fun clearCache() {
