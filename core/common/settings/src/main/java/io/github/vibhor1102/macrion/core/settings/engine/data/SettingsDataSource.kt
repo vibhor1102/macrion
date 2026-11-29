@@ -53,30 +53,21 @@ internal class SettingsDataSource @Inject constructor(
 
         val KEY_TOOLBAR_SCALE_PERCENT: Preferences.Key<Int> =
             intPreferencesKey("toolbarScalePercent")
-        val KEY_IS_FILTER_SCENARIO_UI_ENABLED: Preferences.Key<Boolean> =
-            booleanPreferencesKey("isFilterScenarioUiEnabled")
-        val KEY_IS_SCENARIO_SWITCHER_ENABLED: Preferences.Key<Boolean> =
-            booleanPreferencesKey("isScenarioSwitcherEnabled")
-        val KEY_IS_HOME_BUTTON_ENABLED: Preferences.Key<Boolean> =
-            booleanPreferencesKey("isHomeButtonEnabled")
-        val KEY_IS_STOP_CONFIRMATION_ENABLED: Preferences.Key<Boolean> =
-            booleanPreferencesKey("isStopConfirmationEnabled")
-        val KEY_IS_LEGACY_NOTIFICATION_UI: Preferences.Key<Boolean> =
-            booleanPreferencesKey("isLegacyNotificationUiEnabled")
-        val KEY_FORCE_ENTIRE_SCREEN: Preferences.Key<Boolean> =
-            booleanPreferencesKey("forceEntireScreen")
-        val KEY_INPUT_BLOCK_WORKAROUND: Preferences.Key<Boolean> =
-            booleanPreferencesKey("inputBlockWorkaround")
+        private val FILTER_SCENARIO_UI = TogglePreference("isFilterScenarioUiEnabled", default = true)
+        private val SCENARIO_SWITCHER = TogglePreference("isScenarioSwitcherEnabled", default = false)
+        private val HOME_BUTTON = TogglePreference("isHomeButtonEnabled", default = false)
+        private val STOP_CONFIRMATION = TogglePreference("isStopConfirmationEnabled", default = false)
+        private val LEGACY_NOTIFICATION_UI = TogglePreference("isLegacyNotificationUiEnabled", default = false)
+        private val FORCE_ENTIRE_SCREEN = TogglePreference("forceEntireScreen", default = false)
+        private val INPUT_BLOCK_WORKAROUND = TogglePreference("inputBlockWorkaround", default = false)
         val KEY_ARE_ADVANCED_SETTINGS_ENABLED: Preferences.Key<Boolean> =
             booleanPreferencesKey("areAdvancedSettingsEnabled")
         val KEY_HAS_SEEN_ADVANCED_WARNING: Preferences.Key<Boolean> =
             booleanPreferencesKey("hasSeenAdvancedWarning")
         val KEY_MAX_TOLERATED_DIFFERENCE: Preferences.Key<Int> =
             intPreferencesKey("maxToleratedDifference")
-        val KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED: Preferences.Key<Boolean> =
-            booleanPreferencesKey("isToolbarAutoHideEnabled")
-        val KEY_ALLOW_PREVIEW_HANDLE_EDITING: Preferences.Key<Boolean> =
-            booleanPreferencesKey("allowPreviewHandleEditing")
+        private val TOOLBAR_AUTO_HIDE = TogglePreference("isToolbarAutoHideEnabled", default = DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED)
+        private val PREVIEW_HANDLE_EDITING = TogglePreference("allowPreviewHandleEditing", default = true)
         val KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS: Preferences.Key<Int> =
             intPreferencesKey("toolbarAutoHideDelaySeconds")
         val KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE: Preferences.Key<Int> =
@@ -99,61 +90,47 @@ internal class SettingsDataSource @Inject constructor(
     }
 
     internal fun isFilterScenarioUiEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_IS_FILTER_SCENARIO_UI_ENABLED] ?: true }
+        observe(FILTER_SCENARIO_UI)
 
     internal suspend fun toggleFilterScenarioUi() =
-        dataStore.edit { preferences ->
-            preferences[KEY_IS_FILTER_SCENARIO_UI_ENABLED] = !(preferences[KEY_IS_FILTER_SCENARIO_UI_ENABLED] ?: true)
-        }
+        toggle(FILTER_SCENARIO_UI)
 
     internal fun isScenarioSwitcherEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_IS_SCENARIO_SWITCHER_ENABLED] ?: false }
+        observe(SCENARIO_SWITCHER)
 
     internal suspend fun toggleScenarioSwitcher() =
-        dataStore.edit { preferences ->
-            preferences[KEY_IS_SCENARIO_SWITCHER_ENABLED] = !(preferences[KEY_IS_SCENARIO_SWITCHER_ENABLED] ?: false)
-        }
+        toggle(SCENARIO_SWITCHER)
 
     internal fun isHomeButtonEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_IS_HOME_BUTTON_ENABLED] ?: false }
+        observe(HOME_BUTTON)
 
     internal suspend fun toggleHomeButton() =
-        dataStore.edit { preferences ->
-            preferences[KEY_IS_HOME_BUTTON_ENABLED] = !(preferences[KEY_IS_HOME_BUTTON_ENABLED] ?: false)
-        }
+        toggle(HOME_BUTTON)
 
     internal fun isStopConfirmationEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_IS_STOP_CONFIRMATION_ENABLED] ?: false }
+        observe(STOP_CONFIRMATION)
 
     internal suspend fun toggleStopConfirmation() =
-        dataStore.edit { preferences ->
-            preferences[KEY_IS_STOP_CONFIRMATION_ENABLED] = !(preferences[KEY_IS_STOP_CONFIRMATION_ENABLED] ?: false)
-        }
+        toggle(STOP_CONFIRMATION)
 
     internal fun isLegacyNotificationUiEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_IS_LEGACY_NOTIFICATION_UI] ?: false }
+        observe(LEGACY_NOTIFICATION_UI)
 
     internal suspend fun toggleLegacyNotificationUi() =
-        dataStore.edit { preferences ->
-            preferences[KEY_IS_LEGACY_NOTIFICATION_UI] = !(preferences[KEY_IS_LEGACY_NOTIFICATION_UI] ?: false)
-        }
+        toggle(LEGACY_NOTIFICATION_UI)
 
     internal fun isEntireScreenCaptureForced(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_FORCE_ENTIRE_SCREEN] ?: false }
+        observe(FORCE_ENTIRE_SCREEN)
 
     internal suspend fun toggleForceEntireScreenCapture() =
-        dataStore.edit { preferences ->
-            preferences[KEY_FORCE_ENTIRE_SCREEN] = !(preferences[KEY_FORCE_ENTIRE_SCREEN] ?: false)
-        }
+        toggle(FORCE_ENTIRE_SCREEN)
 
     internal fun isInputBlockWorkaroundEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_INPUT_BLOCK_WORKAROUND] ?: false }
+        observe(INPUT_BLOCK_WORKAROUND)
 
     internal suspend fun toggleInputBlockWorkaround() {
         if (!isImpactedByInputBlock()) return
-        dataStore.edit { preferences ->
-            preferences[KEY_INPUT_BLOCK_WORKAROUND] = !(preferences[KEY_INPUT_BLOCK_WORKAROUND] ?: false)
-        }
+        toggle(INPUT_BLOCK_WORKAROUND)
     }
 
     internal fun toolbarScalePercent(): Flow<Int> =
@@ -167,10 +144,14 @@ internal class SettingsDataSource @Inject constructor(
     internal fun areAdvancedSettingsEnabled(): Flow<Boolean> =
         dataStore.data.map { preferences -> preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] ?: false }
 
-    internal suspend fun setAdvancedSettingsEnabled(enabled: Boolean) =
+    internal suspend fun setAdvancedSettingsEnabled(enabled: Boolean, restoreDefaults: Boolean = false) =
         dataStore.edit { preferences ->
             preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] = enabled
             if (!enabled) preferences[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] = false
+            if (restoreDefaults) {
+                preferences[KEY_MAX_TOLERATED_DIFFERENCE] = DEFAULT_MAX_TOLERATED_DIFFERENCE
+                preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE] = DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE
+            }
         }
 
     internal fun hasSeenAdvancedWarning(): Flow<Boolean> =
@@ -193,27 +174,21 @@ internal class SettingsDataSource @Inject constructor(
         }
 
     internal fun isToolbarAutoHideEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] ?: DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED }
+        observe(TOOLBAR_AUTO_HIDE)
 
     internal suspend fun setToolbarAutoHideEnabled(enabled: Boolean) =
         dataStore.edit { preferences ->
-            preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] = enabled
+            preferences[TOOLBAR_AUTO_HIDE.key] = enabled
         }
 
     internal suspend fun toggleToolbarAutoHide() =
-        dataStore.edit { preferences ->
-            val enabled = preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] ?: DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED
-            preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] = !enabled
-        }
+        toggle(TOOLBAR_AUTO_HIDE)
 
     internal fun allowPreviewHandleEditing(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_ALLOW_PREVIEW_HANDLE_EDITING] ?: true }
+        observe(PREVIEW_HANDLE_EDITING)
 
     internal suspend fun togglePreviewHandleEditing() =
-        dataStore.edit { preferences ->
-            preferences[KEY_ALLOW_PREVIEW_HANDLE_EDITING] =
-                !(preferences[KEY_ALLOW_PREVIEW_HANDLE_EDITING] ?: true)
-        }
+        toggle(PREVIEW_HANDLE_EDITING)
 
     internal fun toolbarAutoHideDelaySeconds(): Flow<Int> =
         dataStore.data.map { preferences -> preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] ?: DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS }
@@ -233,4 +208,16 @@ internal class SettingsDataSource @Inject constructor(
         dataStore.edit { preferences ->
             preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE] = limit.coerceAtLeast(0)
         }
+
+    private fun observe(setting: TogglePreference): Flow<Boolean> =
+        dataStore.data.map { setting.read(it) }
+
+    private suspend fun toggle(setting: TogglePreference): Preferences =
+        dataStore.edit { preferences -> preferences[setting.key] = !setting.read(preferences) }
+
+    private class TogglePreference(name: String, private val default: Boolean) {
+        val key = booleanPreferencesKey(name)
+
+        fun read(preferences: Preferences): Boolean = preferences[key] ?: default
+    }
 }

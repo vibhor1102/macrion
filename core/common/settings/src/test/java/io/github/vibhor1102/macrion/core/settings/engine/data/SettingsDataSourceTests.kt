@@ -24,6 +24,23 @@ import org.robolectric.annotation.Config
 class SettingsDataSourceTests {
 
     @Test
+    fun disablingAndRestoringDefaultsClearsSavedAdvancedOverrides() = runTest {
+        val settings = SettingsDataSource(ApplicationProvider.getApplicationContext(), Dispatchers.IO)
+        settings.setAdvancedSettingsEnabled(true)
+        settings.setShowOverlaysOnLockScreen(true)
+        settings.setMaxToleratedDifference(35)
+        settings.setScreenshotRateLimitPerMinute(25)
+
+        settings.setAdvancedSettingsEnabled(false, restoreDefaults = true)
+        assertFalse(settings.areAdvancedSettingsEnabled().first())
+        settings.setAdvancedSettingsEnabled(true)
+
+        assertFalse(settings.showOverlaysOnLockScreen().first())
+        assertEquals(20, settings.effectiveMaxToleratedDifference().first())
+        assertEquals(10, settings.effectiveScreenshotRateLimitPerMinute().first())
+    }
+
+    @Test
     fun disablingAdvancedSettingsUsesDefaultsAndRetainsConfiguredValues() = runTest {
         val settings = SettingsDataSource(ApplicationProvider.getApplicationContext(), Dispatchers.IO)
         settings.setMaxToleratedDifference(35)

@@ -118,6 +118,10 @@ internal class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun disableAdvancedSettingsAndRestoreDefaults() {
+        coroutineScope.launch { dataSource.setAdvancedSettingsEnabled(false, restoreDefaults = true) }
+    }
+
     private val _hasSeenAdvancedWarningFlow: StateFlow<Boolean> = dataSource.hasSeenAdvancedWarning()
         .stateIn(coroutineScope, SharingStarted.Eagerly, false)
     override val hasSeenAdvancedWarningFlow: Flow<Boolean> = _hasSeenAdvancedWarningFlow

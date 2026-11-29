@@ -130,6 +130,10 @@ class SettingsViewModel @Inject constructor(
         settingsRepository.setAdvancedSettingsEnabled(enabled)
     }
 
+    fun disableAdvancedSettingsAndRestoreDefaults() {
+        settingsRepository.disableAdvancedSettingsAndRestoreDefaults()
+    }
+
     fun setHasSeenAdvancedWarning(seen: Boolean) {
         settingsRepository.setHasSeenAdvancedWarning(seen)
     }

@@ -282,9 +282,7 @@ internal fun SettingsRoute(
                                             viewModel.setAdvancedSettingsEnabled(true)
                                         }
                                     } else {
-                                        viewModel.setAdvancedSettingsEnabled(false)
-                                        viewModel.setMaxToleratedDifference(20)
-                                        viewModel.setScreenshotRateLimit(10)
+                                        viewModel.disableAdvancedSettingsAndRestoreDefaults()
                                         Toast.makeText(context, R.string.toast_advanced_settings_restored_defaults, Toast.LENGTH_SHORT).show()
                                     }
                                 },

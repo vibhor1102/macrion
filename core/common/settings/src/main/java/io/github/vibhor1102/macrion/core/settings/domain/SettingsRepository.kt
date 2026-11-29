@@ -61,6 +61,7 @@ interface SettingsRepository {
     val areAdvancedSettingsEnabledFlow: Flow<Boolean>
     fun areAdvancedSettingsEnabled(): Boolean
     fun setAdvancedSettingsEnabled(enabled: Boolean)
+    fun disableAdvancedSettingsAndRestoreDefaults()
 
     val hasSeenAdvancedWarningFlow: Flow<Boolean>
     fun hasSeenAdvancedWarning(): Boolean
