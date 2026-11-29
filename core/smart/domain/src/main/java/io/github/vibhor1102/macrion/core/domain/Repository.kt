@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.core.domain
 
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import io.github.vibhor1102.macrion.core.base.FILE_EXTENSION_PNG
 
@@ -46,8 +47,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import javax.inject.Inject
-import kotlin.math.max
 
 /**
  * Repository for the database and bitmap manager.
@@ -164,31 +165,31 @@ internal class Repository @Inject internal constructor(
         Log.i(TAG, "Migrating ${legacyConditions.size} image conditions...")
 
         var success = true
-        val removedPaths = mutableMapOf<String, String>()
+        val conditionsByPath = legacyConditions.groupBy { it.path }
 
-        legacyConditions.forEach { conditionEntity ->
-            val oldPath = conditionEntity.path ?: return@forEach
-            if (oldPath.endsWith(FILE_EXTENSION_PNG)) return@forEach
+        for ((oldPath, conditions) in conditionsByPath) {
+            if (oldPath == null || oldPath.endsWith(FILE_EXTENSION_PNG)) continue
+            try {
+                val newPath = conditions.firstNotNullOfOrNull { condition ->
+                    val width = (condition.areaRight ?: 0) - (condition.areaLeft ?: 0)
+                    val height = (condition.areaBottom ?: 0) - (condition.areaTop ?: 0)
+                    if (width <= 0 || height <= 0) null
+                    else bitmapRepository.migrateImageConditionBitmap(oldPath, width, height)
+                }
+                if (newPath == null) {
+                    success = false
+                    Log.w(TAG, "Can't migrate legacy image $oldPath")
+                    continue
+                }
 
-            val newPath =
-                if (removedPaths.containsKey(oldPath)) removedPaths[oldPath]
-                else bitmapRepository.migrateImageConditionBitmap(
-                    path = oldPath,
-                    width = max(0, (conditionEntity.areaRight ?: 0) - (conditionEntity.areaLeft ?: 0)),
-                    height = max(0, (conditionEntity.areaBottom ?: 0) - (conditionEntity.areaTop ?: 0)),
-                )
-
-            if (newPath == null) {
+                dataSource.updateLegacyImageConditionPath(oldPath, newPath)
+            } catch (error: IOException) {
                 success = false
-                Log.w(TAG, "Can't migrate legacy condition ${conditionEntity.id}:${conditionEntity.name}")
-                return@forEach
+                Log.w(TAG, "Can't convert legacy image $oldPath", error)
+            } catch (error: SQLiteException) {
+                success = false
+                Log.w(TAG, "Can't update references for legacy image $oldPath", error)
             }
-
-            removedPaths[oldPath] = newPath
-            dataSource.updateLegacyImageCondition(
-                condition = conditionEntity,
-                newPath = newPath,
-            )
         }
 
         return success

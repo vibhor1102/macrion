@@ -64,13 +64,13 @@ interface BitmapRepository : Dumpable {
     suspend fun deleteImageConditionBitmaps(paths: List<String>)
 
     /**
-     * Migrate the provided legacy bitmap into the new format.
+     * Convert the legacy bitmap and retain the source for existing references and retries.
      *
      * @param path the path of the bitmap to be migrated.
      * @param width the width of the bitmap.
      * @param height the height of the bitmap.
      *
-     * @return true if the migration was successful, false otherwise.
+     * @return the PNG path, or null if the legacy bitmap could not be loaded.
      */
     suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): String?
 

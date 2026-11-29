@@ -222,8 +222,8 @@ internal class ScenarioDataSource @Inject constructor(
         emitAll(database.conditionDao().getLegacyImageConditionsFlow())
     }
 
-    suspend fun updateLegacyImageCondition(condition: ConditionEntity, newPath: String) {
-        database.conditionDao().updateCondition(condition.copy(path = newPath))
+    suspend fun updateLegacyImageConditionPath(oldPath: String, newPath: String) {
+        database.conditionDao().replaceImageConditionPath(oldPath, newPath)
     }
 }
 

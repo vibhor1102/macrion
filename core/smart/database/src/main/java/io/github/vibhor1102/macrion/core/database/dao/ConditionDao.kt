@@ -106,6 +106,10 @@ abstract class ConditionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun addConditions(conditions: List<ConditionEntity>): List<Long>
 
+    /** Update only the image path of conditions that still reference this legacy file. */
+    @Query("UPDATE $CONDITION_TABLE SET path = :newPath WHERE type = 'ON_IMAGE_DETECTED' AND path = :oldPath")
+    abstract suspend fun replaceImageConditionPath(oldPath: String, newPath: String)
+
     /**
      * Update a condition in the database.
      * @param condition the condition to be updated.

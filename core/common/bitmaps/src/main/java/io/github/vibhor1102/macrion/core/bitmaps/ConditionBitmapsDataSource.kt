@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.core.bitmaps
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.AtomicFile
 import android.util.Log
 import androidx.core.graphics.createBitmap
 
@@ -26,11 +27,13 @@ import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import javax.inject.Inject
 
@@ -39,24 +42,31 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     private val appDataDir: File,
 ) {
 
-    suspend fun saveBitmap(bitmap: Bitmap, prefix: String) : String {
+    private val imageWriteMutex = Mutex()
+
+    suspend fun saveBitmap(bitmap: Bitmap, prefix: String): String = withContext(ioDispatcher) {
         val path = "$prefix${bitmap.getBitmapIdentifier()}${FILE_EXTENSION_PNG}"
-        val file = File(appDataDir, path)
-
-        if (file.exists()) {
-            Log.w(TAG, "Can't save bitmap $path, file already exists")
-            return path
-        }
-
-        Log.d(TAG, "Saving $path")
-
-        withContext(ioDispatcher) {
-            FileOutputStream(file).use { outputStream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+        imageWriteMutex.withLock {
+            val file = File(appDataDir, path)
+            if (!file.isFile || file.length() == 0L) {
+                Log.d(TAG, "Saving $path")
+                val destination = AtomicFile(file)
+                val output = destination.startWrite()
+                try {
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                        throw IOException("Could not encode condition bitmap $path")
+                    }
+                } catch (error: Throwable) {
+                    destination.failWrite(output)
+                    throw error
+                }
+                destination.finishWrite(output)
+                if (!file.isFile || file.length() == 0L) {
+                    throw IOException("Could not save condition bitmap $path")
+                }
             }
         }
-
-        return path
+        path
     }
 
     suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int) : Bitmap? {

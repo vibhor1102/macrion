@@ -17,6 +17,8 @@
 package io.github.vibhor1102.macrion.core.domain
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
+import android.graphics.Rect
 import android.os.Build
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
@@ -39,6 +41,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -108,6 +112,27 @@ class RepositoryTests {
         repository.deleteScenario(Identifier(databaseId = ScenarioTestsData.SCENARIO_ID))
 
         verify(mockBitmapManager).deleteImageConditionBitmaps(listOf("tutu"))
+    }
+
+    @Test
+    fun legacyImageWithSharedReferencesCanRetryAfterADatabaseFailure() = runTest {
+        val path = "Condition_123"
+        val dimensions = Rect(1, 2, 11, 22)
+        val first = ConditionTestsData.getNewImageConditionEntity(
+            id = 4, eventId = 2, path = path, area = dimensions,
+        )
+        val second = first.copy(id = 5, eventId = 3)
+        mockWhen(mockConditionDao.getLegacyImageConditions()).thenReturn(listOf(first, second))
+        mockWhen(mockBitmapManager.migrateImageConditionBitmap(path, 10, 20)).thenReturn("converted.png")
+        doThrow(SQLiteException("interrupted write")).doAnswer { Unit }
+            .`when`(mockConditionDao).replaceImageConditionPath(path, "converted.png")
+
+        assertFalse(repository.migrateLegacyImageConditions())
+        assertTrue(repository.migrateLegacyImageConditions())
+
+        verify(mockBitmapManager, times(2)).migrateImageConditionBitmap(path, 10, 20)
+        verify(mockConditionDao, times(2)).replaceImageConditionPath(path, "converted.png")
+        verify(mockBitmapManager, never()).deleteImageConditionBitmaps(listOf(path))
     }
 
     @Test
