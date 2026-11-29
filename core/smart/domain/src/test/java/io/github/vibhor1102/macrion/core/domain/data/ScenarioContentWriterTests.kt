@@ -103,11 +103,13 @@ class ScenarioContentWriterTests {
             assertEquals(1, screenEvent.actionCount)
             assertEquals(1, screenEvent.conditionCount)
             assertEquals("new.png", (screenEvent.firstCondition as ScreenCondition.Image).path)
+            val candidatePaths = List(1_000) { "missing-$it.png" } + "new.png"
+            assertEquals(setOf("new.png"), dataSource.getReferencedImagePaths(candidatePaths))
 
             dataSource.deleteScenario(savedScenario.id) { paths ->
                 assertEquals(listOf("new.png"), paths)
                 assertEquals(null, dataSource.getScenarioContent(scenarioId))
-                assertEquals(0, dataSource.getImageConditionPathUsageCount("new.png"))
+                assertTrue(dataSource.getReferencedImagePaths(paths).isEmpty())
             }
         } finally {
             database.close()

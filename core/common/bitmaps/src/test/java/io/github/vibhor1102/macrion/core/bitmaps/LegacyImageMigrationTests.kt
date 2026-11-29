@@ -10,6 +10,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +29,22 @@ class LegacyImageMigrationTests {
     @get:Rule
     val directory = TemporaryFolder()
 
+    @Test
+    fun deletionSkipsMissingFilesAndEvictsEachCachedSize() = runTest {
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
+        val image = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val deleted = repository.createImageConditionBitmap(image)
+        val kept = repository.createImageConditionBitmap(image)
+        requireNotNull(repository.getImageConditionBitmap(deleted, 16, 16))
+
+        repository.deleteImageConditionBitmaps(listOf("missing.png", deleted))
+
+        assertFalse(directory.root.resolve(deleted).exists())
+        assertNull(repository.getImageConditionBitmap(deleted, 32, 32))
+        assertNull(repository.getImageConditionBitmap(deleted, 16, 16))
+        assertTrue(directory.root.resolve(kept).isFile)
+    }
     @Test
     fun discardingAnIdenticalCaptureKeepsTheSavedImage() = runTest {
         val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)

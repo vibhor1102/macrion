@@ -21,12 +21,15 @@ import android.util.LruCache
 import javax.inject.Inject
 
 
-internal class BitmapLRUCache @Inject constructor() : LruCache<String, Bitmap>(DEFAULT_CACHE_SIZE_KB) {
+internal sealed interface BitmapCacheKey {
+    data class Condition(val path: String, val width: Int, val height: Int) : BitmapCacheKey
+    data class Recorder(val width: Int, val height: Int) : BitmapCacheKey
+}
 
-    override fun sizeOf(key: String, bitmap: Bitmap): Int {
-        // The cache size will be measured in kilobytes rather than number of items.
-        return bitmap.byteCount / 1024
-    }
+internal class BitmapLRUCache @Inject constructor() : LruCache<BitmapCacheKey, Bitmap>(DEFAULT_CACHE_SIZE_KB) {
+
+    override fun sizeOf(key: BitmapCacheKey, bitmap: Bitmap): Int =
+        ((bitmap.byteCount.toLong() + 1023) / 1024).toInt()
 
     fun resizeForWorkingSet(requiredBytes: Long) {
         val requiredKb = (requiredBytes * WORKING_SET_MARGIN / 1024).toLong()
@@ -38,27 +41,28 @@ internal class BitmapLRUCache @Inject constructor() : LruCache<String, Bitmap>(D
     }
 
     fun putImageConditionBitmap(path: String, width: Int, height: Int, bitmap: Bitmap) {
-        put(getImageConditionKey(path, width, height), bitmap)
+        put(BitmapCacheKey.Condition(path, width, height), bitmap)
     }
 
+    fun getImageConditionBitmap(path: String, width: Int, height: Int): Bitmap? =
+        get(BitmapCacheKey.Condition(path, width, height))
+
     suspend fun getImageConditionBitmapOrDefault(path: String, width: Int, height: Int, insert: suspend () -> Bitmap?) =
-        get(getImageConditionKey(path, width, height)) ?: insert()?.also {
+        getImageConditionBitmap(path, width, height) ?: insert()?.also {
             putImageConditionBitmap(path, width, height, it)
         }
 
-    fun getDisplayRecorderBitmapOrDefault(width: Int, height: Int, insert: () -> Bitmap?) =
-        getOrDefault(getDisplayRecorderKey(width, height), insert)
-
-    private fun getOrDefault(key: String, insert: () -> Bitmap?) =
-        get(key) ?: insert()?.also { newBitmap ->
-            put(key, newBitmap)
+    fun removeImageConditionBitmaps(paths: Collection<String>) {
+        val removedPaths = paths.toHashSet()
+        snapshot().keys.filterIsInstance<BitmapCacheKey.Condition>().forEach { key ->
+            if (key.path in removedPaths) remove(key)
         }
+    }
 
-    private fun getDisplayRecorderKey(width: Int, height: Int): String =
-        "key:DISPLAY_RECORDER:$width:$height"
-
-    private fun getImageConditionKey(path: String, width: Int, height: Int): String =
-        "key:IMAGE_CONDITION:$path:$width:$height"
+    fun getDisplayRecorderBitmapOrDefault(width: Int, height: Int, insert: () -> Bitmap?): Bitmap? {
+        val key = BitmapCacheKey.Recorder(width, height)
+        return get(key) ?: insert()?.also { put(key, it) }
+    }
 }
 
 private val maxMemoryKb: Long = Runtime.getRuntime().maxMemory() / 1024

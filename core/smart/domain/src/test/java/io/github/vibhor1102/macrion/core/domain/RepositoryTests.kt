@@ -105,8 +105,7 @@ class RepositoryTests {
     @Test
     fun deleteScenario_removedConditions() = runTest {
         mockWhen(mockScenarioDao.deleteAndGetImagePaths(ScenarioTestsData.SCENARIO_ID)).thenReturn(listOf("toto", "tutu"))
-        mockWhen(mockConditionDao.getValidPathCount("toto")).thenReturn(1)
-        mockWhen(mockConditionDao.getValidPathCount("tutu")).thenReturn(0)
+        mockWhen(mockConditionDao.getReferencedImagePaths(listOf("toto", "tutu"))).thenReturn(setOf("toto"))
         repository.deleteScenario(Identifier(databaseId = ScenarioTestsData.SCENARIO_ID))
 
         verify(mockBitmapManager).deleteImageConditionBitmaps(listOf("tutu"))

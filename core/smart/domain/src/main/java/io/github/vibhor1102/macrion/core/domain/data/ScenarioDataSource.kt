@@ -127,8 +127,8 @@ internal class ScenarioDataSource @Inject constructor(
     suspend fun getCounters(scenarioId: Long): List<CountersEntity> =
         database.countersDao().getScenarioCounters(scenarioId)
 
-    suspend fun getImageConditionPathUsageCount(path: String): Int =
-        database.conditionDao().getValidPathCount(path)
+    suspend fun getReferencedImagePaths(paths: List<String>): Set<String> =
+        if (paths.isEmpty()) emptySet() else database.conditionDao().getReferencedImagePaths(paths)
 
     suspend fun getConditionName(conditionId: Long): String? =
         database.conditionDao().getConditionName(conditionId)

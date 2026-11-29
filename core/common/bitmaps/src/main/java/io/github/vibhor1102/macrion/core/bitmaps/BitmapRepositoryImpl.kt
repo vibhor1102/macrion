@@ -20,6 +20,8 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.core.graphics.createBitmap
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.PrintWriter
 import javax.inject.Inject
 
@@ -28,6 +30,9 @@ internal class BitmapRepositoryImpl @Inject constructor(
     private val conditionBitmapsDataSource: ConditionBitmapsDataSource,
 ) : BitmapRepository {
 
+    // Keep a decode in progress from filling the cache after its image has been removed.
+    private val conditionFiles = Mutex()
+
     override suspend fun createImageConditionBitmap(bitmap: Bitmap): String {
         val path = conditionBitmapsDataSource.createConditionBitmap(bitmap)
         bitmapLRUCache.putImageConditionBitmap(path, bitmap.width, bitmap.height, bitmap)
@@ -35,8 +40,10 @@ internal class BitmapRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getImageConditionBitmap(path: String, width: Int, height: Int): Bitmap? =
-        bitmapLRUCache.getImageConditionBitmapOrDefault(path, width, height) {
-            conditionBitmapsDataSource.loadBitmap(path, width, height)
+        bitmapLRUCache.getImageConditionBitmap(path, width, height) ?: conditionFiles.withLock {
+            bitmapLRUCache.getImageConditionBitmapOrDefault(path, width, height) {
+                conditionBitmapsDataSource.loadBitmap(path, width, height)
+            }
         }
 
     override fun getDisplayRecorderBitmap(width: Int, height: Int): Bitmap =
@@ -45,7 +52,13 @@ internal class BitmapRepositoryImpl @Inject constructor(
         } ?: throw IllegalStateException("Can't create display recorder bitmap with size $width/$height")
 
     override suspend fun deleteImageConditionBitmaps(paths: List<String>) {
-        conditionBitmapsDataSource.deleteBitmaps(paths)
+        conditionFiles.withLock {
+            try {
+                conditionBitmapsDataSource.deleteBitmaps(paths)
+            } finally {
+                bitmapLRUCache.removeImageConditionBitmaps(paths)
+            }
+        }
     }
 
     override suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): String? {

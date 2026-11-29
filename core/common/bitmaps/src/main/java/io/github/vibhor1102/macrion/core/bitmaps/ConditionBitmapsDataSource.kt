@@ -133,16 +133,13 @@ internal class ConditionBitmapsDataSource @Inject constructor(
         }
     }
 
-    suspend fun deleteBitmaps(paths: List<String>) {
+    suspend fun deleteBitmaps(paths: List<String>): Unit = withContext(ioDispatcher) {
         paths.forEach { path ->
             val file = File(appDataDir, path)
-            if (!file.exists()) {
-                return
-            }
+            if (!file.isFile) return@forEach
 
-            withContext(ioDispatcher) {
-                Log.d(TAG, "Deleting $path")
-                file.delete()
+            if (!file.delete()) {
+                Log.w(TAG, "Could not delete condition image $path")
             }
         }
     }

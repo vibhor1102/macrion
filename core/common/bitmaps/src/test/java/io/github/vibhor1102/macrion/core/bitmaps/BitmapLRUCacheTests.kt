@@ -40,9 +40,21 @@ class BitmapLRUCacheTests {
         cache.putImageConditionBitmap("first", 64, 64, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888))
         cache.putImageConditionBitmap("second", 64, 64, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888))
         assertEquals(1, cache.snapshot().size)
-        assertTrue(cache.snapshot().keys.single().contains("second"))
+        assertEquals(BitmapCacheKey.Condition("second", 64, 64), cache.snapshot().keys.single())
         cache.resetSize()
         assertEquals(defaultSize, cache.maxSize())
+    }
+
+    @Test fun smallBitmapsStillCountTowardTheBudget() {
+        val cache = BitmapLRUCache()
+        cache.resizeForWorkingSet(0)
+        val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        cache.putImageConditionBitmap("first", 1, 1, pixel)
+        cache.putImageConditionBitmap("second", 1, 1, pixel)
+
+        assertEquals(1, cache.size())
+        assertNull(cache.getImageConditionBitmap("first", 1, 1))
+        assertSame(pixel, cache.getImageConditionBitmap("second", 1, 1))
     }
 
     @Test fun budgetRemainsValidForEmptyAndOversizedWorkingSets() {

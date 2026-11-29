@@ -21,6 +21,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import io.github.vibhor1102.macrion.core.database.CONDITION_TABLE
 
@@ -28,6 +29,8 @@ import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 
 import kotlinx.coroutines.flow.Flow
+
+private const val SQLITE_MAX_BIND_PARAMETERS = 999
 
 /** Allows to access the conditions in the database. */
 @Dao
@@ -64,14 +67,15 @@ abstract class ConditionDao {
     @Query("SELECT * FROM $CONDITION_TABLE WHERE type='ON_IMAGE_DETECTED' AND path IS NOT NULL AND path NOT LIKE '%.png'")
     abstract suspend fun getLegacyImageConditions(): List<ConditionEntity>
 
-    /**
-     * Get the number of times this path is used in the condition table.
-     *
-     * @param path the value to be searched in the path column.
-     * @return the number of conditions using this path.
-     */
-    @Query("SELECT COUNT(path) FROM $CONDITION_TABLE WHERE path=:path AND type='ON_IMAGE_DETECTED'")
-    abstract suspend fun getValidPathCount(path: String): Int
+    @Query("SELECT DISTINCT path FROM $CONDITION_TABLE WHERE path IN (:paths) AND type='ON_IMAGE_DETECTED'")
+    protected abstract suspend fun getReferencedImagePathBatch(paths: List<String>): List<String>
+
+    @Transaction
+    open suspend fun getReferencedImagePaths(paths: List<String>): Set<String> = buildSet {
+        paths.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            addAll(getReferencedImagePathBatch(batch))
+        }
+    }
 
     /**
      * Get the name of a condition by its identifier.
