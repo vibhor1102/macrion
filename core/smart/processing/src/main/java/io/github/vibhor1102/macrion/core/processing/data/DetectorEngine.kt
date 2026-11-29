@@ -162,8 +162,8 @@ class DetectorEngine @Inject constructor(
      *
      * This requires the media projection permission code and its data intent, they both can be retrieved using the
      * results of the activity intent provided by [MediaProjectionManager.createScreenCaptureIntent] (this Intent shows
-     * the dialog warning about screen recording privacy). Any attempt to call this method without the correct screen
-     * capture intent result will lead to a crash.
+     * the dialog warning about screen recording privacy). If Android cannot start recording, release the partial
+     * capture so the user can request permission again.
      *
      * Once started, you can use [startDetection]. Once you are done, call [stopScreenRecord].
      *
@@ -196,8 +196,8 @@ class DetectorEngine @Inject constructor(
             displayConfigManager.addDisplayGeometryListener(displayGeometryListener)
 
             val startJob = scope.launch(start = CoroutineStart.LAZY) {
-                displayRecorder.apply {
-                    startProjection(
+                val ready = try {
+                    displayRecorder.startProjection(
                         resultCode,
                         data,
                         stoppedListener = {
@@ -207,10 +207,20 @@ class DetectorEngine @Inject constructor(
                         onContentResize = { onScreenGeometryChanged() },
                         onContentVisibleAgain = ::onScreenGeometryChanged,
                     )
-                    startScreenRecord(displaySize)
+                    if (displayRecorder.startScreenRecord(displaySize)) {
+                        displayRecorder.validateScreenCapture()
+                    } else null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e(TAG, "Could not start screen capture", error)
+                    null
+                }
+                if (ready == null) {
+                    stopScreenRecord()
+                    return@launch
                 }
 
-                val ready = displayRecorder.validateScreenCapture()
                 synchronized(recordingLock) {
                     if (!isRecordingStopPending) {
                         _state.value = if (ready) DetectorState.RECORDING else DetectorState.ERROR_SCREEN_IMAGE_CAPTURE_FAILED

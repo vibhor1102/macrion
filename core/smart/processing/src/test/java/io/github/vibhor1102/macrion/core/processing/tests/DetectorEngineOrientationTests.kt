@@ -102,6 +102,10 @@ class DetectorEngineOrientationTests {
     @Before
     fun setUp() {
         MockitoAnnotations.openMocks(this)
+        mockDisplayRecorder.stub {
+            on { startScreenRecord(TEST_DISPLAY_SIZE) } doReturn true
+            on { validateScreenCapture() } doReturn true
+        }
         mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(
             DisplayConfig(
                 sizePx = TEST_DISPLAY_SIZE,
@@ -193,7 +197,6 @@ class DetectorEngineOrientationTests {
     @Test
     fun `a stop callback during the transition shares the pending cleanup`() = runTest {
         val engine = newEngine()
-        mockDisplayRecorder.stub { on { validateScreenCapture() } doReturn true }
         engine.startScreenRecord(0, mockIntent)
         advanceUntilIdle()
         assertEquals(DetectorState.RECORDING, engine.state.value)
@@ -221,6 +224,28 @@ class DetectorEngineOrientationTests {
         assertEquals(DetectorState.CREATED, engine.state.value)
     }
 
+    @Test
+    fun `failed capture startup releases projection and allows another request`() = runTest {
+        val engine = newEngine()
+        whenever(mockDisplayRecorder.startScreenRecord(TEST_DISPLAY_SIZE))
+            .thenThrow(IllegalStateException("Virtual display unavailable"))
+            .thenReturn(false, true)
+
+        repeat(2) {
+            engine.startScreenRecord(0, mockIntent)
+            advanceUntilIdle()
+            assertEquals(DetectorState.CREATED, engine.state.value)
+        }
+        verify(mockDisplayRecorder, times(2)).stopProjection()
+        verify(mockDisplayRecorder, never()).validateScreenCapture()
+
+        engine.startScreenRecord(0, mockIntent)
+        advanceUntilIdle()
+        assertEquals(DetectorState.RECORDING, engine.state.value)
+        engine.stopScreenRecord()
+        advanceUntilIdle()
+    }
+
     private fun TestScope.newEngine(): DetectorEngine =
         DetectorEngine(
             ioDispatcher = StandardTestDispatcher(testScheduler),
@@ -238,7 +263,6 @@ class DetectorEngineOrientationTests {
 
     private fun TestScope.startRecordingAndCaptureOrientationListener(): (Context) -> Unit {
         val engine = newEngine()
-        mockDisplayRecorder.stub { on { validateScreenCapture() } doReturn true }
         mockWhen(mockScalingManager.refreshScaling()).thenReturn(TEST_DISPLAY_SIZE)
 
         engine.startScreenRecord(0, mockIntent)

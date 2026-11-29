@@ -136,6 +136,7 @@ class DetectorEngineDetectionOrientationTests {
         )
         every { mockScalingManager.startScaling(any(), any()) } returns TEST_DISPLAY_SIZE
         every { mockScalingManager.refreshScaling() } returns TEST_DISPLAY_SIZE
+        coEvery { mockDisplayRecorder.startScreenRecord(any()) } returns true
         coEvery { mockDisplayRecorder.validateScreenCapture() } returns true
         every { mockDisplayRecorder.isCaptureGeometryReady() } returns true
         every { mockSettingsRepository.isInputBlockWorkaroundEnabled() } returns false

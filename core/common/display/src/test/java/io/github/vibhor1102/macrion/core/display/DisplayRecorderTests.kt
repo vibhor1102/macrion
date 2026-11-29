@@ -168,12 +168,48 @@ class DisplayRecorderTests {
     }
 
     @Test
+    fun newProjectionStartsWithoutDelayAfterPreviousRequestRetried() = runTest {
+        mockWhen(mockMediaProjectionManager.getMediaProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT))
+            .thenThrow(SecurityException("Foreground service not ready"))
+            .thenReturn(mockMediaProjection)
+
+        displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped)
+        val timeAfterRetry = testScheduler.currentTime
+        assertTrue(timeAfterRetry > 0)
+        displayRecorder.stopProjection()
+
+        displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped)
+        assertEquals(timeAfterRetry, testScheduler.currentTime)
+        verify(mockMediaProjection, times(2)).registerCallback(anyNotNull(), anyNotNull())
+    }
+
+    @Test
     fun startScreenRecord() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        assertTrue(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
 
         assertEquals(1, ShadowImageReader.getInstanceCreationCount())
+    }
+
+    @Test
+    fun startScreenRecordReportsMissingVirtualDisplay() = runBlocking {
+        mockWhen(mockMediaProjection.createVirtualDisplay(
+            VIRTUAL_DISPLAY_NAME,
+            TEST_DATA_DISPLAY_SIZE_WIDTH,
+            TEST_DATA_DISPLAY_SIZE_HEIGHT,
+            TEST_DATA_DENSITY_DPI,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            mockSurface,
+            null,
+            null,
+        )).thenReturn(null)
+        displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped)
+
+        assertFalse(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
     }
 
     @Test

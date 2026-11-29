@@ -40,12 +40,6 @@ internal class MediaProjectionProxy @Inject constructor() {
      * [MediaProjectionManager.createScreenCaptureIntent].
      */
     private var projection: MediaProjection? = null
-    /**
-     * The number of retries to get a media projection.
-     * Samsung devices are really slow to start the foreground service and as there is no way to ensure it is
-     * effectively started, we need to try a few times until it is ok.
-     */
-    private var getProjectionRetries: Int = 0
     /** Listener to notify upon projection ends. */
     private var onStopListener: (() -> Unit)? = null
     @Volatile private var projectionCallback: MediaProjection.Callback? = null
@@ -91,7 +85,6 @@ internal class MediaProjectionProxy @Inject constructor() {
 
         if (projection == null) {
             onStopListener = null
-            getProjectionRetries = 0
             return false
         }
 
@@ -132,20 +125,21 @@ internal class MediaProjectionProxy @Inject constructor() {
         resultCode: Int,
         data: Intent,
     ): MediaProjection? {
-        if (getProjectionRetries > 0) delay(GET_PROJECTION_RETRY_DELAY_MS)
+        // On some devices the foreground service takes longer to become ready for projection.
+        repeat(GET_PROJECTION_RETRY_MAX_COUNT + 1) { attempt ->
+            try {
+                return projectionManager.getMediaProjection(resultCode, data)
+            } catch (error: SecurityException) {
+                if (attempt == GET_PROJECTION_RETRY_MAX_COUNT) {
+                    Log.e(TAG, "Failed to get MediaProjection after $attempt retries", error)
+                    return null
+                }
 
-        try {
-            return projectionManager.getMediaProjection(resultCode, data)
-        } catch (sEx: SecurityException) {
-            if (getProjectionRetries >= GET_PROJECTION_RETRY_MAX_COUNT) {
-                Log.e(TAG, "Failed to get MediaProjection after $getProjectionRetries retries")
-                return null
+                Log.w(TAG, "Foreground service is not started yet, retrying...")
+                delay(GET_PROJECTION_RETRY_DELAY_MS)
             }
-
-            Log.w(TAG, "Foreground service is not started yet, retrying...")
-            getProjectionRetries += 1
-            return getMediaProjectionWithRetryDelay(projectionManager, resultCode, data)
         }
+        return null
     }
 
 

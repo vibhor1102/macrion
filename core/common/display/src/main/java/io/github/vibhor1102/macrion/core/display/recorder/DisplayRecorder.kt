@@ -143,27 +143,29 @@ class DisplayRecorder @Inject internal constructor(
 
     /**
      * Start the screen record.
-     * This method should not be called from the main thread, but the processing thread.
+     * Call this on the processing thread. Returns whether a virtual display is available.
      *
      * @param displaySize the size of the display, in pixels.
      */
-    suspend fun startScreenRecord(displaySize: Point): Unit = mutex.withLock {
-        if (!mediaProjectionProxy.isMediaProjectionStarted() || virtualDisplay != null) {
+    suspend fun startScreenRecord(displaySize: Point): Boolean = mutex.withLock {
+        if (!mediaProjectionProxy.isMediaProjectionStarted()) return@withLock false
+        if (virtualDisplay != null) {
             Log.w(TAG, "Attempting to start screen record while already started.")
-            return
+            return@withLock true
         }
 
         Log.i(TAG, "Start screen record with display size $displaySize")
 
-        val content = captureSession?.content ?: return
+        val content = captureSession?.content ?: return@withLock false
         val geometry = ReaderGeometry(displaySize, displayConfigManager.displayConfig.rotation, content.revision)
         imageReaderProxy.resize(displaySize)
         virtualDisplay = mediaProjectionProxy.createVirtualDisplay(
             displaySize = displaySize,
             densityDpi = context.resources.configuration.densityDpi,
             surface = imageReaderProxy.surface,
-        )
-        if (virtualDisplay != null) readerGeometry = geometry
+        ) ?: return@withLock false
+        readerGeometry = geometry
+        true
     }
 
     suspend fun resizeDisplay(displaySize: Point, sourceDisplaySize: Point = displaySize): Unit = mutex.withLock {
