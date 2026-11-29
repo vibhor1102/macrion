@@ -57,9 +57,10 @@ interface DumbScenarioDao {
     @Query("SELECT * FROM dumb_scenario_table WHERE id=:dbId")
     fun getDumbScenariosWithActionFlow(dbId: Long): Flow<DumbScenarioWithActions?>
 
-    /** Get the dumb actions for a scenario, ordered by their priority. */
+    /** Get copyable actions from other scenarios, including the strokes of multi-touch actions. */
+    @Transaction
     @Query("SELECT * FROM dumb_action_table WHERE dumb_scenario_id!=:dumbScenarioId")
-    fun getAllDumbActionsExcept(dumbScenarioId: Long): Flow<List<DumbActionEntity>>
+    fun getAllDumbActionsExcept(dumbScenarioId: Long): Flow<List<DumbActionWithSubActions>>
 
     /** Get the dumb actions for a scenario, ordered by their priority. */
     @Query("SELECT * FROM dumb_action_table WHERE dumb_scenario_id=:dumbScenarioId ORDER BY priority ASC")

@@ -119,6 +119,20 @@ class DumbScenarioTransactionsTests {
         )
     }
 
+    @Test
+    fun actionsAvailableToCopyIncludeMultiTouchStrokes() = runTest {
+        val source = newScenario()
+        dataSource.addDumbScenario(source.copy(dumbActions = listOf(splitGroup(source.id, 10L, "Multi-touch"))))
+        dataSource.addDumbScenario(newScenario().copy(name = "Target scenario"))
+        val target = dataSource.getAllDumbScenarios.first().single { it.name == "Target scenario" }
+
+        val action = dataSource.getAllDumbActionsExcept(target.id.databaseId).first().single()
+        val group = action as DumbAction.DumbSplitAction
+
+        assertEquals(listOf("Multi-touch tap 1", "Multi-touch tap 2"), group.subActions.map { it.name })
+        assertTrue(group.isValid())
+    }
+
     private fun splitGroup(scenarioId: Identifier, temporaryId: Long, name: String) =
         DumbAction.DumbSplitAction(
             id = Identifier(tempId = temporaryId),

@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.dumb.config.domain
 
 import android.util.Log
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
@@ -27,9 +28,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 import javax.inject.Inject
@@ -44,17 +45,13 @@ class DumbEditionRepository @Inject constructor(
     private val _editedDumbScenario: MutableStateFlow<DumbScenario?> = MutableStateFlow(null)
     val editedDumbScenario: StateFlow<DumbScenario?> = _editedDumbScenario
 
-    private val otherActions: Flow<List<DumbAction>> = _editedDumbScenario
-        .filterNotNull()
-        .flatMapLatest { dumbScenario ->
-            dumbRepository.getAllDumbActionsFlowExcept(dumbScenario.id.databaseId)
-        }
-    val actionsToCopy: Flow<List<DumbAction>> = _editedDumbScenario
-        .filterNotNull()
-        .combine(otherActions) { dumbScenario, otherActions ->
-            mutableListOf<DumbAction>().apply {
-                addAll(dumbScenario.dumbActions)
-                addAll(otherActions)
+    val actionsToCopy: Flow<List<DumbAction>> = editedDumbScenario
+        .map { it?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { scenarioId ->
+            if (scenarioId == null) return@flatMapLatest flowOf(emptyList())
+            editedDumbScenario.combine(dumbRepository.getAllDumbActionsFlowExcept(scenarioId.databaseId)) { draft, others ->
+                if (draft != null && draft.id == scenarioId) draft.dumbActions + others else emptyList()
             }
         }
 
