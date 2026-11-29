@@ -81,8 +81,7 @@ class BackupViewModel @Inject constructor(
     fun reset() {
         backupJob?.cancel()
         backupJob = null
-        preparedImport?.close()
-        preparedImport = null
+        discardReviewedImport()
         _backupState.value = null
         preparedKlickrExport = null
         klickrCompatibleExport = false
@@ -154,14 +153,18 @@ class BackupViewModel @Inject constructor(
         smartScenarios: List<Long> = emptyList(),
     ) {
         if (backupJob?.isActive == true) return
+        discardReviewedImport()
         backupJob = viewModelScope.launch {
             if (isImport) {
                 _backupState.value = getImportAnalysisState(context)
                 try {
                     val plan = repository.prepareScenarioImport(uri)
-                    preparedImport = plan
-                    if (plan.requiresReview) _backupState.value = getImportReviewState(context, plan, partial = false)
-                    else restorePreparedImport(context, allowPartial = false)
+                    if (plan.requiresReview) {
+                        preparedImport = plan
+                        _backupState.value = getImportReviewState(context, plan, partial = false)
+                    } else {
+                        restorePreparedImport(context, plan, allowPartial = false)
+                    }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {
                     _backupState.value = getErrorState(context, true, error is io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException)
@@ -193,13 +196,16 @@ class BackupViewModel @Inject constructor(
     }
 
     fun confirmPartialImport(context: Context) {
-        if (_backupState.value?.importReviewReady != true || preparedImport == null) return
+        val plan = preparedImport ?: return
+        if (_backupState.value?.importReviewReady != true || backupJob?.isActive == true) return
         _backupState.value = getLoadingState(context, Backup.Loading(), true)
-        backupJob = viewModelScope.launch { restorePreparedImport(context, allowPartial = true) }
+        backupJob = viewModelScope.launch {
+            preparedImport = null
+            restorePreparedImport(context, plan, allowPartial = true)
+        }
     }
 
-    private suspend fun restorePreparedImport(context: Context, allowPartial: Boolean) {
-        val plan = preparedImport ?: return
+    private suspend fun restorePreparedImport(context: Context, plan: BackupImportPlan, allowPartial: Boolean) {
         try {
             repository.restorePreparedScenarioBackup(plan, displayConfigManager.displayConfig.sizePx, allowPartial).collect { backup ->
                 updateBackupState(context, backup, true)
@@ -214,7 +220,7 @@ class BackupViewModel @Inject constructor(
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { _backupState.value = getErrorState(context, true, false) }
-        finally { plan.close(); preparedImport = null }
+        finally { plan.close() }
     }
 
     private fun getImportAnalysisState(context: Context) = getLoadingState(context, Backup.Loading(), true).copy(
@@ -258,9 +264,14 @@ class BackupViewModel @Inject constructor(
         "• " + listOf(issue.scenario, issue.item, label, detail).filter { it.isNotBlank() }.joinToString(" — ")
     } + if (issues.size > limit) "\n" + context.getString(R.string.message_backup_more_issues, issues.size - limit) else ""
 
+    private fun discardReviewedImport() {
+        preparedImport?.close()
+        preparedImport = null
+    }
+
     override fun onCleared() {
         backupJob?.cancel()
-        preparedImport?.close()
+        discardReviewedImport()
         super.onCleared()
     }
 

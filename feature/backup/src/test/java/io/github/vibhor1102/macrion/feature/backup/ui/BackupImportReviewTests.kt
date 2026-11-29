@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.feature.backup.domain.Backup
 import io.github.vibhor1102.macrion.feature.backup.domain.BackupRepository
 import io.mockk.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -87,6 +88,54 @@ class BackupImportReviewTests {
             assertFalse(model.backupState.value!!.canTryPartialImport)
             assertFalse(plan.directory.exists())
         } finally { plan.close(); Dispatchers.resetMain() }
+    }
+
+    @Test fun cancellingAnActiveRestoreKeepsItsSnapshotUntilTheReaderStops() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val activePlan = plan(warning = false)
+        val nextReview = plan(warning = true)
+        val finishReader = CompletableDeferred<Unit>()
+        try {
+            val repository = mockk<BackupRepository>()
+            val display = mockk<DisplayConfigManager>()
+            every { display.displayConfig.sizePx } returns Point(1080, 1920)
+            coEvery { repository.prepareScenarioImport(any()) } returnsMany listOf(activePlan, nextReview)
+            every { repository.restorePreparedScenarioBackup(activePlan, any(), false) } returns flow {
+                emit(Backup.Loading())
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { finishReader.await() }
+                }
+            }
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val model = BackupViewModel(repository, display)
+            model.initialize(context, true)
+            model.startBackup(context, Uri.parse("content://backup/active"), true)
+            runCurrent()
+
+            model.reset()
+            assertTrue(activePlan.source.isFile)
+            model.initialize(context, true)
+            model.startBackup(context, Uri.parse("content://backup/next"), true)
+            runCurrent()
+            assertTrue(model.backupState.value!!.canTryPartialImport)
+
+            finishReader.complete(Unit)
+            runCurrent()
+            assertFalse(activePlan.directory.exists())
+            assertTrue(nextReview.source.isFile)
+            model.reviewPartialImport(context)
+            assertTrue(model.backupState.value!!.importReviewReady)
+            model.reset()
+            assertFalse(nextReview.directory.exists())
+        } finally {
+            finishReader.complete(Unit)
+            runCurrent()
+            activePlan.close()
+            nextReview.close()
+            Dispatchers.resetMain()
+        }
     }
 
     private fun plan(warning: Boolean): BackupImportPlan {

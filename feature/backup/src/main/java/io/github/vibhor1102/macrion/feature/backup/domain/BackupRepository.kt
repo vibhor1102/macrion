@@ -40,7 +40,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -77,28 +76,9 @@ class BackupRepository @Inject constructor(
         dumbScenarios: List<Long>,
         smartScenarios: List<Long>,
         screenSize: Point,
-    ) = channelFlow {
-        launch {
-            val plan = prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = false)
-            backupEngine.createBackup(
-                zipFileUri = zipFileUri,
-                plan = plan,
-                screenSize = screenSize,
-                progress = BackupProgress(
-                    onError = { send(Backup.Error()) },
-                    onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
-                    onCompleted = { dumbs, smarts, failureCount, compatWarning, omittedComponentCount ->
-                        send(Backup.Completed(
-                            successCount = dumbs.size + smarts.size,
-                            failureCount = failureCount,
-                            compatWarning = compatWarning,
-                            klickrCompatibleExport = false,
-                            omittedComponentCount = omittedComponentCount,
-                        ))
-                    }
-                )
-            )
-        }
+    ) = flow {
+        val plan = prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = false)
+        emitAll(createPreparedScenarioBackup(zipFileUri, plan, screenSize))
     }
 
     internal suspend fun prepareScenarioBackup(
@@ -129,29 +109,27 @@ class BackupRepository @Inject constructor(
         plan: BackupExportPlan,
         screenSize: Point,
     ) = channelFlow {
-        launch {
-            require(
-                plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
-            ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
-            backupEngine.createBackup(
-                zipFileUri = zipFileUri,
-                plan = plan,
-                screenSize = screenSize,
-                progress = BackupProgress(
-                    onError = { send(Backup.Error()) },
-                    onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
-                    onCompleted = { dumbs, smarts, failureCount, compatWarning, omittedComponentCount ->
-                        send(Backup.Completed(
-                            successCount = dumbs.size + smarts.size,
-                            failureCount = failureCount,
-                            compatWarning = compatWarning,
-                            klickrCompatibleExport = plan.format == BackupArchiveFormat.KLICKR_COMPATIBLE,
-                            omittedComponentCount = omittedComponentCount,
-                        ))
-                    },
-                ),
-            )
-        }
+        require(
+            plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
+        ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
+        backupEngine.createBackup(
+            zipFileUri = zipFileUri,
+            plan = plan,
+            screenSize = screenSize,
+            progress = BackupProgress(
+                onError = { send(Backup.Error()) },
+                onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
+                onCompleted = { dumbs, smarts, failureCount, compatWarning, omittedComponentCount ->
+                    send(Backup.Completed(
+                        successCount = dumbs.size + smarts.size,
+                        failureCount = failureCount,
+                        compatWarning = compatWarning,
+                        klickrCompatibleExport = plan.format == BackupArchiveFormat.KLICKR_COMPATIBLE,
+                        omittedComponentCount = omittedComponentCount,
+                    ))
+                },
+            ),
+        )
     }
 
     /**
@@ -171,51 +149,36 @@ class BackupRepository @Inject constructor(
     }
 
     internal fun restorePreparedScenarioBackup(plan: BackupImportPlan, screenSize: Point, allowPartial: Boolean = false) = channelFlow {
-        launch {
-            backupEngine.loadBackup(
-                Uri.fromFile(plan.source),
-                screenSize,
-                BackupProgress(
-                    onError = { error ->
-                        send(Backup.Error(
-                            malformedArchive = error == BackupError.MALFORMED_ARCHIVE,
-                            unsupportedSchema = error == BackupError.UNSUPPORTED_SCHEMA,
-                        ))
-                    },
-                    onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
-                    onVerification = { send(Backup.Verification) },
-                    onCompleted = { dumbs, smarts, failureCount, compatWarning, _ ->
-                        var totalFailures = failureCount
-
-                        val dumbsSnapshot = dumbs.toList()
-                        val dumbsSuccess = dumbsSnapshot.toMutableList()
-                        dumbsSnapshot.forEach { completeScenario ->
-                            if (!insertScenarioCopy(dumbDatabase) { dumbRepository.addDumbScenarioCopy(completeScenario) }) {
-                                dumbsSuccess.remove(completeScenario)
-                                totalFailures++
-                            }
-                        }
-
-                        val smartsSnapshot = smarts.toList()
-                        val smartsSuccess = smartsSnapshot.toMutableList()
-                        smartsSnapshot.forEach { completeScenario ->
-                            if (!insertScenarioCopy(smartDatabase) { smartRepository.addScenarioCopy(completeScenario) }) {
-                                smartsSuccess.remove(completeScenario)
-                                totalFailures++
-                            }
-                        }
-
-                        send(Backup.Completed(
-                            successCount = dumbsSuccess.size + smartsSuccess.size,
-                            failureCount = totalFailures,
-                            compatWarning = compatWarning,
-                        ))
+        backupEngine.loadBackup(
+            Uri.fromFile(plan.source),
+            screenSize,
+            BackupProgress(
+                onError = { error ->
+                    send(Backup.Error(
+                        malformedArchive = error == BackupError.MALFORMED_ARCHIVE,
+                        unsupportedSchema = error == BackupError.UNSUPPORTED_SCHEMA,
+                    ))
+                },
+                onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
+                onVerification = { send(Backup.Verification) },
+                onCompleted = { dumbs, smarts, failureCount, compatWarning, _ ->
+                    val simpleCopies = dumbs.count { scenario ->
+                        insertScenarioCopy(dumbDatabase) { dumbRepository.addDumbScenarioCopy(scenario) }
                     }
-                ),
-                prepared = plan,
-                allowPartial = allowPartial,
-            )
-        }
+                    val smartCopies = smarts.count { scenario ->
+                        insertScenarioCopy(smartDatabase) { smartRepository.addScenarioCopy(scenario) }
+                    }
+                    val successCount = simpleCopies + smartCopies
+                    send(Backup.Completed(
+                        successCount = successCount,
+                        failureCount = failureCount + dumbs.size + smarts.size - successCount,
+                        compatWarning = compatWarning,
+                    ))
+                }
+            ),
+            prepared = plan,
+            allowPartial = allowPartial,
+        )
     }
 }
 
