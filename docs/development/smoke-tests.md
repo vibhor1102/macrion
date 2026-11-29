@@ -7,6 +7,7 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 ## Next pass
 
 - Copy a disposable Simple scenario and a disposable Smart scenario. Confirm each copy has the requested name and retains its action. Confirm the Smart copy retains its image condition and can start and stop through the overlay.
+- Capture the same static area in a new Smart draft and discard the draft. Run the saved scenario again and confirm its original image still matches.
 - Export the disposable fixtures to a Macrion ZIP. Cancel an import during analysis if the prompt stays open long enough, then import the ZIP again and confirm both fixtures are restored. Verify an action and the Smart image thumbnail.
 - Fold in any major paths affected by later commits. Use native export and restore when backup or persistence changes affect the archive workflow. Confirm a restored scenario still has the edited action or condition.
 

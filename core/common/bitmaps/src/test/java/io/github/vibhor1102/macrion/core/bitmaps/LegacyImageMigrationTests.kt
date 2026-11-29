@@ -8,6 +8,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -24,6 +27,23 @@ import java.nio.ByteBuffer
 class LegacyImageMigrationTests {
     @get:Rule
     val directory = TemporaryFolder()
+
+    @Test
+    fun discardingAnIdenticalCaptureKeepsTheSavedImage() = runTest {
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
+        val image = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        val saved = repository.createImageConditionBitmap(image)
+        val draft = repository.createImageConditionBitmap(image)
+
+        assertNotEquals(saved, draft)
+        assertTrue(draft.matches(Regex("""Condition_-?[0-9]+\.png""")))
+        repository.deleteImageConditionBitmaps(listOf(draft))
+
+        assertFalse(directory.root.resolve(draft).exists())
+        val original = requireNotNull(BitmapFactory.decodeFile(directory.root.resolve(saved).absolutePath))
+        assertEquals(Color.MAGENTA, original.getPixel(1, 1))
+    }
 
     @Test
     fun conversionPublishesAPngAndRetainsTheRawSourceForRetry() = runTest {

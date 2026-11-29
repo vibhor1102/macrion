@@ -31,7 +31,6 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.identifier.IdentifierCreator
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
-import io.github.vibhor1102.macrion.core.bitmaps.CONDITION_FILE_PREFIX
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
@@ -194,15 +193,13 @@ class EditedItemsBuilder internal constructor(
 
     suspend fun createNewImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image {
         val id = conditionsIdCreator.generateNewIdentifier()
-        val newPath = bitmapRepository.saveImageConditionBitmap(
-            bitmap = bitmap,
-            prefix = CONDITION_FILE_PREFIX,
-        )
+        val eventId = getEditedEventIdOrThrow()
+        val newPath = bitmapRepository.createImageConditionBitmap(bitmap)
         _newImageConditionsPaths.add(newPath)
 
         return ScreenCondition.Image(
             id = id,
-            eventId = getEditedEventIdOrThrow(),
+            eventId = eventId,
             name = defaultValues.conditionName(context),
             area = area,
             threshold = defaultValues.conditionThreshold(context),

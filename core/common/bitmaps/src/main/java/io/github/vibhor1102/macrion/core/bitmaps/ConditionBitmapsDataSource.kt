@@ -36,6 +36,7 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import javax.inject.Inject
+import kotlin.random.Random
 
 internal class ConditionBitmapsDataSource @Inject constructor(
     @param:Dispatcher(HiltCoroutineDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
@@ -48,25 +49,49 @@ internal class ConditionBitmapsDataSource @Inject constructor(
         val path = "$prefix${bitmap.getBitmapIdentifier()}${FILE_EXTENSION_PNG}"
         imageWriteMutex.withLock {
             val file = File(appDataDir, path)
-            if (!file.isFile || file.length() == 0L) {
-                Log.d(TAG, "Saving $path")
-                val destination = AtomicFile(file)
-                val output = destination.startWrite()
-                try {
-                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                        throw IOException("Could not encode condition bitmap $path")
-                    }
-                } catch (error: Throwable) {
-                    destination.failWrite(output)
-                    throw error
-                }
-                destination.finishWrite(output)
-                if (!file.isFile || file.length() == 0L) {
-                    throw IOException("Could not save condition bitmap $path")
-                }
-            }
+            if (!file.isFile || file.length() == 0L) writeBitmap(bitmap, file)
         }
         path
+    }
+
+    /** A captured image belongs to one draft until that draft is saved. */
+    suspend fun createConditionBitmap(bitmap: Bitmap): String = withContext(ioDispatcher) {
+        imageWriteMutex.withLock {
+            val file = reserveConditionBitmap()
+            try {
+                writeBitmap(bitmap, file)
+                file.name
+            } catch (error: Throwable) {
+                file.delete()
+                throw error
+            }
+        }
+    }
+
+    private fun reserveConditionBitmap(): File {
+        while (true) {
+            val path = "$CONDITION_FILE_PREFIX${Random.nextInt()}$FILE_EXTENSION_PNG"
+            val file = File(appDataDir, path)
+            if (file.createNewFile()) return file
+        }
+    }
+
+    private fun writeBitmap(bitmap: Bitmap, file: File) {
+        Log.d(TAG, "Saving ${file.name}")
+        val destination = AtomicFile(file)
+        val output = destination.startWrite()
+        try {
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                throw IOException("Could not encode condition bitmap ${file.name}")
+            }
+        } catch (error: Throwable) {
+            destination.failWrite(output)
+            throw error
+        }
+        destination.finishWrite(output)
+        if (!file.isFile || file.length() == 0L) {
+            throw IOException("Could not save condition bitmap ${file.name}")
+        }
     }
 
     suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int) : Bitmap? {

@@ -28,8 +28,8 @@ internal class BitmapRepositoryImpl @Inject constructor(
     private val conditionBitmapsDataSource: ConditionBitmapsDataSource,
 ) : BitmapRepository {
 
-    override suspend fun saveImageConditionBitmap(bitmap: Bitmap, prefix: String): String {
-        val path = conditionBitmapsDataSource.saveBitmap(bitmap, prefix)
+    override suspend fun createImageConditionBitmap(bitmap: Bitmap): String {
+        val path = conditionBitmapsDataSource.createConditionBitmap(bitmap)
         bitmapLRUCache.putImageConditionBitmap(path, bitmap.width, bitmap.height, bitmap)
         return path
     }
