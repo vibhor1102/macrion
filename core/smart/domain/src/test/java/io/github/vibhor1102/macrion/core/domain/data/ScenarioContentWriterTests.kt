@@ -1,0 +1,91 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.vibhor1102.macrion.core.domain.data
+
+import android.os.Build
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.domain.model.AND
+import io.github.vibhor1102.macrion.core.domain.model.action.Click
+import io.github.vibhor1102.macrion.core.domain.model.condition.ConditionTestsData
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.Q])
+class ScenarioContentWriterTests {
+
+    @Test
+    fun saveResolvesCurrentConditionIdsAndReportsRemovedPathsAfterCommit() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "Image click", 600)
+            val firstEvent = event(scenario.id, Identifier(tempId = 2), "old.png")
+            val scenarioId = requireNotNull(dataSource.addCompleteScenario(
+                scenario, listOf(firstEvent), emptyList(),
+            ) { assertTrue(it.isEmpty()) })
+            val savedEvent = requireNotNull(dataSource.getCompleteScenario(scenarioId)).events.single()
+            val oldCondition = savedEvent.conditions.single()
+            assertEquals(oldCondition.id, savedEvent.actions.single().action.clickOnConditionId)
+
+            val savedScenario = scenario.copy(id = Identifier(databaseId = scenarioId))
+            val updatedEvent = event(savedScenario.id, Identifier(databaseId = savedEvent.event.id), "new.png")
+            var removedPaths = emptyList<String>()
+            val didSave = dataSource.updateScenario(savedScenario, listOf(updatedEvent), emptyList()) { paths ->
+                assertTrue(database.conditionDao().getConditions(savedEvent.event.id).none { it.id == oldCondition.id })
+                removedPaths = paths
+            }
+
+            assertTrue(didSave)
+            assertEquals(listOf("old.png"), removedPaths)
+            val editedEvent = requireNotNull(dataSource.getCompleteScenario(scenarioId)).events.single()
+            val replacement = editedEvent.conditions.single()
+            assertNotEquals(oldCondition.id, replacement.id)
+            assertEquals(replacement.id, editedEvent.actions.single().action.clickOnConditionId)
+        } finally {
+            database.close()
+        }
+    }
+
+    private fun event(scenarioId: Identifier, eventId: Identifier, imagePath: String): ScreenEvent {
+        val condition = ConditionTestsData.getNewImageCondition(eventId = 2, path = imagePath).copy(
+            id = Identifier(tempId = 3),
+            eventId = eventId,
+        )
+        val click = Click(
+            id = Identifier(tempId = 4),
+            eventId = eventId,
+            name = "Tap image",
+            priority = 0,
+            pressDuration = 100,
+            positionType = Click.PositionType.ON_DETECTED_CONDITION,
+            clickOnConditionId = condition.id,
+        )
+        return ScreenEvent(
+            id = eventId,
+            scenarioId = scenarioId,
+            name = "Image event",
+            conditionOperator = AND,
+            actions = listOf(click),
+            conditions = listOf(condition),
+            priority = 0,
+            keepDetecting = false,
+            cooldownMs = 0,
+        )
+    }
+}

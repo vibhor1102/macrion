@@ -29,12 +29,6 @@ internal class ScenarioUpdateState {
     /** Keep track of the actions identifiers (DomainId to DatabaseId]. */
     private val actionsDomainToDbIdMap = mutableMapOf<Long, Long>()
 
-    fun initUpdateState() {
-        eventsDomainToDbIdMap.clear()
-        conditionsDomainToDbIdMap.clear()
-        actionsDomainToDbIdMap.clear()
-    }
-
     fun addEventIdMapping(domainId: Long, dbId: Long) {
         eventsDomainToDbIdMap[domainId] = dbId
     }

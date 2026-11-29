@@ -16,7 +16,7 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 
 1. The scenario screen requests any required permissions and asks the active service to launch the scenario. Android starts `SmartAutoClickerService` when the accessibility service connects. It exposes the active `LocalService` to callers through `core:scenario-session`.
 2. `LocalService` opens the overlay and starts the appropriate engine. Simple scenarios use `DumbEngine`. Smart scenarios use `SmartProcessingRepository` and `DetectorEngine`, then `ScenarioProcessor` evaluates conditions and dispatches actions.
-3. Editors save through their feature repository and the matching scenario data source. Smart scenarios store their Room entities and migrations in [`core:smart:database`](../../core/smart/database). Simple scenarios keep Room code in [`core:dumb/data/database`](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/database).
+3. Editors save through their feature repository and the matching scenario data source. [`ScenarioContentWriter`](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioContentWriter.kt) writes Smart events, conditions, actions, and counters inside one Room transaction. Smart Room entities and migrations live in [`core:smart:database`](../../core/smart/database). Simple Room code lives in [`core:dumb/data/database`](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/database).
 
 ## Verify a change
 
