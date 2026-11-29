@@ -23,23 +23,19 @@ import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import android.util.Log
 import androidx.room.withTransaction
 
-import io.github.vibhor1102.macrion.core.base.DatabaseListUpdater
 import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.interfaces.areComplete
+import io.github.vibhor1102.macrion.core.base.prepareDatabaseListUpdate
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
-import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteActionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventEntity
-import io.github.vibhor1102.macrion.core.database.entity.EventToggleEntity
-import io.github.vibhor1102.macrion.core.database.entity.IntentExtraEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
-import io.github.vibhor1102.macrion.core.database.entity.SplitActionItemEntity
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
@@ -286,10 +282,8 @@ internal class ScenarioDataSource @Inject constructor(
         onImageConditionsRemoved: suspend (List<String>) -> Unit,
     ) {
         scenarioUpdateState.initUpdateState()
-        val updater = DatabaseListUpdater<Event, EventEntity>()
-
         Log.d(TAG, "Updating events in the database for scenario $scenarioDbId")
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = database.eventDao().getEvents(scenarioDbId),
             newItems = events,
             mappingClosure = { event ->
@@ -298,10 +292,10 @@ internal class ScenarioDataSource @Inject constructor(
                 }
             }
         )
-        Log.d(TAG, "Events updater: $updater")
+        Log.d(TAG, "Events updater: $update")
 
         database.eventDao().let { eventDao ->
-            updater.executeUpdate(
+            update.execute(
                 addList = eventDao::addEvents,
                 updateList = eventDao::updateEvent,
                 removeList = eventDao::deleteEvents,
@@ -351,20 +345,18 @@ internal class ScenarioDataSource @Inject constructor(
         newConditions: List<Condition>,
         onImageConditionsRemoved: suspend (List<String>) -> Unit,
     ) {
-        val updater = DatabaseListUpdater<Condition, ConditionEntity>()
-
         Log.d(TAG, "Updating conditions in the database for event $eventDbId")
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = database.conditionDao().getConditions(eventDbId),
             newItems = newConditions,
             mappingClosure = { condition ->
                 condition.copyWithNewId(evtId = Identifier(databaseId = eventDbId)).toEntity()
             }
         )
-        Log.d(TAG, "Conditions updater: $updater")
+        Log.d(TAG, "Conditions updater: $update")
 
         database.conditionDao().let { conditionDao ->
-            updater.executeUpdate(
+            update.execute(
                 addList = conditionDao::addConditions,
                 updateList = conditionDao::updateConditions,
                 removeList = conditionDao::deleteConditions,
@@ -382,10 +374,8 @@ internal class ScenarioDataSource @Inject constructor(
     private suspend fun updateActions(eventDbId: Long, newActions: List<Action>) {
         val currentCompleteActions = database.actionDao().getCompleteActions(eventDbId)
         val currentActionsEntities = currentCompleteActions.map { it.action }
-        val updater = DatabaseListUpdater<Action, ActionEntity>()
-
         Log.d(TAG, "Updating actions in the database for event $eventDbId")
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = currentActionsEntities,
             newItems = newActions,
             mappingClosure = { actionInEvent ->
@@ -398,10 +388,10 @@ internal class ScenarioDataSource @Inject constructor(
                 }
             }
         )
-        Log.d(TAG, "Actions updater: $updater")
+        Log.d(TAG, "Actions updater: $update")
 
         database.actionDao().let { actionDao ->
-            updater.executeUpdate(
+            update.execute(
                 addList = actionDao::addActions,
                 updateList = actionDao::updateActions,
                 removeList = actionDao::deleteActions,
@@ -451,9 +441,7 @@ internal class ScenarioDataSource @Inject constructor(
     }
 
     private suspend fun updateIntentExtras(actionDbId: Long, newExtras: List<IntentExtra<out Any>>) {
-        val updater = DatabaseListUpdater<IntentExtra<out Any>, IntentExtraEntity>()
-
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = database.actionDao().getIntentExtras(actionDbId),
             newItems = newExtras,
             mappingClosure = { item ->
@@ -462,10 +450,10 @@ internal class ScenarioDataSource @Inject constructor(
                 }
             }
         )
-        Log.d(TAG, "IntentExtra updater $updater")
+        Log.d(TAG, "IntentExtra updater $update")
 
         database.actionDao().let { actionDao ->
-            updater.executeUpdate(
+            update.execute(
                 addList = actionDao::addIntentExtras,
                 updateList = actionDao::updateIntentExtras,
                 removeList = actionDao::deleteIntentExtras,
@@ -474,9 +462,7 @@ internal class ScenarioDataSource @Inject constructor(
     }
 
     private suspend fun updateEventToggles(actionDbId: Long, newToggles: List<EventToggle>) {
-        val updater = DatabaseListUpdater<EventToggle, EventToggleEntity>()
-
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = database.actionDao().getEventsToggles(actionDbId),
             newItems = newToggles,
             mappingClosure = { item ->
@@ -486,10 +472,10 @@ internal class ScenarioDataSource @Inject constructor(
                 }
             }
         )
-        Log.d(TAG, "EventToggle updater $updater")
+        Log.d(TAG, "EventToggle updater $update")
 
         database.actionDao().let { actionDao ->
-            updater.executeUpdate(
+            update.execute(
                 addList = actionDao::addEventToggles,
                 updateList = actionDao::updateEventToggles,
                 removeList = actionDao::deleteEventToggles,
@@ -498,9 +484,7 @@ internal class ScenarioDataSource @Inject constructor(
     }
 
     private suspend fun updateSplitActionItems(actionDbId: Long, newSubActions: List<Action>) {
-        val updater = DatabaseListUpdater<Action, SplitActionItemEntity>()
-
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = database.actionDao().getSplitActionItems(actionDbId),
             newItems = newSubActions,
             mappingClosure = { item ->
@@ -510,10 +494,10 @@ internal class ScenarioDataSource @Inject constructor(
                 }
             }
         )
-        Log.d(TAG, "SplitActionItem updater $updater")
+        Log.d(TAG, "SplitActionItem updater $update")
 
         database.actionDao().let { actionDao ->
-            updater.executeUpdate(
+            update.execute(
                 addList = actionDao::addSplitActionItems,
                 updateList = actionDao::updateSplitActionItems,
                 removeList = actionDao::deleteSplitActionItems,

@@ -1,0 +1,124 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.vibhor1102.macrion.core.dumb.data
+
+import android.database.sqlite.SQLiteConstraintException
+import android.os.Build
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.Q])
+class DumbScenarioTransactionsTests {
+
+    private lateinit var database: DumbDatabase
+    private lateinit var dataSource: DumbScenarioDataSource
+
+    @Before
+    fun setUp() {
+        database = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext(),
+            DumbDatabase::class.java,
+        ).allowMainThreadQueries().build()
+        dataSource = DumbScenarioDataSource(database)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun createRollsBackScenarioWhenActionInsertFails() = runTest {
+        rejectActionInserts()
+
+        expectActionInsertFailure { dataSource.addDumbScenario(newScenario()) }
+
+        assertTrue(dataSource.getAllDumbScenarios.first().isEmpty())
+    }
+
+    @Test
+    fun editRollsBackScenarioFieldsWhenActionInsertFails() = runTest {
+        dataSource.addDumbScenario(newScenario())
+        val saved = dataSource.getAllDumbScenarios.first().single()
+        rejectActionInserts()
+
+        expectActionInsertFailure {
+            dataSource.updateDumbScenario(saved.copy(name = "New name", dumbActions = newScenario().dumbActions))
+        }
+
+        assertEquals(saved, dataSource.getDumbScenario(saved.id.databaseId))
+    }
+
+    @Test
+    fun copyRollsBackNewScenarioWhenActionInsertFails() = runTest {
+        dataSource.addDumbScenario(newScenario())
+        val original = dataSource.getAllDumbScenarios.first().single()
+        rejectActionInserts()
+
+        assertNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
+        assertEquals(listOf(original), dataSource.getAllDumbScenarios.first())
+    }
+
+    @Test
+    fun concurrentUsageUpdatesCountEveryStart() = runTest {
+        dataSource.addDumbScenario(newScenario())
+        val saved = dataSource.getAllDumbScenarios.first().single()
+
+        List(12) { async { dataSource.markAsUsed(saved.id.databaseId) } }.awaitAll()
+
+        assertEquals(12L, dataSource.getDumbScenario(saved.id.databaseId)?.stats?.startCount)
+    }
+
+    private fun newScenario(): DumbScenario {
+        val scenarioId = Identifier(tempId = 1)
+        return DumbScenario(
+            id = scenarioId,
+            name = "Test scenario",
+            dumbActions = listOf(DumbAction.DumbPause(Identifier(tempId = 2), scenarioId, "Pause", 0, 250)),
+            repeatCount = 1,
+            isRepeatInfinite = false,
+            maxDurationMin = 1,
+            isDurationInfinite = false,
+            randomize = false,
+        )
+    }
+
+    private fun rejectActionInserts() {
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER reject_action_insert BEFORE INSERT ON dumb_action_table
+            BEGIN SELECT RAISE(ABORT, 'Test action insert failure'); END
+            """.trimIndent(),
+        )
+    }
+
+    private suspend fun expectActionInsertFailure(save: suspend () -> Unit) {
+        try {
+            save()
+            fail("Expected action insertion to fail")
+        } catch (error: SQLiteConstraintException) {
+            assertTrue(error.message.orEmpty().contains("Test action insert failure"))
+        }
+    }
+}

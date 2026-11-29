@@ -63,7 +63,7 @@ interface DumbScenarioDao {
 
     /** Get the dumb actions for a scenario, ordered by their priority. */
     @Query("SELECT * FROM dumb_action_table WHERE dumb_scenario_id=:dumbScenarioId ORDER BY priority ASC")
-    fun getDumbActions(dumbScenarioId: Long): List<DumbActionEntity>
+    suspend fun getDumbActions(dumbScenarioId: Long): List<DumbActionEntity>
 
     /**
      * Add a new scenario to the database.

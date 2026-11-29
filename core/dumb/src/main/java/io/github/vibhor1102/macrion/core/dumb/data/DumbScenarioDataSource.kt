@@ -18,10 +18,12 @@ package io.github.vibhor1102.macrion.core.dumb.data
 
 import android.util.Log
 
-import io.github.vibhor1102.macrion.core.base.DatabaseListUpdater
+import androidx.room.withTransaction
+
 import io.github.vibhor1102.macrion.core.base.extensions.mapList
 import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
-import io.github.vibhor1102.macrion.core.dumb.data.database.DumbActionEntity
+import io.github.vibhor1102.macrion.core.base.prepareDatabaseListUpdate
+import io.github.vibhor1102.macrion.core.dumb.data.database.DumbActionType
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioDao
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioStatsEntity
@@ -32,21 +34,18 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.toDomain
 import io.github.vibhor1102.macrion.core.dumb.domain.model.toEntity
 import io.github.vibhor1102.macrion.core.dumb.domain.model.toSplitItemEntity
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import java.lang.Exception
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class DumbScenarioDataSource @Inject constructor(
-    database: DumbDatabase,
+    private val database: DumbDatabase,
 ) {
 
     private val dumbScenarioDao: DumbScenarioDao = database.dumbScenarioDao()
-
-    /** Updater for a list of actions. */
-    private val dumbActionsUpdater = DatabaseListUpdater<DumbAction, DumbActionEntity>()
 
     val getAllDumbScenarios: Flow<List<DumbScenario>> =
         dumbScenarioDao.getDumbScenariosWithActionsFlow()
@@ -67,10 +66,12 @@ class DumbScenarioDataSource @Inject constructor(
     suspend fun addDumbScenario(scenario: DumbScenario) {
         Log.d(TAG, "Add dumb scenario $scenario")
 
-        updateDumbScenarioActions(
-            scenarioDbId = dumbScenarioDao.addDumbScenario(scenario.toEntity()),
-            actions = scenario.dumbActions,
-        )
+        database.withTransaction {
+            updateDumbScenarioActions(
+                scenarioDbId = dumbScenarioDao.addDumbScenario(scenario.toEntity()),
+                actions = scenario.dumbActions,
+            )
+        }
     }
 
     suspend fun addDumbScenarioCopy(scenarioDbId: Long, copyName: String): Long? =
@@ -82,35 +83,39 @@ class DumbScenarioDataSource @Inject constructor(
         Log.d(TAG, "Add dumb scenario to copy ${scenarioWithActions.scenario}")
 
         return try {
-            val scenarioId = dumbScenarioDao.addDumbScenario(
-                scenarioWithActions.scenario.copy(
-                    id = DATABASE_ID_INSERTION,
-                    name = copyName ?: scenarioWithActions.scenario.name,
-                )
-            )
-
-            val actionIds = dumbScenarioDao.addDumbActions(
-                scenarioWithActions.dumbActions.map { dumbAction ->
-                    dumbAction.copy(
+            database.withTransaction {
+                val scenarioId = dumbScenarioDao.addDumbScenario(
+                    scenarioWithActions.scenario.copy(
                         id = DATABASE_ID_INSERTION,
-                        dumbScenarioId = scenarioId,
+                        name = copyName ?: scenarioWithActions.scenario.name,
                     )
-                }
-            )
+                )
 
-            val newActionIdsByOriginalId = scenarioWithActions.dumbActions.map { it.id }.zip(actionIds).toMap()
-            scenarioWithActions.dumbActionsWithSubActions.forEach { actionWithSub ->
-                if (actionWithSub.splitItems.isNotEmpty()) {
-                    val newActionId = newActionIdsByOriginalId[actionWithSub.action.id] ?: return@forEach
-                    dumbScenarioDao.addSplitActionItems(
-                        actionWithSub.splitItems.map { item ->
-                            item.copy(id = DATABASE_ID_INSERTION, actionId = newActionId)
-                        }
-                    )
+                val actionIds = dumbScenarioDao.addDumbActions(
+                    scenarioWithActions.dumbActions.map { dumbAction ->
+                        dumbAction.copy(
+                            id = DATABASE_ID_INSERTION,
+                            dumbScenarioId = scenarioId,
+                        )
+                    }
+                )
+
+                val newActionIdsByOriginalId = scenarioWithActions.dumbActions.map { it.id }.zip(actionIds).toMap()
+                scenarioWithActions.dumbActionsWithSubActions.forEach { actionWithSub ->
+                    if (actionWithSub.splitItems.isNotEmpty()) {
+                        val newActionId = newActionIdsByOriginalId[actionWithSub.action.id] ?: return@forEach
+                        dumbScenarioDao.addSplitActionItems(
+                            actionWithSub.splitItems.map { item ->
+                                item.copy(id = DATABASE_ID_INSERTION, actionId = newActionId)
+                            }
+                        )
+                    }
                 }
+
+                scenarioId
             }
-
-            scenarioId
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (ex: Exception) {
             Log.e(TAG, "Error while inserting scenario copy", ex)
             null
@@ -118,23 +123,25 @@ class DumbScenarioDataSource @Inject constructor(
     }
 
     suspend fun markAsUsed(scenarioDbId: Long) {
-        val previousStats = dumbScenarioDao.getScenarioStats(scenarioDbId)
-        if (previousStats != null) {
-            dumbScenarioDao.updateScenarioStats(
-                previousStats.copy(
-                    lastStartTimestampMs = System.currentTimeMillis(),
-                    startCount = previousStats.startCount + 1,
+        database.withTransaction {
+            val previousStats = dumbScenarioDao.getScenarioStats(scenarioDbId)
+            if (previousStats != null) {
+                dumbScenarioDao.updateScenarioStats(
+                    previousStats.copy(
+                        lastStartTimestampMs = System.currentTimeMillis(),
+                        startCount = previousStats.startCount + 1,
+                    )
                 )
-            )
-        } else {
-            dumbScenarioDao.addScenarioStats(
-                DumbScenarioStatsEntity(
-                    id = DATABASE_ID_INSERTION,
-                    scenarioId = scenarioDbId,
-                    lastStartTimestampMs = System.currentTimeMillis(),
-                    startCount = 1,
+            } else {
+                dumbScenarioDao.addScenarioStats(
+                    DumbScenarioStatsEntity(
+                        id = DATABASE_ID_INSERTION,
+                        scenarioId = scenarioDbId,
+                        lastStartTimestampMs = System.currentTimeMillis(),
+                        startCount = 1,
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -142,21 +149,22 @@ class DumbScenarioDataSource @Inject constructor(
         Log.d(TAG, "Update dumb scenario $scenario")
         val scenarioEntity = scenario.toEntity()
 
-        dumbScenarioDao.updateDumbScenario(scenarioEntity)
-        updateDumbScenarioActions(scenarioEntity.id, scenario.dumbActions)
+        database.withTransaction {
+            dumbScenarioDao.updateDumbScenario(scenarioEntity)
+            updateDumbScenarioActions(scenarioEntity.id, scenario.dumbActions)
+        }
     }
 
     private suspend fun updateDumbScenarioActions(scenarioDbId: Long, actions: List<DumbAction>) {
-        val updater = DatabaseListUpdater<DumbAction, DumbActionEntity>()
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = dumbScenarioDao.getDumbActions(scenarioDbId),
             newItems = actions,
             mappingClosure = { action -> action.toEntity(scenarioDbId = scenarioDbId) }
         )
 
-        Log.d(TAG, "Dumb actions updater: $updater")
+        Log.d(TAG, "Dumb actions updater: $update")
 
-        updater.executeUpdate(
+        update.execute(
             addList = dumbScenarioDao::addDumbActions,
             updateList = dumbScenarioDao::updateDumbActions,
             removeList = dumbScenarioDao::deleteDumbActions,
@@ -164,15 +172,16 @@ class DumbScenarioDataSource @Inject constructor(
 
         val currentDbActions = dumbScenarioDao.getDumbActions(scenarioDbId)
         actions.filterIsInstance<DumbAction.DumbSplitAction>().forEach { splitAction ->
-            val matchingEntity = currentDbActions.find { it.priority == splitAction.priority && it.type == io.github.vibhor1102.macrion.core.dumb.data.database.DumbActionType.SPLIT_ACTION }
+            val matchingEntity = currentDbActions.find {
+                it.priority == splitAction.priority && it.type == DumbActionType.SPLIT_ACTION
+            }
                 ?: return@forEach
             updateDumbSplitActionItems(matchingEntity.id, splitAction.subActions)
         }
     }
 
     private suspend fun updateDumbSplitActionItems(actionDbId: Long, newSubActions: List<DumbAction>) {
-        val updater = DatabaseListUpdater<DumbAction, io.github.vibhor1102.macrion.core.dumb.data.database.DumbSplitActionItemEntity>()
-        updater.refreshUpdateValues(
+        val update = prepareDatabaseListUpdate(
             currentEntities = dumbScenarioDao.getSplitActionItems(actionDbId),
             newItems = newSubActions,
             mappingClosure = { item ->
@@ -180,7 +189,7 @@ class DumbScenarioDataSource @Inject constructor(
                 item.toSplitItemEntity(actionDbId, priority)
             }
         )
-        updater.executeUpdate(
+        update.execute(
             addList = dumbScenarioDao::addSplitActionItems,
             updateList = dumbScenarioDao::updateSplitActionItems,
             removeList = dumbScenarioDao::deleteSplitActionItems,

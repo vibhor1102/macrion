@@ -33,11 +33,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Tests for the [DatabaseListUpdater]. */
+/** Tests for the [DatabaseListUpdate]. */
 @ExperimentalCoroutinesApi
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
-class DatabaseListUpdaterTests {
+class DatabaseListUpdateTests {
 
     private data class Item(
         override val id: Identifier,
@@ -55,12 +55,11 @@ class DatabaseListUpdaterTests {
         val oldEntities = emptyList<Entity>()
         val newItems = emptyList<Item>()
 
-        val updater = DatabaseListUpdater<Item, Entity>()
-        updater.refreshUpdateValues(oldEntities, newItems) { it.toEntity() }
+        val update = prepareDatabaseListUpdate(oldEntities, newItems) { it.toEntity() }
 
-        assertTrue("ToBeAdded should be empty", updater.toBeAdded.isEmpty())
-        assertTrue("ToBeUpdated should be empty", updater.toBeUpdated.isEmpty())
-        assertTrue("ToBeRemoved should be empty", updater.toBeRemoved.isEmpty())
+        assertTrue("ToBeAdded should be empty", update.toBeAdded.isEmpty())
+        assertTrue("ToBeUpdated should be empty", update.toBeUpdated.isEmpty())
+        assertTrue("ToBeRemoved should be empty", update.toBeRemoved.isEmpty())
     }
 
     @Test
@@ -68,12 +67,11 @@ class DatabaseListUpdaterTests {
         val oldEntities = emptyList<Entity>()
         val newItems = listOf(Item(Identifier(tempId = 1)), Item(Identifier(tempId = 2)), Item(Identifier(tempId = 3)))
 
-        val updater = DatabaseListUpdater<Item, Entity>()
-        updater.refreshUpdateValues(oldEntities, newItems) { it.toEntity() }
+        val update = prepareDatabaseListUpdate(oldEntities, newItems) { it.toEntity() }
 
-        assertEquals("ToBeAdded should be containing all new items", newItems.size, updater.toBeAdded.size)
-        assertTrue("ToBeUpdated should be empty", updater.toBeUpdated.isEmpty())
-        assertTrue("ToBeRemoved should be empty", updater.toBeRemoved.isEmpty())
+        assertEquals("ToBeAdded should be containing all new items", newItems.size, update.toBeAdded.size)
+        assertTrue("ToBeUpdated should be empty", update.toBeUpdated.isEmpty())
+        assertTrue("ToBeRemoved should be empty", update.toBeRemoved.isEmpty())
     }
 
     @Test
@@ -81,12 +79,11 @@ class DatabaseListUpdaterTests {
         val oldEntities = listOf(Entity(1), Entity(2), Entity(3))
         val updateItems = listOf(Item(Identifier(databaseId = 1)), Item(Identifier(databaseId = 2)), Item(Identifier(databaseId = 3)))
 
-        val updater = DatabaseListUpdater<Item, Entity>()
-        updater.refreshUpdateValues(oldEntities, updateItems) { it.toEntity() }
+        val update = prepareDatabaseListUpdate(oldEntities, updateItems) { it.toEntity() }
 
-        assertTrue("ToBeAdded should be empty", updater.toBeAdded.isEmpty())
-        assertEquals("ToBeUpdated should be contains all new items", updateItems.size, updater.toBeUpdated.size)
-        assertTrue("ToBeRemoved should be empty", updater.toBeRemoved.isEmpty())
+        assertTrue("ToBeAdded should be empty", update.toBeAdded.isEmpty())
+        assertEquals("ToBeUpdated should be contains all new items", updateItems.size, update.toBeUpdated.size)
+        assertTrue("ToBeRemoved should be empty", update.toBeRemoved.isEmpty())
     }
 
     @Test
@@ -94,12 +91,11 @@ class DatabaseListUpdaterTests {
         val oldEntities = listOf(Entity(1), Entity(2), Entity(3))
         val newItems = emptyList<Item>()
 
-        val updater = DatabaseListUpdater<Item, Entity>()
-        updater.refreshUpdateValues(oldEntities, newItems) { it.toEntity() }
+        val update = prepareDatabaseListUpdate(oldEntities, newItems) { it.toEntity() }
 
-        assertTrue("ToBeAdded should be empty", updater.toBeAdded.isEmpty())
-        assertTrue("ToBeUpdated should be empty", updater.toBeUpdated.isEmpty())
-        assertEquals("ToBeRemoved should be contains all new items", oldEntities.size, updater.toBeRemoved.size)
+        assertTrue("ToBeAdded should be empty", update.toBeAdded.isEmpty())
+        assertTrue("ToBeUpdated should be empty", update.toBeUpdated.isEmpty())
+        assertEquals("ToBeRemoved should be contains all new items", oldEntities.size, update.toBeRemoved.size)
     }
 
     @Test
@@ -109,12 +105,28 @@ class DatabaseListUpdaterTests {
         val oldEntities = listOf(Entity(deletedId), Entity(updatedId))
         val newItems = listOf(Item(Identifier(tempId = 1)), Item(Identifier(databaseId = updatedId)))
 
-        val updater = DatabaseListUpdater<Item, Entity>()
-        updater.refreshUpdateValues(oldEntities, newItems) { it.toEntity() }
+        val update = prepareDatabaseListUpdate(oldEntities, newItems) { it.toEntity() }
 
-        assertEquals("ToBeAdded is invalid", DATABASE_ID_INSERTION, updater.toBeAdded.entities.first().id)
-        assertEquals("ToBeUpdated is invalid", updatedId, updater.toBeUpdated.entities.first().id)
-        assertEquals("ToBeRemoved is invalid", deletedId, updater.toBeRemoved[0].id)
+        assertEquals("ToBeAdded is invalid", DATABASE_ID_INSERTION, update.toBeAdded.first().second.id)
+        assertEquals("ToBeUpdated is invalid", updatedId, update.toBeUpdated.first().second.id)
+        assertEquals("ToBeRemoved is invalid", deletedId, update.toBeRemoved[0].id)
+    }
+
+    @Test
+    fun preservesWriteOrderAndIgnoresIdsOutsideThisCollection() = runTest {
+        val current = listOf(Entity(4), Entity(3), Entity(2), Entity(1))
+        val desired = listOf(
+            Item(Identifier(databaseId = 1)),
+            Item(Identifier(databaseId = 99)),
+            Item(Identifier(databaseId = 3)),
+            Item(Identifier(databaseId = 1)),
+        )
+
+        val update = prepareDatabaseListUpdate(current, desired) { it.toEntity() }
+
+        assertEquals(listOf(1L, 3L), update.toBeUpdated.map { (_, entity) -> entity.id })
+        assertEquals(listOf(4L, 2L), update.toBeRemoved.map { it.id })
+        assertTrue(update.toBeAdded.isEmpty())
     }
 
     @Test
@@ -126,9 +138,8 @@ class DatabaseListUpdaterTests {
         val oldItems = emptyList<Entity>()
         val newItems = listOf(Item(tempIdentifier1), Item(tempIdentifier2))
 
-        val updater = DatabaseListUpdater<Item, Entity>()
-        updater.refreshUpdateValues(oldItems, newItems) { it.toEntity() }
-        updater.executeUpdate(
+        val update = prepareDatabaseListUpdate(oldItems, newItems) { it.toEntity() }
+        update.execute(
             addList = { _ -> listOf(mappedDbId1, mappedDbId2) },
             updateList = { },
             removeList = { },
