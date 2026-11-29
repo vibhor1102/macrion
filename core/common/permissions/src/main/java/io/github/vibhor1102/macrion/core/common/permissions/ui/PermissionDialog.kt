@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -54,14 +55,14 @@ fun PermissionsHost(
     val context = LocalContext.current
 
     when (val state = uiState) {
-        is PermissionUiState.Request -> {
+        is PermissionUiState.Request -> key(state) {
             PermissionDialog(
                 permission = state.permission,
                 onPermissionResult = { isGranted ->
-                    permissionsController.onPermissionResult(isGranted)
+                    permissionsController.onPermissionResult(state, isGranted)
                 },
                 onDismissRequest = {
-                    permissionsController.onPermissionResult(state.permission.checkIfGranted(context))
+                    permissionsController.onPermissionResult(state, state.permission.checkIfGranted(context))
                 },
             )
         }

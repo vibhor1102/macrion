@@ -22,17 +22,52 @@ class PermissionsControllerLifecycleTests {
         var oldCompletions = 0
         var newCompletions = 0
         controller.startPermissionsUiFlow(context, listOf(PermissionPostNotification()), { oldCompletions++ }, { oldCompletions++ })
-        val pending = controller.uiState.value
-        assertTrue(pending is PermissionUiState.Request)
+        val pending = controller.uiState.value as PermissionUiState.Request
         controller.startPermissionsUiFlow(context, listOf(PermissionPostNotification()), { newCompletions++ }, { newCompletions++ }, resumeExisting = true)
         assertSame(pending, controller.uiState.value)
-        controller.onPermissionResult(false)
+        controller.onPermissionResult(pending, false)
         assertEquals(PermissionUiState.MandatoryDenied, controller.uiState.value)
         controller.onMandatoryDeniedDismissed()
         assertEquals(0, oldCompletions)
         assertEquals(1, newCompletions)
-        controller.onPermissionResult(true)
+        controller.onPermissionResult(pending, true)
         assertEquals(1, newCompletions)
         assertEquals(PermissionUiState.Idle, controller.uiState.value)
+    }
+
+    @Test fun previousPermissionResultCannotCompleteItsReplacement() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val controller = PermissionsController()
+        val permission = PermissionPostNotification()
+        var completions = 0
+        controller.startPermissionsUiFlow(context, listOf(permission), { fail("Previous request completed") })
+        val previous = controller.uiState.value as PermissionUiState.Request
+        controller.startPermissionsUiFlow(context, listOf(permission), { completions++ })
+        val active = controller.uiState.value as PermissionUiState.Request
+
+        controller.onPermissionResult(previous, true)
+        assertSame(active, controller.uiState.value)
+        assertEquals(0, completions)
+        controller.onPermissionResult(active, true)
+        assertEquals(1, completions)
+    }
+
+    @Test fun completionCanStartAnotherPermissionRequest() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val controller = PermissionsController()
+        val permission = PermissionPostNotification()
+        var completions = 0
+        controller.startPermissionsUiFlow(context, listOf(permission), {
+            controller.startPermissionsUiFlow(context, listOf(permission), { completions++ })
+        })
+        val first = controller.uiState.value as PermissionUiState.Request
+        controller.onPermissionResult(first, true)
+
+        val second = controller.uiState.value as PermissionUiState.Request
+        assertNotSame(first, second)
+        controller.onPermissionResult(second, true)
+        assertEquals(1, completions)
     }
 }

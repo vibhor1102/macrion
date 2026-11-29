@@ -27,7 +27,7 @@ import javax.inject.Inject
 
 sealed interface PermissionUiState {
     data object Idle : PermissionUiState
-    data class Request(val permission: Permission) : PermissionUiState
+    class Request(val permission: Permission) : PermissionUiState
     data object MandatoryDenied : PermissionUiState
 }
 
@@ -93,9 +93,9 @@ class PermissionsController @Inject constructor() {
         _uiState.value = PermissionUiState.Request(nextPermission)
     }
 
-    fun onPermissionResult(isGranted: Boolean) {
-        val currentRequest = _uiState.value as? PermissionUiState.Request ?: return
-        val currentPermission = currentRequest.permission
+    fun onPermissionResult(request: PermissionUiState.Request, isGranted: Boolean) {
+        if (_uiState.value !== request) return
+        val currentPermission = request.permission
         Log.i(TAG, "onPermissionResult: $currentPermission isGranted=$isGranted")
 
         val context = currentContext
@@ -112,19 +112,16 @@ class PermissionsController @Inject constructor() {
     }
 
     fun onMandatoryDeniedDismissed() {
-        notifyMandatoryDenied()
+        if (_uiState.value != PermissionUiState.MandatoryDenied) return
+        val callback = mandatoryDeniedCallback
+        clear()
+        callback?.invoke()
     }
 
     private fun notifyAllGranted() {
-        _uiState.value = PermissionUiState.Idle
-        allGrantedCallback?.invoke()
+        val callback = allGrantedCallback
         clear()
-    }
-
-    private fun notifyMandatoryDenied() {
-        _uiState.value = PermissionUiState.Idle
-        mandatoryDeniedCallback?.invoke()
-        clear()
+        callback?.invoke()
     }
 
     private fun clear() {
