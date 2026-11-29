@@ -62,6 +62,8 @@ class DumbEditionRepository @Inject constructor(
 
     /** Set the scenario to be configured. */
     suspend fun startEdition(scenarioId: Long): Boolean {
+        if (_editedDumbScenario.value?.id?.databaseId == scenarioId) return true
+
         val scenario = dumbRepository.getDumbScenario(scenarioId) ?: run {
             Log.e(TAG, "Can't start edition, dumb scenario $scenarioId not found")
             return false
@@ -69,8 +71,8 @@ class DumbEditionRepository @Inject constructor(
 
         Log.d(TAG, "Start edition of dumb scenario $scenarioId")
 
-        _editedDumbScenario.value = scenario
         dumbActionBuilder.startEdition(scenario.id)
+        _editedDumbScenario.value = scenario
 
         return true
     }

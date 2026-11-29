@@ -44,6 +44,7 @@ import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
+import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.tryShowAsOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
@@ -229,26 +230,53 @@ class DumbMainMenu(
 
     private fun onShowBriefClicked() {
         viewModel.startEdition(dumbScenarioId) {
-            overlayManager.navigateTo(
-                context = context,
-                newOverlay = DumbScenarioBriefMenu(
-                    onConfigSaved = viewModel::saveEditions
-                ),
-                hideCurrent = true,
-            )
+            if (overlayManager.isCurrentOverlay(this)) showBriefEditor()
+            else viewModel.stopEdition()
         }
     }
 
     private fun onDumbScenarioConfigClicked() {
         viewModel.startEdition(dumbScenarioId) {
-            overlayManager.navigateTo(
-                context = context,
-                newOverlay = DumbScenarioDialog(
-                    onConfigSaved = viewModel::saveEditions,
-                    onConfigDiscarded = viewModel::stopEdition,
-                ),
-                hideCurrent = true,
+            if (overlayManager.isCurrentOverlay(this)) showConfigEditor()
+            else viewModel.stopEdition()
+        }
+    }
+
+    private fun showBriefEditor() {
+        overlayManager.navigateTo(
+            context = context,
+            newOverlay = DumbScenarioBriefMenu(
+                onConfigSaved = { saveScenarioChanges(::showBriefEditor) },
+            ),
+            hideCurrent = true,
+        )
+    }
+
+    private fun showConfigEditor() {
+        overlayManager.navigateTo(
+            context = context,
+            newOverlay = DumbScenarioDialog(
+                onConfigSaved = { saveScenarioChanges(::showConfigEditor) },
+                onConfigDiscarded = viewModel::stopEdition,
+            ),
+            hideCurrent = true,
+        )
+    }
+
+    private fun saveScenarioChanges(reopenEditor: () -> Unit) {
+        viewModel.saveEditions {
+            if (!overlayManager.isCurrentOverlay(this)) return@saveEditions
+            val errorDialog = context.createMacrionMessageDialog(
+                title = io.github.vibhor1102.macrion.core.ui.R.string.dialog_overlay_title_warning,
+                message = R.string.error_dialog_message_simple_scenario_saving,
+                confirmLabel = R.string.split_keep_editing,
+                cancelLabel = R.string.split_discard_confirm,
+                onConfirm = reopenEditor,
+                onCancel = viewModel::stopEdition,
             )
+            if (!errorDialog.tryShowAsOverlay() && overlayManager.isCurrentOverlay(this)) {
+                reopenEditor()
+            }
         }
     }
 

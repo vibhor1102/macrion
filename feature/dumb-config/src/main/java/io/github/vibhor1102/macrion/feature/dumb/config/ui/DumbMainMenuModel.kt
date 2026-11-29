@@ -16,6 +16,8 @@
  */
 package io.github.vibhor1102.macrion.feature.dumb.config.ui
 
+import android.util.Log
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
@@ -25,14 +27,15 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 class DumbMainMenuModel @Inject constructor(
@@ -40,6 +43,8 @@ class DumbMainMenuModel @Inject constructor(
     private val dumbEngine: DumbEngine,
     tutorialRepository: TutorialRepository,
 ) : ViewModel() {
+
+    private var editionJob: Job? = null
 
     val canPlay: Flow<Boolean> =
         combine(dumbEditionRepository.isEditionSynchronized, dumbEngine.dumbScenario) { isSync, scenario ->
@@ -53,24 +58,30 @@ class DumbMainMenuModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     fun startEdition(dumbScenarioId: Identifier, onStarted: () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (editionJob?.isActive == true) return
+        editionJob = viewModelScope.launch(Dispatchers.Main) {
             if (dumbEditionRepository.startEdition(dumbScenarioId.databaseId)) {
-                withContext(Dispatchers.Main) {
-                    onStarted()
-                }
+                onStarted()
             }
         }
     }
 
-    fun saveEditions() {
-        viewModelScope.launch(Dispatchers.IO) {
-            dumbEditionRepository.apply {
-                saveEditions()
+    fun saveEditions(onFailed: () -> Unit) {
+        if (editionJob?.isActive == true) return
+        editionJob = viewModelScope.launch(Dispatchers.Main) {
+            try {
+                dumbEditionRepository.saveEditions()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Unable to save Simple scenario", error)
+                onFailed()
             }
         }
     }
 
     fun stopEdition() {
+        editionJob?.cancel()
         dumbEditionRepository.stopEdition()
     }
 
@@ -94,3 +105,5 @@ class DumbMainMenuModel @Inject constructor(
         !isPlaying.value && shouldShowStopWithVolumeDownTip.value
 
 }
+
+private const val TAG = "DumbMainMenuModel"

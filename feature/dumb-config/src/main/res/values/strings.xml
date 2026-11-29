@@ -139,4 +139,5 @@
     <string name="split_discard_message">Changes to this gesture and its touches have not been saved.</string>
     <string name="split_discard_confirm">Discard</string>
     <string name="split_keep_editing">Keep editing</string>
+    <string name="error_dialog_message_simple_scenario_saving">Macrion couldn’t save your scenario. You can keep editing or discard your changes.</string>
 </resources>
