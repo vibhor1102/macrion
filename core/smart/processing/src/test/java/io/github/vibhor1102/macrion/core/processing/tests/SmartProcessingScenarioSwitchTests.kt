@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowPowerManager
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -145,6 +146,51 @@ class SmartProcessingScenarioSwitchTests {
         assertFalse(repository.setScenarioIdAndMarkAsUsed(old, target))
         assertEquals(old, repository.getScenarioId())
         coVerify(exactly = 0) { scenarios.markAsUsed(any()) }
+    }
+
+    @Test
+    fun failedBackgroundUsageWriteKeepsTheSelectedScenario() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        every { detector.state } returns MutableStateFlow(DetectorState.RECORDING)
+        val scenarios = mockk<IRepository>(relaxed = true)
+        val selected = Identifier(databaseId = 1)
+        coEvery { scenarios.markAsUsed(selected) } throws IllegalStateException("Database unavailable")
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+
+        repository.setScenarioId(selected, markAsUsed = true)
+        testScheduler.runCurrent()
+
+        coVerify(exactly = 1) { scenarios.markAsUsed(selected) }
+        assertEquals(selected, repository.getScenarioId())
+    }
+
+    @Test
+    fun failedScreenOnSettingReadAllowsTheNextDetectionToManageTheWakeLock() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        val state = MutableStateFlow(DetectorState.RECORDING)
+        every { detector.state } returns state
+        val scenarios = mockk<IRepository>(relaxed = true)
+        val selected = Scenario(Identifier(databaseId = 1), "Test", 600, keepScreenOn = true)
+        coEvery { scenarios.getScenario(selected.id.databaseId) } throws IllegalStateException("Database unavailable")
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        val wakeLock = ShadowPowerManager.getLatestWakeLock()
+        repository.setScenarioId(selected.id)
+        state.value = DetectorState.DETECTING
+        testScheduler.runCurrent()
+        assertFalse(wakeLock.isHeld)
+
+        state.value = DetectorState.RECORDING
+        testScheduler.runCurrent()
+        coEvery { scenarios.getScenario(selected.id.databaseId) } returns selected
+        state.value = DetectorState.DETECTING
+        testScheduler.runCurrent()
+        assertTrue(wakeLock.isHeld)
+
+        state.value = DetectorState.RECORDING
+        testScheduler.runCurrent()
+        assertFalse(wakeLock.isHeld)
     }
 
     @Test

@@ -49,6 +49,7 @@ import io.github.vibhor1102.macrion.core.processing.domain.trying.ScenarioTry
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -127,8 +128,16 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
 
     private val shouldKeepScreenOn: Flow<Boolean> = _scenarioId
         .combine(detectionState) { id, state ->
-            id != null && state == DetectionState.DETECTING &&
+            if (id == null || state != DetectionState.DETECTING) return@combine false
+
+            try {
                 scenarioRepository.getScenario(id.databaseId)?.keepScreenOn == true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not read the screen-on setting for scenario ${id.databaseId}", error)
+                false
+            }
         }
         .distinctUntilChanged()
 
@@ -157,7 +166,15 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         }
 
         if (markAsUsed) {
-            coroutineScopeIo.launch { scenarioRepository.markAsUsed(identifier) }
+            coroutineScopeIo.launch {
+                try {
+                    scenarioRepository.markAsUsed(identifier)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e(TAG, "Could not record usage for scenario ${identifier.databaseId}", error)
+                }
+            }
         }
     }
 
@@ -331,7 +348,7 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     private fun updateWakeLockState(keepScreenOn: Boolean) {
         Log.i(TAG, "updateWakeLockState: keepScreenOn=$keepScreenOn")
         if (keepScreenOn) wakeLock.acquire()
-        else wakeLock.release()
+        else if (wakeLock.isHeld) wakeLock.release()
     }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {
