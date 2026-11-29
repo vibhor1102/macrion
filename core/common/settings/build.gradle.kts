@@ -18,6 +18,7 @@
 
 plugins {
     alias(libs.plugins.buzbuz.androidLibrary)
+    alias(libs.plugins.buzbuz.androidUnitTest)
     alias(libs.plugins.buzbuz.flavour)
     alias(libs.plugins.buzbuz.hilt)
 }
@@ -31,6 +32,4 @@ dependencies {
     implementation(libs.androidx.datastore)
 
     implementation(project(":core:common:base"))
-
-    testImplementation(libs.junit)
 }

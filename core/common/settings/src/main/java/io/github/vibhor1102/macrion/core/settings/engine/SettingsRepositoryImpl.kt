@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortSetti
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
 import io.github.vibhor1102.macrion.core.settings.engine.data.ScenarioSortSettingsDataSource
 import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource
+import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -163,7 +164,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
     }
 
     private val _isToolbarAutoHideEnabledFlow: StateFlow<Boolean> = dataSource.isToolbarAutoHideEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, true)
+        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED)
     override val isToolbarAutoHideEnabledFlow: Flow<Boolean> = _isToolbarAutoHideEnabledFlow
 
     override fun isToolbarAutoHideEnabled(): Boolean = _isToolbarAutoHideEnabledFlow.value
@@ -175,9 +176,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
     }
 
     override fun toggleToolbarAutoHide() {
-        coroutineScope.launch {
-            dataSource.setToolbarAutoHideEnabled(!_isToolbarAutoHideEnabledFlow.value)
-        }
+        coroutineScope.launch { dataSource.toggleToolbarAutoHide() }
     }
 
     override val allowPreviewHandleEditingFlow: Flow<Boolean> =

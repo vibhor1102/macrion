@@ -44,6 +44,7 @@ internal class SettingsDataSource @Inject constructor(
 
     internal companion object {
         const val PREFERENCES_FILE_NAME = "settings"
+        const val DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED = false
 
         val KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN = booleanPreferencesKey("showOverlaysOnLockScreen")
 
@@ -187,11 +188,17 @@ internal class SettingsDataSource @Inject constructor(
         }
 
     internal fun isToolbarAutoHideEnabled(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] ?: false }
+        dataStore.data.map { preferences -> preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] ?: DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED }
 
     internal suspend fun setToolbarAutoHideEnabled(enabled: Boolean) =
         dataStore.edit { preferences ->
             preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] = enabled
+        }
+
+    internal suspend fun toggleToolbarAutoHide() =
+        dataStore.edit { preferences ->
+            val enabled = preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] ?: DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED
+            preferences[KEY_IS_TOOLBAR_AUTO_HIDE_ENABLED] = !enabled
         }
 
     internal fun allowPreviewHandleEditing(): Flow<Boolean> =
