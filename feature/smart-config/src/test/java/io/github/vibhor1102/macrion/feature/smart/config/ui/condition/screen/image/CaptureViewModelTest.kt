@@ -24,6 +24,7 @@ import android.os.Build
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 
@@ -99,6 +100,21 @@ class CaptureViewModelTest {
         coEvery { mockDisplayRecorder.takeScreenshot() } returns null
         val latch = CountDownLatch(1)
         var capturedBitmap: Bitmap? = mockk() // intentionally non-null sentinel
+
+        viewModel.takeScreenshot {
+            capturedBitmap = it
+            latch.countDown()
+        }
+
+        assertTrue("Callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
+        assertNull(capturedBitmap)
+    }
+
+    @Test
+    fun takeScreenshot_reportsUnavailableCaptureAsNoFrame() {
+        coEvery { mockDisplayRecorder.takeScreenshot() } throws ScreenCaptureException(IOException())
+        val latch = CountDownLatch(1)
+        var capturedBitmap: Bitmap? = mockk()
 
         viewModel.takeScreenshot {
             capturedBitmap = it

@@ -45,6 +45,7 @@ import io.github.vibhor1102.macrion.core.display.shadows.ShadowImageReader
 import io.github.vibhor1102.macrion.core.display.utils.anyNotNull
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -218,6 +219,18 @@ class DisplayRecorderTests {
 
         assertNotSame(bitmap, screenshot)
         assertEquals(Color.RED, screenshot.getPixel(0, 0))
+    }
+
+    @Test
+    fun screenshotTimesOutWhenNoFrameArrives() = runTest {
+        assertEquals(null, displayRecorder.takeScreenshot())
+        assertEquals(2_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun aTemporarilyEmptyFrameQueueDoesNotRejectCaptureSupport() = runTest {
+        assertTrue(displayRecorder.validateScreenCapture())
+        assertEquals(2_000L, testScheduler.currentTime)
     }
 
     @Test

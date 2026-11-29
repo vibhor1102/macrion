@@ -37,7 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Record the screen and provide [Image] from it.
@@ -201,19 +201,15 @@ class DisplayRecorder @Inject internal constructor(
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || content.size == display.sizePx)
     }
 
-    suspend fun validateScreenCapture(): Boolean {
-        val startTimeMs = System.currentTimeMillis()
-        while (System.currentTimeMillis() < startTimeMs + SCREEN_CAPTURE_VALIDATION_TIMEOUT_MS) {
-            try {
-                if (acquireLatestBitmap() != null) return true
-                delay(SCREEN_CAPTURE_VALIDATION_RETRY_DELAY_MS.milliseconds)
-            } catch (captureEx: ScreenCaptureException) {
-                Log.e(TAG, "Screen capture is not supported on this device", captureEx)
-                return false
-            }
+    suspend fun validateScreenCapture(): Boolean = try {
+        waitForFrame(SCREEN_CAPTURE_VALIDATION_TIMEOUT_MS, SCREEN_CAPTURE_VALIDATION_RETRY_DELAY_MS) {
+            acquireLatestBitmap()
         }
-
-        return true
+        // An empty frame queue is normal while a display is starting or content is hidden.
+        true
+    } catch (captureError: ScreenCaptureException) {
+        Log.e(TAG, "Screen capture is not supported on this device", captureError)
+        false
     }
 
     /** @return the last image of the screen, or null if they have been processed. */
@@ -224,23 +220,15 @@ class DisplayRecorder @Inject internal constructor(
         return imageReaderProxy.getLastFrame()?.takeIf { isCaptureGeometryReady() }
     }
 
-    suspend fun takeScreenshot(): Bitmap? {
-        var result: Bitmap?
-        val startTimeMs: Long = System.currentTimeMillis()
-
-        do {
-            result = mutex.withLock {
-                // ImageReaderProxy can overwrite the source bitmap on the next acquisition.
+    suspend fun takeScreenshot(): Bitmap? =
+        waitForFrame(SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS, SCREENSHOT_RETRY_DELAY_MS) {
+            mutex.withLock {
+                // The next acquisition can overwrite the reader's source bitmap.
                 acquireLatestBitmapLocked()?.let { frame ->
                     frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false)
                 }
             }
-            if (result == null) delay(40.milliseconds)
-
-        } while (result == null && System.currentTimeMillis() < (startTimeMs + SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS))
-
-        return result
-    }
+        }
 
     /**
      * Stop the screen recording.
@@ -275,12 +263,26 @@ class DisplayRecorder @Inject internal constructor(
     }
 }
 
+/** How long to wait for a screenshot frame, in milliseconds. */
+private const val SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS = 2_000L
+private const val SCREENSHOT_RETRY_DELAY_MS = 40L
 /** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */
-private const val SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS = 2000L
-/** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */
-private const val SCREEN_CAPTURE_VALIDATION_TIMEOUT_MS = 2000L
+private const val SCREEN_CAPTURE_VALIDATION_TIMEOUT_MS = 2_000L
 /** Polling interval between frame acquisition attempts during screen capture validation, in milliseconds. */
 private const val SCREEN_CAPTURE_VALIDATION_RETRY_DELAY_MS = 20L
 
 /** Tag for logs. */
 private const val TAG = "DisplayRecorder"
+
+private suspend fun waitForFrame(
+    timeoutMs: Long,
+    retryDelayMs: Long,
+    readFrame: suspend () -> Bitmap?,
+): Bitmap? = withTimeoutOrNull(timeoutMs) {
+    var frame = readFrame()
+    while (frame == null) {
+        delay(retryDelayMs)
+        frame = readFrame()
+    }
+    frame
+}

@@ -26,6 +26,7 @@ import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
@@ -51,7 +52,12 @@ class CaptureViewModel @Inject constructor(
     fun takeScreenshot(resultCallback: (Bitmap?) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             delay(200L.milliseconds)
-            val screenshot = displayRecorder.takeScreenshot()
+            val screenshot = try {
+                displayRecorder.takeScreenshot()
+            } catch (error: ScreenCaptureException) {
+                Log.w(TAG, "Could not capture a screenshot", error)
+                null
+            }
 
             withContext(Dispatchers.Main) {
                 resultCallback(screenshot)
