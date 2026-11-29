@@ -39,6 +39,9 @@ internal class BitmapRepositoryImpl @Inject constructor(
         return path
     }
 
+    override suspend fun conditionImageFilesExist(paths: Set<String>): Boolean =
+        conditionBitmapsDataSource.filesExist(paths)
+
     override suspend fun getImageConditionBitmap(path: String, width: Int, height: Int): Bitmap? =
         bitmapLRUCache.getImageConditionBitmap(path, width, height) ?: conditionFiles.withLock {
             bitmapLRUCache.getImageConditionBitmapOrDefault(path, width, height) {

@@ -654,4 +654,5 @@
     <string name="coordinate_bottom">Inferior</string>
     <string name="toast_capture_requires_entire_screen">A captura foi interrompida porque a área compartilhada mudou. Permita capturar a tela inteira para continuar.</string>
     <string name="toast_condition_image_save_failed">Não foi possível salvar a condição de imagem. Tente novamente.</string>
+    <string name="message_copy_image_unavailable">Uma das imagens selecionadas não está mais disponível. Atualize a seleção ou capture a imagem novamente.</string>
 </resources>

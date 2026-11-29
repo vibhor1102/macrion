@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
@@ -23,9 +24,12 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCopyImageUnavailable
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.CopyPickerContent
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.CopySectionHeader
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.event.FixEventsCopyDialog
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class EventCopyDialog(
     private val requestTriggerEvents: Boolean,
@@ -119,11 +123,21 @@ class EventCopyDialog(
         val icon: Int, val enabledIcon: Int, val enabledText: Int, val actions: String, val conditions: String, val error: Boolean,
     )
 
+    private var prepareCopyJob: Job? = null
+
     private fun onCopyClicked() {
-        val events = viewModel.getEventsCopy()
-        if (viewModel.eventsCopyShouldWarnUser(events)) {
-            overlayManager.navigateTo(context, FixEventsCopyDialog(events, ::notifySelectionAndDestroy), false)
-        } else notifySelectionAndDestroy(events)
+        if (prepareCopyJob?.isActive == true) return
+        prepareCopyJob = lifecycleScope.launch {
+            val events = viewModel.getEventsCopy()
+            if (!overlayManager.isCurrentOverlay(this@EventCopyDialog)) return@launch
+            if (events == null) {
+                context.showCopyImageUnavailable()
+                return@launch
+            }
+            if (viewModel.eventsCopyShouldWarnUser(events)) {
+                overlayManager.navigateTo(context, FixEventsCopyDialog(events, ::notifySelectionAndDestroy), false)
+            } else notifySelectionAndDestroy(events)
+        }
     }
 
     private fun notifySelectionAndDestroy(events: List<Event>) {

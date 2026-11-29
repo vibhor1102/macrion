@@ -687,4 +687,5 @@
     <string name="coordinate_bottom">أسفل</string>
     <string name="toast_capture_requires_entire_screen">توقف التقاط الشاشة لأن المنطقة المشتركة تغيّرت. اسمح بالتقاط الشاشة بالكامل للمتابعة.</string>
     <string name="toast_condition_image_save_failed">تعذّر حفظ شرط الصورة. حاول مرة أخرى.</string>
+    <string name="message_copy_image_unavailable">إحدى الصور المحددة لم تعد متاحة. حدّث التحديد أو التقط الصورة مجددًا.</string>
 </resources>

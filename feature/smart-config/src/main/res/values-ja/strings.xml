@@ -474,4 +474,5 @@
     <string name="coordinate_bottom">下</string>
     <string name="toast_capture_requires_entire_screen">共有範囲が変わったため、画面キャプチャが停止しました。続行するには、画面全体のキャプチャを許可してください。</string>
     <string name="toast_condition_image_save_failed">画像条件を保存できませんでした。もう一度お試しください。</string>
+    <string name="message_copy_image_unavailable">選択した画像の一部が利用できなくなりました。選択し直すか、画像をもう一度キャプチャしてください。</string>
 </resources>

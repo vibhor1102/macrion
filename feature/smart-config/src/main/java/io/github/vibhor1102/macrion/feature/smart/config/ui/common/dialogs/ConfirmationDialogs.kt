@@ -69,3 +69,11 @@ private fun Context.showConfirmationDialog(@StringRes title: Int, @StringRes mes
     )
         .showAsOverlay()
 }
+
+internal fun Context.showCopyImageUnavailable() {
+    createMacrionMessageDialog(
+        title = R.string.dialog_overlay_title_warning,
+        message = R.string.message_copy_image_unavailable,
+        onConfirm = {},
+    ).showAsOverlay()
+}

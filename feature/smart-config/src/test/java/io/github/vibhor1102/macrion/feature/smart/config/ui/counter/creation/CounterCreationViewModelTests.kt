@@ -20,6 +20,7 @@ import android.os.Build
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -114,7 +115,7 @@ class CounterCreationViewModelTests {
                 ScenarioContent(scenario, screenEvents, triggerEvents, counters)
         }
 
-        return EditionRepository(repository, mockk<BitmapRepository>(relaxed = true)).also {
+        return EditionRepository(repository, mockk<BitmapRepository>(relaxed = true), ConditionImageWrites()).also {
             check(it.startEdition(scenario.id.databaseId))
         }
     }

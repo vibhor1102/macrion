@@ -24,6 +24,7 @@ import android.graphics.Rect
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
@@ -37,14 +38,19 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionState
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,11 +63,15 @@ import javax.inject.Singleton
 class EditionRepository @Inject constructor(
     private val repository: IRepository,
     private val bitmapRepository: BitmapRepository,
+    private val conditionImageWrites: ConditionImageWrites,
 ) {
 
     /** Keep tracks of all changes in the currently edited scenario. */
     private val scenarioEditor: ScenarioEditor = ScenarioEditor()
     private val draftOperationMutex = Mutex()
+    private val retainedImages = mutableListOf<ConditionImageWrites.Retained<*>>()
+    private val retainedPaths = mutableSetOf<String>()
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Provides creators for all elements in an edited scenario. */
     val editedItemsBuilder: EditedItemsBuilder = EditedItemsBuilder(bitmapRepository, scenarioEditor)
@@ -96,22 +106,36 @@ class EditionRepository @Inject constructor(
     /** Set the scenario to be configured. */
     suspend fun startEdition(scenarioId: Long, isStillRequested: () -> Boolean = { true }): Boolean = draftOperationMutex.withLock {
         if (scenarioEditor.editedScenario.value?.id?.databaseId == scenarioId) return@withLock isStillRequested()
-        val content = repository.getScenarioContent(scenarioId) ?: run {
-            Log.e(TAG, "Can't start edition, scenario $scenarioId not found")
-            return@withLock false
-        }
-        currentCoroutineContext().ensureActive()
-        if (!isStillRequested()) return@withLock false
-
-        Log.d(TAG, "Start edition of scenario $scenarioId")
-
-        scenarioEditor.startEdition(
-            scenario = content.scenario,
-            screenEvents = content.screenEvents,
-            triggerEvents = content.triggerEvents,
-            counters = content.counters,
+        val retained = conditionImageWrites.retainForRead(
+            paths = { content -> content?.screenEvents.orEmpty().flatMap { it.conditions }.imagePaths() },
+            read = { repository.getScenarioContent(scenarioId) },
         )
-        true
+        var opened = false
+        try {
+            val content = retained.value ?: run {
+                Log.e(TAG, "Can't start edition, scenario $scenarioId not found")
+                return@withLock false
+            }
+            if (!isStillRequested()) return@withLock false
+
+            closeDraft()
+            currentCoroutineContext().ensureActive()
+            if (!isStillRequested()) return@withLock false
+
+            Log.d(TAG, "Start edition of scenario $scenarioId")
+            scenarioEditor.startEdition(
+                scenario = content.scenario,
+                screenEvents = content.screenEvents,
+                triggerEvents = content.triggerEvents,
+                counters = content.counters,
+            )
+            retainedImages.add(retained)
+            retainedPaths.addAll(content.screenEvents.flatMap { it.conditions }.imagePaths())
+            opened = true
+            true
+        } finally {
+            if (!opened) withContext(NonCancellable) { discardImages(retained.release()) }
+        }
     }
 
     /** Save editions changes in the database. */
@@ -126,32 +150,66 @@ class EditionRepository @Inject constructor(
                 events = scenarioEditor.getAllEditedEvents(),
                 counters = scenarioEditor.allEditedCounters.value.orEmpty(),
             )
-            if (saved) {
-                scenarioEditor.stopEdition()
-                editedItemsBuilder.resetBuilder()
-            }
+            if (saved) closeDraft()
             saved
         }
     }
 
     /** Cancel all changes made during the edition. */
-    suspend fun stopEdition(): Unit = draftOperationMutex.withLock {
-        Log.d(TAG, "Stop edition")
+    suspend fun stopEdition(): Unit = draftOperationMutex.withLock { closeDraft() }
+
+    /** Queue cleanup before the next toolbar can open a draft, independent of overlay lifetime. */
+    internal fun closeOnToolbarDestroyed() {
+        cleanupScope.launch(start = CoroutineStart.UNDISPATCHED) { stopEdition() }
+    }
+
+    private suspend fun closeDraft() = withContext(NonCancellable) {
         val draftImagePaths = editedItemsBuilder.newImageConditionsPaths.toList()
         scenarioEditor.stopEdition()
         editedItemsBuilder.resetBuilder()
-        if (draftImagePaths.isNotEmpty()) repository.discardUnreferencedConditionImages(draftImagePaths)
+        val deferredPaths = retainedImages.flatMap { it.release() }
+        retainedImages.clear()
+        retainedPaths.clear()
+        discardImages(draftImagePaths + deferredPaths)
+    }
+
+    private suspend fun discardImages(paths: List<String>) {
+        if (paths.isNotEmpty()) repository.discardUnreferencedConditionImages(paths.distinct())
     }
 
     internal suspend fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image =
         draftOperationMutex.withLock {
             // Once an image is written, the draft must own its path even if the capture caller has closed.
             val condition = withContext(NonCancellable) {
-                editedItemsBuilder.createNewImageCondition(context, area, bitmap)
+                val retained = conditionImageWrites.retainForRead(paths = { listOf(it.path) }) {
+                    editedItemsBuilder.createNewImageCondition(context, area, bitmap)
+                }
+                retainedImages.add(retained)
+                retained.value.also { retainedPaths.add(it.path) }
             }
             currentCoroutineContext().ensureActive()
             condition
         }
+
+    /** Retain the selected images through copy review and until the draft closes. */
+    internal suspend fun <T> prepareCopy(conditions: List<Condition>, buildCopy: () -> T): T? =
+        draftOperationMutex.withLock {
+            if (scenarioEditor.editedScenario.value == null) return@withLock null
+            val paths = conditions.imagePaths()
+            if (paths.isEmpty()) return@withLock buildCopy()
+            val retained = conditionImageWrites.retainForRead(paths = { it.orEmpty() }) {
+                if (bitmapRepository.conditionImageFilesExist(paths)) paths - retainedPaths else null
+            }
+            val newPaths = retained.value ?: return@withLock null
+            if (newPaths.isNotEmpty()) {
+                retainedImages.add(retained)
+                retainedPaths.addAll(newPaths)
+            }
+            buildCopy()
+        }
+
+    private fun List<Condition>.imagePaths(): Set<String> =
+        filterIsInstance<ScreenCondition.Image>().mapTo(mutableSetOf()) { it.path }
 
     /** Update the currently edited scenario. */
     fun updateEditedScenario(scenario: Scenario): Unit = scenarioEditor.updateEditedScenario(scenario)

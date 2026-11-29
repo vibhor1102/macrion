@@ -473,4 +473,5 @@
     <string name="coordinate_bottom">Dưới</string>
     <string name="toast_capture_requires_entire_screen">Đã dừng chụp vì vùng chia sẻ thay đổi. Hãy cho phép chụp toàn bộ màn hình để tiếp tục.</string>
     <string name="toast_condition_image_save_failed">Không thể lưu điều kiện hình ảnh. Hãy thử lại.</string>
+    <string name="message_copy_image_unavailable">Một hình ảnh đã chọn không còn khả dụng. Hãy làm mới lựa chọn hoặc chụp lại hình ảnh.</string>
 </resources>

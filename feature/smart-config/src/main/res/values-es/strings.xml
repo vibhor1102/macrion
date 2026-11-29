@@ -652,4 +652,5 @@
     <string name="coordinate_bottom">Abajo</string>
     <string name="toast_capture_requires_entire_screen">La captura se detuvo porque cambió el área compartida. Permite capturar toda la pantalla para continuar.</string>
     <string name="toast_condition_image_save_failed">No se pudo guardar la condición de imagen. Inténtalo de nuevo.</string>
+    <string name="message_copy_image_unavailable">Una de las imágenes seleccionadas ya no está disponible. Actualiza la selección o vuelve a capturar la imagen.</string>
 </resources>

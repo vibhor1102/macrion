@@ -21,7 +21,6 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.prepareDatabaseListUpdate
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
-import io.github.vibhor1102.macrion.core.database.entity.EventEntity
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
@@ -34,13 +33,11 @@ import io.github.vibhor1102.macrion.core.domain.model.action.mapper.toSplitItemE
 import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.toEntity
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
-import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.toEntity
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.counter.toEntity
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toEntity
 
 /** Writes an event graph inside the caller's Room transaction. Use one writer per save. */
@@ -75,15 +72,19 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             update.execute(
                 addList = eventDao::addEvents,
                 updateList = eventDao::updateEvent,
-                removeList = eventDao::deleteEvents,
-                onSuccess = { addedMapping, added, updated, removed ->
+                removeList = { removed ->
+                    // Read the paths before Room cascades the event deletion to its conditions.
+                    removed.forEach { event ->
+                        removedConditionPaths += database.conditionDao().getConditions(event.id).mapNotNull { it.path }
+                    }
+                    eventDao.deleteEvents(removed)
+                },
+                onSuccess = { addedMapping, added, updated, _ ->
                     addedMapping.forEach { (domainId, dbId) ->
                         scenarioUpdateState.addEventIdMapping(domainId, dbId)
                     }
 
                     updateEventsChildren(added + updated)
-
-                    removedConditionPaths += events.getRemovedConditionsPath(removed)
                 }
             )
         }
@@ -289,20 +290,6 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             database.countersDao().deleteCounter(counter.name, scenarioDbId)
         }
     }
-
-    private fun List<Event>.getRemovedConditionsPath(removedEntities: List<EventEntity>): List<String> =
-        buildList {
-            removedEntities.forEach { removedEntity ->
-                // Find the deleted domain event, get its image conditions list and map to their path
-                val removedEvent = this@getRemovedConditionsPath
-                    .find { event -> event is ScreenEvent && event.id.databaseId == removedEntity.id }
-                    ?.conditions?.filterIsInstance<ScreenCondition.Image>()
-                    ?.map { condition -> condition.path }
-                    ?: return@forEach
-
-                addAll(removedEvent)
-            }
-        }
 }
 
 private const val TAG = "ScenarioContentWriter"

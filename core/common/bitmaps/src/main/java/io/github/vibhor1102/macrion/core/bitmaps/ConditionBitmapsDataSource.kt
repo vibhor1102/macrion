@@ -115,6 +115,10 @@ internal class ConditionBitmapsDataSource @Inject constructor(
         }
     }
 
+    suspend fun filesExist(paths: Set<String>): Boolean = withContext(ioDispatcher) {
+        paths.all { path -> File(appDataDir, path).isFile }
+    }
+
     suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int) : Bitmap? {
         if (!path.endsWith(FILE_EXTENSION_PNG)) return null
 

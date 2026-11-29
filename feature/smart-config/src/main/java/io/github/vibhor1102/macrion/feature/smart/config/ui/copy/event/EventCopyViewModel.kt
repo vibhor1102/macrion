@@ -105,11 +105,13 @@ class EventCopyViewModel @Inject constructor(
         searchQuery.update { query }
     }
 
-    fun getEventsCopy(): List<Event> =
-        uiState.value?.mapNotNull { item ->
+    suspend fun getEventsCopy(): List<Event>? {
+        val selected = uiState.value?.mapNotNull { item ->
             if (item !is EventCopyItem.EventItem || !item.checked) return@mapNotNull null
-            item.uiEvent.event.createCopy()
-        } ?: emptyList()
+            item.uiEvent.event
+        }.orEmpty()
+        return editionRepository.prepareCopy(selected.flatMap { it.conditions }) { selected.map { it.createCopy() } }
+    }
 
 
     fun eventsCopyShouldWarnUser(copyEvents: List<Event>): Boolean {

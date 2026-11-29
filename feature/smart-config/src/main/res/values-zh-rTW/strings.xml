@@ -612,4 +612,5 @@
     <string name="coordinate_bottom">底部</string>
     <string name="toast_capture_requires_entire_screen">共享區域已變更，螢幕擷取已停止。請允許擷取整個螢幕以繼續。</string>
     <string name="toast_condition_image_save_failed">無法儲存圖片條件。請再試一次。</string>
+    <string name="message_copy_image_unavailable">所選圖片中有一張已無法使用。請重新整理選取項目，或再次擷取圖片。</string>
 </resources>

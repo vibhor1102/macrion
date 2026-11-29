@@ -130,11 +130,13 @@ class ConditionCopyViewModel @Inject constructor(
     suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
         bitmapRepository.getConditionBitmap(condition)
 
-    fun getConditionsCopy(): List<Condition> =
-        uiState.value?.items?.mapNotNull { item ->
+    suspend fun getConditionsCopy(): List<Condition>? {
+        val selected = uiState.value?.items?.mapNotNull { item ->
             if (item !is ConditionCopyItem.ConditionItem || !item.isChecked) return@mapNotNull null
-            item.uiCondition.condition.createCopy()
-        } ?: emptyList()
+            item.uiCondition.condition
+        }.orEmpty()
+        return editionRepository.prepareCopy(selected) { selected.map { it.createCopy() } }
+    }
 
 
     fun conditionCopyShouldWarnUser(copyConditions: List<Condition>): Boolean {

@@ -738,4 +738,5 @@
     <string name="coordinate_top">Top</string>
     <string name="coordinate_bottom">Bottom</string>
     <string name="toast_capture_requires_entire_screen">Screen capture stopped because the shared area changed. Allow entire screen capture to continue.</string>
+    <string name="message_copy_image_unavailable">A selected image is no longer available. Refresh your selection or capture the image again.</string>
 </resources>

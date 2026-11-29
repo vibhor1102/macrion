@@ -637,4 +637,5 @@
     <string name="coordinate_bottom">Bas</string>
     <string name="toast_capture_requires_entire_screen">La capture a été arrêtée, car la zone partagée a changé. Autorisez la capture de tout l’écran pour continuer.</string>
     <string name="toast_condition_image_save_failed">Impossible d’enregistrer la condition d’image. Réessayez.</string>
+    <string name="message_copy_image_unavailable">Une des images sélectionnées est introuvable. Actualisez la sélection ou capturez de nouveau l’image.</string>
 </resources>

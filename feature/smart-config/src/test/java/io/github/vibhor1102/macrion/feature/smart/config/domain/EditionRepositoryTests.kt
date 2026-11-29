@@ -7,11 +7,14 @@ import android.graphics.Rect
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,7 +47,7 @@ class EditionRepositoryTests {
                 ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
             }
         }
-        val edition = EditionRepository(repository, mockk())
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
         var isStillRequested = true
         val opening = async { edition.startEdition(3) { isStillRequested } }
         loadStarted.await()
@@ -74,7 +77,7 @@ class EditionRepositoryTests {
                 finishWrite.await()
             }
         }
-        val edition = EditionRepository(repository, bitmaps)
+        val edition = EditionRepository(repository, bitmaps, ConditionImageWrites())
         assertTrue(edition.startEdition(3))
         edition.startEventEdition(edition.editedItemsBuilder.createNewImageEvent(context))
         val capture = async { edition.createImageCondition(context, Rect(0, 0, 1, 1), mockk<Bitmap>()) }
@@ -90,6 +93,63 @@ class EditionRepositoryTests {
     }
 
     @Test
+    fun copyWaitsForImageDeletionAndDoesNotBuildWithAMissingFile() = runTest {
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+        }
+        val imageWrites = ConditionImageWrites()
+        val path = "Condition_42.png"
+        val source = mockk<ScreenCondition.Image>().also { image -> every { image.path } returns path }
+        var imageExists = true
+        val bitmaps = mockk<BitmapRepository> {
+            coEvery { conditionImageFilesExist(setOf(path)) } coAnswers { imageExists }
+        }
+        val edition = EditionRepository(repository, bitmaps, imageWrites)
+        assertTrue(edition.startEdition(3))
+
+        val copying = imageWrites.withLock {
+            val pending = async {
+                edition.prepareCopy(listOf(source)) { error("Cannot build a copy with a deleted image") }
+            }
+            runCurrent()
+            assertFalse(pending.isCompleted)
+            imageExists = false
+            pending
+        }
+
+        assertNull(copying.await())
+        imageExists = true
+        assertEquals("copied", edition.prepareCopy(listOf(source)) { "copied" })
+    }
+
+    @Test
+    fun failedSaveKeepsTheDraftAndItsNewImagesUntilDiscard() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val path = "Condition_42.png"
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+            coEvery { updateScenario(scenario, any(), emptyList()) } returns false
+            coEvery { discardUnreferencedConditionImages(listOf(path)) } returns Unit
+        }
+        val bitmaps = mockk<BitmapRepository>(relaxed = true) {
+            coEvery { createImageConditionBitmap(any()) } returns path
+        }
+        val edition = EditionRepository(repository, bitmaps, ConditionImageWrites())
+        assertTrue(edition.startEdition(3))
+        edition.startEventEdition(edition.editedItemsBuilder.createNewImageEvent(context))
+        edition.createImageCondition(context, Rect(0, 0, 1, 1), mockk<Bitmap>())
+
+        assertFalse(edition.saveEditions())
+        assertEquals(scenario, edition.editionState.getScenario())
+        coVerify(exactly = 0) { repository.discardUnreferencedConditionImages(any()) }
+
+        edition.stopEdition()
+        coVerify(exactly = 1) { repository.discardUnreferencedConditionImages(listOf(path)) }
+    }
+
+    @Test
     fun closingEditorWhileSaveCommitsStillClearsTheSavedDraft() = runTest {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
         val started = CompletableDeferred<Unit>()
@@ -101,7 +161,7 @@ class EditionRepositoryTests {
                 finishSave.await()
             }
         }
-        val edition = EditionRepository(repository, mockk())
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
         assertTrue(edition.startEdition(3))
         val saving = launch { edition.saveEditions() }
         started.await()
@@ -121,7 +181,7 @@ class EditionRepositoryTests {
             coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
             coEvery { updateScenario(scenario, emptyList(), emptyList()) } coAnswers { finishSave.await() }
         }
-        val edition = EditionRepository(repository, mockk())
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
         assertTrue(edition.startEdition(3))
 
         val saving = async { edition.saveEditions() }

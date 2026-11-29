@@ -612,4 +612,5 @@
     <string name="coordinate_bottom">底部</string>
     <string name="toast_capture_requires_entire_screen">共享区域已更改，屏幕捕获已停止。请允许捕获整个屏幕以继续。</string>
     <string name="toast_condition_image_save_failed">无法保存图像条件。请重试。</string>
+    <string name="message_copy_image_unavailable">所选图片中有一张已不可用。请刷新选择或重新截取图片。</string>
 </resources>

@@ -8,7 +8,10 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
+import io.github.vibhor1102.macrion.core.domain.Repository
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.condition.ConditionTestsData
@@ -16,12 +19,16 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -139,6 +146,42 @@ class ScenarioContentWriterTests {
                 assertEquals(null, dataSource.getScenarioContent(scenarioId))
                 assertTrue(dataSource.getReferencedImagePaths(paths).isEmpty())
             }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun deletingAnEventCleansItsImageOnlyAfterSavedReferencesAndReadersAreGone() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val images = mock(BitmapRepository::class.java)
+            val imageWrites = ConditionImageWrites()
+            val repository = Repository(Dispatchers.IO, dataSource, images, imageWrites)
+            val scenario = Scenario(Identifier(tempId = 1), "Original", 600)
+            val path = "shared.png"
+            val sourceId = requireNotNull(dataSource.addCompleteScenario(
+                scenario, listOf(event(scenario.id, Identifier(tempId = 2), path)), emptyList(),
+            ))
+            val copyId = requireNotNull(dataSource.copyScenario(sourceId, "Copy"))
+
+            val source = requireNotNull(repository.getScenarioContent(sourceId))
+            assertTrue(repository.updateScenario(source.scenario, emptyList(), emptyList()))
+            verifyNoInteractions(images)
+            assertEquals(setOf(path), dataSource.getReferencedImagePaths(listOf(path)))
+
+            val retained = imageWrites.retainForRead(paths = { listOf(path) }) {
+                requireNotNull(repository.getScenarioContent(copyId))
+            }
+            assertTrue(repository.updateScenario(retained.value.scenario, emptyList(), emptyList()))
+            assertTrue(dataSource.getReferencedImagePaths(listOf(path)).isEmpty())
+            verifyNoInteractions(images)
+
+            repository.discardUnreferencedConditionImages(retained.release())
+            verify(images).deleteImageConditionBitmaps(listOf(path))
         } finally {
             database.close()
         }

@@ -26,6 +26,9 @@ interface BitmapRepository : Dumpable {
     /** Save a new PNG owned by the draft that captured it. */
     suspend fun createImageConditionBitmap(bitmap: Bitmap): String
 
+    /** Check that each path still has a file on disk without decoding the images. */
+    suspend fun conditionImageFilesExist(paths: Set<String>): Boolean
+
     /**
      * Load a bitmap.
      * If it was already loaded, returns immediately with the value from the cache. If not, load it from the persistent

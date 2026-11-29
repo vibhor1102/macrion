@@ -230,6 +230,7 @@ class MainMenu(
     }
 
     override fun onDestroy() {
+        viewModel.onToolbarDestroyed()
         autoHideJob?.cancel()
         viewBinding.root.removeCallbacks(updateTouchableRegion)
         viewBinding.root.removeOnLayoutChangeListener(updateTouchableRegionOnLayout)

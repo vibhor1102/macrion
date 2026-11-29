@@ -22,6 +22,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
@@ -33,8 +34,11 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCopyImageUnavailable
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.fix.eventchildren.FixEventChildrenCopyDialog
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class ConditionCopyDialog(
     private val requestTriggerConditions: Boolean,
@@ -158,13 +162,24 @@ class ConditionCopyDialog(
         }
     }
 
+    private var prepareCopyJob: Job? = null
+
     private fun onCopyClicked() {
-        val conditions = viewModel.getConditionsCopy()
-        if (viewModel.conditionCopyShouldWarnUser(conditions)) {
-            val args = viewModel.getFixEventDialogArgument(conditions) ?: return
-            overlayManager.navigateTo(context, FixEventChildrenCopyDialog(args) { notifySelectionAndDestroy(it.conditions) }, false)
-        } else notifySelectionAndDestroy(conditions)
+        if (prepareCopyJob?.isActive == true) return
+        prepareCopyJob = lifecycleScope.launch {
+            val conditions = viewModel.getConditionsCopy()
+            if (!overlayManager.isCurrentOverlay(this@ConditionCopyDialog)) return@launch
+            if (conditions == null) {
+                context.showCopyImageUnavailable()
+                return@launch
+            }
+            if (viewModel.conditionCopyShouldWarnUser(conditions)) {
+                val args = viewModel.getFixEventDialogArgument(conditions) ?: return@launch
+                overlayManager.navigateTo(context, FixEventChildrenCopyDialog(args) { notifySelectionAndDestroy(it.conditions) }, false)
+            } else notifySelectionAndDestroy(conditions)
+        }
     }
+
     private fun notifySelectionAndDestroy(conditions: List<Condition>) {
         viewModel.saveCopyConditions(conditions); back(); onConditionsCopied(conditions)
     }
