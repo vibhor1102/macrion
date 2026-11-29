@@ -10,6 +10,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -25,6 +26,30 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class EditionRepositoryTests {
+    @Test
+    fun closingEditorWhileSaveCommitsStillClearsTheSavedDraft() = runTest {
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val started = CompletableDeferred<Unit>()
+        val finishSave = CompletableDeferred<Boolean>()
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+            coEvery { updateScenario(scenario, emptyList(), emptyList()) } coAnswers {
+                started.complete(Unit)
+                finishSave.await()
+            }
+        }
+        val edition = EditionRepository(repository, mockk())
+        assertTrue(edition.startEdition(3))
+        val saving = launch { edition.saveEditions() }
+        started.await()
+
+        saving.cancel()
+        finishSave.complete(true)
+        saving.join()
+
+        assertNull(edition.editionState.getScenario())
+    }
+
     @Test
     fun discardWaitsForTheInFlightSaveBeforeClearingTheDraft() = runTest {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)

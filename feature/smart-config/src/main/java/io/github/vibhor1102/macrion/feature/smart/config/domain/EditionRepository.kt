@@ -38,12 +38,14 @@ import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionState
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -110,22 +112,22 @@ class EditionRepository @Inject constructor(
 
     /** Save editions changes in the database. */
     suspend fun saveEditions(): Boolean = draftOperationMutex.withLock {
-        Log.d(TAG, "Save editions")
-
         val scenario = scenarioEditor.editedScenario.value ?: return@withLock false
-        val updateResult = repository.updateScenario(
-            scenario = scenario,
-            events = scenarioEditor.getAllEditedEvents(),
-            counters = scenarioEditor.allEditedCounters.value ?: emptyList(),
-        )
-
-        // In case of error, do not stop the edition
-        if (!updateResult) return@withLock false
-
-        scenarioEditor.stopEdition()
-        editedItemsBuilder.resetBuilder()
-
-        true
+        // Once the user saves, finish the database write and relinquish draft image ownership
+        // together. If the overlay closes after commit, discard must not delete those images.
+        withContext(NonCancellable) {
+            Log.d(TAG, "Save editions")
+            val saved = repository.updateScenario(
+                scenario = scenario,
+                events = scenarioEditor.getAllEditedEvents(),
+                counters = scenarioEditor.allEditedCounters.value.orEmpty(),
+            )
+            if (saved) {
+                scenarioEditor.stopEdition()
+                editedItemsBuilder.resetBuilder()
+            }
+            saved
+        }
     }
 
     /** Cancel all changes made during the edition. */

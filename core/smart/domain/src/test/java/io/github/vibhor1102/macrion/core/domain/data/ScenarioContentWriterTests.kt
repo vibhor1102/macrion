@@ -25,10 +25,33 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class ScenarioContentWriterTests {
+
+    @Test
+    fun imageCleanupFailureDoesNotReportCommittedWritesAsFailed() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "Original", 600)
+            val scenarioId = requireNotNull(dataSource.addCompleteScenario(scenario, emptyList(), emptyList()) {
+                throw IOException("Temporary image cleanup failure")
+            })
+            val edited = scenario.copy(id = Identifier(databaseId = scenarioId), name = "Saved edits")
+
+            assertTrue(dataSource.updateScenario(edited, emptyList(), emptyList()) {
+                throw IOException("Temporary image cleanup failure")
+            })
+            assertEquals(edited.name, dataSource.getScenarioContent(scenarioId)?.scenario?.name)
+        } finally {
+            database.close()
+        }
+    }
 
     @Test
     fun saveResolvesCurrentConditionIdsAndReportsRemovedPathsAfterCommit() = runTest {

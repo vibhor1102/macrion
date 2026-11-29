@@ -42,6 +42,7 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toEntity
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -166,19 +167,20 @@ internal class ScenarioDataSource @Inject constructor(
         if (!events.areComplete())
             throw IllegalArgumentException("Can't update scenario content, one of the event is not complete")
 
-        return try {
-            val (scenarioId, conditionsRemoved) = database.withTransaction {
+        val (scenarioId, conditionsRemoved) = try {
+            database.withTransaction {
                 val id = database.scenarioDao().add(scenario.toEntity())
                 val removed = ScenarioContentWriter(database).write(id, events, counters)
                 id to removed
             }
-
-            onImageConditionsRemoved(conditionsRemoved)
-            scenarioId
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (ex: Exception) {
             Log.e(TAG, "Error while inserting scenario copy", ex)
-            null
+            return null
         }
+        cleanUpRemovedImages(conditionsRemoved, onImageConditionsRemoved)
+        return scenarioId
     }
 
     suspend fun updateScenario(
@@ -189,17 +191,31 @@ internal class ScenarioDataSource @Inject constructor(
     ): Boolean {
         Log.d(TAG, "Update scenario in the database: ${scenario.id}")
 
-        return try {
-            val conditionsRemoved = database.withTransaction {
+        val conditionsRemoved = try {
+            database.withTransaction {
                 database.scenarioDao().update(scenario.toEntity())
                 ScenarioContentWriter(database).write(scenario.id.databaseId, events, counters)
             }
-
-            onImageConditionsRemoved(conditionsRemoved)
-            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (ex: Exception) {
-            Log.e(TAG, "Error while updating scenario\n* Scenario=$scenario\n* Events=$events\n", ex)
-            false
+            Log.e(TAG, "Error while updating scenario ${scenario.id}", ex)
+            return false
+        }
+        cleanUpRemovedImages(conditionsRemoved, onImageConditionsRemoved)
+        return true
+    }
+
+    private suspend fun cleanUpRemovedImages(
+        paths: List<String>,
+        onImageConditionsRemoved: suspend (List<String>) -> Unit,
+    ) {
+        try {
+            onImageConditionsRemoved(paths)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not clean up images after the scenario was saved", error)
         }
     }
 
