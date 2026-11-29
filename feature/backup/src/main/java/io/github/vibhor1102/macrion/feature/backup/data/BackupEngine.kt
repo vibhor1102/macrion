@@ -23,7 +23,6 @@ import android.util.Log
 
 import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbBackupDataSource
 import io.github.vibhor1102.macrion.feature.backup.data.smart.SmartBackupDataSource
-import io.github.vibhor1102.macrion.feature.backup.data.base.UnsupportedBackupSchemaException
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FILE_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
@@ -130,18 +129,16 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
     }
 
     /**
-     * Loads a backup file.
+     * Restores the archive snapshot and normalized scenarios produced by import analysis.
      *
-     * @param zipFileUri the uri of the file to load the backup from. Must be retrieved using the DocumentProvider.
+     * @param prepared the snapshot selected for restore after any required review.
      * @param screenSize the size of this device screen.
      * @param progress the object notified about the backup import progress.
      */
     suspend fun loadBackup(
-        zipFileUri: Uri, screenSize: Point, progress: BackupProgress,
-        prepared: BackupImportPlan? = null, allowPartial: Boolean = false,
+        prepared: BackupImportPlan, screenSize: Point, progress: BackupProgress, allowPartial: Boolean = false,
     ) {
-        require(prepared == null || (zipFileUri == Uri.fromFile(prepared.source) && (!prepared.requiresReview || allowPartial)))
-        Log.i(TAG, "Load backup: $zipFileUri")
+        require(!prepared.requiresReview || allowPartial)
 
         withContext(Dispatchers.IO) {
             val importStagingDir = File(appDataDir, "backup-import-${UUID.randomUUID()}")
@@ -156,11 +153,8 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                 var currentProgress = 0
                 progress.onProgressChanged(currentProgress, null)
 
-                val archiveFormat = prepared?.format ?: contentResolver.openInputStream(zipFileUri).let { input ->
-                    detectArchiveFormat(input ?: throw MalformedBackupArchiveException(), context = coroutineContext)
-                }
-                val input = contentResolver.openInputStream(zipFileUri)
-                    ?: throw IOException("The backup provider did not open an input stream")
+                val archiveFormat = prepared.format
+                val input = prepared.source.inputStream()
                 ZipInputStream(input.checkingCancellation(coroutineContext)).use { zipStream ->
                     generateSequence { zipStream.nextEntry }
                         .forEach { zipEntry ->
@@ -171,9 +165,9 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                             if (zipEntry.name == MACRION_MANIFEST_FILE_NAME) return@forEach
                             if (entryFormat != archiveFormat) return@forEach
 
+                            val normalized = prepared.scenarios[zipEntry.name]
                             val scenarioEntry = zipEntry.name.endsWith(".json")
-                            if (prepared != null && scenarioEntry && prepared.scenarios[zipEntry.name] == null) return@forEach
-                            val normalized = prepared?.scenarios?.get(zipEntry.name)
+                            if (scenarioEntry && normalized == null) return@forEach
                             Log.d(TAG, "Extracting file ${zipEntry.name}")
                             when {
                                 importDumbDataSource.extractFromZip(zipStream, zipEntry.name, archiveFormat, normalized) -> {
@@ -184,7 +178,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                                 }
 
                                 importSmartDataSource.extractFromZip(zipStream, zipEntry.name, archiveFormat, normalized) -> {
-                                    if (importSmartDataSource.isScenarioBackupFileZipEntry(zipEntry.name, archiveFormat)) {
+                                    if (scenarioEntry) {
                                         Log.d(TAG, "Smart scenario file ${zipEntry.name} extracted")
 
                                         currentProgress++
@@ -203,7 +197,6 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                 coroutineContext.ensureActive()
                 importSmartDataSource.commitValidAdditionalFiles(appDataDir)
 
-                Log.i(TAG, "Backup loading completed: $zipFileUri")
                 Log.i(TAG, "Inserting extracted scenarios into database")
 
                 progress.onCompleted(
@@ -213,9 +206,6 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                     importSmartDataSource.screenCompatWarning,
                     0,
                 )
-            } catch (unsupported: UnsupportedBackupSchemaException) {
-                Log.w(TAG, "Backup uses an unsupported schema; nothing imported", unsupported)
-                progress.onError(BackupError.UNSUPPORTED_SCHEMA)
             } catch (malformed: MalformedBackupArchiveException) {
                 Log.e(TAG, "Backup archive is malformed or mixes formats", malformed)
                 progress.onError(BackupError.MALFORMED_ARCHIVE)

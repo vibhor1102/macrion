@@ -91,9 +91,9 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
         normalizedScenario: File? = null,
     ): Boolean {
         if (isScenarioBackupFileZipEntry(fileName, format)) {
-            val backup = if (normalizedScenario != null) normalizedScenario.inputStream().use {
+            val backup = checkNotNull(normalizedScenario).inputStream().use {
                 serializer.deserialize(it, BackupArchiveFormat.MACRION_NATIVE)
-            } else serializer.deserialize(zipStream, format)
+            }
 
             if (backup == null) {
                 Log.w(TAG, "Can't deserialize $fileName")

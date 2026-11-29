@@ -48,12 +48,12 @@ class BackupImportPreparationTests {
                 onError = { fail("Unexpected import error: $it") },
             )
             try {
-                engine.loadBackup(Uri.fromFile(plan.source), Point(1080, 1920), progress, prepared = plan)
+                engine.loadBackup(plan, Point(1080, 1920), progress)
                 fail("Unreviewed future formats must not import")
             } catch (_: IllegalArgumentException) { }
             assertEquals(0, restoredCount)
             assertTrue(appFiles.listFiles().orEmpty().isEmpty())
-            engine.loadBackup(Uri.fromFile(plan.source), Point(1080, 1920), progress, prepared = plan, allowPartial = true)
+            engine.loadBackup(plan, Point(1080, 1920), progress, allowPartial = true)
             assertEquals(1, restoredCount)
         } finally { plan.close(); directory.deleteRecursively() }
     }

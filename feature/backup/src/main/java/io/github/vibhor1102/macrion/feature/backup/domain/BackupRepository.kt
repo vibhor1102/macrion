@@ -132,31 +132,14 @@ class BackupRepository @Inject constructor(
         )
     }
 
-    /**
-     * Restore a backup of scenarios from the provided file.
-     *
-     * @param zipFileUri the uri of the file to read the backup from. Must be retrieved using the DocumentProvider.
-     * @param screenSize the size of this device screen.
-     *
-     * @return a flow on the backup import progress.
-     */
-    fun restoreScenarioBackup(zipFileUri: Uri, screenSize: Point) = flow<Backup> {
-        val plan = prepareScenarioImport(zipFileUri)
-        try {
-            if (plan.requiresReview) emit(Backup.Error(unsupportedSchema = true))
-            else emitAll(restorePreparedScenarioBackup(plan, screenSize))
-        } finally { plan.close() }
-    }
-
     internal fun restorePreparedScenarioBackup(plan: BackupImportPlan, screenSize: Point, allowPartial: Boolean = false) = channelFlow {
         backupEngine.loadBackup(
-            Uri.fromFile(plan.source),
+            plan,
             screenSize,
             BackupProgress(
                 onError = { error ->
                     send(Backup.Error(
                         malformedArchive = error == BackupError.MALFORMED_ARCHIVE,
-                        unsupportedSchema = error == BackupError.UNSUPPORTED_SCHEMA,
                     ))
                 },
                 onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
@@ -176,7 +159,6 @@ class BackupRepository @Inject constructor(
                     ))
                 }
             ),
-            prepared = plan,
             allowPartial = allowPartial,
         )
     }
