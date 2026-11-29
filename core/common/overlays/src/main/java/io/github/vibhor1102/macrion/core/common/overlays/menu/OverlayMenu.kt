@@ -444,14 +444,7 @@ abstract class OverlayMenu(
 
         // Commit temporary stack hides synchronously so a restore cannot race a fade-out.
         // Keep a tucked tab at its saved position.
-        if (isTuckedDragging) {
-            val host = menuLayout as ComposeOverlayMenuHost
-            val tabWidth = (24 * scaledDensity).roundToInt()
-            val displayWidth = displayConfigManager.displayConfig.sizePx.x
-            menuLayoutParams.x = if (host.isDockedOnLeft) 0 else (displayWidth - tabWidth).coerceAtLeast(0)
-            menuLayoutParams.y = tuckedInitialWindowY
-            windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
-        }
+        (menuLayout as? ComposeOverlayMenuHost)?.let(::restorePositionBeforeTuckedDrag)
         clearTuckedDrag()
         animations.cancel()
         hideMenuViews()
@@ -570,10 +563,9 @@ abstract class OverlayMenu(
         val host = menuLayout as? ComposeOverlayMenuHost
         if (isMenuTucked && host != null) {
             val size = displayConfigManager.displayConfig.sizePx
-            val tabWidthPx = (24 * scaledDensity).roundToInt()
-            val tabHeightPx = (56 * scaledDensity).roundToInt()
-            menuLayoutParams.x = if (host.isDockedOnLeft) 0 else (size.x - tabWidthPx).coerceAtLeast(0)
-            menuLayoutParams.y = menuLayoutParams.y.coerceIn(0, (size.y - tabHeightPx).coerceAtLeast(0))
+            val geometry = TuckedMenuGeometry(size, scaledDensity)
+            menuLayoutParams.x = geometry.dockX(host.isDockedOnLeft)
+            menuLayoutParams.y = geometry.dockY(menuLayoutParams.y)
         } else {
             updateMenuPosition(Point(menuLayoutParams.x, menuLayoutParams.y))
         }
@@ -786,12 +778,9 @@ abstract class OverlayMenu(
         host.isDockedOnLeft = isLeft
         host.isTucked = true
 
-        val density = scaledDensity
-        val tabWidthPx = (24 * density).roundToInt()
-        val tabHeightPx = (56 * density).roundToInt()
-
-        menuLayoutParams.x = if (isLeft) 0 else (displaySize.x - tabWidthPx).coerceAtLeast(0)
-        menuLayoutParams.y = menuLayoutParams.y.coerceIn(0, (displaySize.y - tabHeightPx).coerceAtLeast(0))
+        val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
+        menuLayoutParams.x = geometry.dockX(isLeft)
+        menuLayoutParams.y = geometry.dockY(menuLayoutParams.y)
 
         menuLayoutParams.enableMoveAnimations()
         windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
@@ -809,9 +798,6 @@ abstract class OverlayMenu(
         val fullWidthPx = menuLayout.width.takeIf { it > (56 * density).toInt() } ?: (56 * density).roundToInt()
         val fullHeightPx = ((8 + 48 * visibleButtons) * density).roundToInt()
 
-        val tabWidthPx = (24 * density).roundToInt()
-        val tabHeightPx = (56 * density).roundToInt()
-
         val savedPosition = positionDataSource.loadMenuPosition(orientation)
         val isLeft: Boolean
         val fullY: Int
@@ -825,15 +811,13 @@ abstract class OverlayMenu(
             isLeft = host.isDockedOnLeft
         }
 
-        val tuckedX = if (isLeft) 0 else (displaySize.x - tabWidthPx).coerceAtLeast(0)
-        val tuckedY = fullY.coerceIn(0, (displaySize.y - tabHeightPx).coerceAtLeast(0))
-
         host.isDockedOnLeft = isLeft
         host.isTucked = true
         isMenuTucked = true
 
-        menuLayoutParams.x = tuckedX
-        menuLayoutParams.y = tuckedY
+        val geometry = TuckedMenuGeometry(displaySize, density)
+        menuLayoutParams.x = geometry.dockX(isLeft)
+        menuLayoutParams.y = geometry.dockY(fullY)
         menuLayoutParams.disableMoveAnimations()
 
         onMenuTuckedChanged(true)
@@ -842,6 +826,7 @@ abstract class OverlayMenu(
     private var tuckedInitialTouchX = 0f
     private var tuckedInitialTouchY = 0f
     private var tuckedInitialWindowY = 0
+    private var tuckedInitialDockedOnLeft = true
     private var isTuckedDragging = false
     private var isTuckedHoveringDismiss = false
     private var dismissTargetController: OverlayDismissTargetController? = null
@@ -859,16 +844,14 @@ abstract class OverlayMenu(
     private fun handleTuckedTouchEvent(event: MotionEvent): Boolean {
         val host = menuLayout as? ComposeOverlayMenuHost ?: return false
         val displaySize = displayConfigManager.displayConfig.sizePx
-        val density = scaledDensity
-        val tabWidthPx = (24 * density).roundToInt()
-        val tabHeightPx = (56 * density).roundToInt()
-        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 tuckedInitialTouchX = event.rawX
                 tuckedInitialTouchY = event.rawY
                 tuckedInitialWindowY = menuLayoutParams.y
+                tuckedInitialDockedOnLeft = host.isDockedOnLeft
                 isTuckedDragging = false
                 isTuckedHoveringDismiss = false
                 onUserInteraction()
@@ -878,6 +861,7 @@ abstract class OverlayMenu(
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - tuckedInitialTouchX
                 val dy = event.rawY - tuckedInitialTouchY
+                val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
                 if (!isTuckedDragging && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
                     isTuckedDragging = true
                     menuLayout.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -887,46 +871,15 @@ abstract class OverlayMenu(
                 }
 
                 if (isTuckedDragging) {
-                    val maxTabY = (displaySize.y - tabHeightPx).coerceAtLeast(0)
-                    val dockedY = (tuckedInitialWindowY + dy).coerceIn(0f, maxTabY.toFloat())
-                    val isLeft = event.rawX < displaySize.x / 2
-                    host.isDockedOnLeft = isLeft
-                    val edgeX = if (isLeft) 0f else (displaySize.x - tabWidthPx).coerceAtLeast(0).toFloat()
-
-                    if (isDragToDismissEnabled) {
-                        val targetCenter = OverlayDismissTargetController.getTargetCenter(displaySize, density)
-                        val dist = hypot(event.rawX - targetCenter.x, event.rawY - targetCenter.y)
-                        val attractRadiusPx = OverlayDismissTargetController.ATTRACTION_RADIUS_DP * density
-                        val dismissRadiusPx = OverlayDismissTargetController.DISMISS_RADIUS_DP * density
-
-                        if (dist < attractRadiusPx) {
-                            val pullRatio = ((attractRadiusPx - dist) / (attractRadiusPx - dismissRadiusPx)).coerceIn(0f, 1f)
-                            val pull = pullRatio * pullRatio * (3f - 2f * pullRatio)
-                            val isHovered = dist <= dismissRadiusPx
-
-                            if (isHovered && !isTuckedHoveringDismiss) {
-                                menuLayout.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                            }
-                            isTuckedHoveringDismiss = isHovered
-                            getOrCreateDismissTargetController().updateHoverState(isHovered)
-
-                            val centerTabX = targetCenter.x - (tabWidthPx / 2f)
-                            val centerTabY = targetCenter.y - (tabHeightPx / 2f)
-
-                            menuLayoutParams.x = (edgeX + (centerTabX - edgeX) * pull).roundToInt()
-                            menuLayoutParams.y = (dockedY + (centerTabY - dockedY) * pull).roundToInt().coerceIn(0, maxTabY)
-                        } else {
-                            if (isTuckedHoveringDismiss) {
-                                isTuckedHoveringDismiss = false
-                            }
-                            getOrCreateDismissTargetController().updateHoverState(false)
-                            menuLayoutParams.x = edgeX.roundToInt()
-                            menuLayoutParams.y = dockedY.roundToInt()
-                        }
-                    } else {
-                        menuLayoutParams.x = edgeX.roundToInt()
-                        menuLayoutParams.y = dockedY.roundToInt()
+                    val position = geometry.drag(event.rawX, event.rawY, tuckedInitialWindowY + dy, isDragToDismissEnabled)
+                    if (position.hoveringDismiss && !isTuckedHoveringDismiss) {
+                        menuLayout.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     }
+                    isTuckedHoveringDismiss = position.hoveringDismiss
+                    dismissTargetController?.updateHoverState(position.hoveringDismiss)
+                    host.isDockedOnLeft = position.dockOnLeft
+                    menuLayoutParams.x = position.x
+                    menuLayoutParams.y = position.y
 
                     windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
                     onUserInteraction()
@@ -951,8 +904,7 @@ abstract class OverlayMenu(
                         }
                         onTuckedDismiss()
                     } else {
-                        val isLeft = host.isDockedOnLeft
-                        menuLayoutParams.x = if (isLeft) 0 else (displaySize.x - tabWidthPx).coerceAtLeast(0)
+                        menuLayoutParams.x = geometry.dockX(host.isDockedOnLeft)
                         windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
                         onUserInteraction()
                     }
@@ -961,6 +913,7 @@ abstract class OverlayMenu(
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                restorePositionBeforeTuckedDrag(host)
                 isTuckedDragging = false
                 isTuckedHoveringDismiss = false
                 dismissTargetController?.hide()
@@ -968,6 +921,15 @@ abstract class OverlayMenu(
             }
         }
         return false
+    }
+
+    private fun restorePositionBeforeTuckedDrag(host: ComposeOverlayMenuHost) {
+        if (!isTuckedDragging) return
+        val geometry = TuckedMenuGeometry(displayConfigManager.displayConfig.sizePx, scaledDensity)
+        host.isDockedOnLeft = tuckedInitialDockedOnLeft
+        menuLayoutParams.x = geometry.dockX(tuckedInitialDockedOnLeft)
+        menuLayoutParams.y = geometry.dockY(tuckedInitialWindowY)
+        windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
     }
 
     fun untuckMenu() {

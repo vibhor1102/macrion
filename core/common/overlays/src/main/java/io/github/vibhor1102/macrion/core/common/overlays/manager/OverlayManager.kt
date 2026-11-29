@@ -115,9 +115,6 @@ class OverlayManager @Inject internal constructor(
     private var isNavigating: MutableStateFlow<OverlayNavigationRequest?> = MutableStateFlow(null)
     /** The overlay at the top of the stack (the top visible one). Null if the stack is empty. */
     private var topOverlay: Overlay? = null
-    /** Notifies the caller of [navigateUpToRoot] once the all overlays above the root are destroyed. */
-    private var navigateUpToRootCompletionListener: (() -> Unit)? = null
-
     /** The tells if the stack is hidden by [hideAll]. */
     private val _isStackHidden: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isStackHidden: StateFlow<Boolean> = _isStackHidden
@@ -180,30 +177,6 @@ class OverlayManager @Inject internal constructor(
         overlayNavigationRequestStack.push(OverlayNavigationRequest.NavigateUp)
         if (isNavigating.value == null) executeNextNavigationRequest(context)
         return true
-    }
-
-    /** Destroys all overlays in the backstack except the root one. */
-    fun navigateUpToRoot(context: Context, completionListener: (() -> Unit)? = null) {
-        if (overlayBackStack.size <= 1) {
-            completionListener?.invoke()
-            return
-        }
-
-        navigateUpToRootCompletionListener = completionListener
-        var navigateUpCount = overlayNavigationRequestStack.toList().fold(overlayBackStack.size - 1) { acc, overlayNavigationRequest ->
-            acc + if (overlayNavigationRequest is OverlayNavigationRequest.NavigateTo) 1 else -1
-        }
-        when (isNavigating.value) {
-            is OverlayNavigationRequest.NavigateTo -> navigateUpCount+= 1
-            is OverlayNavigationRequest.NavigateUp -> navigateUpCount-= 1
-            else -> Unit
-        }
-        Log.d(TAG, "Navigating to root, pushing $navigateUpCount NavigateUp requests, currently navigating: ${isNavigating.value}")
-
-        repeat(navigateUpCount) {
-            overlayNavigationRequestStack.push(OverlayNavigationRequest.NavigateUp)
-        }
-        if (isNavigating.value  == null) executeNextNavigationRequest(context)
     }
 
     /** Destroys all overlays on the back stack. */
@@ -502,9 +475,6 @@ class OverlayManager @Inject internal constructor(
                 lifecyclesRegistry.saveNewOverlayState(overlayBackStack.peek(), Lifecycle.State.RESUMED)
                 Log.d(TAG, "No more pending request, but stack is hidden, delaying resume...")
             }
-
-            navigateUpToRootCompletionListener?.invoke()
-            navigateUpToRootCompletionListener = null
         }
 
         isNavigating.value = null

@@ -401,6 +401,19 @@ class OverlayMenuTests {
     }
 
     @Test
+    fun tuckedTabStaysWithinDisplayAndPullsTowardEnabledDismissTarget() {
+        val geometry = TuckedMenuGeometry(Point(800, 600), density = 1f)
+        val atEdge = geometry.drag(rawX = 400f, rawY = 530f, y = 590f, canDismiss = false)
+        assertEquals(TuckedMenuGeometry.DragPosition(776, 544, false, false), atEdge)
+
+        val atTarget = geometry.drag(rawX = 400f, rawY = 530f, y = 590f, canDismiss = true)
+        assertEquals(TuckedMenuGeometry.DragPosition(388, 502, false, true), atTarget)
+
+        val outsideTarget = geometry.drag(rawX = 100f, rawY = 100f, y = -4f, canDismiss = true)
+        assertEquals(TuckedMenuGeometry.DragPosition(0, 0, true, false), outsideTarget)
+    }
+
+    @Test
     fun setupViewClickListeners() {
         overlayMenuController = OverlayMenuTestImpl(overlayMenuControllerImpl)
         val menuItems = sequenceOf(

@@ -271,8 +271,8 @@ fun createOverlayMenuLayout(
                 val panelHeightPx = if (panelVisible) with(density) { contentHeightDp.dp.roundToPx() } else 0
                 val buttonHeightPx = with(density) { (8 + 48 * root.buttons.count { it.composeVisibility != View.GONE }).dp.roundToPx() }
                 val buttonWidthPx = with(density) { 56.dp.roundToPx() }
-                val tuckedWidthPx = with(density) { 24.dp.roundToPx() }
-                val tuckedHeightPx = with(density) { 56.dp.roundToPx() }
+                val tuckedWidthPx = with(density) { TUCKED_TAB_WIDTH_DP.dp.roundToPx() }
+                val tuckedHeightPx = with(density) { TUCKED_TAB_HEIGHT_DP.dp.roundToPx() }
                 val targetSize = if (isTucked) {
                     IntSize(tuckedWidthPx, tuckedHeightPx)
                 } else {
