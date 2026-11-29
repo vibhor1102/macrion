@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.processing.data.DetectorEngine
@@ -32,6 +33,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SmartProcessingScenarioSwitchTests {
+    @Test
+    fun stoppingDuringCounterLookupPreventsTheActionFromStarting() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        every { detector.state } returns MutableStateFlow(DetectorState.RECORDING)
+        val scenarios = mockk<IRepository>()
+        val scenario = Scenario(Identifier(databaseId = 1), "Test", 600)
+        val lookupStarted = CompletableDeferred<Unit>()
+        val finishLookup = CompletableDeferred<Unit>()
+        coEvery { scenarios.getCounters(1) } coAnswers {
+            lookupStarted.complete(Unit)
+            finishLookup.await()
+            emptyList()
+        }
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        repository.setScenarioId(scenario.id)
+
+        val pending = async { repository.tryAction(context, scenario, mockk<Action>()) }
+        lookupStarted.await()
+        repository.stopDetection()
+        finishLookup.complete(Unit)
+        pending.await()
+
+        verify(exactly = 0) { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
     @Test
     fun oldPlayCannotStartAReopenedScenarioWithTheSameId() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()

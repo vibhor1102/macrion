@@ -33,6 +33,7 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.data.DetectorEngine
@@ -54,7 +55,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,6 +104,12 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     private var detectionSessionId = 0L
     private var scenarioRevision = 0L
 
+    private data class DetectionRequest(
+        val scenarioId: Long,
+        val scenarioRevision: Long,
+        val detectionSessionId: Long,
+    )
+
     private val _scenarioId: MutableStateFlow<Identifier?> = MutableStateFlow(null)
     override val scenarioId: StateFlow<Identifier?> = _scenarioId
 
@@ -118,10 +127,8 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
 
     private val shouldKeepScreenOn: Flow<Boolean> = _scenarioId
         .combine(detectionState) { id, state ->
-            id ?: return@combine false
-            val scenario = scenarioRepository.getScenario(id.databaseId) ?: return@combine false
-
-            state == DetectionState.DETECTING && scenario.keepScreenOn
+            id != null && state == DetectionState.DETECTING &&
+                scenarioRepository.getScenario(id.databaseId)?.keepScreenOn == true
         }
         .distinctUntilChanged()
 
@@ -187,9 +194,10 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     override fun isRunning(): Boolean =
         detectorEngine.state.value == DetectorState.DETECTING
 
-    override fun isDetectionActive(): Boolean =
-        detectorEngine.state.value == DetectorState.STARTING_DETECTION ||
-            detectorEngine.state.value == DetectorState.DETECTING
+    override fun isDetectionActive(): Boolean = when (detectorEngine.state.value) {
+        DetectorState.STARTING_DETECTION, DetectorState.DETECTING -> true
+        else -> false
+    }
 
     override fun isScreenRecordActive(): Boolean =
         detectorEngine.state.value == DetectorState.RECORDING ||
@@ -208,14 +216,13 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     }
 
     override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration?): Boolean {
-        val (id, revision) = synchronized(detectionSessionLock) {
-            val id = _scenarioId.value?.databaseId ?: return false
-            id to scenarioRevision
-        }
-        val content = scenarioRepository.getScenarioContent(id) ?: return false
+        val request = captureDetectionRequest() ?: return false
+        val content = scenarioRepository.getScenarioContent(request.scenarioId) ?: return false
+        currentCoroutineContext().ensureActive()
 
         return synchronized(detectionSessionLock) {
-            if (scenarioRevision != revision) false else detectorEngine.startDetection(
+            if (!isCurrentRequestLocked(request)) return@synchronized false
+            detectorEngine.startDetection(
                 context = context,
                 scenario = content.scenario,
                 screenEvents = content.screenEvents,
@@ -224,14 +231,24 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
                 liveDebugging = liveDebugging,
                 generateReport = generateReport,
             ).also { started ->
-                if (started) {
-                    detectionSessionId++
-                    autoStopJob?.cancel()
-                    autoStopJob = null
-                    scheduleAutoStopLocked(autoStopDuration, detectionSessionId)
-                }
+                if (started) registerDetectionStartLocked(autoStopDuration)
             }
         }
+    }
+
+    private fun captureDetectionRequest(): DetectionRequest? = synchronized(detectionSessionLock) {
+        val id = _scenarioId.value?.databaseId ?: return@synchronized null
+        DetectionRequest(id, scenarioRevision, detectionSessionId)
+    }
+
+    private fun isCurrentRequestLocked(request: DetectionRequest): Boolean =
+        scenarioRevision == request.scenarioRevision && detectionSessionId == request.detectionSessionId
+
+    private fun registerDetectionStartLocked(autoStopDuration: Duration?) {
+        detectionSessionId++
+        autoStopJob?.cancel()
+        autoStopJob = null
+        scheduleAutoStopLocked(autoStopDuration, detectionSessionId)
     }
 
     override fun scheduleAutoStop(duration: Duration?) {
@@ -248,7 +265,7 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         autoStopJob = coroutineScopeIo.launch {
             delay(duration)
             synchronized(detectionSessionLock) {
-                if (session == detectionSessionId && detectorEngine.state.value == DetectorState.DETECTING) {
+                if (session == detectionSessionId && isDetectionActive()) {
                     stopDetectionLocked()
                 }
             }
@@ -278,45 +295,36 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     }
 
     override suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent) {
-        val counters = scenarioRepository.getCounters(scenario.id.databaseId)
-        val triedElement = ImageEventTry(scenario, counters, event)
-
-        tryElement(
-            context,
-            triedElement,
-        )
+        tryElement(context, scenario) { counters -> ImageEventTry(scenario, counters, event) }
     }
 
     override suspend fun tryScreenCondition(context: Context, scenario: Scenario, condition: ScreenCondition) {
-        val counters = scenarioRepository.getCounters(scenario.id.databaseId)
-        val triedElement = ScreenConditionTry(scenario, counters, condition)
-
-        tryElement(
-            context = context,
-            elementTry = triedElement,
-        )
+        tryElement(context, scenario) { counters -> ScreenConditionTry(scenario, counters, condition) }
     }
 
     override suspend fun tryAction(context: Context,  scenario: Scenario, action: Action) {
-        val counters = scenarioRepository.getCounters(scenario.id.databaseId)
-
-        tryElement(
-            context = context,
-            elementTry = ActionTry(scenario, counters, action),
-        )
+        tryElement(context, scenario) { counters -> ActionTry(scenario, counters, action) }
     }
 
-    private fun tryElement(context: Context, elementTry: ScenarioTry) {
-        Log.d(TAG, "Trying element: Scenario=${elementTry.scenario}; ImageEvents=${elementTry.screenEvents}")
-        detectorEngine.startDetection(
-            context = context,
-            scenario = elementTry.scenario,
-            screenEvents = elementTry.screenEvents,
-            triggerEvents = elementTry.triggerEvents,
-            counters = elementTry.counters,
-            liveDebugging = true,
-            generateReport = false,
-        )
+    private suspend fun tryElement(context: Context, scenario: Scenario, createTry: (List<Counter>) -> ScenarioTry) {
+        val request = captureDetectionRequest() ?: return
+        if (request.scenarioId != scenario.id.databaseId) return
+        val elementTry = createTry(scenarioRepository.getCounters(request.scenarioId))
+        currentCoroutineContext().ensureActive()
+
+        synchronized(detectionSessionLock) {
+            if (!isCurrentRequestLocked(request)) return
+            val started = detectorEngine.startDetection(
+                context = context,
+                scenario = elementTry.scenario,
+                screenEvents = elementTry.screenEvents,
+                triggerEvents = elementTry.triggerEvents,
+                counters = elementTry.counters,
+                liveDebugging = true,
+                generateReport = false,
+            )
+            if (started) registerDetectionStartLocked(autoStopDuration = null)
+        }
     }
 
     @SuppressLint("WakelockTimeout")
