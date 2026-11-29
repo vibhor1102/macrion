@@ -14,11 +14,11 @@ open class DropdownItem(
     @field:DrawableRes val icon: Int? = null,
 )
 
-sealed class TimeUnitDropDownItem(@StringRes title: Int) : DropdownItem(title) {
-    data object Milliseconds : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_ms)
-    data object Seconds : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_s)
-    data object Minutes : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_min)
-    data object Hours : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_h)
+sealed class TimeUnitDropDownItem(@StringRes title: Int, internal val millisecondsPerUnit: Long) : DropdownItem(title) {
+    data object Milliseconds : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_ms, 1)
+    data object Seconds : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_s, 1.seconds.inWholeMilliseconds)
+    data object Minutes : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_min, 1.minutes.inWholeMilliseconds)
+    data object Hours : TimeUnitDropDownItem(R.string.dropdown_label_time_unit_h, 1.hours.inWholeMilliseconds)
 }
 
 val timeUnitDropdownItems: List<TimeUnitDropDownItem>
@@ -29,28 +29,23 @@ val timeUnitDropdownItems: List<TimeUnitDropDownItem>
         TimeUnitDropDownItem.Hours,
     )
 
-fun Long?.toDurationMs(unit: TimeUnitDropDownItem): Long =
-    when {
-        this == null -> -1
-        unit == TimeUnitDropDownItem.Seconds -> this * 1.seconds.inWholeMilliseconds
-        unit == TimeUnitDropDownItem.Minutes -> this * 1.minutes.inWholeMilliseconds
-        unit == TimeUnitDropDownItem.Hours -> this * 1.hours.inWholeMilliseconds
-        else -> this
+fun Long?.toDurationMs(unit: TimeUnitDropDownItem): Long {
+    if (this == null) return -1
+    return try {
+        Math.multiplyExact(this, unit.millisecondsPerUnit)
+    } catch (overflow: ArithmeticException) {
+        -1
     }
+}
 
 fun Long?.findAppropriateTimeUnit(): TimeUnitDropDownItem =
     when {
         this == null || this <= 0L -> TimeUnitDropDownItem.Milliseconds
-        this % 1.hours.inWholeMilliseconds == 0L -> TimeUnitDropDownItem.Hours
-        this % 1.minutes.inWholeMilliseconds == 0L -> TimeUnitDropDownItem.Minutes
-        this % 1.seconds.inWholeMilliseconds == 0L -> TimeUnitDropDownItem.Seconds
+        this % TimeUnitDropDownItem.Hours.millisecondsPerUnit == 0L -> TimeUnitDropDownItem.Hours
+        this % TimeUnitDropDownItem.Minutes.millisecondsPerUnit == 0L -> TimeUnitDropDownItem.Minutes
+        this % TimeUnitDropDownItem.Seconds.millisecondsPerUnit == 0L -> TimeUnitDropDownItem.Seconds
         else -> TimeUnitDropDownItem.Milliseconds
     }
 
 fun TimeUnitDropDownItem.formatDuration(durationMs: Long): String =
-    when (this) {
-        TimeUnitDropDownItem.Seconds -> durationMs / 1.seconds.inWholeMilliseconds
-        TimeUnitDropDownItem.Minutes -> durationMs / 1.minutes.inWholeMilliseconds
-        TimeUnitDropDownItem.Hours -> durationMs / 1.hours.inWholeMilliseconds
-        else -> durationMs
-    }.toString()
+    (durationMs / millisecondsPerUnit).toString()
