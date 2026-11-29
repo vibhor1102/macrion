@@ -318,7 +318,7 @@ class MainMenu(
             return
         }
 
-        viewModel.startScenarioEdition {
+        viewModel.startScenarioEdition(isToolbarCurrent = { overlayManager.isCurrentOverlay(this) }) {
             showScenarioConfigDialog()
         }
     }

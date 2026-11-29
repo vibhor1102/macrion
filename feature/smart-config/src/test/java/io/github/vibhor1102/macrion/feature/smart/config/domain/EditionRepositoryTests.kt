@@ -33,6 +33,32 @@ import org.robolectric.annotation.Config
 @Config(sdk = [29])
 class EditionRepositoryTests {
     @Test
+    fun withdrawnEditorRequestDoesNotCreateADraftAfterTheScenarioLoads() = runTest {
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val loadStarted = CompletableDeferred<Unit>()
+        val finishLoad = CompletableDeferred<Unit>()
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } coAnswers {
+                loadStarted.complete(Unit)
+                finishLoad.await()
+                ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+            }
+        }
+        val edition = EditionRepository(repository, mockk())
+        var isStillRequested = true
+        val opening = async { edition.startEdition(3) { isStillRequested } }
+        loadStarted.await()
+
+        isStillRequested = false
+        finishLoad.complete(Unit)
+
+        assertFalse(opening.await())
+        assertNull(edition.editionState.getScenario())
+        assertTrue(edition.startEdition(3))
+        assertEquals(scenario, edition.editionState.getScenario())
+    }
+
+    @Test
     fun cancelledImageCaptureStillRegistersTheWrittenFileForDiscard() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
