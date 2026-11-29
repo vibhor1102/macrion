@@ -22,14 +22,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiCounterOperatorDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiOperandType
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiStaticOrCounterSelection
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toComparisonOperation
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toCounterOperatorDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toDisplayValue
 
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -83,8 +81,8 @@ class CounterReachedConditionViewModel @Inject constructor(
         updateEditedCondition { old -> old.copy(counterName = "" + counterName) }
     }
 
-    fun setOperationItem(item: UiCounterOperatorDropdownItem) {
-        updateEditedCondition { old -> old.copy(comparisonOperation = item.toComparisonOperation()) }
+    fun setComparisonOperator(operation: ComparisonOperation) {
+        updateEditedCondition { old -> old.copy(comparisonOperation = operation) }
     }
 
     fun setOperandType(type: UiOperandType) {
@@ -139,7 +137,7 @@ class CounterReachedConditionViewModel @Inject constructor(
             name = name,
             nameError = name.isEmpty(),
             counter = counterToChange,
-            operator = comparisonOperation.toCounterOperatorDropdownItem(),
+            operator = comparisonOperation,
             operandValue = operand,
             conditionEffectText = comparisonOperation.toEffectDescription(
                 context = context,

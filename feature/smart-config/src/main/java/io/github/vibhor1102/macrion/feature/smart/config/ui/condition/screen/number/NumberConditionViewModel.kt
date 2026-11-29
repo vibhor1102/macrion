@@ -23,18 +23,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiNumberFormatDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toNumberFormatType
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiCounterOperatorDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toAreaDisplayText
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiOperandType
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiStaticOrCounterSelection
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toComparisonOperation
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toCounterOperatorDropdownItem
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.FlowPreview
@@ -111,8 +109,8 @@ class NumberConditionViewModel @Inject constructor(
         updateEditedCondition { it.copy(name = name) }
     }
 
-    fun setComparisonOperator(item: UiCounterOperatorDropdownItem) {
-        updateEditedCondition { old -> old.copy(comparisonOperation = item.toComparisonOperation()) }
+    fun setComparisonOperator(operation: ComparisonOperation) {
+        updateEditedCondition { old -> old.copy(comparisonOperation = operation) }
     }
 
     fun setOperandType(type: UiOperandType) {
@@ -202,7 +200,7 @@ class NumberConditionViewModel @Inject constructor(
             detectionAreaDescription = detectionArea.toAreaDisplayText(context),
             detectionAreaError = detectionArea.isEmpty,
             detectionThreshold = threshold,
-            selectorOperatorDropdownItem = comparisonOperation.toCounterOperatorDropdownItem(),
+            comparisonOperation = comparisonOperation,
             operandValue = counterValue.toUiStaticOrCounterSelection(),
             conditionEffectDesc = counterValue.toEffectDescription(context, comparisonOperation),
             numberFormatDropdownItem = numberFormatType.toDropdownItem(),

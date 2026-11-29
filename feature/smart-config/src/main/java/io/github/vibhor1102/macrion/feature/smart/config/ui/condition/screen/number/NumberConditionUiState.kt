@@ -16,8 +16,8 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.number
 
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiNumberFormatDropdownItem
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiCounterOperatorDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiStaticOrCounterSelection
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 
@@ -29,7 +29,7 @@ data class NumberConditionUiState(
     val detectionAreaDescription: String,
     val detectionAreaError: Boolean,
     val detectionThreshold: Int,
-    val selectorOperatorDropdownItem: UiCounterOperatorDropdownItem,
+    val comparisonOperation: ComparisonOperation,
     val operandValue: UiStaticOrCounterSelection,
     val conditionEffectDesc: String,
     val numberFormatDropdownItem: UiNumberFormatDropdownItem,

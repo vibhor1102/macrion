@@ -40,6 +40,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -47,6 +48,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardActions
 import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNameRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialTextAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
@@ -151,15 +153,15 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
                         )
                 ) {
                     ExposedDropdownMenuBox(expanded, { expanded = it }) {
-                        OutlinedTextField(stringResource(ui.selectorOperatorDropdownItem.title), {}, readOnly = true,
+                        OutlinedTextField(stringResource(ui.comparisonOperation.toNameRes()), {}, readOnly = true,
                             label = { Text(context.getString(R.string.dropdown_comparison_operator_label)) },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
                         ExposedDropdownMenu(expanded, { expanded = false }) {
-                            allCounterComparisonOperatorDropdownItems().forEach { item ->
-                                val isGreater = item is UiCounterOperatorDropdownItem.Comparison.GreaterItem
+                            comparisonOperatorOptions.forEach { item ->
+                                val isGreater = item == ComparisonOperation.GREATER
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(item.title)) },
+                                    text = { Text(stringResource(item.toNameRes())) },
                                     onClick = {
                                         viewModel.setComparisonOperator(item)
                                         expanded = false

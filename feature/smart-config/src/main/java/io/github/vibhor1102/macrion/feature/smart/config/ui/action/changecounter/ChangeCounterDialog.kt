@@ -1,6 +1,7 @@
 /* Copyright (C) 2024 Kevin Buzeau; Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.changecounter
 
+import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinate
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.CoordinateChoice
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selection.ScreenConditionSelectionDialog
@@ -46,6 +47,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfigCompleteListener
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNameRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.CounterSelectionDialog
@@ -170,13 +172,13 @@ class ChangeCounterDialog(private val listener: OnActionConfigCompleteListener) 
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ExposedDropdownMenuBox(expanded, { expanded = it }, Modifier.weight(1f)) {
-                        OutlinedTextField(stringResource(ui.operator.title), {}, readOnly = true,
+                        OutlinedTextField(stringResource(ui.operator.toNameRes()), {}, readOnly = true,
                             label = { Text(context.getString(R.string.dropdown_comparison_operator_label)) },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
                         ExposedDropdownMenu(expanded, { expanded = false }) {
-                            allCounterAffectationOperatorDropdownItems().forEach { item -> DropdownMenuItem(
-                                text = { Text(stringResource(item.title)) }, onClick = { viewModel.setOperationItem(item); expanded = false }) }
+                            ChangeCounter.OperationType.entries.forEach { item -> DropdownMenuItem(
+                                text = { Text(stringResource(item.toNameRes())) }, onClick = { viewModel.setOperation(item); expanded = false }) }
                         }
                     }
                 }

@@ -16,7 +16,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.trigger.counter
 
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiCounterOperatorDropdownItem
+import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiStaticOrCounterSelection
 
 data class CounterReachedConditionUiState(
@@ -25,7 +25,7 @@ data class CounterReachedConditionUiState(
     val name: String?,
     val nameError: Boolean,
     val counter: UiStaticOrCounterSelection.CounterValue,
-    val operator: UiCounterOperatorDropdownItem,
+    val operator: ComparisonOperation,
     val operandValue: UiStaticOrCounterSelection,
     val conditionEffectText: String,
 )

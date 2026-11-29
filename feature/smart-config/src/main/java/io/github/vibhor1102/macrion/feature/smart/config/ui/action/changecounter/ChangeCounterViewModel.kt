@@ -29,11 +29,8 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationVa
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiCounterOperatorDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiOperandType
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.UiStaticOrCounterSelection
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toAffectationOperation
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toCounterOperatorDropdownItem
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.toDisplayValue
 import dagger.hilt.android.qualifiers.ApplicationContext
 
@@ -86,8 +83,8 @@ class ChangeCounterViewModel @Inject constructor(
         updateEditedChangeCounter { old -> old.copy(counterName = "" + counterName) }
     }
 
-    fun setOperationItem(item: UiCounterOperatorDropdownItem) {
-        updateEditedChangeCounter { old -> old.copy(operation = item.toAffectationOperation()) }
+    fun setOperation(operation: ChangeCounter.OperationType) {
+        updateEditedChangeCounter { old -> old.copy(operation = operation) }
     }
 
     fun setPositionOperand() {
@@ -155,7 +152,7 @@ class ChangeCounterViewModel @Inject constructor(
             name = name,
             nameError = name?.isEmpty() ?: true,
             counter = counterToChange,
-            operator = operation.toCounterOperatorDropdownItem(),
+            operator = operation,
             operandValue = operand,
             positionOperand = positionOperand,
             positionConditionName = conditionName,

@@ -41,6 +41,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNameRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.counter.*
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.OnConditionConfigCompleteListener
@@ -166,13 +167,13 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ExposedDropdownMenuBox(expanded, { expanded = it }, Modifier.weight(1f)) {
-                        OutlinedTextField(stringResource(ui.operator.title), {}, readOnly = true,
+                        OutlinedTextField(stringResource(ui.operator.toNameRes()), {}, readOnly = true,
                             label = { Text(context.getString(R.string.dropdown_comparison_operator_label)) },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
                         ExposedDropdownMenu(expanded, { expanded = false }) {
-                            allCounterComparisonOperatorDropdownItems().forEach { item -> DropdownMenuItem(
-                                text = { Text(stringResource(item.title)) }, onClick = { viewModel.setOperationItem(item); expanded = false }) }
+                            comparisonOperatorOptions.forEach { item -> DropdownMenuItem(
+                                text = { Text(stringResource(item.toNameRes())) }, onClick = { viewModel.setComparisonOperator(item); expanded = false }) }
                         }
                     }
                     SingleChoiceSegmentedButtonRow {
