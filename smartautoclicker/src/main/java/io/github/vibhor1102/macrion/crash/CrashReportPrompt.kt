@@ -64,22 +64,9 @@ fun CrashReportDialog(
         coroutineScope.launch {
             val appContext = context.applicationContext
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val store = appContext.crashReportStore()
-                    val report = store.pending().firstOrNull { it.id == reportId } ?: return@runCatching null
-                    CrashReportUploader().send(report.body).also { outcome ->
-                        if (outcome == CrashReportUploader.Result.SENT || outcome == CrashReportUploader.Result.ALREADY_SENT) {
-                            store.delete(reportId)
-                        }
-                    }
-                }
-            }.getOrNull()
-            val message = when (result) {
-                CrashReportUploader.Result.SENT, CrashReportUploader.Result.ALREADY_SENT -> R.string.crash_report_sent
-                CrashReportUploader.Result.REJECTED -> R.string.crash_report_rejected
-                else -> R.string.crash_report_send_failed
+                appContext.submitCrashReport(reportId)
             }
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            Toast.makeText(context, result.messageResource(), Toast.LENGTH_LONG).show()
             isSubmitting = false
             onDismiss()
         }

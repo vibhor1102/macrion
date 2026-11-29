@@ -104,7 +104,7 @@ class CrashReportsActivity : ComponentActivity() {
                                     TextButton(onClick = { expanded = if (expanded == report.id) null else report.id }) {
                                         Text(stringResource(R.string.crash_report_review))
                                     }
-                                    TextButton(enabled = !loading && sending == null, onClick = { send(report) }) {
+                                    TextButton(enabled = !loading && sending == null, onClick = { send(report.id) }) {
                                         Text(stringResource(if (sending == report.id) R.string.crash_report_sending else R.string.crash_report_send))
                                     }
                                     TextButton(enabled = !loading && sending == null, onClick = { reload { crashReportStore().delete(report.id) } }) {
@@ -121,26 +121,14 @@ class CrashReportsActivity : ComponentActivity() {
         reload()
     }
 
-    private fun send(report: CrashReportStore.Report) {
+    private fun send(reportId: String) {
         if (sending != null) return
-        sending = report.id
+        sending = reportId
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    CrashReportUploader().send(report.body).also { outcome ->
-                        if (outcome == CrashReportUploader.Result.SENT || outcome == CrashReportUploader.Result.ALREADY_SENT) {
-                            crashReportStore().delete(report.id)
-                        }
-                    }
-                }
+                submitCrashReport(reportId)
             }
-            val outcome = result.getOrNull()
-            val message = when (outcome) {
-                CrashReportUploader.Result.SENT, CrashReportUploader.Result.ALREADY_SENT -> R.string.crash_report_sent
-                CrashReportUploader.Result.REJECTED -> R.string.crash_report_rejected
-                else -> R.string.crash_report_send_failed
-            }
-            android.widget.Toast.makeText(this@CrashReportsActivity, message, android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this@CrashReportsActivity, result.messageResource(), android.widget.Toast.LENGTH_LONG).show()
             sending = null
             reload()
         }

@@ -19,16 +19,20 @@ import org.acra.scheduler.SchedulerStarter
 import org.acra.sender.ReportSenderFactory
 import org.acra.startup.StartupProcessor
 import org.acra.util.ProcessFinisher
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -87,5 +91,24 @@ class LocalCrashReportingTests {
     @Test fun `handled exceptions do not create reports`() {
         assertFalse(LocalCrashAdministrator().shouldStartCollecting(context, config, ReportBuilder().exception(RuntimeException())))
         assertTrue(context.crashReportStore().pending().isEmpty())
+    }
+
+    @Test fun `submission retains failed reports and only sends reports still on disk`() {
+        val id = UUID.randomUUID().toString()
+        val body = JSONObject().put("reportId", id).put("schemaVersion", 2).toString()
+        val store = context.crashReportStore()
+        store.save(body)
+        val uploader = mock<CrashReportUploader>()
+        whenever(uploader.send(body)).thenReturn(
+            CrashReportUploader.Result.RETRY_LATER,
+            CrashReportUploader.Result.ALREADY_SENT,
+        )
+
+        assertEquals(CrashReportUploader.Result.RETRY_LATER, context.submitCrashReport(id, uploader))
+        assertEquals(id, store.pending().single().id)
+        assertEquals(CrashReportUploader.Result.ALREADY_SENT, context.submitCrashReport(id, uploader))
+        assertTrue(store.pending().isEmpty())
+        assertNull(context.submitCrashReport(id, uploader))
+        verify(uploader, times(2)).send(body)
     }
 }
