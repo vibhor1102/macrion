@@ -68,7 +68,10 @@ private fun ConditionsMigrationContent(viewModel: ConditionsMigrationViewModel, 
         ) {
             when (state?.migrationState) {
                 MigrationState.NOT_STARTED -> viewModel.startMigration()
-                MigrationState.FINISHED, MigrationState.FINISHED_WITH_ERROR -> onFinished()
+                MigrationState.FINISHED, MigrationState.FINISHED_WITH_ERROR -> {
+                    viewModel.acknowledgeResult()
+                    onFinished()
+                }
                 else -> Unit
             }
         }

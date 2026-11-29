@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.scenarios.migration
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.R
@@ -28,11 +29,11 @@ import io.github.vibhor1102.macrion.core.ui.bindings.buttons.LoadableButtonState
 
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -52,16 +53,25 @@ class ConditionsMigrationViewModel @Inject constructor(
         }
 
     fun startMigration() {
-        if (migrationState.value != MigrationState.NOT_STARTED) return
+        if (!migrationState.compareAndSet(MigrationState.NOT_STARTED, MigrationState.STARTED)) return
 
         viewModelScope.launch(ioDispatcher) {
-            migrationState.update { MigrationState.STARTED }
-
-            val isSuccess = smartRepository.migrateLegacyImageConditions()
-            migrationState.update {
-                if (isSuccess) MigrationState.FINISHED
-                else MigrationState.FINISHED_WITH_ERROR
+            val succeeded = try {
+                smartRepository.migrateLegacyImageConditions()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Legacy image conversion failed", error)
+                false
             }
+            migrationState.value = if (succeeded) MigrationState.FINISHED else MigrationState.FINISHED_WITH_ERROR
+        }
+    }
+
+    fun acknowledgeResult() {
+        when (migrationState.value) {
+            MigrationState.FINISHED, MigrationState.FINISHED_WITH_ERROR -> migrationState.value = MigrationState.NOT_STARTED
+            MigrationState.NOT_STARTED, MigrationState.STARTED -> Unit
         }
     }
 }
@@ -117,3 +127,5 @@ enum class MigrationState {
     FINISHED,
     FINISHED_WITH_ERROR,
 }
+
+private const val TAG = "ConditionsMigration"
