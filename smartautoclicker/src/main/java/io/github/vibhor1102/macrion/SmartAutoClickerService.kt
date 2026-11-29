@@ -38,8 +38,6 @@ import io.github.vibhor1102.macrion.core.common.quality.domain.QualityMetricsMon
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityRepository
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -49,7 +47,7 @@ import io.github.vibhor1102.macrion.feature.review.ReviewRepository
 import io.github.vibhor1102.macrion.core.base.lifecycle.ActivityLifecycleTracker
 import io.github.vibhor1102.macrion.localservice.LocalService
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchActionHandler
+import io.github.vibhor1102.macrion.localservice.LocalServiceExternalActions
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 
 import dagger.hilt.android.AndroidEntryPoint
@@ -116,43 +114,7 @@ class SmartAutoClickerService : AccessibilityService() {
             (service as SmartAutoClickerService).onGestureExecutionFailed()
         }
 
-        externalLaunchRepository.setActionHandler(
-            object : ExternalLaunchActionHandler {
-                override fun isRunning(): Boolean = localServiceConnection.isServiceStarted()
-                override fun isScenarioRunning(): Boolean =
-                    localServiceConnection.getLocalService()?.isScenarioRunning() ?: false
-                override fun isOverlayVisible(): Boolean = overlayManager.isOverlayStackVisible()
-                override fun isOverlayHidden(): Boolean = overlayManager.isOverlayStackHidden()
-                override fun isScenarioConfigurationOpen(): Boolean =
-                    overlayManager.hasOverlayAboveRoot()
-                override fun isSmartScreenRecordActive(): Boolean =
-                    localServiceConnection.getLocalService()?.isSmartScreenRecordActive() ?: false
-                override fun getSmartScenarioId(): Long? =
-                    localServiceConnection.getLocalService()?.getSmartScenarioId()
-                override fun getDumbScenarioId(): Long? =
-                    localServiceConnection.getLocalService()?.getDumbScenarioId()
-                override fun launchDumbScenario(dumbScenario: DumbScenario) {
-                    localServiceConnection.getLocalService()?.launchDumbScenario(dumbScenario)
-                }
-                override fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario) {
-                    localServiceConnection.getLocalService()?.launchSmartScenario(resultCode, data, scenario)
-                }
-                override fun replaceDumbScenario(dumbScenario: DumbScenario) {
-                    localServiceConnection.getLocalService()?.replaceDumbScenario(dumbScenario)
-                }
-                override fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean) =
-                    localServiceConnection.getLocalService()?.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)
-                override fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario) {
-                    localServiceConnection.getLocalService()?.replaceSmartScenarioWithCurrentProjection(scenario)
-                }
-                override fun runCurrentScenario() {
-                    localServiceConnection.getLocalService()?.runCurrentScenario()
-                }
-                override fun stop() {
-                    localServiceConnection.getLocalService()?.stopScenario()
-                }
-            }
-        )
+        externalLaunchRepository.setActionHandler(LocalServiceExternalActions(localServiceConnection, overlayManager))
 
         localServiceConnection.onAccessibilityServiceStarted(
             LocalService(
