@@ -66,7 +66,7 @@ internal class BitmapRepositoryImpl @Inject constructor(
 
         val legacyBitmap = conditionBitmapsDataSource.loadLegacyBitmap(path, width, height) ?: return null
         return try {
-            conditionBitmapsDataSource.saveBitmap(legacyBitmap, CONDITION_FILE_PREFIX)
+            conditionBitmapsDataSource.saveMigratedBitmap(legacyBitmap)
         } finally {
             legacyBitmap.recycle()
         }

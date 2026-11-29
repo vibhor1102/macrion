@@ -75,6 +75,28 @@ class LegacyImageMigrationTests {
     }
 
     @Test
+    fun migrationKeepsADifferentImageAtThePreferredFilename() = runTest {
+        val raw = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).let { bitmap ->
+            bitmap.eraseColor(Color.MAGENTA)
+            ByteBuffer.allocate(bitmap.byteCount).also(bitmap::copyPixelsToBuffer).apply { rewind() }
+        }
+        val source = directory.newFile("Condition_123").apply { writeBytes(raw.array()) }
+        val existing = directory.newFile("Condition_${raw.hashCode()}.png")
+        val unrelated = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+        existing.outputStream().use { unrelated.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
+
+        val migrated = requireNotNull(repository.migrateImageConditionBitmap(source.name, 3, 2))
+
+        assertNotEquals(existing.name, migrated)
+        assertEquals(Color.CYAN, BitmapFactory.decodeFile(existing.absolutePath).getPixel(1, 1))
+        assertEquals(Color.MAGENTA, BitmapFactory.decodeFile(directory.root.resolve(migrated).absolutePath).getPixel(1, 1))
+        assertEquals(migrated, repository.migrateImageConditionBitmap(source.name, 3, 2))
+        assertEquals(setOf(source.name, existing.name, migrated), directory.root.list()?.toSet())
+    }
+
+    @Test
     fun conversionPublishesAPngAndRetainsTheRawSourceForRetry() = runTest {
         val pixelData = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).let { bitmap ->
             bitmap.eraseColor(Color.MAGENTA)

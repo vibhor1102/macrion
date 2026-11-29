@@ -1,7 +1,7 @@
 package io.github.vibhor1102.macrion.feature.backup.data.base
 
+import io.github.vibhor1102.macrion.core.base.extensions.hasSameContents
 import io.github.vibhor1102.macrion.core.bitmaps.CONDITION_FILE_PREFIX
-import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import kotlin.random.Random
@@ -47,28 +47,6 @@ internal fun File.reserveConditionImage(extension: String): File {
     while (true) {
         val candidate = File(this, "$CONDITION_FILE_PREFIX${Random.nextLong()}$suffix")
         if (candidate.createNewFile()) return candidate
-    }
-}
-
-internal fun File.hasSameContents(other: File): Boolean {
-    var remaining = length()
-    if (!other.isFile || remaining != other.length()) return false
-
-    DataInputStream(inputStream()).use { left ->
-        DataInputStream(other.inputStream()).use { right ->
-            val leftBuffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            val rightBuffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (remaining > 0) {
-                val count = minOf(remaining, leftBuffer.size.toLong()).toInt()
-                left.readFully(leftBuffer, 0, count)
-                right.readFully(rightBuffer, 0, count)
-                for (index in 0 until count) {
-                    if (leftBuffer[index] != rightBuffer[index]) return false
-                }
-                remaining -= count
-            }
-            return left.read() == -1 && right.read() == -1
-        }
     }
 }
 

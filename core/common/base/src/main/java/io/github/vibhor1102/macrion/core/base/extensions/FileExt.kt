@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.core.base.extensions
 
 import android.util.Log
 import java.io.BufferedOutputStream
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -88,5 +89,28 @@ fun File.safeExists(): Boolean =
         Log.e(LOG_TAG, "Cannot check if file $name exists, permission denied", sEx)
         false
     }
+
+/** Compare complete file contents using bounded buffers. */
+fun File.hasSameContents(other: File): Boolean {
+    var remaining = length()
+    if (!other.isFile || remaining != other.length()) return false
+
+    DataInputStream(inputStream()).use { left ->
+        DataInputStream(other.inputStream()).use { right ->
+            val leftBuffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            val rightBuffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (remaining > 0) {
+                val count = minOf(remaining, leftBuffer.size.toLong()).toInt()
+                left.readFully(leftBuffer, 0, count)
+                right.readFully(rightBuffer, 0, count)
+                for (index in 0 until count) {
+                    if (leftBuffer[index] != rightBuffer[index]) return false
+                }
+                remaining -= count
+            }
+            return left.read() == -1 && right.read() == -1
+        }
+    }
+}
 
 private const val LOG_TAG = "FileExt"

@@ -25,6 +25,7 @@ import androidx.core.graphics.createBitmap
 import io.github.vibhor1102.macrion.core.base.FILE_EXTENSION_PNG
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
+import io.github.vibhor1102.macrion.core.base.extensions.hasSameContents
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
@@ -45,13 +46,33 @@ internal class ConditionBitmapsDataSource @Inject constructor(
 
     private val imageWriteMutex = Mutex()
 
-    suspend fun saveBitmap(bitmap: Bitmap, prefix: String): String = withContext(ioDispatcher) {
-        val path = "$prefix${bitmap.getBitmapIdentifier()}${FILE_EXTENSION_PNG}"
+    suspend fun saveMigratedBitmap(bitmap: Bitmap): String = withContext(ioDispatcher) {
         imageWriteMutex.withLock {
-            val file = File(appDataDir, path)
-            if (!file.isFile || file.length() == 0L) writeBitmap(bitmap, file)
+            val staged = File.createTempFile("legacy-condition-", FILE_EXTENSION_PNG, appDataDir)
+            try {
+                writeBitmap(bitmap, staged)
+                publishMigratedBitmap(staged, bitmap.getBitmapIdentifier())
+            } finally {
+                staged.delete()
+            }
         }
-        path
+    }
+
+    private fun publishMigratedBitmap(staged: File, preferredId: Int): String {
+        // Probe filenames in the same order on retries. A matching name can belong to a different image.
+        var id = preferredId
+        while (true) {
+            val target = File(appDataDir, "$CONDITION_FILE_PREFIX$id$FILE_EXTENSION_PNG")
+            if (target.createNewFile()) {
+                if (!staged.renameTo(target)) {
+                    target.delete()
+                    throw IOException("Could not publish migrated condition image ${target.name}")
+                }
+                return target.name
+            }
+            if (staged.hasSameContents(target)) return target.name
+            id++
+        }
     }
 
     /** A captured image belongs to one draft until that draft is saved. */
