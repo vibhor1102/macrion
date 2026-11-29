@@ -2,7 +2,7 @@
 
 Run the checks in a separate Gemini 4 Hydrogen thread, at most once in any rolling five-hour window. Use the run start as the timestamp. Continue codebase work while the pass runs. Record the installed commit, emulator serial, start time, and links to the report and evidence.
 
-The main thread deploys the chosen build with `scripts/deploy-debug.py`. The testing thread follows the Macrion UI testing skill, uses disposable scenarios, and sends its report back to the main thread with `t3_thread_send` in `steer` mode when finished. Keep screenshots and logs under `.gradle/emulator-qa/`. Leave the emulator open.
+The main thread deploys the chosen build with `scripts/deploy-debug.py`. The testing thread follows the Macrion UI testing skill, uses disposable scenarios, and sends its report back to the main thread with `t3_thread_send` in `steer` mode when finished. Keep screenshots and logs under `.gradle/emulator-qa/`. Close the emulator after each pass and reopen it for its next use.
 
 ## Next pass
 
@@ -11,7 +11,7 @@ Run these checks on a build that includes the capture recovery, scenario startup
 - Start and stop a disposable Simple scenario through the floating toolbar. Reopen it and verify the saved actions are present.
 - Start Smart detection and stop playback. Rotate the emulator and confirm detection still runs when it returns to the original orientation. If Android exposes an end-sharing control, use it, then grant capture again from the toolbar and confirm the same Smart scenario detects the saved image.
 - Capture the same static area in a disposable draft and discard it. Reopen and run the saved Smart scenario to confirm its original image still matches. Capture the result on the same screen used for the saved condition.
-- Export and restore a disposable Smart scenario. Confirm its condition thumbnail appears when expanded in the scenario list and reopened in the editor. If timing permits, cancel a separate import during analysis and confirm its disposable scenario was never added.
+- Copy a disposable Smart scenario with an image condition, then export and restore the copy. Confirm its condition thumbnail appears when expanded in the scenario list and reopened in the editor. If timing permits, cancel a separate import during analysis and confirm its disposable scenario was never added.
 
 ## Checks on 52d496ba4
 
