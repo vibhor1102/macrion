@@ -400,12 +400,18 @@ class DetectorEngine @Inject constructor(
                 debuggingListener.onEventsProcessingCancelled()
             }
 
-            val physicalDisplaySize = displayConfigManager.displayConfig.sizePx
-            displayRecorder.resizeDisplay(
-                displaySize = scalingManager.refreshScaling(),
-                sourceDisplaySize = physicalDisplaySize,
-            )
-            scenarioProcessor?.onCaptureGeometryChanged()
+            val geometryUpdated = attemptCaptureStep("apply the new capture geometry") {
+                val physicalDisplaySize = displayConfigManager.displayConfig.sizePx
+                displayRecorder.resizeDisplay(
+                    displaySize = scalingManager.refreshScaling(),
+                    sourceDisplaySize = physicalDisplaySize,
+                )
+                scenarioProcessor?.onCaptureGeometryChanged()
+            }
+            if (!geometryUpdated) {
+                stopScreenRecord()
+                return@launch
+            }
             appliedGeometryRevision = revision
 
             if (_state.value == DetectorState.DETECTING) {
@@ -449,7 +455,7 @@ class DetectorEngine @Inject constructor(
         Log.i(TAG, "stopDetection")
 
         releaseProcessingResources()
-        val displayRestored = cleanupStep("restore capture size") {
+        val displayRestored = attemptCaptureStep("restore capture size") {
             displayRecorder.resizeDisplay(displayConfigManager.displayConfig.sizePx)
         }
         resetBitmapCache()
@@ -490,13 +496,13 @@ class DetectorEngine @Inject constructor(
             processingShutdownJob?.join()
             releaseProcessingResources()
 
-            cleanupStep("detach the display listener") {
+            attemptCaptureStep("detach the display listener") {
                 displayConfigManager.removeDisplayGeometryListener(displayGeometryListener)
             }
             orientationChangeJob?.cancelAndJoin()
             orientationChangeJob = null
             orientationChangeRequested = false
-            cleanupStep("stop the projection") { displayRecorder.stopProjection() }
+            attemptCaptureStep("stop the projection") { displayRecorder.stopProjection() }
             appliedGeometryRevision = geometryRevision.get()
             resetBitmapCache()
         } finally {
@@ -513,33 +519,33 @@ class DetectorEngine @Inject constructor(
     private suspend fun releaseProcessingResources() {
         processingJob?.cancelAndJoin()
         processingJob = null
-        cleanupStep("close the image detector") { imageDetector?.close() }
+        attemptCaptureStep("close the image detector") { imageDetector?.close() }
         imageDetector = null
-        cleanupStep("end scenario processing") { scenarioProcessor?.onScenarioEnd() }
+        attemptCaptureStep("end scenario processing") { scenarioProcessor?.onScenarioEnd() }
         scenarioProcessor = null
-        cleanupStep("finish timing the debug report") {
+        attemptCaptureStep("finish timing the debug report") {
             activeDebugReportTimingListener?.onReportSessionEnded(
                 sessionDurationNs = debugReportSessionStartNs?.let { sessionStartNs ->
                     (SystemClock.elapsedRealtimeNanos() - sessionStartNs).coerceAtLeast(0L)
                 } ?: 0L,
             )
         }
-        if (debugSessionStarted) cleanupStep("end the debug session") { debuggingListener.onSessionEnded() }
+        if (debugSessionStarted) attemptCaptureStep("end the debug session") { debuggingListener.onSessionEnded() }
         debugSessionStarted = false
         activeDebugReportTimingListener = null
         debugReportSessionStartNs = null
-        cleanupStep("reset capture scaling") { scalingManager.stopScaling() }
+        attemptCaptureStep("reset capture scaling") { scalingManager.stopScaling() }
         minProcessingDurationNs = DEFAULT_MIN_PROCESSING_DURATION_NS
         isExecutionLimiterEnabled = false
     }
 
     private fun resetBitmapCache() {
-        cleanupStep("clear detection bitmaps") { bitmapRepository.clearCache() }
-        cleanupStep("reset the bitmap cache size") { bitmapRepository.resetCacheSize() }
+        attemptCaptureStep("clear detection bitmaps") { bitmapRepository.clearCache() }
+        attemptCaptureStep("reset the bitmap cache size") { bitmapRepository.resetCacheSize() }
     }
 
-    private inline fun cleanupStep(description: String, cleanup: () -> Unit): Boolean = try {
-        cleanup()
+    private inline fun attemptCaptureStep(description: String, action: () -> Unit): Boolean = try {
+        action()
         true
     } catch (cancelled: CancellationException) {
         throw cancelled

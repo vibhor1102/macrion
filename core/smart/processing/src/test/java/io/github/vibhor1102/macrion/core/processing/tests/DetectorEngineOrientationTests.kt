@@ -247,6 +247,26 @@ class DetectorEngineOrientationTests {
     }
 
     @Test
+    fun `failed geometry update releases projection and allows another request`() = runTest {
+        val engine = newEngine()
+        whenever(mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE))
+            .thenThrow(IllegalStateException("Virtual display unavailable"))
+        val orientationListener = startRecordingAndCaptureOrientationListener(engine)
+
+        orientationListener(mockContext)
+        advanceUntilIdle()
+
+        verify(mockDisplayRecorder).stopProjection()
+        assertEquals(DetectorState.CREATED, engine.state.value)
+
+        engine.startScreenRecord(0, mockIntent)
+        advanceUntilIdle()
+        assertEquals(DetectorState.RECORDING, engine.state.value)
+        engine.stopScreenRecord()
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `projection teardown failure does not block a new capture`() = runTest {
         val engine = newEngine()
         whenever(mockDisplayRecorder.stopProjection())
@@ -282,8 +302,7 @@ class DetectorEngineOrientationTests {
             ocrModelsRepository = mockOcrModelsRepository,
         )
 
-    private fun TestScope.startRecordingAndCaptureOrientationListener(): (Context) -> Unit {
-        val engine = newEngine()
+    private fun TestScope.startRecordingAndCaptureOrientationListener(engine: DetectorEngine = newEngine()): (Context) -> Unit {
         mockWhen(mockScalingManager.refreshScaling()).thenReturn(TEST_DISPLAY_SIZE)
 
         engine.startScreenRecord(0, mockIntent)
