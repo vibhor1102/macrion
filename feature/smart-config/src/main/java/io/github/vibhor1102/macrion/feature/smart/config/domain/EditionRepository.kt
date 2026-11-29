@@ -18,6 +18,9 @@
 
 package io.github.vibhor1102.macrion.feature.smart.config.domain
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
@@ -39,6 +42,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -52,6 +57,7 @@ class EditionRepository @Inject constructor(
 
     /** Keep tracks of all changes in the currently edited scenario. */
     private val scenarioEditor: ScenarioEditor = ScenarioEditor()
+    private val draftOperationMutex = Mutex()
 
     /** Provides creators for all elements in an edited scenario. */
     val editedItemsBuilder: EditedItemsBuilder = EditedItemsBuilder(bitmapRepository, scenarioEditor)
@@ -84,10 +90,11 @@ class EditionRepository @Inject constructor(
     // --- SCENARIO
 
     /** Set the scenario to be configured. */
-    suspend fun startEdition(scenarioId: Long): Boolean {
+    suspend fun startEdition(scenarioId: Long): Boolean = draftOperationMutex.withLock {
+        if (scenarioEditor.editedScenario.value?.id?.databaseId == scenarioId) return@withLock true
         val scenario = repository.getScenario(scenarioId) ?: run {
             Log.e(TAG, "Can't start edition, scenario $scenarioId not found")
-            return false
+            return@withLock false
         }
 
         Log.d(TAG, "Start edition of scenario $scenarioId")
@@ -98,14 +105,14 @@ class EditionRepository @Inject constructor(
             triggerEvents = repository.getTriggerEvents(scenarioId),
             counters = repository.getCounters(scenarioId),
         )
-        return true
+        true
     }
 
     /** Save editions changes in the database. */
-    suspend fun saveEditions(): Boolean {
+    suspend fun saveEditions(): Boolean = draftOperationMutex.withLock {
         Log.d(TAG, "Save editions")
 
-        val scenario = scenarioEditor.editedScenario.value ?: return false
+        val scenario = scenarioEditor.editedScenario.value ?: return@withLock false
         val updateResult = repository.updateScenario(
             scenario = scenario,
             events = scenarioEditor.getAllEditedEvents(),
@@ -113,21 +120,27 @@ class EditionRepository @Inject constructor(
         )
 
         // In case of error, do not stop the edition
-        if (!updateResult) return false
+        if (!updateResult) return@withLock false
 
         scenarioEditor.stopEdition()
         editedItemsBuilder.resetBuilder()
 
-        return true
+        true
     }
 
     /** Cancel all changes made during the edition. */
-    suspend fun stopEdition() {
+    suspend fun stopEdition(): Unit = draftOperationMutex.withLock {
         Log.d(TAG, "Stop edition")
+        val draftImagePaths = editedItemsBuilder.newImageConditionsPaths.toList()
         scenarioEditor.stopEdition()
-        bitmapRepository.deleteImageConditionBitmaps(editedItemsBuilder.newImageConditionsPaths)
         editedItemsBuilder.resetBuilder()
+        if (draftImagePaths.isNotEmpty()) bitmapRepository.deleteImageConditionBitmaps(draftImagePaths)
     }
+
+    internal suspend fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image =
+        draftOperationMutex.withLock {
+            editedItemsBuilder.createNewImageCondition(context, area, bitmap)
+        }
 
     /** Update the currently edited scenario. */
     fun updateEditedScenario(scenario: Scenario): Unit = scenarioEditor.updateEditedScenario(scenario)

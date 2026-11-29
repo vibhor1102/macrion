@@ -191,7 +191,7 @@ class EditedItemsBuilder internal constructor(
         )
     }
 
-    suspend fun createNewImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image {
+    internal suspend fun createNewImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image {
         val id = conditionsIdCreator.generateNewIdentifier()
         val eventId = getEditedEventIdOrThrow()
         val newPath = bitmapRepository.createImageConditionBitmap(bitmap)

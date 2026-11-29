@@ -258,8 +258,7 @@ class MainMenuModel @Inject constructor(
         scenarioDbId.value?.let { scenarioDatabaseId ->
             viewModelScope.launch(Dispatchers.IO) {
                 // An editor window can be rejected after a draft is already open.
-                val hasDraft = editionRepository.editionState.getScenario()?.id?.databaseId == scenarioDatabaseId
-                if (hasDraft || editionRepository.startEdition(scenarioDatabaseId)) {
+                if (editionRepository.startEdition(scenarioDatabaseId)) {
                     withContext(Dispatchers.Main) { onEditionStarted() }
                 }
             }

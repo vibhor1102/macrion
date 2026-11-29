@@ -183,8 +183,13 @@ class CaptureMenu(
                 try {
                     val selection = selectorController.getCaptureSelection()
                     viewModel.createImageCondition(context, selection.first, selection.second) { imageCondition ->
-                        back()
-                        onConditionSelected(imageCondition)
+                        if (imageCondition == null) {
+                            state = ADJUST
+                            Toast.makeText(context, R.string.toast_condition_image_save_failed, Toast.LENGTH_SHORT).show()
+                        } else {
+                            back()
+                            onConditionSelected(imageCondition)
+                        }
                     }
                 } catch (ex: IllegalStateException) {
                     Log.e(TAG, "Condition selection failed", ex)

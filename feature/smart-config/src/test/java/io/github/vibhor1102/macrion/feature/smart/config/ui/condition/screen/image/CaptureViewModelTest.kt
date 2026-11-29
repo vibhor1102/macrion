@@ -25,7 +25,6 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsMa
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.feature.smart.config.domain.EditedItemsBuilder
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 
 import io.mockk.coEvery
@@ -51,6 +50,7 @@ import org.robolectric.annotation.Config
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -62,10 +62,7 @@ class CaptureViewModelTest {
     private val testDispatcher = UnconfinedTestDispatcher()
 
     private val mockDisplayRecorder: DisplayRecorder = mockk()
-    private val mockEditedItemsBuilder: EditedItemsBuilder = mockk()
-    private val mockEditionRepository: EditionRepository = mockk {
-        every { editedItemsBuilder } returns mockEditedItemsBuilder
-    }
+    private val mockEditionRepository: EditionRepository = mockk()
     private val mockMonitoredViewsManager: MonitoredViewsManager = mockk(relaxed = true)
 
     private lateinit var viewModel: CaptureViewModel
@@ -134,7 +131,7 @@ class CaptureViewModelTest {
         val area = mockk<Rect>()
         val bitmap = mockk<Bitmap>()
         val condition = mockk<ScreenCondition.Image>()
-        coEvery { mockEditedItemsBuilder.createNewImageCondition(context, area, bitmap) } returns condition
+        coEvery { mockEditionRepository.createImageCondition(context, area, bitmap) } returns condition
         val latch = CountDownLatch(1)
         var capturedCondition: ScreenCondition.Image? = null
 
@@ -153,13 +150,30 @@ class CaptureViewModelTest {
         val area = mockk<Rect>()
         val bitmap = mockk<Bitmap>()
         val condition = mockk<ScreenCondition.Image>()
-        coEvery { mockEditedItemsBuilder.createNewImageCondition(context, area, bitmap) } returns condition
+        coEvery { mockEditionRepository.createImageCondition(context, area, bitmap) } returns condition
         val latch = CountDownLatch(1)
 
         viewModel.createImageCondition(context, area, bitmap) { latch.countDown() }
 
         assertTrue("Completed callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        // Verify the builder was called with exact arguments
-        io.mockk.coVerify { mockEditedItemsBuilder.createNewImageCondition(context, area, bitmap) }
+        io.mockk.coVerify { mockEditionRepository.createImageCondition(context, area, bitmap) }
+    }
+
+    @Test
+    fun createImageCondition_reportsAWriteFailureToTheCaptureMenu() {
+        val context = mockk<Context>()
+        val area = mockk<Rect>()
+        val bitmap = mockk<Bitmap>()
+        coEvery { mockEditionRepository.createImageCondition(context, area, bitmap) } throws IOException("write failed")
+        val latch = CountDownLatch(1)
+        var result: ScreenCondition.Image? = mockk()
+
+        viewModel.createImageCondition(context, area, bitmap) {
+            result = it
+            latch.countDown()
+        }
+
+        assertTrue("Completed callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
+        assertNull(result)
     }
 }

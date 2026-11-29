@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.im
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.util.Log
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsMa
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,10 +67,19 @@ class CaptureViewModel @Inject constructor(
      * @param area the area of the condition to create.
      * @param bitmap the image for the condition to create.
      */
-    fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap, completed: (ScreenCondition.Image) -> Unit) {
+    fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap, completed: (ScreenCondition.Image?) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val condition = editionRepository.editedItemsBuilder.createNewImageCondition(context, area, bitmap)
+            val condition = try {
+                editionRepository.createImageCondition(context, area, bitmap)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not save the captured image condition", error)
+                null
+            }
             withContext(Dispatchers.Main) { completed(condition) }
         }
     }
 }
+
+private const val TAG = "CaptureViewModel"
