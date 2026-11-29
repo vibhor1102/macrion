@@ -72,7 +72,8 @@ interface IRepository {
     suspend fun addScenario(scenario: Scenario): Long
 
     /**
-     * Create a copy of a scenario and insert it in the database.
+     * Insert an externally prepared scenario. If it publishes condition image files, the caller must
+     * hold [ConditionImageWrites] from publication through the database commit.
      *
      * @param completeScenario the scenario to copy.
      *
@@ -97,6 +98,9 @@ interface IRepository {
      * @param counters the list of counters for the scenario.
      */
     suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean
+
+    /** Remove discarded captures that have no saved scenario reference. */
+    suspend fun discardUnreferencedConditionImages(paths: List<String>)
 
     /**
      * Delete a scenario.

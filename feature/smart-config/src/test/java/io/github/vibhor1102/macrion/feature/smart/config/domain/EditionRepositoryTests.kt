@@ -64,6 +64,7 @@ class EditionRepositoryTests {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
         val repository = mockk<IRepository> {
             coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+            coEvery { discardUnreferencedConditionImages(any()) } returns Unit
         }
         val writeStarted = CompletableDeferred<Unit>()
         val finishWrite = CompletableDeferred<String>()
@@ -85,7 +86,7 @@ class EditionRepositoryTests {
         edition.stopEdition()
 
         assertTrue(capture.isCancelled)
-        coVerify(exactly = 1) { bitmaps.deleteImageConditionBitmaps(listOf("Condition_42.png")) }
+        coVerify(exactly = 1) { repository.discardUnreferencedConditionImages(listOf("Condition_42.png")) }
     }
 
     @Test

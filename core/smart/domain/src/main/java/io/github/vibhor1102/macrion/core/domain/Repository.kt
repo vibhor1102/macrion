@@ -44,6 +44,7 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -61,6 +62,7 @@ internal class Repository @Inject internal constructor(
     @Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
     private val dataSource: ScenarioDataSource,
     private val bitmapRepository: BitmapRepository,
+    private val conditionImageWrites: ConditionImageWrites,
 ): IRepository {
 
     override val scenarios: Flow<List<Scenario>>
@@ -147,7 +149,7 @@ internal class Repository @Inject internal constructor(
         dataSource.addScenario(scenario)
 
     override suspend fun deleteScenario(scenarioId: Identifier): Unit =
-        dataSource.deleteScenario(scenarioId, ::clearRemovedConditionsBitmaps)
+        conditionImageWrites.withLock { dataSource.deleteScenario(scenarioId, ::clearRemovedConditionsBitmaps) }
 
     override suspend fun markAsUsed(scenarioId: Identifier) {
         dataSource.markAsUsed(scenarioId.databaseId)
@@ -162,9 +164,22 @@ internal class Repository @Inject internal constructor(
         withContext(ioDispatcher) { dataSource.copyScenario(scenarioId, copyName) }
 
     override suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean =
-        dataSource.updateScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)
+        conditionImageWrites.withLock {
+            dataSource.updateScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)
+        }
 
-    override suspend fun migrateLegacyImageConditions(): Boolean {
+    override suspend fun discardUnreferencedConditionImages(paths: List<String>) {
+        if (paths.isEmpty()) return
+        try {
+            conditionImageWrites.withLock { clearRemovedConditionsBitmaps(paths) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not clean up discarded condition images", error)
+        }
+    }
+
+    override suspend fun migrateLegacyImageConditions(): Boolean = conditionImageWrites.withLock {
         val legacyConditions = dataSource.getLegacyImageConditions()
         Log.i(TAG, "Migrating ${legacyConditions.size} image conditions...")
 
@@ -196,7 +211,7 @@ internal class Repository @Inject internal constructor(
             }
         }
 
-        return success
+        success
     }
 
     /**
@@ -206,6 +221,7 @@ internal class Repository @Inject internal constructor(
     private suspend fun clearRemovedConditionsBitmaps(removedPath: List<String>) {
         Log.d(TAG, "Clearing removed conditions bitmaps: $removedPath")
         val candidates = removedPath.filter(String::isNotEmpty).distinct()
+        if (candidates.isEmpty()) return
         val referencedPaths = dataSource.getReferencedImagePaths(candidates)
         val deletedPaths = candidates.filterNot { it in referencedPaths }
 

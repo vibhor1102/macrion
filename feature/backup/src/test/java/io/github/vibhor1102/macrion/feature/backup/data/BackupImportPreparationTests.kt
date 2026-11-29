@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.room.Room
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.feature.backup.domain.BackupRepository
 import io.github.vibhor1102.macrion.feature.backup.domain.Backup
 import io.mockk.*
@@ -33,7 +34,7 @@ class BackupImportPreparationTests {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("backup-export-cancel").toFile()
         try {
-            val engine = BackupEngine(directory, context.contentResolver)
+            val engine = BackupEngine(directory, context.contentResolver, ConditionImageWrites())
             val destination = File(directory, "cancelled.zip").apply { createNewFile() }
             val cancellation = CancellationException("Export screen closed")
             val progress = BackupProgress(
@@ -71,7 +72,7 @@ class BackupImportPreparationTests {
             source.writeText("provider changed the original file")
             assertArrayEquals(bytes, plan.source.readBytes())
             val appFiles = directory.resolve("app-files").apply { mkdirs() }
-            val engine = BackupEngine(appFiles, context.contentResolver)
+            val engine = BackupEngine(appFiles, context.contentResolver, ConditionImageWrites())
             var restoredCount = 0
             val progress = BackupProgress(
                 onProgressChanged = { _, _ -> },
@@ -139,7 +140,7 @@ class BackupImportPreparationTests {
         try {
             val source = directory.resolve("source.zip")
             zip(source, "dumb-42/42.json" to simple(1))
-            val repository = BackupRepository(context, database, dumbRepository, mockk(), mockk())
+            val repository = BackupRepository(context, database, dumbRepository, mockk(), mockk(), ConditionImageWrites())
             val plan = repository.prepareScenarioImport(Uri.fromFile(source))
             try {
                 val completed = repository.restorePreparedScenarioBackup(plan, Point(1080, 1920)).toList().filterIsInstance<Backup.Completed>().single()

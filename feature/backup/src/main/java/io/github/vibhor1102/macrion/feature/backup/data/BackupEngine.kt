@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FI
 import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -41,7 +42,11 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /** [BackupEngine] internal implementation. */
-internal class BackupEngine(private val appDataDir: File, private val contentResolver: ContentResolver) {
+internal class BackupEngine(
+    private val appDataDir: File,
+    private val contentResolver: ContentResolver,
+    private val conditionImageWrites: ConditionImageWrites,
+) {
 
     /**
      * Creates a new backup file.
@@ -198,17 +203,17 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                 importDumbDataSource.verifyExtractedScenarios(screenSize)
                 importSmartDataSource.verifyExtractedScenarios(screenSize)
                 coroutineContext.ensureActive()
-                val restoredSmartScenarios = importSmartDataSource.commitValidAdditionalFiles(appDataDir)
-
-                Log.i(TAG, "Inserting extracted scenarios into database")
-
-                progress.onCompleted(
-                    importDumbDataSource.validBackups,
-                    restoredSmartScenarios,
-                    importDumbDataSource.failureCount + importSmartDataSource.failureCount,
-                    importSmartDataSource.screenCompatWarning,
-                    0,
-                )
+                conditionImageWrites.withLock {
+                    val restoredSmartScenarios = importSmartDataSource.commitValidAdditionalFiles(appDataDir)
+                    Log.i(TAG, "Inserting extracted scenarios into database")
+                    progress.onCompleted(
+                        importDumbDataSource.validBackups,
+                        restoredSmartScenarios,
+                        importDumbDataSource.failureCount + importSmartDataSource.failureCount,
+                        importSmartDataSource.screenCompatWarning,
+                        0,
+                    )
+                }
             } catch (malformed: MalformedBackupArchiveException) {
                 Log.e(TAG, "Backup archive is malformed or mixes formats", malformed)
                 progress.onError(BackupError.MALFORMED_ARCHIVE)

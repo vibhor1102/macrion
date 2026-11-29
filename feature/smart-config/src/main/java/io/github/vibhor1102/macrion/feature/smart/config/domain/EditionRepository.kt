@@ -140,7 +140,7 @@ class EditionRepository @Inject constructor(
         val draftImagePaths = editedItemsBuilder.newImageConditionsPaths.toList()
         scenarioEditor.stopEdition()
         editedItemsBuilder.resetBuilder()
-        if (draftImagePaths.isNotEmpty()) bitmapRepository.deleteImageConditionBitmaps(draftImagePaths)
+        if (draftImagePaths.isNotEmpty()) repository.discardUnreferencedConditionImages(draftImagePaths)
     }
 
     internal suspend fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image =

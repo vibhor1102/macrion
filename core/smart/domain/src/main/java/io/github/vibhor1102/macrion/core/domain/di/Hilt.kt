@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.domain.di
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.Repository
 import io.github.vibhor1102.macrion.core.domain.data.ScenarioDataSource
@@ -41,5 +42,6 @@ object RepositoryHiltModule {
         @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
         dataSource: ScenarioDataSource,
         bitmapManager: BitmapRepository,
-    ): IRepository = Repository(ioDispatcher, dataSource, bitmapManager)
+        conditionImageWrites: ConditionImageWrites,
+    ): IRepository = Repository(ioDispatcher, dataSource, bitmapManager, conditionImageWrites)
 }

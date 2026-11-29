@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
 import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPreparer
 
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
@@ -50,11 +51,13 @@ class BackupRepository @Inject constructor(
     private val dumbRepository: IDumbRepository,
     private val smartDatabase: ClickDatabase,
     private val smartRepository: IRepository,
+    conditionImageWrites: ConditionImageWrites,
 ) {
 
     private val backupEngine: BackupEngine = BackupEngine(
         appDataDir = context.filesDir,
         contentResolver = context.contentResolver,
+        conditionImageWrites = conditionImageWrites,
     )
 
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)

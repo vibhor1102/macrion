@@ -35,9 +35,11 @@ import io.github.vibhor1102.macrion.core.domain.model.event.EventTestsData
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioTestsData
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 import org.junit.Assert.assertEquals
@@ -70,6 +72,7 @@ class RepositoryTests {
 
     /** Object under tests. */
     private lateinit var repository: Repository
+    private lateinit var conditionImageWrites: ConditionImageWrites
 
     @Before
     fun setUp() {
@@ -83,7 +86,8 @@ class RepositoryTests {
         mockWhen(mockDatabase.conditionDao()).thenReturn(mockConditionDao)
 
         val dataSource = ScenarioDataSource(mockDatabase)
-        repository = Repository(UnconfinedTestDispatcher(), dataSource, mockBitmapManager)
+        conditionImageWrites = ConditionImageWrites()
+        repository = Repository(UnconfinedTestDispatcher(), dataSource, mockBitmapManager, conditionImageWrites)
         clearInvocations(mockScenarioDao, mockEventDao, mockConditionDao)
     }
 
@@ -109,6 +113,25 @@ class RepositoryTests {
         repository.deleteScenario(Identifier(databaseId = ScenarioTestsData.SCENARIO_ID))
 
         verify(mockBitmapManager).deleteImageConditionBitmaps(listOf("tutu"))
+    }
+
+    @Test
+    fun discardingCapturesWaitsForPublishedImagesToAcquireTheirRoomReferences() = runTest {
+        val importedCapture = "Condition_11.png"
+        val discardedCapture = "Condition_22.png"
+        val paths = listOf(importedCapture, discardedCapture)
+
+        conditionImageWrites.withLock {
+            launch { repository.discardUnreferencedConditionImages(paths) }
+            runCurrent()
+            verifyNoInteractions(mockConditionDao, mockBitmapManager)
+
+            // Simulate the import committing the row after reusing the first draft image's bytes.
+            mockWhen(mockConditionDao.getReferencedImagePaths(paths)).thenReturn(setOf(importedCapture))
+        }
+        runCurrent()
+
+        verify(mockBitmapManager).deleteImageConditionBitmaps(listOf(discardedCapture))
     }
 
     @Test
