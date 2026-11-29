@@ -45,11 +45,6 @@ class DumbActionExecutor @Inject constructor(
     private val androidExecutor: AndroidActionExecutor,
 ) {
 
-    private val randomSource = Random(System.currentTimeMillis())
-    private val random: Random?
-        get() = randomSource.takeIf { randomize }
-    private var randomize: Boolean = false
-
     @Volatile private var unblockGestureScheduler: UnblockGestureScheduler? = null
 
     fun setUnblockWorkaround(isEnabled: Boolean) {
@@ -68,16 +63,16 @@ class DumbActionExecutor @Inject constructor(
     }
 
     suspend fun executeDumbAction(action: DumbAction, randomize: Boolean) {
-        this.randomize = randomize
+        val random = Random.Default.takeIf { randomize }
         when (action) {
-            is DumbAction.DumbClick -> executeDumbClick(action)
-            is DumbAction.DumbSwipe -> executeDumbSwipe(action)
-            is DumbAction.DumbPause -> executeDumbPause(action)
-            is DumbAction.DumbSplitAction -> executeDumbSplitAction(action)
+            is DumbAction.DumbClick -> executeDumbClick(action, random)
+            is DumbAction.DumbSwipe -> executeDumbSwipe(action, random)
+            is DumbAction.DumbPause -> delay(action.pauseDurationMs.getPauseDurationMs(random))
+            is DumbAction.DumbSplitAction -> executeDumbSplitAction(action, random)
         }
     }
 
-    private suspend fun executeDumbClick(dumbClick: DumbAction.DumbClick) {
+    private suspend fun executeDumbClick(dumbClick: DumbAction.DumbClick, random: Random?) {
         dumbClick.waitBeforeMs?.takeIf { it > 0 }?.let { delay(it) }
         val clickGesture = GestureDescription.Builder().buildSingleStroke(
             path = Path().apply { moveTo(dumbClick.position, random) },
@@ -89,7 +84,7 @@ class DumbActionExecutor @Inject constructor(
         dumbClick.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
     }
 
-    private suspend fun executeDumbSwipe(dumbSwipe: DumbAction.DumbSwipe) {
+    private suspend fun executeDumbSwipe(dumbSwipe: DumbAction.DumbSwipe, random: Random?) {
         dumbSwipe.waitBeforeMs?.takeIf { it > 0 }?.let { delay(it) }
         val swipeGesture = GestureDescription.Builder().buildSingleStroke(
             path = dumbSwipe.path?.toGesturePath(random) ?: Path().apply {
@@ -103,7 +98,7 @@ class DumbActionExecutor @Inject constructor(
         dumbSwipe.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
     }
 
-    private suspend fun executeDumbSplitAction(splitAction: DumbAction.DumbSplitAction) {
+    private suspend fun executeDumbSplitAction(splitAction: DumbAction.DumbSplitAction, random: Random?) {
         if (!splitAction.isValid()) return
         splitAction.waitBeforeMs?.takeIf { it > 0 }?.let { delay(it) }
         val builder = GestureDescription.Builder()
@@ -146,10 +141,6 @@ class DumbActionExecutor @Inject constructor(
         )
         executeRepeatableGesture(gesture, splitAction, tailDelay)
         splitAction.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
-    }
-
-    private suspend fun executeDumbPause(dumbPause: DumbAction.DumbPause) {
-        delay(dumbPause.pauseDurationMs.getPauseDurationMs(random))
     }
 
     private suspend fun executeRepeatableGesture(gesture: GestureDescription, repeatable: Repeatable, tailDelay: Long = 0L) {
