@@ -48,6 +48,7 @@ import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher.ScenarioSwitchDialog
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -166,14 +167,8 @@ class LocalService(
             .launchIn(serviceScope)
     }
 
-    override fun launchDumbScenario(dumbScenario: DumbScenario): Boolean {
-        if (isStopping || !isCleanForFreshLaunch()) return false
-        val sessionId = ++nextServiceSessionId
-        state = LocalServiceState(isStarted = true, isSmartLoaded = false, sessionId = sessionId)
-        loadedDumbScenarioId = dumbScenario.id.databaseId
-        onStart(dumbScenario.id.databaseId, false, null)
-
-        startJob = serviceScope.launch {
+    override fun launchDumbScenario(dumbScenario: DumbScenario): Boolean =
+        startScenarioSession(dumbScenario.id.databaseId, isSmart = false, notification = { null }) { sessionId ->
             delay(500)
 
             val menu = DumbMainMenu(
@@ -183,20 +178,17 @@ class LocalService(
             )
             if (!overlayManager.navigateToRoot(context, menu)) {
                 stopFailedStartup(sessionId)
-                return@launch
+                return@startScenarioSession
             }
             dumbEngine.init(dumbScenario)
         }
-        return true
-    }
 
     /**
      * Start the overlay UI and instantiates the detection objects.
      *
      * This requires the media projection permission code and its data intent, they both can be retrieved using the
      * results of the activity intent provided by [MediaProjectionManager.createScreenCaptureIntent] (this Intent
-     * shows the dialog warning about screen recording privacy). Any attempt to call this method without the
-     * correct screen capture intent result will lead to a crash.
+     * shows the dialog warning about screen recording privacy).
      *
      * @param resultCode the result code provided by the screen capture intent activity result callback
      * [android.app.Activity.onActivityResult]
@@ -209,55 +201,81 @@ class LocalService(
         data: Intent,
         scenario: Scenario,
         autoStart: Boolean,
-    ): Boolean {
-        if (isStopping || !isCleanForFreshLaunch()) return false
-        val sessionId = ++nextServiceSessionId
-        state = LocalServiceState(isStarted = true, isSmartLoaded = true, sessionId = sessionId)
-
-        onStart(
-            scenario.id.databaseId,
-            true,
+    ): Boolean = startScenarioSession(
+        scenarioId = scenario.id.databaseId,
+        isSmart = true,
+        notification = {
             notificationController.createNotification(
                 context = context,
                 scenarioName = scenario.name,
                 isRunning = false,
-                isMenuVisible = true
+                isMenuVisible = true,
             )
+        },
+    ) { sessionId ->
+        val isTutorial = tutorialRepository.isTutorialStarted()
+        val isScenarioSwitcherEnabled = !isTutorial && settingsRepository.isScenarioSwitcherEnabled()
+        val isHomeButtonEnabled = !isTutorial && settingsRepository.isHomeButtonEnabled()
+        val mainMenu = MainMenu(
+            onStopClicked = ::stopScenario,
+            onOpenHomeClicked = ::stopScenarioAndOpenHome,
+            onSwitchScenarioClicked = ::openScenarioSwitcher,
+            isSwitchButtonInitiallyVisible = isScenarioSwitcherEnabled,
+            isHomeButtonInitiallyVisible = isHomeButtonEnabled,
+            shouldConfirmStop = settingsRepository::isStopConfirmationEnabled,
         )
 
+        smartProcessingRepository.setScenarioId(scenario.id, markAsUsed = true)
+
+        if (!overlayManager.navigateToRoot(context, mainMenu)) {
+            stopFailedStartup(sessionId)
+            return@startScenarioSession
+        }
+
+        smartProcessingRepository.startScreenRecord(
+            resultCode = resultCode,
+            data = data,
+        )
+
+        if (autoStart &&
+            smartProcessingRepository.detectionPhase.first { it != DetectionPhase.PROJECTION_TRANSITION } ==
+                DetectionPhase.RECORDING && state.isSmartLoaded
+        ) {
+            if (shouldStartPaywall()) startPaywall(onlyIfRootVisible = true)
+            else startSmartScenario(onlyIfRootVisible = true)
+        }
+    }
+
+    private fun startScenarioSession(
+        scenarioId: Long,
+        isSmart: Boolean,
+        notification: () -> Notification?,
+        start: suspend (sessionId: Long) -> Unit,
+    ): Boolean {
+        if (isStopping || !isCleanForFreshLaunch()) return false
+
+        val sessionId = ++nextServiceSessionId
+        state = LocalServiceState(isStarted = true, isSmartLoaded = isSmart, sessionId = sessionId)
+        loadedDumbScenarioId = scenarioId.takeUnless { isSmart }
+        try {
+            onStart(scenarioId, isSmart, notification())
+        } catch (cancelled: CancellationException) {
+            stopFailedStartup(sessionId)
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not prepare the scenario session", error)
+            stopFailedStartup(sessionId)
+            return false
+        }
+
         startJob = serviceScope.launch {
-            val isTutorial = tutorialRepository.isTutorialStarted()
-            val isScenarioSwitcherEnabled = !isTutorial && settingsRepository.isScenarioSwitcherEnabled()
-            val isHomeButtonEnabled = !isTutorial && settingsRepository.isHomeButtonEnabled()
-            val mainMenu = MainMenu(
-                onStopClicked = ::stopScenario,
-                onOpenHomeClicked = ::stopScenarioAndOpenHome,
-                onSwitchScenarioClicked = ::openScenarioSwitcher,
-                isSwitchButtonInitiallyVisible = isScenarioSwitcherEnabled,
-                isHomeButtonInitiallyVisible = isHomeButtonEnabled,
-                shouldConfirmStop = settingsRepository::isStopConfirmationEnabled,
-            )
-
-            smartProcessingRepository.apply {
-                setScenarioId(scenario.id, markAsUsed = true)
-            }
-
-            if (!overlayManager.navigateToRoot(context, mainMenu)) {
+            try {
+                start(sessionId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not start the scenario session", error)
                 stopFailedStartup(sessionId)
-                return@launch
-            }
-
-            smartProcessingRepository.startScreenRecord(
-                resultCode = resultCode,
-                data = data,
-            )
-
-            if (autoStart &&
-                smartProcessingRepository.detectionPhase.first { it != DetectionPhase.PROJECTION_TRANSITION } ==
-                    DetectionPhase.RECORDING && state.isSmartLoaded
-            ) {
-                if (shouldStartPaywall()) startPaywall(onlyIfRootVisible = true)
-                else startSmartScenario(onlyIfRootVisible = true)
             }
         }
         return true

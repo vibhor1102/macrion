@@ -171,28 +171,27 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     private fun onLocalServiceStopped() {
-        qualityMetricsMonitor.onServiceForegroundEnd()
+        releaseLocalScenarioResources()
         reviewRepository.onUserSessionStopped()
-        actionExecutor.resetState()
 
         if (!activityLifecycleTracker.hasActiveActivity() && reviewRepository.isUserCandidateForReview()) {
             Log.i(TAG, "User is candidate for review")
 
             reviewRepository.getReviewActivityIntent(this)?.let { intent ->
                 intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                startActivity(intent)
+                try {
+                    startActivity(intent)
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Could not open the review activity", error)
+                }
             }
         }
-
-        requestFilterKeyEvents(false)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-
-        displayConfigManager.stopMonitoring()
-        bitmapManager.clearCache()
     }
 
     /** Release service-owned resources without treating an abnormal accessibility loss as a completed user session. */
-    private fun onAccessibilityServiceLost() {
+    private fun onAccessibilityServiceLost() = releaseLocalScenarioResources()
+
+    private fun releaseLocalScenarioResources() {
         qualityMetricsMonitor.onServiceForegroundEnd()
         actionExecutor.resetState()
         requestFilterKeyEvents(false)

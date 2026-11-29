@@ -35,7 +35,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class)
 class LocalServiceStopDuringStartupTest {
     @Test
-    fun `stop rejects a launch before teardown and cancels delayed startup`() = runTest {
+    fun `a failed start and an interrupted start both allow a retry after teardown`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val overlays = mockk<OverlayManager>(relaxed = true)
         every { overlays.isEmpty() } returns true
@@ -50,6 +50,7 @@ class LocalServiceStopDuringStartupTest {
         val scenario = mockk<DumbScenario>()
         every { scenario.id } returns Identifier(databaseId = 1L)
         var attemptOnStop = false
+        var rejectStart = true
         var launchedDuringStop: Boolean? = null
         lateinit var service: LocalService
         service = LocalService(
@@ -63,7 +64,7 @@ class LocalServiceStopDuringStartupTest {
             tutorialRepository = mockk(),
             revenueRepository = mockk(),
             debuggingRepository = mockk(),
-            onStart = { _, _, _ -> },
+            onStart = { _, _, _ -> if (rejectStart) throw SecurityException("Start denied") },
             onScenarioChanged = { _, _ -> },
             onScenarioStateChanged = {
                 if (attemptOnStop) {
@@ -76,6 +77,12 @@ class LocalServiceStopDuringStartupTest {
         )
         try {
             runCurrent()
+            assertFalse(service.launchDumbScenario(scenario))
+            runCurrent()
+            assertFalse(service.isStarted)
+            assertEquals(null, service.getDumbScenarioId())
+
+            rejectStart = false
             assertTrue(service.launchDumbScenario(scenario))
             runCurrent()
             attemptOnStop = true
