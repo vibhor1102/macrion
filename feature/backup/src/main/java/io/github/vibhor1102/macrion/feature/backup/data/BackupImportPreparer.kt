@@ -7,12 +7,10 @@ import io.github.vibhor1102.macrion.core.database.DATABASE_VERSION
 import io.github.vibhor1102.macrion.feature.backup.data.base.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.io.File
 import java.util.UUID
-import java.util.zip.ZipInputStream
 
 internal class BackupImportPreparer(private val cacheDir: File, private val resolver: ContentResolver) {
     suspend fun prepare(uri: Uri): BackupImportPlan {
@@ -21,37 +19,28 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
             return withContext(Dispatchers.IO) {
                 check(directory.mkdirs())
                 val snapshot = File(directory, "source.zip")
-                resolver.openInputStream(uri)?.use { input -> snapshot.outputStream().use { input.copyTo(it) } }
-                    ?: throw MalformedBackupArchiveException()
-                val format = detectArchiveFormat(snapshot.inputStream(), validateSchemas = false)
+                val input = resolver.openInputStream(uri) ?: throw MalformedBackupArchiveException()
+                input.checkingCancellation(coroutineContext).use { source ->
+                    snapshot.outputStream().use { source.copyTo(it) }
+                }
                 val scenarios = linkedMapOf<String, File?>()
                 val issues = mutableListOf<ImportIssue>()
-                val seen = mutableSetOf<String>()
-                ZipInputStream(snapshot.inputStream()).use { zip ->
-                    generateSequence { zip.nextEntry }.forEach { entry ->
-                        coroutineContext.ensureActive()
-                        if (!seen.add(entry.name)) throw MalformedBackupArchiveException()
-                        if (entry.isDirectory) return@forEach
-                        if (detectBackupEntryFormat(entry.name) == null) {
-                            issues += ImportIssue("", "", ImportIssueKind.FIELD, entry.name)
-                            return@forEach
-                        }
-                        if (!entry.name.endsWith(".json")) return@forEach
-                        if (entry.name == MACRION_MANIFEST_FILE_NAME) {
-                            val manifest = Json.parseToJsonElement(zip.readBytes().toString(Charsets.UTF_8)).jsonObject
-                            if (manifest["containerVersion"]?.jsonPrimitive?.int != 1) issues += ImportIssue("Macrion", "", ImportIssueKind.VERSION, "container ${manifest["containerVersion"]}")
-                            if ((manifest["databaseVersion"]?.jsonPrimitive?.int ?: -1) > DATABASE_VERSION) issues += ImportIssue("Macrion", "", ImportIssueKind.VERSION, "schema ${manifest["databaseVersion"]}")
-                            (manifest.keys - setOf("format", "containerVersion", "databaseVersion")).forEach {
-                                issues += ImportIssue("Macrion", "", ImportIssueKind.FIELD, it)
+                val analyzer = BackupImportAnalyzer()
+                val format = detectArchiveFormat(
+                    snapshot.inputStream(),
+                    validateSchemas = false,
+                    context = coroutineContext,
+                ) { name, entryFormat, json ->
+                    when {
+                        entryFormat == null -> issues += ImportIssue("", "", ImportIssueKind.FIELD, name)
+                        json == null -> Unit
+                        name == MACRION_MANIFEST_FILE_NAME -> issues += manifestIssues(json)
+                        else -> {
+                            val result = analyzer.analyze(json, entryFormat, name.startsWith("dumb-"))
+                            issues += result.issues
+                            scenarios[name] = result.json?.let { normalized ->
+                                File(directory, "scenario-${scenarios.size}.json").apply { writeText(normalized.toString()) }
                             }
-                            return@forEach
-                        }
-                        if (detectBackupEntryFormat(entry.name) != format) return@forEach
-                        val source = Json.parseToJsonElement(zip.readBytes().toString(Charsets.UTF_8)).jsonObject
-                        val result = BackupImportAnalyzer().analyze(source, format, entry.name.startsWith("dumb-"))
-                        issues += result.issues
-                        scenarios[entry.name] = result.json?.let { json ->
-                            File(directory, "scenario-${scenarios.size}.json").apply { writeText(json.toString()) }
                         }
                     }
                 }
@@ -61,5 +50,19 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
             withContext(NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }
             throw error
         }
+    }
+}
+
+private fun manifestIssues(manifest: JsonObject): List<ImportIssue> = buildList {
+    val containerVersion = manifest.getValue("containerVersion").jsonPrimitive
+    val databaseVersion = manifest.getValue("databaseVersion").jsonPrimitive
+    if (containerVersion.int != 1) {
+        add(ImportIssue("Macrion", "", ImportIssueKind.VERSION, "container $containerVersion"))
+    }
+    if (databaseVersion.int > DATABASE_VERSION) {
+        add(ImportIssue("Macrion", "", ImportIssueKind.VERSION, "schema $databaseVersion"))
+    }
+    (manifest.keys - setOf("format", "containerVersion", "databaseVersion")).forEach { field ->
+        add(ImportIssue("Macrion", "", ImportIssueKind.FIELD, field))
     }
 }

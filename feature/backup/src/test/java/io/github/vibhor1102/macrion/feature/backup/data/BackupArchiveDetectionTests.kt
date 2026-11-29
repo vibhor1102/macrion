@@ -1,9 +1,13 @@
 package io.github.vibhor1102.macrion.feature.backup.data
 
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
+import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FILE_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class BackupArchiveDetectionTests {
@@ -14,6 +18,21 @@ class BackupArchiveDetectionTests {
             BackupArchiveFormat.MACRION_NATIVE,
             detectArchiveFormat(BackupZipFixtures.native),
         )
+    }
+
+    @Test
+    fun cancellationStopsReadingBeforeTheNextEntry() {
+        val job = Job()
+        val entries = mutableListOf<String>()
+
+        assertThrows(CancellationException::class.java) {
+            detectArchiveFormat(BackupZipFixtures.native, context = job) { name, _, _ ->
+                entries += name
+                job.cancel()
+            }
+        }
+
+        assertEquals(listOf(MACRION_MANIFEST_FILE_NAME), entries)
     }
 
     @Test

@@ -25,33 +25,54 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArch
 import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.mergeDetectedFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.validateBackupSchema
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
-internal fun detectArchiveFormat(inputStream: InputStream, validateSchemas: Boolean = true): BackupArchiveFormat {
+/** Validate one archive and deliver each recognized JSON entry to the caller as it is read. */
+internal fun detectArchiveFormat(
+    inputStream: InputStream,
+    validateSchemas: Boolean = true,
+    context: CoroutineContext = EmptyCoroutineContext,
+    onEntry: (name: String, entryFormat: BackupArchiveFormat?, json: JsonObject?) -> Unit = { _, _, _ -> },
+): BackupArchiveFormat {
     var archiveFormat: BackupArchiveFormat? = null
     var nativeManifestFound = false
     var scenarioEntryFound = false
+    val seen = mutableSetOf<String>()
 
-    ZipInputStream(inputStream).use { zipStream ->
-        generateSequence { zipStream.nextEntry }
+    ZipInputStream(inputStream.checkingCancellation(context)).use { zipStream ->
+        generateSequence {
+            context.ensureActive()
+            zipStream.nextEntry
+        }
             .forEach { zipEntry ->
+                val name = zipEntry.name
+                if (!seen.add(name)) throw MalformedBackupArchiveException()
                 if (zipEntry.isDirectory) return@forEach
 
-                val entryFormat = detectBackupEntryFormat(zipEntry.name)
+                val entryFormat = detectBackupEntryFormat(name)
                 archiveFormat = mergeDetectedFormat(archiveFormat, entryFormat)
-                if (entryFormat != null && zipEntry.name.endsWith(".json") &&
-                    zipEntry.name != MACRION_MANIFEST_FILE_NAME) {
-                    scenarioEntryFound = true
-                    validateScenarioEntryFormat(zipStream, entryFormat, isDumb = zipEntry.name.startsWith("dumb-"), validateSchema = validateSchemas)
-                }
+                val json = if (entryFormat != null && name.endsWith(".json")) zipStream.readJson() else null
 
-                if (zipEntry.name == MACRION_MANIFEST_FILE_NAME) {
-                    validateNativeManifest(zipStream, allowFuture = !validateSchemas)
-                    nativeManifestFound = true
+                if (json != null && entryFormat != null) {
+                    if (name == MACRION_MANIFEST_FILE_NAME) {
+                        validateNativeManifest(json, allowFuture = !validateSchemas)
+                        nativeManifestFound = true
+                    } else {
+                        validateScenarioEntryFormat(json, entryFormat, isDumb = name.startsWith("dumb-"), validateSchema = validateSchemas)
+                        scenarioEntryFound = true
+                    }
                 }
+                context.ensureActive()
+                onEntry(name, entryFormat, json)
             }
     }
 
@@ -65,16 +86,11 @@ internal fun detectArchiveFormat(inputStream: InputStream, validateSchemas: Bool
 }
 
 private fun validateScenarioEntryFormat(
-    zipStream: ZipInputStream,
+    json: JsonObject,
     format: BackupArchiveFormat,
     isDumb: Boolean,
     validateSchema: Boolean,
 ) {
-    val json = try {
-        Json.parseToJsonElement(zipStream.readBytes().toString(Charsets.UTF_8)).jsonObject
-    } catch (error: RuntimeException) {
-        throw MalformedBackupArchiveException()
-    }
     val declaredFormat = json.getString("format")
     if (
         (format == BackupArchiveFormat.MACRION_NATIVE && declaredFormat != MACRION_FORMAT_NAME) ||
@@ -85,13 +101,7 @@ private fun validateScenarioEntryFormat(
     if (validateSchema) validateBackupSchema(json, format, isDumb)
 }
 
-private fun validateNativeManifest(zipStream: ZipInputStream, allowFuture: Boolean = false) {
-    val manifest = try {
-        Json.parseToJsonElement(zipStream.readBytes().toString(Charsets.UTF_8)).jsonObject
-    } catch (error: RuntimeException) {
-        throw MalformedBackupArchiveException()
-    }
-
+private fun validateNativeManifest(manifest: JsonObject, allowFuture: Boolean) {
     if (
         manifest.getString("format") != MACRION_FORMAT_NAME ||
         (if (allowFuture) (manifest.getInt("containerVersion") ?: 0) < 1 else manifest.getInt("containerVersion") != 1) ||
@@ -100,3 +110,28 @@ private fun validateNativeManifest(zipStream: ZipInputStream, allowFuture: Boole
         throw MalformedBackupArchiveException()
     }
 }
+
+private fun ZipInputStream.readJson(): JsonObject {
+    val bytes = readBytes()
+    return try {
+        Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: RuntimeException) {
+        throw MalformedBackupArchiveException()
+    }
+}
+
+/** Stop copying or decompressing at the next read after a backup operation is cancelled. */
+internal fun InputStream.checkingCancellation(context: CoroutineContext): InputStream =
+    object : FilterInputStream(this) {
+        override fun read(): Int {
+            context.ensureActive()
+            return super.read()
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            context.ensureActive()
+            return super.read(buffer, offset, length)
+        }
+    }

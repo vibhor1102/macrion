@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFo
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 import java.io.File
@@ -155,12 +156,15 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                 var currentProgress = 0
                 progress.onProgressChanged(currentProgress, null)
 
-                val archiveFormat = prepared?.format ?: detectArchiveFormat(contentResolver, zipFileUri)
+                val archiveFormat = prepared?.format ?: contentResolver.openInputStream(zipFileUri).let { input ->
+                    detectArchiveFormat(input ?: throw MalformedBackupArchiveException(), context = coroutineContext)
+                }
                 val input = contentResolver.openInputStream(zipFileUri)
                     ?: throw IOException("The backup provider did not open an input stream")
-                ZipInputStream(input).use { zipStream ->
+                ZipInputStream(input.checkingCancellation(coroutineContext)).use { zipStream ->
                     generateSequence { zipStream.nextEntry }
                         .forEach { zipEntry ->
+                            coroutineContext.ensureActive()
                             if (zipEntry.isDirectory) return@forEach
 
                             val entryFormat = detectBackupEntryFormat(zipEntry.name)
@@ -196,6 +200,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                 progress.onVerification?.invoke()
                 importDumbDataSource.verifyExtractedScenarios(screenSize)
                 importSmartDataSource.verifyExtractedScenarios(screenSize)
+                coroutineContext.ensureActive()
                 importSmartDataSource.commitValidAdditionalFiles(appDataDir)
 
                 Log.i(TAG, "Backup loading completed: $zipFileUri")
@@ -231,14 +236,6 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
             }
         }
     }
-}
-
-private fun detectArchiveFormat(
-    contentResolver: ContentResolver,
-    zipFileUri: Uri,
-): BackupArchiveFormat = contentResolver.openInputStream(zipFileUri).use { inputStream ->
-    inputStream ?: throw MalformedBackupArchiveException()
-    detectArchiveFormat(inputStream)
 }
 
 /** Tag for logs. */
