@@ -39,6 +39,8 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionSt
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -141,7 +143,12 @@ class EditionRepository @Inject constructor(
 
     internal suspend fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image =
         draftOperationMutex.withLock {
-            editedItemsBuilder.createNewImageCondition(context, area, bitmap)
+            // Once an image is written, the draft must own its path even if the capture caller has closed.
+            val condition = withContext(NonCancellable) {
+                editedItemsBuilder.createNewImageCondition(context, area, bitmap)
+            }
+            currentCoroutineContext().ensureActive()
+            condition
         }
 
     /** Update the currently edited scenario. */

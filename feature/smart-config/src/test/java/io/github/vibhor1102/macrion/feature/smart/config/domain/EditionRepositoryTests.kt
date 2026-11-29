@@ -1,11 +1,17 @@
 /* Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.feature.smart.config.domain
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +32,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class EditionRepositoryTests {
+    @Test
+    fun cancelledImageCaptureStillRegistersTheWrittenFileForDiscard() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+        }
+        val writeStarted = CompletableDeferred<Unit>()
+        val finishWrite = CompletableDeferred<String>()
+        val bitmaps = mockk<BitmapRepository>(relaxed = true) {
+            coEvery { createImageConditionBitmap(any()) } coAnswers {
+                writeStarted.complete(Unit)
+                finishWrite.await()
+            }
+        }
+        val edition = EditionRepository(repository, bitmaps)
+        assertTrue(edition.startEdition(3))
+        edition.startEventEdition(edition.editedItemsBuilder.createNewImageEvent(context))
+        val capture = async { edition.createImageCondition(context, Rect(0, 0, 1, 1), mockk<Bitmap>()) }
+        writeStarted.await()
+
+        capture.cancel()
+        finishWrite.complete("Condition_42.png")
+        capture.join()
+        edition.stopEdition()
+
+        assertTrue(capture.isCancelled)
+        coVerify(exactly = 1) { bitmaps.deleteImageConditionBitmaps(listOf("Condition_42.png")) }
+    }
+
     @Test
     fun closingEditorWhileSaveCommitsStillClearsTheSavedDraft() = runTest {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
