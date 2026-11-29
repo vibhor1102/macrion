@@ -65,7 +65,6 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
         format: BackupArchiveFormat,
         portableDatabaseVersion: Int? = null,
     ) {
-        Log.d(TAG, "Backup scenario $scenario")
         val backup = createBackupFromScenario(scenario, screenSize, format, portableDatabaseVersion)
         val entryPrefix = "${getBackupZipFolderName(scenario)}/"
         val scenarioJsonName = getBackupFileName(scenario, format)

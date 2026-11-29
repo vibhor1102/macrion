@@ -12,7 +12,9 @@ import io.github.vibhor1102.macrion.feature.backup.domain.Backup
 import io.mockk.*
 import kotlinx.coroutines.flow.toList
 import androidx.test.core.app.ApplicationProvider
+import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -27,6 +29,35 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class BackupImportPreparationTests {
+    @Test fun exportCancellationIsNotReportedAsAnArchiveError() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("backup-export-cancel").toFile()
+        try {
+            val engine = BackupEngine(directory, context.contentResolver)
+            val destination = File(directory, "cancelled.zip").apply { createNewFile() }
+            val cancellation = CancellationException("Export screen closed")
+            val progress = BackupProgress(
+                onProgressChanged = { _, _ -> },
+                onCompleted = { _, _, _, _, _ -> throw cancellation },
+                onError = { fail("Cancellation was reported as an archive error: $it") },
+            )
+
+            val failure = runCatching {
+                engine.createBackup(
+                    Uri.fromFile(destination),
+                    BackupExportPlan(emptyList(), emptyList(), BackupArchiveFormat.MACRION_NATIVE),
+                    Point(1080, 1920),
+                    progress,
+                )
+            }.exceptionOrNull()
+
+            assertTrue(failure is CancellationException)
+            assertEquals(cancellation.message, failure?.message)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun futureRecoveryUsesTheReviewedSnapshotAndNeedsExplicitConsent() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("backup-recovery-test").toFile()
@@ -46,6 +77,10 @@ class BackupImportPreparationTests {
                 onProgressChanged = { _, _ -> },
                 onCompleted = { dumb, _, _, _, _ -> restoredCount += dumb.size },
                 onError = { fail("Unexpected import error: $it") },
+                onVerification = {
+                    assertTrue(appFiles.listFiles().orEmpty().isEmpty())
+                    assertEquals(1, plan.directory.listFiles().orEmpty().count(File::isDirectory))
+                },
             )
             try {
                 engine.loadBackup(plan, Point(1080, 1920), progress)
@@ -55,6 +90,7 @@ class BackupImportPreparationTests {
             assertTrue(appFiles.listFiles().orEmpty().isEmpty())
             engine.loadBackup(plan, Point(1080, 1920), progress, allowPartial = true)
             assertEquals(1, restoredCount)
+            assertFalse(plan.directory.listFiles().orEmpty().any(File::isDirectory))
         } finally { plan.close(); directory.deleteRecursively() }
     }
 

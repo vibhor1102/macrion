@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FI
 import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -56,12 +57,12 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
         screenSize: Point,
         progress: BackupProgress,
     ) {
-        Log.d(TAG, "Create backup: $zipFileUri for plan: $plan")
         val dumbBackupDataSource = DumbBackupDataSource(appDataDir)
         val smartBackupDataSource = SmartBackupDataSource(appDataDir)
 
         var currentProgress = 0
         val scenarioCount = plan.dumbScenarios.size + plan.smartScenarios.size
+        Log.d(TAG, "Exporting $scenarioCount scenarios as ${plan.format}")
         progress.onProgressChanged(currentProgress, scenarioCount)
 
         // Create the zip file containing the scenarios and their events conditions.
@@ -115,6 +116,8 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                     false,
                     plan.omittedComponentCount,
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (ioEx: IOException) {
                 Log.e(TAG, "Error while creating backup archive.")
                 progress.onError(BackupError.GENERIC)
@@ -141,7 +144,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
         require(!prepared.requiresReview || allowPartial)
 
         withContext(Dispatchers.IO) {
-            val importStagingDir = File(appDataDir, "backup-import-${UUID.randomUUID()}")
+            val importStagingDir = File(prepared.directory, "restore-${UUID.randomUUID()}")
             if (!importStagingDir.mkdirs()) {
                 progress.onError(BackupError.GENERIC)
                 return@withContext
