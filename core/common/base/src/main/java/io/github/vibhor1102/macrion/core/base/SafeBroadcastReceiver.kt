@@ -29,7 +29,6 @@ abstract class SafeBroadcastReceiver(private val intentFilter: IntentFilter) : B
         get() = registrationContext != null
 
     fun register(context: Context, exported: Boolean = true) {
-        registrationContext = context
         ContextCompat.registerReceiver(
             context,
             this,
@@ -37,14 +36,15 @@ abstract class SafeBroadcastReceiver(private val intentFilter: IntentFilter) : B
             if (exported) ContextCompat.RECEIVER_EXPORTED else ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
+        registrationContext = context
         onRegistered(context)
     }
 
     fun unregister() {
         try {
             registrationContext?.unregisterReceiver(this)
-        } catch (iaEx: IllegalArgumentException) {
-            return
+        } catch (_: IllegalArgumentException) {
+            // Android has already unregistered it. Clear our registration state too.
         }
 
         registrationContext = null
