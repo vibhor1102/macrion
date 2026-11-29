@@ -152,28 +152,32 @@ internal class ScenarioDataSource @Inject constructor(
         scenario: Scenario,
         events: List<Event>,
         counters: List<Counter>,
-        onImageConditionsRemoved: suspend (List<String>) -> Unit,
     ): Long? {
-        Log.d(TAG, "Add scenario copy to the database: ${scenario.id}")
+        require(events.areComplete()) { "Can't copy scenario content with an incomplete event" }
+        return writeScenarioCopy { insertScenarioContent(scenario, events, counters) }
+    }
 
-        // Check the events correctness
-        if (!events.areComplete())
-            throw IllegalArgumentException("Can't update scenario content, one of the event is not complete")
+    suspend fun copyScenario(scenarioId: Long, copyName: String): Long? = writeScenarioCopy {
+        // Keep the original's image references present until the copy has acquired its own references.
+        val original = getCompleteScenario(scenarioId) ?: return@writeScenarioCopy null
+        val (scenario, events, counters) = original.toDomain(cleanIds = true)
+        require(events.areComplete()) { "Can't copy scenario content with an incomplete event" }
+        insertScenarioContent(scenario.copy(name = copyName), events, counters)
+    }
 
-        val (scenarioId, conditionsRemoved) = try {
-            database.withTransaction {
-                val id = database.scenarioDao().add(scenario.toEntity())
-                val removed = ScenarioContentWriter(database).write(id, events, counters)
-                id to removed
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (ex: Exception) {
-            Log.e(TAG, "Error while inserting scenario copy", ex)
-            return null
-        }
-        cleanUpRemovedImages(conditionsRemoved, onImageConditionsRemoved)
-        return scenarioId
+    private suspend fun writeScenarioCopy(write: suspend () -> Long?): Long? = try {
+        database.withTransaction { write() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.e(TAG, "Error while inserting scenario copy", error)
+        null
+    }
+
+    private suspend fun insertScenarioContent(scenario: Scenario, events: List<Event>, counters: List<Counter>): Long {
+        val id = database.scenarioDao().add(scenario.toEntity())
+        ScenarioContentWriter(database).write(id, events, counters)
+        return id
     }
 
     suspend fun updateScenario(

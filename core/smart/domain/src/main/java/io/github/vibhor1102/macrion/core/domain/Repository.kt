@@ -155,15 +155,11 @@ internal class Repository @Inject internal constructor(
 
     override suspend fun addScenarioCopy(completeScenario: CompleteScenario): Long? {
         val (scenario, events, counters) = completeScenario.toDomain(cleanIds = true)
-        return dataSource.addCompleteScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)
+        return dataSource.addCompleteScenario(scenario, events, counters)
     }
 
     override suspend fun addScenarioCopy(scenarioId: Long, copyName: String): Long? =
-        withContext(ioDispatcher) {
-            val original = dataSource.getCompleteScenario(scenarioId) ?: return@withContext null
-            val (scenario, events, counters) = original.toDomain(cleanIds = true)
-            dataSource.addCompleteScenario(scenario.copy(name = copyName), events, counters, ::clearRemovedConditionsBitmaps)
-        }
+        withContext(ioDispatcher) { dataSource.copyScenario(scenarioId, copyName) }
 
     override suspend fun updateScenario(scenario: Scenario, events: List<Event>, counters: List<Counter>): Boolean =
         dataSource.updateScenario(scenario, events, counters, ::clearRemovedConditionsBitmaps)

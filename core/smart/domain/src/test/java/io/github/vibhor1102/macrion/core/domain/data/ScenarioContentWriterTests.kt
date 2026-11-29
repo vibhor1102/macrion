@@ -39,15 +39,43 @@ class ScenarioContentWriterTests {
         try {
             val dataSource = ScenarioDataSource(database)
             val scenario = Scenario(Identifier(tempId = 1), "Original", 600)
-            val scenarioId = requireNotNull(dataSource.addCompleteScenario(scenario, emptyList(), emptyList()) {
-                throw IOException("Temporary image cleanup failure")
-            })
+            val scenarioId = requireNotNull(dataSource.addCompleteScenario(scenario, emptyList(), emptyList()))
             val edited = scenario.copy(id = Identifier(databaseId = scenarioId), name = "Saved edits")
 
             assertTrue(dataSource.updateScenario(edited, emptyList(), emptyList()) {
                 throw IOException("Temporary image cleanup failure")
             })
             assertEquals(edited.name, dataSource.getScenarioContent(scenarioId)?.scenario?.name)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun aSavedCopyKeepsItsImageReferenceWhenTheSourceIsDeleted() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val original = Scenario(Identifier(tempId = 1), "Original", 600)
+            val sourceId = requireNotNull(dataSource.addCompleteScenario(
+                original, listOf(event(original.id, Identifier(tempId = 2), "shared.png")), emptyList(),
+            ))
+            val copyId = requireNotNull(dataSource.copyScenario(sourceId, "Copy"))
+
+            dataSource.deleteScenario(Identifier(databaseId = sourceId)) { paths ->
+                assertEquals(listOf("shared.png"), paths)
+                assertEquals(setOf("shared.png"), dataSource.getReferencedImagePaths(paths))
+            }
+
+            val copy = requireNotNull(dataSource.getScenarioContent(copyId))
+            assertEquals("Copy", copy.scenario.name)
+            val copiedEvent = copy.screenEvents.single()
+            val condition = copiedEvent.conditions.single() as ScreenCondition.Image
+            assertEquals("shared.png", condition.path)
+            assertEquals(condition.id, (copiedEvent.actions.single() as Click).clickOnConditionId)
+            assertEquals(null, dataSource.copyScenario(sourceId, "Missing source"))
         } finally {
             database.close()
         }
@@ -64,7 +92,7 @@ class ScenarioContentWriterTests {
             val firstEvent = event(scenario.id, Identifier(tempId = 2), "old.png")
             val scenarioId = requireNotNull(dataSource.addCompleteScenario(
                 scenario, listOf(firstEvent), emptyList(),
-            ) { assertTrue(it.isEmpty()) })
+            ))
             val savedEvent = requireNotNull(dataSource.getCompleteScenario(scenarioId)).events.single()
             val oldCondition = savedEvent.conditions.single()
             assertEquals(oldCondition.id, savedEvent.actions.single().action.clickOnConditionId)
