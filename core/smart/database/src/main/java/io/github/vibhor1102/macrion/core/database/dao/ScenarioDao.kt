@@ -23,6 +23,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import io.github.vibhor1102.macrion.core.database.CONDITION_TABLE
+import io.github.vibhor1102.macrion.core.database.EVENT_TABLE
 import io.github.vibhor1102.macrion.core.database.SCENARIO_USAGE_TABLE
 
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
@@ -103,6 +105,24 @@ interface ScenarioDao {
      */
     @Query("DELETE FROM scenario_table WHERE id = :scenarioId")
     suspend fun delete(scenarioId: Long)
+
+    @Query("""
+        SELECT DISTINCT conditions.path
+        FROM $CONDITION_TABLE AS conditions
+        INNER JOIN $EVENT_TABLE AS events ON conditions.eventId = events.id
+        WHERE events.scenario_id = :scenarioId
+            AND conditions.type = 'ON_IMAGE_DETECTED'
+            AND conditions.path IS NOT NULL
+    """)
+    suspend fun getImagePaths(scenarioId: Long): List<String>
+
+    /** Capture cleanup candidates before the delete cascades to conditions. */
+    @Transaction
+    suspend fun deleteAndGetImagePaths(scenarioId: Long): List<String> {
+        val paths = getImagePaths(scenarioId)
+        delete(scenarioId)
+        return paths
+    }
 
     /**
      * Get a scenario stats

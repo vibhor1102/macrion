@@ -144,15 +144,8 @@ internal class ScenarioDataSource @Inject constructor(
     suspend fun deleteScenario(scenarioId: Identifier, onImageConditionsRemoved: suspend (List<String>) -> Unit) {
         Log.d(TAG, "Delete scenario from the database: $scenarioId")
 
-        val removedConditionsPath = mutableListOf<String>()
-        database.eventDao().getEventsIds(scenarioId.databaseId).forEach { eventId ->
-            database.conditionDao().getConditionsPaths(eventId).forEach { path ->
-                if (!removedConditionsPath.contains(path)) removedConditionsPath.add(path)
-            }
-        }
-
-        database.scenarioDao().delete(scenarioId.databaseId)
-        onImageConditionsRemoved(removedConditionsPath)
+        val paths = database.scenarioDao().deleteAndGetImagePaths(scenarioId.databaseId)
+        cleanUpRemovedImages(paths, onImageConditionsRemoved)
     }
 
     suspend fun addCompleteScenario(
@@ -215,7 +208,7 @@ internal class ScenarioDataSource @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Log.w(TAG, "Could not clean up images after the scenario was saved", error)
+            Log.w(TAG, "Could not clean up images after committing scenario changes", error)
         }
     }
 

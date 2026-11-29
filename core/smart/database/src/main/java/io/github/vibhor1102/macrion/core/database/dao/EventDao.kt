@@ -35,16 +35,6 @@ import kotlinx.coroutines.flow.Flow
 abstract class EventDao {
 
     /**
-     * Get the list of event identifier for a given scenario.
-     *
-     * @param scenarioId the identifier of the scenario to get the events from.
-     * @return the flow on the list of events id.
-     */
-    @Transaction
-    @Query("SELECT id FROM $EVENT_TABLE WHERE scenario_id=:scenarioId")
-    abstract suspend fun getEventsIds(scenarioId: Long): List<Long>
-
-    /**
      * Get the list of events for a scenario ordered by priority.
      *
      * @param scenarioId the identifier of the scenario to get the events from.

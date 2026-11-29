@@ -103,6 +103,12 @@ class ScenarioContentWriterTests {
             assertEquals(1, screenEvent.actionCount)
             assertEquals(1, screenEvent.conditionCount)
             assertEquals("new.png", (screenEvent.firstCondition as ScreenCondition.Image).path)
+
+            dataSource.deleteScenario(savedScenario.id) { paths ->
+                assertEquals(listOf("new.png"), paths)
+                assertEquals(null, dataSource.getScenarioContent(scenarioId))
+                assertEquals(0, dataSource.getImageConditionPathUsageCount("new.png"))
+            }
         } finally {
             database.close()
         }

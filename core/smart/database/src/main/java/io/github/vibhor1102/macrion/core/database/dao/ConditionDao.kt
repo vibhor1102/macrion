@@ -65,15 +65,6 @@ abstract class ConditionDao {
     abstract suspend fun getLegacyImageConditions(): List<ConditionEntity>
 
     /**
-     * Get the list of conditions path for a given event.
-     *
-     * @param eventId the identifier of the event to get the conditions path from.
-     * @return the list of path for the event.
-     */
-    @Query("SELECT path FROM $CONDITION_TABLE WHERE eventId=:eventId AND type='ON_IMAGE_DETECTED'")
-    abstract suspend fun getConditionsPaths(eventId: Long): List<String>
-
-    /**
      * Get the number of times this path is used in the condition table.
      *
      * @param path the value to be searched in the path column.
