@@ -4,6 +4,7 @@ package io.github.vibhor1102.macrion.core.processing.tests
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -34,6 +35,8 @@ import org.robolectric.shadows.ShadowPowerManager
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SmartProcessingScenarioSwitchTests {
+    private val conditionImageWrites = ConditionImageWrites()
+
     @Test
     fun stoppingDuringCounterLookupPreventsTheActionFromStarting() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -48,7 +51,7 @@ class SmartProcessingScenarioSwitchTests {
             finishLookup.await()
             emptyList()
         }
-        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
         repository.setScenarioId(scenario.id)
 
         val pending = async { repository.tryAction(context, scenario, mockk<Action>()) }
@@ -57,7 +60,7 @@ class SmartProcessingScenarioSwitchTests {
         finishLookup.complete(Unit)
         pending.await()
 
-        verify(exactly = 0) { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -76,7 +79,7 @@ class SmartProcessingScenarioSwitchTests {
             releaseRead.await()
             ScenarioContent(mockk<Scenario>(), emptyList(), emptyList(), emptyList())
         }
-        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
         repository.setScenarioId(selectedId)
 
         val pending = async { repository.startDetection(context, liveDebugging = false, generateReport = false) }
@@ -86,7 +89,7 @@ class SmartProcessingScenarioSwitchTests {
         releaseRead.complete(Unit)
 
         assertFalse(pending.await())
-        verify(exactly = 0) { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -112,7 +115,7 @@ class SmartProcessingScenarioSwitchTests {
             started.complete(Unit)
             releaseWrite.await()
         }
-        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), writes, detector)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), writes, detector, conditionImageWrites)
         repository.setScenarioId(old)
 
         val pending = async { repository.setScenarioIdAndMarkAsUsed(old, target) }
@@ -138,7 +141,7 @@ class SmartProcessingScenarioSwitchTests {
         every { detector.state } returns MutableStateFlow(DetectorState.CREATED)
         every { detector.withPausedRecording(any()) } returns false
         val scenarios = mockk<IRepository>(relaxed = true)
-        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
         val old = Identifier(databaseId = 1)
         val target = Identifier(databaseId = 2)
         repository.setScenarioId(old)
@@ -156,7 +159,7 @@ class SmartProcessingScenarioSwitchTests {
         val scenarios = mockk<IRepository>(relaxed = true)
         val selected = Identifier(databaseId = 1)
         coEvery { scenarios.markAsUsed(selected) } throws IllegalStateException("Database unavailable")
-        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
 
         repository.setScenarioId(selected, markAsUsed = true)
         testScheduler.runCurrent()
@@ -174,7 +177,7 @@ class SmartProcessingScenarioSwitchTests {
         val scenarios = mockk<IRepository>(relaxed = true)
         val selected = Scenario(Identifier(databaseId = 1), "Test", 600, keepScreenOn = true)
         coEvery { scenarios.getScenario(selected.id.databaseId) } throws IllegalStateException("Database unavailable")
-        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
         val wakeLock = ShadowPowerManager.getLatestWakeLock()
         repository.setScenarioId(selected.id)
         state.value = DetectorState.DETECTING
@@ -203,7 +206,7 @@ class SmartProcessingScenarioSwitchTests {
             true
         }
         val scenarios = mockk<IRepository>(relaxed = true)
-        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
         val old = Identifier(databaseId = 1)
         val target = Identifier(databaseId = 2)
         val failure = IllegalStateException("database")

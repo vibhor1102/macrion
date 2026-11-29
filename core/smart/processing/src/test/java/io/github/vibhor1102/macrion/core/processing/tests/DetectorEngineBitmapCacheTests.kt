@@ -52,6 +52,7 @@ import io.mockk.clearAllMocks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.impl.annotations.RelaxedMockK
+import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
 
@@ -182,6 +183,36 @@ class DetectorEngineBitmapCacheTests {
     }
 
     @Test
+    fun `image ownership is released once after recording teardown`() = runTest {
+        val release = mockk<() -> Unit>(relaxed = true)
+        val engine = startDetection(screenEvents = emptyList(), onProcessingReleased = release)
+        verify(exactly = 0) { release() }
+
+        engine.stopScreenRecord()
+        advanceTimeBy(1)
+
+        verifyOrder {
+            mockImageDetector.close()
+            release()
+        }
+        verify(exactly = 1) { release() }
+    }
+
+    @Test
+    fun `failed detection setup releases image ownership while recording remains usable`() = runTest {
+        val release = mockk<() -> Unit>(relaxed = true)
+        every { mockImageDetector.init() } throws IllegalStateException("Detector setup failed")
+        val engine = startDetection(
+            screenEvents = emptyList(), onProcessingReleased = release, expectedState = DetectorState.RECORDING,
+        )
+
+        verify(exactly = 1) { release() }
+        engine.stopScreenRecord()
+        advanceTimeBy(1)
+        verify(exactly = 1) { release() }
+    }
+
+    @Test
     fun `cache is cleared and reset to default size when detection stops`() = runTest {
         val engine = startDetection(screenEvents = emptyList())
 
@@ -234,7 +265,11 @@ class DetectorEngineBitmapCacheTests {
 
     private fun Point.toBytes(): Long = x * y * BYTES_PER_PIXEL
 
-    private fun TestScope.startDetection(screenEvents: List<ScreenEvent>): DetectorEngine {
+    private fun TestScope.startDetection(
+        screenEvents: List<ScreenEvent>,
+        onProcessingReleased: (() -> Unit)? = null,
+        expectedState: DetectorState = DetectorState.DETECTING,
+    ): DetectorEngine {
         val engine = DetectorEngine(
             ioDispatcher = StandardTestDispatcher(testScheduler),
             displayConfigManager = mockDisplayConfigManager,
@@ -260,12 +295,13 @@ class DetectorEngineBitmapCacheTests {
             counters = emptyList(),
             liveDebugging = false,
             generateReport = false,
+            onProcessingReleased = onProcessingReleased,
             imageDetectorFactory = { mockImageDetector },
         )
         advanceTimeBy(1)
 
-        check(engine.state.value == DetectorState.DETECTING) {
-            "Expected DETECTING after startDetection, got ${engine.state.value}"
+        check(engine.state.value == expectedState) {
+            "Expected $expectedState after startDetection, got ${engine.state.value}"
         }
         return engine
     }

@@ -102,6 +102,7 @@ class DetectorEngine @Inject constructor(
     private var scenarioProcessor: ScenarioProcessor? = null
     /** Detect the condition images on the screen image. */
     private var imageDetector: ImageDetector? = null
+    private var onProcessingReleased: (() -> Unit)? = null
 
     private val recordingLock = Any()
 
@@ -251,6 +252,7 @@ class DetectorEngine @Inject constructor(
         counters: List<Counter>,
         liveDebugging: Boolean,
         generateReport: Boolean,
+        onProcessingReleased: (() -> Unit)? = null,
         imageDetectorFactory: () -> ImageDetector? = NativeDetector::newInstance,
     ): Boolean {
         val scope = synchronized(recordingLock) {
@@ -273,6 +275,7 @@ class DetectorEngine @Inject constructor(
             }
 
             imageDetector = detector
+            this.onProcessingReleased = onProcessingReleased
             val setupJob = scope.newProcessingJob {
                 // Setup native detector
                 detector.init()
@@ -281,6 +284,7 @@ class DetectorEngine @Inject constructor(
                 if (!detector.loadRequiredOcrModels(ocrModelsRepository, screenEvents)) {
                     detector.close()
                     imageDetector = null
+                    releaseProcessingOwner()
                     _state.value = DetectorState.ERROR_OCR_MODEL_NOT_FOUND
                     return@newProcessingJob
                 }
@@ -537,6 +541,13 @@ class DetectorEngine @Inject constructor(
         attemptCaptureStep("reset capture scaling") { scalingManager.stopScaling() }
         minProcessingDurationNs = DEFAULT_MIN_PROCESSING_DURATION_NS
         isExecutionLimiterEnabled = false
+        releaseProcessingOwner()
+    }
+
+    private fun releaseProcessingOwner() {
+        val release = onProcessingReleased ?: return
+        onProcessingReleased = null
+        attemptCaptureStep("release the scenario image references", release)
     }
 
     private fun resetBitmapCache() {

@@ -31,11 +31,13 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.dumpWithTimeout
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.processing.data.DetectorEngine
 import io.github.vibhor1102.macrion.core.processing.data.DetectorState
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
@@ -85,6 +87,7 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
     private val scenarioRepository: IRepository,
     private val detectorEngine: DetectorEngine,
+    private val conditionImageWrites: ConditionImageWrites,
 ): SmartProcessingRepository {
 
     private val coroutineScopeIo: CoroutineScope =
@@ -234,22 +237,53 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
 
     override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration?): Boolean {
         val request = captureDetectionRequest() ?: return false
-        val content = scenarioRepository.getScenarioContent(request.scenarioId) ?: return false
-        currentCoroutineContext().ensureActive()
+        val retained = retainDetectionContent { scenarioRepository.getScenarioContent(request.scenarioId) }
+        return startRetainedDetection(context, request, retained, liveDebugging, generateReport, autoStopDuration)
+    }
 
-        return synchronized(detectionSessionLock) {
-            if (!isCurrentRequestLocked(request)) return@synchronized false
-            detectorEngine.startDetection(
-                context = context,
-                scenario = content.scenario,
-                screenEvents = content.screenEvents,
-                triggerEvents = content.triggerEvents,
-                counters = content.counters,
-                liveDebugging = liveDebugging,
-                generateReport = generateReport,
-            ).also { started ->
-                if (started) registerDetectionStartLocked(autoStopDuration)
+    private suspend fun retainDetectionContent(read: suspend () -> ScenarioContent?) =
+        conditionImageWrites.retainForRead(paths = { content ->
+            content?.screenEvents.orEmpty().flatMap { event ->
+                event.conditions.filterIsInstance<ScreenCondition.Image>().map { it.path }
             }
+        }, read = read)
+
+    private suspend fun startRetainedDetection(
+        context: Context,
+        request: DetectionRequest,
+        retained: ConditionImageWrites.Retained<ScenarioContent?>,
+        liveDebugging: Boolean,
+        generateReport: Boolean,
+        autoStopDuration: Duration?,
+    ): Boolean {
+        var accepted = false
+        try {
+            val content = retained.value ?: return false
+            currentCoroutineContext().ensureActive()
+            return synchronized(detectionSessionLock) {
+                if (!isCurrentRequestLocked(request)) return@synchronized false
+                accepted = detectorEngine.startDetection(
+                    context = context,
+                    scenario = content.scenario,
+                    screenEvents = content.screenEvents,
+                    triggerEvents = content.triggerEvents,
+                    counters = content.counters,
+                    liveDebugging = liveDebugging,
+                    generateReport = generateReport,
+                    onProcessingReleased = { releaseDetectionImages(retained) },
+                )
+                if (accepted) registerDetectionStartLocked(autoStopDuration)
+                accepted
+            }
+        } finally {
+            if (!accepted) releaseDetectionImages(retained)
+        }
+    }
+
+    private fun releaseDetectionImages(retained: ConditionImageWrites.Retained<ScenarioContent?>) {
+        val candidates = retained.release()
+        if (candidates.isNotEmpty()) coroutineScopeIo.launch {
+            scenarioRepository.discardUnreferencedConditionImages(candidates)
         }
     }
 
@@ -326,22 +360,11 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     private suspend fun tryElement(context: Context, scenario: Scenario, createTry: (List<Counter>) -> ScenarioTry) {
         val request = captureDetectionRequest() ?: return
         if (request.scenarioId != scenario.id.databaseId) return
-        val elementTry = createTry(scenarioRepository.getCounters(request.scenarioId))
-        currentCoroutineContext().ensureActive()
-
-        synchronized(detectionSessionLock) {
-            if (!isCurrentRequestLocked(request)) return
-            val started = detectorEngine.startDetection(
-                context = context,
-                scenario = elementTry.scenario,
-                screenEvents = elementTry.screenEvents,
-                triggerEvents = elementTry.triggerEvents,
-                counters = elementTry.counters,
-                liveDebugging = true,
-                generateReport = false,
-            )
-            if (started) registerDetectionStartLocked(autoStopDuration = null)
+        val retained = retainDetectionContent {
+            val elementTry = createTry(scenarioRepository.getCounters(request.scenarioId))
+            ScenarioContent(elementTry.scenario, elementTry.screenEvents, elementTry.triggerEvents, elementTry.counters)
         }
+        startRetainedDetection(context, request, retained, liveDebugging = true, generateReport = false, autoStopDuration = null)
     }
 
     @SuppressLint("WakelockTimeout")
