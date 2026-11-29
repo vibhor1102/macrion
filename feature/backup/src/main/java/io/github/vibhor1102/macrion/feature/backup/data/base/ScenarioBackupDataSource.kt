@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.backup.data.base
 
 import android.graphics.Point
 import android.util.Log
-import androidx.annotation.CallSuper
 
 import io.github.vibhor1102.macrion.feature.backup.data.ext.readAndCopyEntryFile
 import io.github.vibhor1102.macrion.feature.backup.data.ext.writeEntryFile
@@ -62,13 +61,6 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
         format: BackupArchiveFormat,
     ): Set<BackupAdditionalFile>
 
-    @CallSuper
-    open fun reset() {
-        loadedBackups.clear()
-        _validBackups.clear()
-        failureCount = 0
-    }
-
     fun addScenarioToZipFile(
         zipStream: ZipOutputStream,
         scenario: BackupScenario,
@@ -77,68 +69,18 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
         portableDatabaseVersion: Int? = null,
     ) {
         Log.d(TAG, "Backup scenario $scenario")
-
-        // Create json file from the data of the scenario
-        val jsonFile = createScenarioJsonBackupFile(
-            scenario,
-            screenSize,
-            format,
-            portableDatabaseVersion,
-        )
-
-        // Add it to the archive and delete it.
-        addScenarioFilesToZip(zipStream, scenario, jsonFile, getBackupAdditionalFilesPaths(scenario, format))
-        jsonFile.delete()
-    }
-
-    private fun createScenarioJsonBackupFile(
-        scenario: BackupScenario,
-        screenSize: Point,
-        format: BackupArchiveFormat,
-        portableDatabaseVersion: Int?,
-    ): File =
-        File(appDataDir, getBackupFileName(scenario, format)).apply {
-            Log.d(TAG, "Creating JSON backup file")
-            if (exists()) {
-                Log.w(TAG, "Backup file already exists, deleting previous one")
-                delete()
-                createNewFile()
-            }
-
-            outputStream().use { jsonOutStream ->
-                serializer.serialize(
-                    createBackupFromScenario(scenario, screenSize, format, portableDatabaseVersion),
-                    jsonOutStream,
-                )
-            }
-        }
-
-    private fun addScenarioFilesToZip(
-        zipStream: ZipOutputStream,
-        scenario: BackupScenario,
-        scenarioJsonFile: File,
-        additionalFilesPaths: Set<BackupAdditionalFile>,
-    ) {
+        val backup = createBackupFromScenario(scenario, screenSize, format, portableDatabaseVersion)
         val entryPrefix = "${getBackupZipFolderName(scenario)}/"
-        Log.d(TAG, "Compress in folder $entryPrefix")
+        val scenarioJsonName = getBackupFileName(scenario, format)
 
-        zipStream.apply {
-            // Create folder for the current scenario
-            putNextEntry(ZipEntry(entryPrefix))
+        zipStream.putNextEntry(ZipEntry(entryPrefix))
+        zipStream.putNextEntry(ZipEntry("$entryPrefix$scenarioJsonName"))
+        serializer.serialize(backup, zipStream)
 
-            // Put json file in the archive
-            Log.d(TAG, "Add scenario JSON to archive")
-            putNextEntry(
-                ZipEntry("$entryPrefix${scenarioJsonFile.name}")
-            )
-            writeEntryFile(scenarioJsonFile)
-
-            // Copy all additional files in the scenario folder of the zip archive
-            additionalFilesPaths.forEach { additionalFile ->
-                Log.d(TAG, "Add backup additional file to archive ${additionalFile.archivePath}")
-                putNextEntry(ZipEntry("$entryPrefix${additionalFile.archivePath}"))
-                writeEntryFile(File(appDataDir, additionalFile.sourcePath))
-            }
+        getBackupAdditionalFilesPaths(scenario, format).forEach { additionalFile ->
+            Log.d(TAG, "Add backup additional file to archive ${additionalFile.archivePath}")
+            zipStream.putNextEntry(ZipEntry("$entryPrefix${additionalFile.archivePath}"))
+            zipStream.writeEntryFile(File(appDataDir, additionalFile.sourcePath))
         }
     }
 

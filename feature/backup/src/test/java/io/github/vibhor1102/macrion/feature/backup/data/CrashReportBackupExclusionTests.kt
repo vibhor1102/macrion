@@ -29,6 +29,39 @@ import java.util.zip.ZipOutputStream
 class CrashReportBackupExclusionTests {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test
+    fun `export keeps scenario entry names and leaves app files alone`() {
+        val files = temporary.newFolder("files")
+        val screenSize = Point(1080, 2400)
+        val smart = CompleteScenario(ScenarioEntity(1, "Smart", 600, 0.0, false), emptyList(), emptyList())
+        val dumb = DumbScenarioWithActions(
+            DumbScenarioEntity(2, "Simple", 1, false, 1, false, false), emptyList(), null,
+        )
+        for (format in BackupArchiveFormat.entries) {
+            val suffix = if (format == BackupArchiveFormat.MACRION_NATIVE) ".macrion.json" else ".json"
+            val appFile = File(files, "1$suffix").apply { writeText("existing app file") }
+            val filesBefore = files.list()!!.toSet()
+            val output = ByteArrayOutputStream()
+
+            ZipOutputStream(output).use { zip ->
+                SmartBackupDataSource(files).addScenarioToZipFile(zip, smart, screenSize, format)
+                DumbBackupDataSource(files).addScenarioToZipFile(zip, dumb, screenSize, format)
+            }
+
+            ZipInputStream(output.toByteArray().inputStream()).use { zip ->
+                assertEquals("1/", zip.nextEntry.name)
+                assertEquals("1/1$suffix", zip.nextEntry.name)
+                assertTrue(zip.readBytes().decodeToString().contains("Smart"))
+                assertEquals("dumb-2/", zip.nextEntry.name)
+                assertEquals("dumb-2/2$suffix", zip.nextEntry.name)
+                assertTrue(zip.readBytes().decodeToString().contains("Simple"))
+                assertNull(zip.nextEntry)
+            }
+            assertEquals(filesBefore, files.list()!!.toSet())
+            assertEquals("existing app file", appFile.readText())
+        }
+    }
+
     @Test fun `both scenario exporters and both formats exclude unrelated crash report files`() {
         val files = temporary.newFolder("files")
         val noBackup = temporary.newFolder("no_backup")

@@ -165,11 +165,6 @@ internal class SmartBackupDataSource(
         return backup.scenario
     }
 
-    override fun reset() {
-        super.reset()
-        screenCompatWarning = false
-    }
-
     /** Move only assets referenced by scenarios which passed verification into live app storage. */
     fun commitValidAdditionalFiles(destinationDir: File) {
         val referencedPaths = validBackups

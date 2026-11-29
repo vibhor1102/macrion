@@ -21,39 +21,26 @@ import android.graphics.Point
 import android.net.Uri
 import android.util.Log
 
-import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
-import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActions
 import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbBackupDataSource
 import io.github.vibhor1102.macrion.feature.backup.data.smart.SmartBackupDataSource
 import io.github.vibhor1102.macrion.feature.backup.data.base.UnsupportedBackupSchemaException
-import io.github.vibhor1102.macrion.feature.backup.data.base.validateBackupSchema
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FILE_NAME
-import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_FORMAT_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
-import io.github.vibhor1102.macrion.feature.backup.data.base.mergeDetectedFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
-import io.github.vibhor1102.macrion.core.base.extensions.getInt
-import io.github.vibhor1102.macrion.core.base.extensions.getString
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
+import java.util.UUID
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
-import java.util.zip.ZipEntry
-import java.util.UUID
 
 /** [BackupEngine] internal implementation. */
 internal class BackupEngine(private val appDataDir: File, private val contentResolver: ContentResolver) {
-
-    private val dumbBackupDataSource: DumbBackupDataSource = DumbBackupDataSource(appDataDir)
-    private val smartBackupDataSource: SmartBackupDataSource = SmartBackupDataSource(appDataDir)
 
     /**
      * Creates a new backup file.
@@ -70,16 +57,19 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
         progress: BackupProgress,
     ) {
         Log.d(TAG, "Create backup: $zipFileUri for plan: $plan")
-        dumbBackupDataSource.reset()
-        smartBackupDataSource.reset()
+        val dumbBackupDataSource = DumbBackupDataSource(appDataDir)
+        val smartBackupDataSource = SmartBackupDataSource(appDataDir)
 
         var currentProgress = 0
-        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size)
+        val scenarioCount = plan.dumbScenarios.size + plan.smartScenarios.size
+        progress.onProgressChanged(currentProgress, scenarioCount)
 
         // Create the zip file containing the scenarios and their events conditions.
         withContext(Dispatchers.IO) {
             try {
-                ZipOutputStream(contentResolver.openOutputStream(zipFileUri, "wt")).use { zipStream ->
+                val output = contentResolver.openOutputStream(zipFileUri, "wt")
+                    ?: throw IOException("The backup provider did not open an output stream")
+                ZipOutputStream(output).use { zipStream ->
                     if (plan.format == BackupArchiveFormat.MACRION_NATIVE) {
                         zipStream.putNextEntry(ZipEntry(MACRION_MANIFEST_FILE_NAME))
                         zipStream.write(
@@ -99,7 +89,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                         )
 
                         currentProgress++
-                        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size)
+                        progress.onProgressChanged(currentProgress, scenarioCount)
                     }
 
                     plan.smartScenarios.forEach { completeScenario ->
@@ -114,7 +104,7 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
                         )
 
                         currentProgress++
-                        progress.onProgressChanged(currentProgress, plan.dumbScenarios.size + plan.smartScenarios.size)
+                        progress.onProgressChanged(currentProgress, scenarioCount)
                     }
                 }
 
@@ -152,21 +142,23 @@ internal class BackupEngine(private val appDataDir: File, private val contentRes
         require(prepared == null || (zipFileUri == Uri.fromFile(prepared.source) && (!prepared.requiresReview || allowPartial)))
         Log.i(TAG, "Load backup: $zipFileUri")
 
-        val importStagingDir = File(appDataDir, "backup-import-${UUID.randomUUID()}")
-        if (!importStagingDir.mkdirs()) {
-            progress.onError(BackupError.GENERIC)
-            return
-        }
-        val importDumbDataSource = DumbBackupDataSource(importStagingDir)
-        val importSmartDataSource = SmartBackupDataSource(importStagingDir)
-
-        var currentProgress = 0
-        progress.onProgressChanged(currentProgress, null)
-
         withContext(Dispatchers.IO) {
+            val importStagingDir = File(appDataDir, "backup-import-${UUID.randomUUID()}")
+            if (!importStagingDir.mkdirs()) {
+                progress.onError(BackupError.GENERIC)
+                return@withContext
+            }
+
             try {
+                val importDumbDataSource = DumbBackupDataSource(importStagingDir)
+                val importSmartDataSource = SmartBackupDataSource(importStagingDir)
+                var currentProgress = 0
+                progress.onProgressChanged(currentProgress, null)
+
                 val archiveFormat = prepared?.format ?: detectArchiveFormat(contentResolver, zipFileUri)
-                ZipInputStream(contentResolver.openInputStream(zipFileUri)).use { zipStream ->
+                val input = contentResolver.openInputStream(zipFileUri)
+                    ?: throw IOException("The backup provider did not open an input stream")
+                ZipInputStream(input).use { zipStream ->
                     generateSequence { zipStream.nextEntry }
                         .forEach { zipEntry ->
                             if (zipEntry.isDirectory) return@forEach
@@ -247,77 +239,6 @@ private fun detectArchiveFormat(
 ): BackupArchiveFormat = contentResolver.openInputStream(zipFileUri).use { inputStream ->
     inputStream ?: throw MalformedBackupArchiveException()
     detectArchiveFormat(inputStream)
-}
-
-internal fun detectArchiveFormat(inputStream: InputStream, validateSchemas: Boolean = true): BackupArchiveFormat {
-    var archiveFormat: BackupArchiveFormat? = null
-    var nativeManifestFound = false
-    var scenarioEntryFound = false
-
-    ZipInputStream(inputStream).use { zipStream ->
-        generateSequence { zipStream.nextEntry }
-            .forEach { zipEntry ->
-                if (zipEntry.isDirectory) return@forEach
-
-                val entryFormat = detectBackupEntryFormat(zipEntry.name)
-                archiveFormat = mergeDetectedFormat(archiveFormat, entryFormat)
-                if (entryFormat != null && zipEntry.name.endsWith(".json") &&
-                    zipEntry.name != MACRION_MANIFEST_FILE_NAME) {
-                    scenarioEntryFound = true
-                    validateScenarioEntryFormat(zipStream, entryFormat, isDumb = zipEntry.name.startsWith("dumb-"), validateSchema = validateSchemas)
-                }
-
-                if (zipEntry.name == MACRION_MANIFEST_FILE_NAME) {
-                    validateNativeManifest(zipStream, allowFuture = !validateSchemas)
-                    nativeManifestFound = true
-                }
-            }
-    }
-
-    val detectedFormat = archiveFormat ?: throw MalformedBackupArchiveException()
-    if (!scenarioEntryFound || (
-            detectedFormat == BackupArchiveFormat.MACRION_NATIVE && !nativeManifestFound
-        )) {
-        throw MalformedBackupArchiveException()
-    }
-    return detectedFormat
-}
-
-private fun validateScenarioEntryFormat(
-    zipStream: ZipInputStream,
-    format: BackupArchiveFormat,
-    isDumb: Boolean,
-    validateSchema: Boolean,
-) {
-    val json = try {
-        Json.parseToJsonElement(zipStream.readBytes().toString(Charsets.UTF_8)).jsonObject
-    } catch (error: RuntimeException) {
-        throw MalformedBackupArchiveException()
-    }
-    val declaredFormat = json.getString("format")
-    if (
-        (format == BackupArchiveFormat.MACRION_NATIVE && declaredFormat != MACRION_FORMAT_NAME) ||
-        (format == BackupArchiveFormat.KLICKR_COMPATIBLE && declaredFormat == MACRION_FORMAT_NAME)
-    ) {
-        throw MalformedBackupArchiveException()
-    }
-    if (validateSchema) validateBackupSchema(json, format, isDumb)
-}
-
-private fun validateNativeManifest(zipStream: ZipInputStream, allowFuture: Boolean = false) {
-    val manifest = try {
-        Json.parseToJsonElement(zipStream.readBytes().toString(Charsets.UTF_8)).jsonObject
-    } catch (error: RuntimeException) {
-        throw MalformedBackupArchiveException()
-    }
-
-    if (
-        manifest.getString("format") != MACRION_FORMAT_NAME ||
-        (if (allowFuture) (manifest.getInt("containerVersion") ?: 0) < 1 else manifest.getInt("containerVersion") != 1) ||
-        (manifest.getInt("databaseVersion") ?: -1) < 0
-    ) {
-        throw MalformedBackupArchiveException()
-    }
 }
 
 /** Tag for logs. */
