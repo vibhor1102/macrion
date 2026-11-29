@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.core.processing.data.processor.state
 
+import android.os.SystemClock
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 
 interface ICooldownsState {
@@ -25,14 +26,17 @@ interface ICooldownsState {
     fun isCooldownRunning(screenEvent: ScreenEvent): Boolean
 }
 
-internal class CooldownsState : ICooldownsState {
+internal class CooldownsState(
+    private val elapsedTimeMs: () -> Long = SystemClock::elapsedRealtime,
+) : ICooldownsState {
 
-    /** Map of screen event ids to their cooldown end timestamps in ms. */
+    /** Map of screen event IDs to cooldown end times on the elapsed-realtime clock. */
     private val activeCooldowns: MutableMap<Long, Long> = mutableMapOf()
 
     override fun startCooldownIfNeeded(screenEvent: ScreenEvent) {
         if (screenEvent.cooldownMs <= 0) return
-        activeCooldowns[screenEvent.id.databaseId] = System.currentTimeMillis() + screenEvent.cooldownMs
+        val startTimeMs = elapsedTimeMs()
+        activeCooldowns[screenEvent.id.databaseId] = startTimeMs + screenEvent.cooldownMs.coerceAtMost(Long.MAX_VALUE - startTimeMs)
     }
 
     override fun removeCooldown(screenEvent: ScreenEvent) {
@@ -42,7 +46,7 @@ internal class CooldownsState : ICooldownsState {
     override fun isCooldownRunning(screenEvent: ScreenEvent): Boolean {
         val activeCooldownEnd = activeCooldowns[screenEvent.id.databaseId] ?: return false // No cooldown found
 
-        if (System.currentTimeMillis() < activeCooldownEnd) return true // Cooldown is running
+        if (elapsedTimeMs() < activeCooldownEnd) return true // Cooldown is running
 
         activeCooldowns.remove(screenEvent.id.databaseId)
         return false // Cooldown has ended

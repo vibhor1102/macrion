@@ -29,10 +29,11 @@ import org.junit.Test
 class CooldownsStateTests {
 
     private lateinit var cooldownsState: CooldownsState
+    private var nowMs = 100L
 
     @Before
     fun setUp() {
-        cooldownsState = CooldownsState()
+        cooldownsState = CooldownsState { nowMs }
     }
 
     private fun newScreenEvent(id: Long, cooldownMs: Long = 0L) = ScreenEvent(
@@ -49,6 +50,15 @@ class CooldownsStateTests {
     )
 
     // ---- startCooldownIfNeeded ----
+
+    @Test
+    fun maximumDurationCannotOverflowItsDeadline() {
+        val event = newScreenEvent(id = 1L, cooldownMs = Long.MAX_VALUE)
+        cooldownsState.startCooldownIfNeeded(event)
+        nowMs += 10L
+
+        assertTrue(cooldownsState.isCooldownRunning(event))
+    }
 
     @Test
     fun startCooldownIfNeeded_zeroCooldown_cooldownNotStarted() {
@@ -82,7 +92,7 @@ class CooldownsStateTests {
         val event = newScreenEvent(id = 1L, cooldownMs = 1L)
 
         cooldownsState.startCooldownIfNeeded(event)
-        Thread.sleep(10L) // let first cooldown expire
+        nowMs += 10L // Let the first cooldown expire.
 
         // Restart before checking — should be running again
         val eventWithLongCooldown = newScreenEvent(id = 1L, cooldownMs = 10_000L)
@@ -113,7 +123,7 @@ class CooldownsStateTests {
         val event = newScreenEvent(id = 1L, cooldownMs = 1L)
         cooldownsState.startCooldownIfNeeded(event)
 
-        Thread.sleep(10L)
+        nowMs += 10L
 
         assertFalse(cooldownsState.isCooldownRunning(event))
     }
@@ -122,7 +132,7 @@ class CooldownsStateTests {
     fun isCooldownRunning_cooldownExpired_subsequentCallAlsoFalse() {
         val event = newScreenEvent(id = 1L, cooldownMs = 1L)
         cooldownsState.startCooldownIfNeeded(event)
-        Thread.sleep(10L)
+        nowMs += 10L
         cooldownsState.isCooldownRunning(event) // triggers internal cleanup
 
         assertFalse(cooldownsState.isCooldownRunning(event))

@@ -18,11 +18,14 @@ package io.github.vibhor1102.macrion.core.processing.tests.processor
 
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter.OperationType
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
+import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation.EQUALS
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.processing.data.processor.ScenarioProcessor
@@ -45,8 +48,14 @@ import org.mockito.Mock
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.`when`
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 
 /** Test file for advanced [ScenarioProcessor] tests with complex use cases. */
@@ -531,11 +540,38 @@ class ProcessingTests {
 
         // When: process frame 1 (event detected, cooldown starts), wait for cooldown to expire, then frame 2
         scenarioProcessor.process(testsData.newMockedScreenBitmap())
-        Thread.sleep(10L)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(10))
         scenarioProcessor.process(testsData.newMockedScreenBitmap())
 
         // Then: condition is checked on both frames — the expired cooldown does not block the second frame
         mockProcessingListener.verifyImageConditionProcessed(testCondition, true, processedCount = 2)
+    }
+
+    @Test
+    fun `Timer is fulfilled once the elapsed clock passes its deadline`() = runTest {
+        val scenarioId = testsData.newScenarioId()
+        val eventId = testsData.newEventId()
+        val timer = TriggerCondition.OnTimerReached(
+            id = Identifier(databaseId = 1), eventId = eventId, name = "Timer", durationMs = 100L,
+            restartWhenReached = false,
+        )
+        val event = testsData.newTestTriggerEvent(
+            eventId, scenarioId, conditions = listOf(timer), actions = listOf(testsData.newPauseAction(eventId)),
+        )
+        scenarioProcessor = createScenarioProcessor(testsData.newTestScenario(scenarioId, triggerEvents = listOf(event)))
+        val frame = testsData.newMockedScreenBitmap()
+        scenarioProcessor.onScenarioStart(ApplicationProvider.getApplicationContext())
+
+        try {
+            scenarioProcessor.process(frame)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(101))
+            scenarioProcessor.process(frame)
+            scenarioProcessor.process(frame)
+
+            verify(mockProcessingListener, times(1)).onEventProcessingCompleted(eq(event), eq(true), any())
+        } finally {
+            scenarioProcessor.onScenarioEnd()
+        }
     }
 
     /**

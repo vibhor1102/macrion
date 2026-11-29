@@ -57,14 +57,14 @@ internal class ConditionsVerifier(
     private val verificationResults: ConditionsResults = ConditionsResults()
 
     /**
-     * Set only during a [verifyConditions], it contains the system time at verification start.
+     * Elapsed realtime at the start of [verifyConditions].
      * This allows to use the same reference time for all conditions during the same verification loop.
      */
     private var currentVerificationTsMs: Long? = null
 
     suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
         verificationResults.reset()
-        currentVerificationTsMs = System.currentTimeMillis()
+        currentVerificationTsMs = SystemClock.elapsedRealtime()
         val currentTsNs = SystemClock.elapsedRealtimeNanos()
 
         var verificationResult: ProcessedConditionResult

@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.core.processing.data.processor.state
 
+import android.os.SystemClock
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 
@@ -34,7 +35,7 @@ internal class TimersState(
     private val idToTimerEnd: MutableMap<Long, Long> = mutableMapOf()
 
     fun onProcessingStarted() {
-        val startTimeMs = System.currentTimeMillis()
+        val startTimeMs = SystemClock.elapsedRealtime()
 
         triggerEvents.forEach { triggerEvent ->
             if (!triggerEvent.enabledOnStart) return@forEach
@@ -55,7 +56,7 @@ internal class TimersState(
         idToTimerEnd[conditionId]
 
     override fun setTimerStartToNow(condition: TriggerCondition.OnTimerReached) {
-        idToTimerEnd[condition.getValidId()] = condition.getEndTimeMs(System.currentTimeMillis())
+        idToTimerEnd[condition.getValidId()] = condition.getEndTimeMs(SystemClock.elapsedRealtime())
     }
 
     override fun setTimerToDisabled(conditionId: Long) {
