@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainTriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 
@@ -103,6 +104,9 @@ internal class Repository @Inject internal constructor(
 
     override suspend fun getScenario(scenarioId: Long): Scenario? =
         dataSource.getScenario(scenarioId)?.toDomain()
+
+    override suspend fun getScenarioContent(scenarioId: Long): ScenarioContent? =
+        dataSource.getScenarioContent(scenarioId)
 
     override fun getScenarioFlow(scenarioId: Long): Flow<Scenario?> =
         dataSource.getScenarioFlow(scenarioId).map { it?.toDomain() }

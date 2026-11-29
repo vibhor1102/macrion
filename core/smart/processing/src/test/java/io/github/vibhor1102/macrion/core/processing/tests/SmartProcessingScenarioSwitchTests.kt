@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.processing.data.DetectorEngine
 import io.github.vibhor1102.macrion.core.processing.data.DetectorState
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepositoryImpl
@@ -42,14 +43,11 @@ class SmartProcessingScenarioSwitchTests {
         val selectedId = Identifier(databaseId = 1)
         val started = CompletableDeferred<Unit>()
         val releaseRead = CompletableDeferred<Unit>()
-        coEvery { scenarios.getScenario(selectedId.databaseId) } coAnswers {
+        coEvery { scenarios.getScenarioContent(selectedId.databaseId) } coAnswers {
             started.complete(Unit)
             releaseRead.await()
-            mockk<Scenario>()
+            ScenarioContent(mockk<Scenario>(), emptyList(), emptyList(), emptyList())
         }
-        coEvery { scenarios.getScreenEvents(selectedId.databaseId) } returns emptyList()
-        coEvery { scenarios.getTriggerEvents(selectedId.databaseId) } returns emptyList()
-        coEvery { scenarios.getCounters(selectedId.databaseId) } returns emptyList()
         val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector)
         repository.setScenarioId(selectedId)
 

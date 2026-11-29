@@ -25,6 +25,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -109,10 +110,8 @@ class CounterCreationViewModelTests {
         counters: List<Counter> = emptyList(),
     ): EditionRepository {
         val repository = mockk<IRepository> {
-            coEvery { getScenario(scenario.id.databaseId) } returns scenario
-            coEvery { getScreenEvents(scenario.id.databaseId) } returns screenEvents
-            coEvery { getTriggerEvents(scenario.id.databaseId) } returns triggerEvents
-            coEvery { getCounters(scenario.id.databaseId) } returns counters
+            coEvery { getScenarioContent(scenario.id.databaseId) } returns
+                ScenarioContent(scenario, screenEvents, triggerEvents, counters)
         }
 
         return EditionRepository(repository, mockk<BitmapRepository>(relaxed = true)).also {

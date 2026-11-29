@@ -33,8 +33,13 @@ import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
+import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.toDomainScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.toDomainTriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toEntity
 
 import kotlinx.coroutines.flow.Flow
@@ -80,6 +85,16 @@ internal class ScenarioDataSource @Inject constructor(
 
     suspend fun getScenario(scenarioId: Long): ScenarioWithEvents? =
         database.scenarioDao().getScenario(scenarioId)
+
+    suspend fun getScenarioContent(scenarioId: Long): ScenarioContent? = database.withTransaction {
+        val scenario = getScenario(scenarioId) ?: return@withTransaction null
+        ScenarioContent(
+            scenario = scenario.toDomain(),
+            screenEvents = getScreenEvents(scenarioId).map { it.toDomainScreenEvent() },
+            triggerEvents = getTriggerEvents(scenarioId).map { it.toDomainTriggerEvent() },
+            counters = getCounters(scenarioId).map { it.toDomain() },
+        )
+    }
 
     suspend fun getCompleteScenario(scenarioId: Long): CompleteScenario? =
         database.scenarioDao().getCompleteScenario(scenarioId)

@@ -212,18 +212,15 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
             val id = _scenarioId.value?.databaseId ?: return false
             id to scenarioRevision
         }
-        val scenario = scenarioRepository.getScenario(id) ?: return false
-        val events = scenarioRepository.getScreenEvents(id)
-        val triggerEvents = scenarioRepository.getTriggerEvents(id)
-        val counters = scenarioRepository.getCounters(id)
+        val content = scenarioRepository.getScenarioContent(id) ?: return false
 
         return synchronized(detectionSessionLock) {
             if (scenarioRevision != revision) false else detectorEngine.startDetection(
                 context = context,
-                scenario = scenario,
-                screenEvents = events,
-                triggerEvents = triggerEvents,
-                counters = counters,
+                scenario = content.scenario,
+                screenEvents = content.screenEvents,
+                triggerEvents = content.triggerEvents,
+                counters = content.counters,
                 liveDebugging = liveDebugging,
                 generateReport = generateReport,
             ).also { started ->

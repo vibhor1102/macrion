@@ -25,6 +25,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 
 import kotlinx.coroutines.flow.Flow
@@ -120,6 +121,9 @@ interface IRepository {
      * @return the scenario.
      */
     suspend fun getScenario(scenarioId: Long): Scenario?
+
+    /** Read the related parts of a scenario from the same database transaction. */
+    suspend fun getScenarioContent(scenarioId: Long): ScenarioContent?
 
     /**
      * Get the flow on th requested scenario.

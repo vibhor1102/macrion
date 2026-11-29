@@ -4,6 +4,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -29,10 +30,7 @@ class EditionRepositoryTests {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
         val finishSave = CompletableDeferred<Boolean>()
         val repository = mockk<IRepository> {
-            coEvery { getScenario(3) } returns scenario
-            coEvery { getScreenEvents(3) } returns emptyList()
-            coEvery { getTriggerEvents(3) } returns emptyList()
-            coEvery { getCounters(3) } returns emptyList()
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
             coEvery { updateScenario(scenario, emptyList(), emptyList()) } coAnswers { finishSave.await() }
         }
         val edition = EditionRepository(repository, mockk())

@@ -62,6 +62,15 @@ class ScenarioContentWriterTests {
             assertEquals(replacement.id, editedEvent.actions.single().action.clickOnConditionId)
 
             dataSource.markAsUsed(scenarioId)
+            val content = requireNotNull(dataSource.getScenarioContent(scenarioId))
+            assertEquals(1, content.scenario.eventCount)
+            assertEquals(1L, content.scenario.stats?.startCount)
+            val savedScreenEvent = content.screenEvents.single()
+            val savedCondition = savedScreenEvent.conditions.single() as ScreenCondition.Image
+            val savedClick = savedScreenEvent.actions.single() as Click
+            assertEquals("new.png", savedCondition.path)
+            assertEquals(savedCondition.id, savedClick.clickOnConditionId)
+
             val overview = dataSource.scenarioOverviews().first().single().toDomain()
             assertEquals(savedScenario.name, overview.scenario.name)
             assertEquals(1L, overview.scenario.stats?.startCount)

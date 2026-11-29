@@ -92,7 +92,7 @@ class EditionRepository @Inject constructor(
     /** Set the scenario to be configured. */
     suspend fun startEdition(scenarioId: Long): Boolean = draftOperationMutex.withLock {
         if (scenarioEditor.editedScenario.value?.id?.databaseId == scenarioId) return@withLock true
-        val scenario = repository.getScenario(scenarioId) ?: run {
+        val content = repository.getScenarioContent(scenarioId) ?: run {
             Log.e(TAG, "Can't start edition, scenario $scenarioId not found")
             return@withLock false
         }
@@ -100,10 +100,10 @@ class EditionRepository @Inject constructor(
         Log.d(TAG, "Start edition of scenario $scenarioId")
 
         scenarioEditor.startEdition(
-            scenario = scenario,
-            screenEvents = repository.getScreenEvents(scenarioId),
-            triggerEvents = repository.getTriggerEvents(scenarioId),
-            counters = repository.getCounters(scenarioId),
+            scenario = content.scenario,
+            screenEvents = content.screenEvents,
+            triggerEvents = content.triggerEvents,
+            counters = content.counters,
         )
         true
     }
