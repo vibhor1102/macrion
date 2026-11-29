@@ -448,36 +448,17 @@ class DetectorEngine @Inject constructor(
     private suspend fun finishDetectionStop() {
         Log.i(TAG, "stopDetection")
 
-        processingJob?.cancelAndJoin()
-        processingJob = null
-        imageDetector?.close()
-        imageDetector = null
-        scenarioProcessor?.onScenarioEnd()
-        scenarioProcessor = null
-        activeDebugReportTimingListener?.onReportSessionEnded(
-            sessionDurationNs = debugReportSessionStartNs?.let { sessionStartNs ->
-                (SystemClock.elapsedRealtimeNanos() - sessionStartNs).coerceAtLeast(0L)
-            } ?: 0L,
-        )
-        if (debugSessionStarted) debuggingListener.onSessionEnded()
-        debugSessionStarted = false
-        activeDebugReportTimingListener = null
-        debugReportSessionStartNs = null
-
-        scalingManager.stopScaling()
-        displayRecorder.resizeDisplay(displayConfigManager.displayConfig.sizePx)
-        // Detection bitmaps are loaded again on every start, so retaining them while paused only wastes memory.
-        // Clear after the processing job has ended and the recorder resize has dropped its reference to the last
-        // scaled frame.
-        bitmapRepository.clearCache()
-        bitmapRepository.resetCacheSize()
+        releaseProcessingResources()
+        val displayRestored = cleanupStep("restore capture size") {
+            displayRecorder.resizeDisplay(displayConfigManager.displayConfig.sizePx)
+        }
+        resetBitmapCache()
 
         synchronized(recordingLock) {
-            minProcessingDurationNs = DEFAULT_MIN_PROCESSING_DURATION_NS
-            isExecutionLimiterEnabled = false
             processingShutdownJob = null
             if (!isRecordingStopPending) {
-                _state.compareAndSet(DetectorState.STOPPING_DETECTION, DetectorState.RECORDING)
+                if (displayRestored) _state.compareAndSet(DetectorState.STOPPING_DETECTION, DetectorState.RECORDING)
+                else stopScreenRecord()
             }
         }
     }
@@ -503,39 +484,68 @@ class DetectorEngine @Inject constructor(
     }
 
     private suspend fun finishRecordingStop() {
-        recordingStartJob?.join()
-        recordingStartJob = null
-        processingShutdownJob?.join()
+        try {
+            recordingStartJob?.join()
+            recordingStartJob = null
+            processingShutdownJob?.join()
+            releaseProcessingResources()
 
-        // Error and interrupted-transition states can bypass the ordinary stopDetection cleanup.
+            cleanupStep("detach the display listener") {
+                displayConfigManager.removeDisplayGeometryListener(displayGeometryListener)
+            }
+            orientationChangeJob?.cancelAndJoin()
+            orientationChangeJob = null
+            orientationChangeRequested = false
+            cleanupStep("stop the projection") { displayRecorder.stopProjection() }
+            appliedGeometryRevision = geometryRevision.get()
+            resetBitmapCache()
+        } finally {
+            synchronized(recordingLock) {
+                val stoppedScope = processingScope
+                processingScope = null
+                recordingStopJob = null
+                _state.value = DetectorState.CREATED
+                stoppedScope?.cancel()
+            }
+        }
+    }
+
+    private suspend fun releaseProcessingResources() {
         processingJob?.cancelAndJoin()
         processingJob = null
-        imageDetector?.close()
+        cleanupStep("close the image detector") { imageDetector?.close() }
         imageDetector = null
-        scenarioProcessor?.onScenarioEnd()
+        cleanupStep("end scenario processing") { scenarioProcessor?.onScenarioEnd() }
         scenarioProcessor = null
-        if (debugSessionStarted) debuggingListener.onSessionEnded()
+        cleanupStep("finish timing the debug report") {
+            activeDebugReportTimingListener?.onReportSessionEnded(
+                sessionDurationNs = debugReportSessionStartNs?.let { sessionStartNs ->
+                    (SystemClock.elapsedRealtimeNanos() - sessionStartNs).coerceAtLeast(0L)
+                } ?: 0L,
+            )
+        }
+        if (debugSessionStarted) cleanupStep("end the debug session") { debuggingListener.onSessionEnded() }
         debugSessionStarted = false
         activeDebugReportTimingListener = null
         debugReportSessionStartNs = null
-        scalingManager.stopScaling()
+        cleanupStep("reset capture scaling") { scalingManager.stopScaling() }
+        minProcessingDurationNs = DEFAULT_MIN_PROCESSING_DURATION_NS
+        isExecutionLimiterEnabled = false
+    }
 
-        displayConfigManager.removeDisplayGeometryListener(displayGeometryListener)
-        orientationChangeJob?.cancel()
-        orientationChangeJob = null
-        orientationChangeRequested = false
-        displayRecorder.stopProjection()
-        appliedGeometryRevision = geometryRevision.get()
-        bitmapRepository.clearCache()
-        bitmapRepository.resetCacheSize()
+    private fun resetBitmapCache() {
+        cleanupStep("clear detection bitmaps") { bitmapRepository.clearCache() }
+        cleanupStep("reset the bitmap cache size") { bitmapRepository.resetCacheSize() }
+    }
 
-        synchronized(recordingLock) {
-            val stoppedScope = processingScope
-            processingScope = null
-            recordingStopJob = null
-            _state.value = DetectorState.CREATED
-            stoppedScope?.cancel()
-        }
+    private inline fun cleanupStep(description: String, cleanup: () -> Unit): Boolean = try {
+        cleanup()
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.e(TAG, "Could not $description", error)
+        false
     }
 
     private fun isReadyToProcessFrame(): Boolean =

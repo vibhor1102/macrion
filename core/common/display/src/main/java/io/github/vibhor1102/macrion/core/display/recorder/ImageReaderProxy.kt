@@ -54,10 +54,11 @@ internal class ImageReaderProxy @Inject constructor(
     }
 
     fun close() {
-        imageReader?.close()
+        val reader = imageReader
         imageReader = null
         lastFrame = null
         copyImageRow = null
+        reader?.close()
     }
 
     fun getLastFrame(): Bitmap? {

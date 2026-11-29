@@ -246,6 +246,27 @@ class DetectorEngineOrientationTests {
         advanceUntilIdle()
     }
 
+    @Test
+    fun `projection teardown failure does not block a new capture`() = runTest {
+        val engine = newEngine()
+        whenever(mockDisplayRecorder.stopProjection())
+            .thenThrow(IllegalStateException("Projection already gone"))
+            .thenReturn(Unit)
+        engine.startScreenRecord(0, mockIntent)
+        advanceUntilIdle()
+        assertEquals(DetectorState.RECORDING, engine.state.value)
+
+        engine.stopScreenRecord()
+        advanceUntilIdle()
+        assertEquals(DetectorState.CREATED, engine.state.value)
+
+        engine.startScreenRecord(0, mockIntent)
+        advanceUntilIdle()
+        assertEquals(DetectorState.RECORDING, engine.state.value)
+        engine.stopScreenRecord()
+        advanceUntilIdle()
+    }
+
     private fun TestScope.newEngine(): DetectorEngine =
         DetectorEngine(
             ioDispatcher = StandardTestDispatcher(testScheduler),

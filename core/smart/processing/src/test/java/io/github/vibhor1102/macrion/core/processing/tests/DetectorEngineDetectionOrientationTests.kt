@@ -336,6 +336,22 @@ class DetectorEngineDetectionOrientationTests {
     }
 
     @Test
+    fun `failed resize after pause releases the unusable projection`() = runTest {
+        val (engine, _) = startDetectionAndCaptureOrientationListener()
+        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE) } throws
+            IllegalStateException("Virtual display already gone")
+
+        engine.stopDetection()
+        advanceTimeBy(1)
+
+        assertEquals(DetectorState.CREATED, engine.state.value)
+        coVerifyOrder {
+            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE)
+            mockDisplayRecorder.stopProjection()
+        }
+    }
+
+    @Test
     fun `projection stop observing setup releases the reserved detector`() = runTest {
         val (engine, _) = startDetectionAndCaptureOrientationListener(
             advanceToDetecting = false,

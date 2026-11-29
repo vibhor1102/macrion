@@ -57,6 +57,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 import org.mockito.ArgumentCaptor
+import org.mockito.Mockito.doThrow
 import org.mockito.Mock
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
@@ -237,6 +238,19 @@ class DisplayRecorderTests {
             verify(mockMediaProjection).stop()
         }
         Unit
+    }
+
+    @Test
+    fun releaseFailureStillClosesReaderAndStopsProjection() = runBlocking {
+        displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped)
+        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        doThrow(IllegalStateException("Virtual display already gone")).`when`(mockVirtualDisplay).release()
+
+        val failure = runCatching { displayRecorder.stopProjection() }.exceptionOrNull()
+        assertEquals("Virtual display already gone", failure?.message)
+        verify(mockImageReader).close()
+        verify(mockMediaProjection).stop()
     }
 
     @Test

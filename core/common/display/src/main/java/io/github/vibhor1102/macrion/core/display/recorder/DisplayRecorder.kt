@@ -236,15 +236,18 @@ class DisplayRecorder @Inject internal constructor(
      * Stop the screen recording.
      * This method should not be called from the main thread, but the processing thread.
      */
-    suspend fun stopScreenRecord() = mutex.withLock {
+    suspend fun stopScreenRecord() = mutex.withLock { releaseScreenRecord() }
+
+    private fun releaseScreenRecord() {
         Log.d(TAG, "Stop screen record")
         readerGeometry = null
-
-        virtualDisplay?.apply {
-            release()
-            virtualDisplay = null
+        val display = virtualDisplay
+        virtualDisplay = null
+        try {
+            display?.release()
+        } finally {
+            imageReaderProxy.close()
         }
-        imageReaderProxy.close()
     }
 
     /**
@@ -253,12 +256,12 @@ class DisplayRecorder @Inject internal constructor(
      * This method will free/close any resources related to screen recording. If a detection was started, it will be
      * stopped. If the screen record wasn't started, this method will have no effect.
      */
-    suspend fun stopProjection() {
+    suspend fun stopProjection() = mutex.withLock {
         Log.d(TAG, "Stop media projection")
 
-        stopScreenRecord()
-
-        mutex.withLock {
+        try {
+            releaseScreenRecord()
+        } finally {
             captureSession = null
             mediaProjectionProxy.stopMediaProjection()
         }

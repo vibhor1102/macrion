@@ -111,13 +111,17 @@ internal class MediaProjectionProxy @Inject constructor() {
         Log.i(TAG, "Stop MediaProjection")
 
         val callback = projectionCallback
+        val activeProjection = projection
         projectionCallback = null
-        projection?.apply {
-            callback?.let(::unregisterCallback)
-            stop()
-        }
         projection = null
         onStopListener = null
+        activeProjection?.apply {
+            try {
+                callback?.let(::unregisterCallback)
+            } finally {
+                stop()
+            }
+        }
     }
 
     private suspend fun getMediaProjectionWithRetryDelay(
