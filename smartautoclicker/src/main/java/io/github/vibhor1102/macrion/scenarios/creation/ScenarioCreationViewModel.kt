@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.scenarios.creation
 
 import android.content.Context
+import android.util.Log
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,10 +37,10 @@ import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -55,66 +56,58 @@ class ScenarioCreationViewModel @Inject constructor(
     private val displayConfigManager: DisplayConfigManager,
 ) : ViewModel() {
 
-    fun reset() {
-        _name.value = context.getString(R.string.default_scenario_name)
-        _selectedType.value = ScenarioTypeSelection.SMART
-        _creationState.value = CreationState.CONFIGURING
-    }
-
-    private val _name: MutableStateFlow<String?> =
-        MutableStateFlow(context.getString(R.string.default_scenario_name))
-    val name: Flow<String> = _name
-        .map { it ?: "" }
-    val nameError: Flow<Boolean> = _name
-        .map { it.isNullOrBlank() }
+    private val _state = MutableStateFlow(defaultDraft())
+    internal val state = _state.asStateFlow()
     val showPaidLimitationWarning: Flow<Boolean> = revenueRepository.userBillingState
         .map { it != UserBillingState.PURCHASED }
 
-    private val _selectedType: MutableStateFlow<ScenarioTypeSelection> =
-        MutableStateFlow(ScenarioTypeSelection.SMART)
-    val scenarioTypeSelectionState: Flow<ScenarioTypeSelectionState> =
-        combine(_selectedType, revenueRepository.userBillingState) { selectedType, billingState ->
-            ScenarioTypeSelectionState(
-                dumbItem = ScenarioTypeItem.Dumb,
-                smartItem = ScenarioTypeItem.Smart,
-                selectedItem = selectedType,
-            )
-        }
+    fun canDismiss(): Boolean = _state.value.status != CreationStatus.Saving
 
-    private val canBeCreated: Flow<Boolean> = _name.map { name -> !name.isNullOrBlank() }
-    private val _creationState: MutableStateFlow<CreationState> =
-        MutableStateFlow(CreationState.CONFIGURING)
-    val creationState: Flow<CreationState> = _creationState.combine(canBeCreated) { state, valid ->
-        if (state == CreationState.CONFIGURING && !valid) CreationState.CONFIGURING_INVALID
-        else state
+    fun reset() {
+        if (canDismiss()) _state.value = defaultDraft()
     }
 
-    fun setName(newName: String?) {
-        _name.value = newName
+    fun setName(name: String) {
+        if (canDismiss()) _state.value = _state.value.copy(name = name, status = CreationStatus.Editing)
     }
 
     fun setSelectedType(type: ScenarioTypeSelection) {
-        _selectedType.value = type
+        if (canDismiss()) _state.value = _state.value.copy(type = type, status = CreationStatus.Editing)
     }
 
     fun createScenario() {
-        if (isInvalidForCreation() || _creationState.value != CreationState.CONFIGURING) return
+        val draft = _state.value
+        if (!draft.canSubmit) return
+        _state.value = draft.copy(status = CreationStatus.Saving)
 
-        _creationState.value = CreationState.CREATING
-        viewModelScope.launch(Dispatchers.IO) {
-            when (_selectedType.value) {
-                ScenarioTypeSelection.DUMB -> createDumbScenario()
-                ScenarioTypeSelection.SMART -> createSmartScenario()
+        viewModelScope.launch {
+            val name = draft.name.trim()
+            val saved = try {
+                when (draft.type) {
+                    ScenarioTypeSelection.DUMB -> {
+                        createDumbScenario(name)
+                        true
+                    }
+                    ScenarioTypeSelection.SMART -> createSmartScenario(name)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not create scenario", error)
+                false
             }
-            _creationState.value = CreationState.SAVED
+
+            _state.value = draft.copy(status = if (saved) CreationStatus.Saved else CreationStatus.Failed)
         }
     }
 
-    private suspend fun createDumbScenario() {
+    private fun defaultDraft() = ScenarioCreationDraft(context.getString(R.string.default_scenario_name))
+
+    private suspend fun createDumbScenario(name: String) {
         dumbRepository.addDumbScenario(
             DumbScenario(
                 id = Identifier(databaseId = DATABASE_ID_INSERTION, tempId = 0L),
-                name = _name.value!!.trim(),
+                name = name,
                 dumbActions = emptyList(),
                 repeatCount = 1,
                 isRepeatInfinite = false,
@@ -125,16 +118,15 @@ class ScenarioCreationViewModel @Inject constructor(
         )
     }
 
-    private suspend fun createSmartScenario() {
+    private suspend fun createSmartScenario(name: String): Boolean =
         smartRepository.addScenario(
             Scenario(
                 id = Identifier(databaseId = DATABASE_ID_INSERTION, tempId = 0L),
-                name = _name.value!!.trim(),
+                name = name,
                 detectionQuality = getDefaultDetectionQuality(),
                 randomize = false,
             )
-        )
-    }
+        ) > 0
 
     private fun getDefaultDetectionQuality(): Int {
         val displaySize = displayConfigManager.displayConfig.sizePx
@@ -146,15 +138,16 @@ class ScenarioCreationViewModel @Inject constructor(
         )
     }
 
-    private fun isInvalidForCreation(): Boolean = _name.value.isNullOrBlank()
 }
 
-
-data class ScenarioTypeSelectionState(
-    val dumbItem: ScenarioTypeItem.Dumb,
-    val smartItem: ScenarioTypeItem.Smart,
-    val selectedItem: ScenarioTypeSelection,
-)
+internal data class ScenarioCreationDraft(
+    val name: String,
+    val type: ScenarioTypeSelection = ScenarioTypeSelection.SMART,
+    val status: CreationStatus = CreationStatus.Editing,
+) {
+    val canSubmit: Boolean
+        get() = name.isNotBlank() && (status == CreationStatus.Editing || status == CreationStatus.Failed)
+}
 
 sealed class ScenarioTypeItem(val titleRes: Int, val iconRes: Int, val descriptionText: Int) {
 
@@ -175,11 +168,7 @@ enum class ScenarioTypeSelection {
     SMART,
 }
 
-enum class CreationState {
-    CONFIGURING_INVALID,
-    CONFIGURING,
-    CREATING,
-    SAVED,
-}
+internal enum class CreationStatus { Editing, Saving, Failed, Saved }
 
+private const val TAG = "ScenarioCreation"
 private const val DEFAULT_DETECTION_QUALITY_RATIO = 2.05

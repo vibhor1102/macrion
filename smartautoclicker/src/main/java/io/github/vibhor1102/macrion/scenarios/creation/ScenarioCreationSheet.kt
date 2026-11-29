@@ -21,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,9 +48,13 @@ fun ScenarioCreationSheet(
     viewModel: ScenarioCreationViewModel,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || viewModel.canDismiss() },
+    )
 
     fun dismiss() {
+        if (!viewModel.canDismiss()) return
         viewModel.reset()
         onDismiss()
     }
@@ -68,18 +73,16 @@ fun ScenarioCreationSheet(
 
 @Composable
 private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDismiss: () -> Unit) {
-    val name by viewModel.name.collectAsStateWithLifecycle("")
-    val nameError by viewModel.nameError.collectAsStateWithLifecycle(false)
-    val selection by viewModel.scenarioTypeSelectionState.collectAsStateWithLifecycle(null)
-    val creationState by viewModel.creationState.collectAsStateWithLifecycle(CreationState.CONFIGURING)
+    val draft by viewModel.state.collectAsStateWithLifecycle()
     val showWarning by viewModel.showPaidLimitationWarning.collectAsStateWithLifecycle(false)
-    LaunchedEffect(creationState) {
-        if (creationState == CreationState.SAVED) onDismiss()
+    LaunchedEffect(draft.status) {
+        if (draft.status == CreationStatus.Saved) onDismiss()
     }
 
     Column(Modifier.fillMaxWidth()) {
         ScenarioCreationTopBar(
-            saveEnabled = creationState == CreationState.CONFIGURING,
+            saveEnabled = draft.canSubmit,
+            dismissEnabled = draft.status != CreationStatus.Saving,
             onDismiss = onDismiss,
             onSave = viewModel::createScenario,
         )
@@ -90,13 +93,19 @@ private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDism
                 .padding(horizontal = 16.dp),
         ) {
             MacrionTextField(
-                value = name,
+                value = draft.name,
                 onValueChange = viewModel::setName,
                 label = stringResource(R.string.input_field_label_scenario_name),
-                isError = nameError,
+                isError = draft.name.isBlank(),
                 maxLength = 60,
                 modifier = Modifier.padding(vertical = 12.dp),
             )
+            if (draft.status == CreationStatus.Failed) {
+                Text(
+                    text = stringResource(R.string.scenario_creation_error),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             ElevatedCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -108,14 +117,14 @@ private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDism
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     ScenarioTypeCard(
                         item = ScenarioTypeItem.Dumb,
-                        selected = selection?.selectedItem == ScenarioTypeSelection.DUMB,
+                        selected = draft.type == ScenarioTypeSelection.DUMB,
                         showWarning = false,
                         onClick = { viewModel.setSelectedType(ScenarioTypeSelection.DUMB) },
                     )
                     Spacer(Modifier.height(12.dp))
                     ScenarioTypeCard(
                         item = ScenarioTypeItem.Smart,
-                        selected = selection?.selectedItem == ScenarioTypeSelection.SMART,
+                        selected = draft.type == ScenarioTypeSelection.SMART,
                         showWarning = showWarning,
                         onClick = { viewModel.setSelectedType(ScenarioTypeSelection.SMART) },
                     )
@@ -128,6 +137,7 @@ private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDism
 @Composable
 private fun ScenarioCreationTopBar(
     saveEnabled: Boolean,
+    dismissEnabled: Boolean,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -142,7 +152,7 @@ private fun ScenarioCreationTopBar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onDismiss) {
+            IconButton(onClick = onDismiss, enabled = dismissEnabled) {
                 Icon(
                     painter = painterResource(UiR.drawable.ic_cancel),
                     contentDescription = stringResource(android.R.string.cancel),
