@@ -14,18 +14,19 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain
+package io.github.vibhor1102.macrion.core.domain.model.condition
 
-sealed class OCRModel {
-
-    abstract val state: OCRModelState
-
-    data class Detection(
-        override val state: OCRModelState,
-    ): OCRModel()
-
-    data class Recognition(
-        override val state: OCRModelState,
-        val alphabet: OCRAlphabet,
-    ): OCRModel()
+/** Alphabet support by the text recognition algorithm. */
+enum class OCRAlphabet {
+    ARABIC,
+    CHINESE_SIMPLIFIED,
+    CHINESE_TRADITIONAL,
+    CYRILLIC,
+    DEVANAGARI,
+    JAPANESE,
+    KANNADA,
+    KOREAN,
+    LATIN,
+    TAMIL,
+    TELUGU,
 }

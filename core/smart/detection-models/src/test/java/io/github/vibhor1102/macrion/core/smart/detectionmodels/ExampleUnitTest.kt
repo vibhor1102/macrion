@@ -1,4 +1,4 @@
-package io.github.vibhor1102.macrion.code.smart.detectionmodels
+package io.github.vibhor1102.macrion.core.smart.detectionmodels
 
 import org.junit.Test
 

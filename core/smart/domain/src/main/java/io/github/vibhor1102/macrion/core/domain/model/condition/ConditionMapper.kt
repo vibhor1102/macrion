@@ -17,7 +17,6 @@
 package io.github.vibhor1102.macrion.core.domain.model.condition
 
 import android.graphics.Rect
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType

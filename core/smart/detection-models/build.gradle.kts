@@ -23,13 +23,14 @@ plugins {
 }
 
 android {
-    namespace = "io.github.vibhor1102.macrion.code.smart.detectionmodels"
+    namespace = "io.github.vibhor1102.macrion.core.smart.detectionmodels"
 }
 
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.androidx.annotation)
     implementation(project(":core:common:base"))
+    implementation(project(":core:smart:domain"))
 
     testImplementation(libs.kotlinx.coroutines.test)
 }

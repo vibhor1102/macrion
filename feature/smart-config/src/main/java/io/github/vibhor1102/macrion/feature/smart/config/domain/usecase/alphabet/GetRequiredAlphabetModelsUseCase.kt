@@ -16,9 +16,9 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.alphabet
 
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent

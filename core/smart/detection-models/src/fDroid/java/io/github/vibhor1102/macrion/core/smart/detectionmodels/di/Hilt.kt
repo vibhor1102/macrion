@@ -14,24 +14,24 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.code.smart.detectionmodels.di
+package io.github.vibhor1102.macrion.core.smart.detectionmodels.di
 
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepositoryImpl
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.DirectDownloadModelRemoteDataSource
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.RecognitionModelsRemoteDataSource
 
-import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-internal abstract class TextRecognitionModelsModule {
+object DetectionModelsModule {
 
-    @Binds
+    @Provides
     @Singleton
-    abstract fun bindsTextRecognitionModelsRepository(
-        impl: OCRModelsRepositoryImpl,
-    ): OCRModelsRepository
+    internal fun providesRecognitionModelRemoteDataSource(
+        dataSource: DirectDownloadModelRemoteDataSource,
+    ): RecognitionModelsRemoteDataSource = dataSource
 }

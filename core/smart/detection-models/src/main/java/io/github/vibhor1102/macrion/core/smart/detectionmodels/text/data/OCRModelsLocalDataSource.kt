@@ -14,14 +14,14 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.code.smart.detectionmodels.text.data
+package io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data
 
 import android.content.Context
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher

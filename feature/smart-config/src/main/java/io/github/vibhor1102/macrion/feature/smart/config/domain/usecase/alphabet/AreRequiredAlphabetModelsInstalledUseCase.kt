@@ -16,7 +16,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.alphabet
 
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModelState
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map

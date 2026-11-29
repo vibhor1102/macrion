@@ -14,11 +14,24 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain
+package io.github.vibhor1102.macrion.core.smart.detectionmodels.di
 
-sealed class OCRModelState {
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepositoryImpl
 
-    data object Downloadable : OCRModelState()
-    data class Downloading(val progress: Int) : OCRModelState()
-    data class Installed(val path: String) : OCRModelState()
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+internal abstract class TextRecognitionModelsModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindsTextRecognitionModelsRepository(
+        impl: OCRModelsRepositoryImpl,
+    ): OCRModelsRepository
 }

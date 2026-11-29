@@ -17,9 +17,9 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.text.alphabet
 
 import androidx.annotation.StringRes
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModel
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModelState
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.getDescriptionResId
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.getDisplayNameResId
 

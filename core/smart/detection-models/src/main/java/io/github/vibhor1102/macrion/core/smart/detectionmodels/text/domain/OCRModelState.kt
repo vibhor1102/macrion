@@ -14,23 +14,11 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.code.smart.detectionmodels.text
+package io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain
 
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModel
-import kotlinx.coroutines.flow.Flow
+sealed class OCRModelState {
 
-interface OCRModelsRepository {
-
-    val recognitionModels: Flow<Set<OCRModel.Recognition>>
-
-    fun refreshOcrModels()
-
-    suspend fun getDetectionModel(): OCRModel.Detection?
-
-    suspend fun getRecognitionModel(alphabet: OCRAlphabet): OCRModel.Recognition?
-
-    suspend fun getRecognitionModelPath(alphabet: OCRAlphabet): String?
-
-    suspend fun downloadRecognitionModel(alphabet: OCRAlphabet)
+    data object Downloadable : OCRModelState()
+    data class Downloading(val progress: Int) : OCRModelState()
+    data class Installed(val path: String) : OCRModelState()
 }

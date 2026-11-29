@@ -14,14 +14,14 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  See <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.code.smart.detectionmodels.text
+package io.github.vibhor1102.macrion.core.smart.detectionmodels.text
 
 import android.util.Log
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.data.OCRModelLocalDataSource
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.data.RecognitionModelsRemoteDataSource
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModel
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModelState
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.OCRModelLocalDataSource
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.RecognitionModelsRemoteDataSource
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine

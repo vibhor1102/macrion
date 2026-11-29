@@ -25,7 +25,7 @@ import android.os.Build
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository

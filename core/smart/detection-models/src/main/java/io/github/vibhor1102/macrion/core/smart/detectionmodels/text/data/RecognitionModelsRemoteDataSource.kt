@@ -14,19 +14,19 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain
+package io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data
 
-/** Alphabet support by the text recognition algorithm. */
-enum class OCRAlphabet {
-    ARABIC,
-    CHINESE_SIMPLIFIED,
-    CHINESE_TRADITIONAL,
-    CYRILLIC,
-    DEVANAGARI,
-    JAPANESE,
-    KANNADA,
-    KOREAN,
-    LATIN,
-    TAMIL,
-    TELUGU,
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import kotlinx.coroutines.flow.StateFlow
+
+/** Handle remote access to recognition models. Implementation is flavour dependent. */
+internal interface RecognitionModelsRemoteDataSource {
+
+    val currentlyDownloading: StateFlow<Map<OCRAlphabet, Int>>
+
+    /**
+     * Download and extract a recognition model for an alphabet.
+     * @param alphabet the alphabet for the model.
+     */
+    suspend fun downloadRecognitionModel(alphabet: OCRAlphabet, onSuccess: () -> Unit)
 }

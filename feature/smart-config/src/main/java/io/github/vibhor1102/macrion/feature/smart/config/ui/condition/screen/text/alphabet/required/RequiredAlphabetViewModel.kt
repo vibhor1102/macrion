@@ -19,8 +19,8 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.te
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.alphabet.AreRequiredAlphabetModelsInstalledUseCase

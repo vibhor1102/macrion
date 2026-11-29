@@ -17,7 +17,7 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters
 
 import androidx.annotation.StringRes
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.feature.smart.config.R
 
 @StringRes

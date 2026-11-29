@@ -25,10 +25,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.SystemClock
 import android.util.Log
 
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.OCRModelsRepository
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModel
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRModelState
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
@@ -38,7 +35,6 @@ import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
-import io.github.vibhor1102.macrion.core.domain.ext.getAllOCRAlphabets
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -272,15 +268,11 @@ class DetectorEngine @Inject constructor(
                 detector.init()
                 currentCoroutineContext().ensureActive()
 
-                // Setup text detection models if needed
-                val requiredAlphabets = screenEvents.getAllOCRAlphabets()
-                if (requiredAlphabets.isNotEmpty()) {
-                    if (!detector.loadOcrModels(requiredAlphabets)) {
-                        detector.close()
-                        imageDetector = null
-                        _state.value = DetectorState.ERROR_OCR_MODEL_NOT_FOUND
-                        return@newProcessingJob
-                    }
+                if (!detector.loadRequiredOcrModels(ocrModelsRepository, screenEvents)) {
+                    detector.close()
+                    imageDetector = null
+                    _state.value = DetectorState.ERROR_OCR_MODEL_NOT_FOUND
+                    return@newProcessingJob
                 }
 
                 // Clear image cache and compute scaling info for detection
@@ -597,18 +589,6 @@ class DetectorEngine @Inject constructor(
             }
         }
 
-    private suspend fun ImageDetector.loadOcrModels(required: Set<OCRAlphabet>): Boolean {
-        val ocrDetectModelPath = ocrModelsRepository.getDetectionModel()?.getOCRModelPath()
-        val ocrRecoModels = ocrModelsRepository.getTextConditionsRecognitionModels(required)
-        if (ocrDetectModelPath.isNullOrEmpty() || ocrRecoModels.size != required.size) {
-            Log.e(TAG, "Can't start detection, OCR models config is invalid. " +
-                    "Detection:$ocrDetectModelPath; Recognition:$ocrRecoModels")
-            return false
-        }
-
-        return loadTextDetectionModels(ocrDetectModelPath, ocrRecoModels)
-    }
-
     /**
      * Size of the bitmaps accessed on each detection loop: all image conditions at their scaled size, and the screen
      * capture. The capture is counted twice, as a screen rotation creates a new one with swapped dimensions.
@@ -651,18 +631,6 @@ internal suspend fun delayProcessingLoop(
 }
 
 private fun Int.toArgbBytes(height: Int): Long = toLong() * height * 4
-
-private fun OCRModel.getOCRModelPath(): String? =
-    (state as? OCRModelState.Installed)?.path
-
-private suspend fun OCRModelsRepository.getTextConditionsRecognitionModels(required: Set<OCRAlphabet>): Map<String, String> =
-    buildMap {
-        required.forEach { alphabet ->
-            val modelPath = getRecognitionModelPath(alphabet) ?: return@forEach
-            put(alphabet.name, modelPath)
-        }
-    }
-
 
 /** The different states of the [DetectorEngine]. */
 internal enum class DetectorState {

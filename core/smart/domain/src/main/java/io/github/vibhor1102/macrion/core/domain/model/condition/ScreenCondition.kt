@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.core.domain.model.condition
 
 import android.graphics.Rect
 import androidx.annotation.ColorInt
-import io.github.vibhor1102.macrion.code.smart.detectionmodels.text.domain.OCRAlphabet
 
 import io.github.vibhor1102.macrion.core.domain.model.DetectionType
 import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
