@@ -39,18 +39,21 @@ private const val TAG = "BackupDialog"
 @Composable
 fun BackupDialog(
     viewModel: BackupViewModel,
+    visible: Boolean,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val request = viewModel.activeRequest ?: return
-    val isImport = request == BackupRequest.Import
-
+    // Keep receiving picker results when the dialog that launched it is replaced or closed.
     val backupActivityResult = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
         viewModel.completeDocumentSelection(context, uri)
     }
+
+    if (!visible) return
+    val request = viewModel.activeRequest ?: return
+    val isImport = request == BackupRequest.Import
 
     fun launchDocumentPickerOrShowError() {
         val intent = viewModel.beginDocumentSelection() ?: return

@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.feature.backup.R
 import io.github.vibhor1102.macrion.feature.backup.domain.BackupRepository
 import io.github.vibhor1102.macrion.feature.backup.data.KlickrCompatibilityProjector
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -133,13 +134,39 @@ class BackupViewModelTests {
             model.reset()
             val next = BackupRequest.Export(listOf(3), listOf(7))
             model.openRequest(context, next)
+            assertNull(model.beginDocumentSelection())
 
             model.completeDocumentSelection(context, Uri.parse("content://backup/late"))
             runCurrent()
 
             verify(exactly = 0) { repository.createNativeScenarioBackup(any(), any(), any(), any()) }
             assertEquals(next, model.activeRequest)
+            assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, model.beginDocumentSelection()?.action)
         } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun reopeningImportDoesNotReuseTheClosedImportsPickerResult() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        val model = BackupViewModel(repository, mockk())
+        try {
+            model.openRequest(context, BackupRequest.Import)
+            assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, model.beginDocumentSelection()?.action)
+            model.reset()
+            model.openRequest(context, BackupRequest.Import)
+
+            assertNull(model.beginDocumentSelection())
+            model.completeDocumentSelection(context, Uri.parse("content://backup/late"))
+            runCurrent()
+
+            coVerify(exactly = 0) { repository.prepareScenarioImport(any()) }
+            assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, model.beginDocumentSelection()?.action)
+        } finally {
+            model.reset()
             Dispatchers.resetMain()
         }
     }

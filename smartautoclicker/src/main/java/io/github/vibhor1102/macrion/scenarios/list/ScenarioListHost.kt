@@ -149,6 +149,11 @@ class ScenarioListHost(
                 onSortOrderClicked = scenarioListViewModel::updateSortOrder,
             )
             ShowActiveDialog()
+            BackupDialog(
+                viewModel = backupViewModel,
+                visible = isShowingBackupDialog(),
+                onDismiss = ::dismissActiveDialog,
+            )
             PermissionsHost(permissionsController = permissionsController)
         }
     }
@@ -190,12 +195,6 @@ class ScenarioListHost(
                     onDismiss = ::dismissActiveDialog,
                 )
             }
-            ActiveScenarioDialog.Backup -> {
-                BackupDialog(
-                    viewModel = backupViewModel,
-                    onDismiss = ::dismissActiveDialog,
-                )
-            }
             ActiveScenarioDialog.ConditionsMigration -> {
                 ConditionsMigrationDialog(
                     viewModel = conditionsMigrationViewModel,
@@ -225,7 +224,7 @@ class ScenarioListHost(
                     },
                 )
             }
-            null -> Unit
+            ActiveScenarioDialog.Backup, null -> Unit
         }
     }
 
