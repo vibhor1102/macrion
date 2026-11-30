@@ -18,13 +18,11 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.data
 
 import android.content.Context
+import android.util.AtomicFile
 import android.util.Log
 
-import io.github.vibhor1102.macrion.core.base.extensions.safeBufferedOutputStream
 import io.github.vibhor1102.macrion.core.base.extensions.safeDelete
-import io.github.vibhor1102.macrion.core.base.extensions.safeExists
 import io.github.vibhor1102.macrion.core.base.extensions.safeInputStream
-import io.github.vibhor1102.macrion.core.base.extensions.safeRecreate
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toDomain
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toCountersInitialValues
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toProtobuf
@@ -37,7 +35,6 @@ import com.google.protobuf.MessageLite
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
@@ -59,90 +56,85 @@ internal class DebugReportLocalDataSource @Inject constructor(
 ) {
 
     private val overviewFile: File = File(context.cacheDir, DEBUG_REPORT_OVERVIEW_FILE_NAME)
+    private val overviewMarker = AtomicFile(overviewFile)
     private val messagesFile: File = File(context.cacheDir, DEBUG_REPORT_MESSAGES_FILE_NAME)
     private val filesMutex: Mutex = Mutex()
 
     private var messagesOutputStream: OutputStream? = null
-    private val isWritingReport: Boolean
-        get() = messagesOutputStream != null
-
-    private val _isReportAvailable: MutableStateFlow<Boolean> = MutableStateFlow(overviewFile.safeExists())
+    private val _isReportAvailable = MutableStateFlow(hasCompletedReport())
     val isReportAvailable: StateFlow<Boolean> = _isReportAvailable
 
-    /**
-     * Start the report writing process.
-     * Required in order to use [writeEventOccurrenceToReport], can be stopped using [stopReportWrite].
-     * While writing, you cannot read the report content via [readOverview] or [readMessages].
-     */
+    /** Start writing messages. The completed overview will be published only after they close. */
     suspend fun startReportWrite() {
         filesMutex.withLock {
             Log.i(LOG_TAG, "Start debug report writing")
+            _isReportAvailable.value = false
+            closeUnfinishedMessages()
 
-            // Check if the previous report is correctly closed and close it if needed
-            if (messagesOutputStream != null) {
-                Log.w(LOG_TAG, "Previous debug report was not finished")
-                messagesOutputStream?.close()
-                messagesOutputStream = null
+            try {
+                overviewMarker.delete()
+                // If a stale marker could not be removed, keep its messages intact.
+                if (overviewFile.exists()) throw IOException("Could not remove the previous report overview")
+                messagesOutputStream = messagesFile.outputStream().buffered()
+            } catch (error: IOException) {
+                Log.e(LOG_TAG, "Cannot start debug report", error)
+            } catch (error: SecurityException) {
+                Log.e(LOG_TAG, "Cannot access debug report files", error)
             }
-
-            // We are starting a writing, report is not available
-            _isReportAvailable.update { false }
-
-            // Removes any previous report files and recreate them
-            messagesFile.safeRecreate()
-            overviewFile.safeRecreate()
-
-            // Open the file
-            messagesOutputStream = messagesFile.safeBufferedOutputStream()
         }
     }
 
-    /**
-     * Write a raw [ProtoDebugReportMessage] to the report.
-     * The writing needs to be started with [startReportWrite] first.
-     *
-     * @param message The proto message to write in the report file.
-     */
-    suspend fun writeMessageToReport(message: ProtoDebugReportMessage) {
+    suspend fun writeMessageToReport(message: ProtoDebugReportMessage) =
+        appendMessage { message }
+
+    suspend fun writeEventOccurrenceToReport(occurrence: DebugReportEventOccurrence) =
+        appendMessage { occurrence.toProtobuf() }
+
+    private suspend fun appendMessage(message: () -> MessageLite) {
         filesMutex.withLock {
-            messagesOutputStream?.safeWriteDelimited(message)
+            val output = messagesOutputStream ?: return
+            try {
+                message().writeDelimitedTo(output)
+                output.flush()
+            } catch (error: IOException) {
+                Log.e(LOG_TAG, "Cannot write debug report message", error)
+                closeUnfinishedMessages()
+                messagesFile.safeDelete()
+            }
         }
     }
 
-    /**
-     * Write an event occurrence to the report.
-     * The writing needs to be started with [startReportWrite] first.
-     *
-     * @param occurrence The occurrence to write in the report file.
-     */
-    suspend fun writeEventOccurrenceToReport(occurrence: DebugReportEventOccurrence) {
-        filesMutex.withLock {
-            messagesOutputStream?.safeWriteDelimited(occurrence.toProtobuf())
-        }
-    }
-
-    /**
-     * Stop the report writing.
-     * The writing needs to be started with [startReportWrite] first
-     *
-     * @param overview the overview for the current report.
-     */
+    /** Close the messages before publishing the overview that makes the report visible. */
     suspend fun stopReportWrite(overview: DebugReportOverview) {
         filesMutex.withLock {
-            Log.i(LOG_TAG, "Stop debug report writing")
-
-            // We only write on this file here, no need to keep the output stream
-            overviewFile.safeBufferedOutputStream()?.use { outputStream ->
-                outputStream.safeWriteDelimited(overview.toProtobuf())
-            }
-
-            // We no longer will be receiving any messages for this detection session, close the output stream
-            messagesOutputStream?.safeClose()
+            val output = messagesOutputStream ?: return
             messagesOutputStream = null
 
-            _isReportAvailable.update { true }
+            try {
+                output.close()
+                writeOverview(overview)
+                _isReportAvailable.value = hasCompletedReport()
+            } catch (error: IOException) {
+                Log.e(LOG_TAG, "Cannot finish debug report", error)
+            } catch (error: SecurityException) {
+                Log.e(LOG_TAG, "Cannot publish debug report overview", error)
+            }
         }
     }
+
+    private fun writeOverview(overview: DebugReportOverview) {
+        val output = overviewMarker.startWrite()
+        try {
+            overview.toProtobuf().writeDelimitedTo(output)
+            overviewMarker.finishWrite(output)
+        } catch (error: Exception) {
+            overviewMarker.failWrite(output)
+            throw error
+        }
+    }
+
+    private fun hasCompletedReport(): Boolean =
+        overviewFile.isFile && overviewFile.length() > 0 && messagesFile.isFile
 
     /**
      * Get the last detection session debug report overview.
@@ -151,13 +143,13 @@ internal class DebugReportLocalDataSource @Inject constructor(
      */
     suspend fun readOverview(): DebugReportOverview? =
         filesMutex.withLock {
-            if (isWritingReport) return null
+            if (!_isReportAvailable.value) return@withLock null
 
-            overviewFile.safeInputStream()?.use { inputStream ->
-                return inputStream.safeParseDebugReportOverview()?.toDomain()
+            val overview = overviewFile.safeInputStream()?.use { inputStream ->
+                inputStream.safeParseDebugReportOverview()?.toDomain()
             }
-
-            return null
+            if (overview == null) _isReportAvailable.value = false
+            overview
         }
 
     /**
@@ -167,7 +159,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
      */
     suspend fun readCountersInitialValues(): List<DebugReportCounterInitialValue>? =
         filesMutex.withLock {
-            if (isWritingReport) return null
+            if (!_isReportAvailable.value) return null
 
             messagesFile.safeInputStream()?.use { inputStream ->
                 var protoMessage: ProtoDebugReportMessage?
@@ -190,7 +182,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
     suspend fun readMessages(): List<DebugReportEventOccurrence> =
         buildList {
             filesMutex.withLock {
-                if (isWritingReport) return@buildList
+                if (!_isReportAvailable.value) return@buildList
 
                 messagesFile.safeInputStream()?.use { inputStream ->
                     var protoMessage: ProtoDebugReportMessage?
@@ -206,7 +198,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
     /** Read aggregate condition timings from the last completed report. */
     suspend fun readConditionProfile(): List<ConditionProfile> =
         filesMutex.withLock {
-            if (isWritingReport) return@withLock emptyList()
+            if (!_isReportAvailable.value) return@withLock emptyList()
 
             messagesFile.safeInputStream()?.use { inputStream ->
                 while (true) {
@@ -219,30 +211,23 @@ internal class DebugReportLocalDataSource @Inject constructor(
             emptyList()
         }
 
-    /** Delete the current report files, if any. */
+    /** Discard both the files and any recording still writing to them. */
     suspend fun deleteReport() {
         filesMutex.withLock {
-            messagesFile.safeDelete()
+            _isReportAvailable.value = false
+            closeUnfinishedMessages()
             overviewFile.safeDelete()
-
-            _isReportAvailable.update { false }
+            messagesFile.safeDelete()
         }
     }
 
-    private fun OutputStream.safeWriteDelimited(message: MessageLite) {
+    private fun closeUnfinishedMessages() {
+        val output = messagesOutputStream
+        messagesOutputStream = null
         try {
-            message.writeDelimitedTo(this)
-            flush()
-        } catch (ioEx: IOException) {
-            Log.e(LOG_TAG, "Cannot write to file, IOException", ioEx)
-        }
-    }
-
-    private fun OutputStream.safeClose() {
-        try {
-            close()
-        } catch (ioEx: IOException) {
-            Log.e(LOG_TAG, "Cannot close file, IOException", ioEx)
+            output?.close()
+        } catch (error: IOException) {
+            Log.w(LOG_TAG, "Cannot close unfinished debug report", error)
         }
     }
 

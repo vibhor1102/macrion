@@ -1,0 +1,99 @@
+/* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.core.smart.debugging.data
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import io.github.vibhor1102.macrion.core.smart.debugging.DebugReportMessage
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import kotlin.time.Duration.Companion.milliseconds
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.Q])
+class DebugReportLocalDataSourceTests {
+    @get:Rule val cache = TemporaryFolder()
+
+    private val overview = DebugReportOverview(
+        scenarioId = 17,
+        duration = 20.milliseconds,
+        frameCount = 2,
+        averageFrameProcessingDuration = 5.milliseconds,
+        imageEventFulfilledCount = 1,
+        triggerEventFulfilledCount = 0,
+        counterNames = setOf("Count"),
+    )
+
+    private fun store(): DebugReportLocalDataSource {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        return DebugReportLocalDataSource(object : ContextWrapper(appContext) {
+            override fun getCacheDir(): File = cache.root
+        })
+    }
+
+    @Test
+    fun legacyEmptyOverviewIsNotACompletedReport() = runTest {
+        cache.newFile("DebugReportOverview.pb")
+        cache.newFile("DebugReportMessages.pb")
+        val store = store()
+
+        assertFalse(store.isReportAvailable.value)
+        assertNull(store.readOverview())
+    }
+
+    @Test
+    fun completedReportCanBeReadAfterReopeningTheStore() = runTest {
+        val store = store()
+        store.startReportWrite()
+        store.writeMessageToReport(DebugReportMessage.getDefaultInstance())
+
+        assertFalse(store.isReportAvailable.value)
+        assertFalse(cache.root.resolve("DebugReportOverview.pb").exists())
+
+        store.stopReportWrite(overview)
+        val reopened = store()
+        assertTrue(store.isReportAvailable.value)
+        assertTrue(reopened.isReportAvailable.value)
+        assertEquals(overview, reopened.readOverview())
+    }
+
+    @Test
+    fun failedMessageFileOpenCannotPublishAReport() = runTest {
+        cache.newFolder("DebugReportMessages.pb")
+        val store = store()
+
+        store.startReportWrite()
+        store.stopReportWrite(overview)
+
+        assertFalse(store.isReportAvailable.value)
+        assertFalse(cache.root.resolve("DebugReportOverview.pb").exists())
+    }
+
+    @Test
+    fun discardingAnActiveReportPreventsItsLateCompletion() = runTest {
+        val store = store()
+        store.startReportWrite()
+        store.deleteReport()
+        store.stopReportWrite(overview)
+
+        assertFalse(store.isReportAvailable.value)
+        assertFalse(cache.root.resolve("DebugReportMessages.pb").exists())
+        assertFalse(cache.root.resolve("DebugReportOverview.pb").exists())
+
+        store.startReportWrite()
+        store.stopReportWrite(overview)
+        assertEquals(overview, store.readOverview())
+    }
+}
