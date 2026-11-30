@@ -21,6 +21,7 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.prepareDatabaseListUpdate
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
@@ -74,8 +75,8 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
                 updateList = eventDao::updateEvent,
                 removeList = { removed ->
                     // Read the paths before Room cascades the event deletion to its conditions.
-                    removed.forEach { event ->
-                        removedConditionPaths += database.conditionDao().getConditions(event.id).mapNotNull { it.path }
+                    if (removed.isNotEmpty()) {
+                        removedConditionPaths += database.conditionDao().getEventImagePaths(removed.map { it.id })
                     }
                     eventDao.deleteEvents(removed)
                 },
@@ -115,8 +116,13 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         newConditions: List<Condition>,
     ) {
         Log.d(TAG, "Updating conditions in the database for event $eventDbId")
+        val currentConditions = database.conditionDao().getConditions(eventDbId)
+        val previousImagePaths = currentConditions.asSequence()
+            .filter { it.type == ConditionType.ON_IMAGE_DETECTED }
+            .mapNotNull { condition -> condition.path?.let { path -> condition.id to path } }
+            .toMap()
         val update = prepareDatabaseListUpdate(
-            currentEntities = database.conditionDao().getConditions(eventDbId),
+            currentEntities = currentConditions,
             newItems = newConditions,
             mappingClosure = { condition ->
                 condition.copyForEvent(eventId = Identifier(databaseId = eventDbId)).toEntity()
@@ -127,14 +133,22 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         database.conditionDao().let { conditionDao ->
             update.execute(
                 addList = conditionDao::addConditions,
-                updateList = conditionDao::updateConditions,
+                updateList = { changed ->
+                    for (condition in changed) {
+                        val previousPath = previousImagePaths[condition.id] ?: continue
+                        if (condition.path != previousPath || condition.type != ConditionType.ON_IMAGE_DETECTED) {
+                            removedConditionPaths += previousPath
+                        }
+                    }
+                    conditionDao.updateConditions(changed)
+                },
                 removeList = conditionDao::deleteConditions,
                 onSuccess = { addedMapping, _, _, removed ->
                     addedMapping.forEach { (domainId, dbId) ->
                         scenarioUpdateState.addConditionIdMapping(domainId, dbId)
                     }
 
-                    removedConditionPaths += removed.mapNotNull { it.path }
+                    removedConditionPaths += removed.mapNotNull { previousImagePaths[it.id] }
                 }
             )
         }

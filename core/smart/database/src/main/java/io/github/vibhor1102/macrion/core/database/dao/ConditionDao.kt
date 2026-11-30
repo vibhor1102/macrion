@@ -67,6 +67,16 @@ abstract class ConditionDao {
     @Query("SELECT * FROM $CONDITION_TABLE WHERE type='ON_IMAGE_DETECTED' AND path IS NOT NULL AND path NOT LIKE '%.png'")
     abstract suspend fun getLegacyImageConditions(): List<ConditionEntity>
 
+    @Query("SELECT DISTINCT path FROM $CONDITION_TABLE WHERE eventId IN (:eventIds) AND type='ON_IMAGE_DETECTED' AND path IS NOT NULL")
+    protected abstract suspend fun getEventImagePathBatch(eventIds: List<Long>): List<String>
+
+    @Transaction
+    open suspend fun getEventImagePaths(eventIds: List<Long>): Set<String> = buildSet {
+        eventIds.chunked(SQLITE_MAX_BIND_PARAMETERS).forEach { batch ->
+            addAll(getEventImagePathBatch(batch))
+        }
+    }
+
     @Query("SELECT DISTINCT path FROM $CONDITION_TABLE WHERE path IN (:paths) AND type='ON_IMAGE_DETECTED'")
     protected abstract suspend fun getReferencedImagePathBatch(paths: List<String>): List<String>
 

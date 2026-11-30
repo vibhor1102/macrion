@@ -80,7 +80,7 @@ interface DumbScenarioDao {
      * @param dumbScenario the dumb scenario to be added.
      */
     @Update
-    suspend fun updateDumbScenario(dumbScenario: DumbScenarioEntity)
+    suspend fun updateDumbScenario(dumbScenario: DumbScenarioEntity): Int
 
     /**
      * Delete the provided click scenario from the database.

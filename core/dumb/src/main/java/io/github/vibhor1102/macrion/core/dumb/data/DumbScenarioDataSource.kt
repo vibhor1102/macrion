@@ -149,7 +149,8 @@ class DumbScenarioDataSource @Inject constructor(
         val scenarioEntity = scenario.toEntity()
 
         database.withTransaction {
-            dumbScenarioDao.updateDumbScenario(scenarioEntity)
+            val updatedRows = dumbScenarioDao.updateDumbScenario(scenarioEntity)
+            check(updatedRows == 1) { "Simple scenario ${scenarioEntity.id} no longer exists" }
             updateDumbScenarioActions(scenarioEntity.id, scenario.dumbActions)
         }
     }

@@ -190,7 +190,8 @@ internal class ScenarioDataSource @Inject constructor(
 
         val conditionsRemoved = try {
             database.withTransaction {
-                database.scenarioDao().update(scenario.toEntity())
+                val updatedRows = database.scenarioDao().update(scenario.toEntity())
+                check(updatedRows == 1) { "Smart scenario ${scenario.id.databaseId} no longer exists" }
                 ScenarioContentWriter(database).write(scenario.id.databaseId, events, counters)
             }
         } catch (cancelled: CancellationException) {

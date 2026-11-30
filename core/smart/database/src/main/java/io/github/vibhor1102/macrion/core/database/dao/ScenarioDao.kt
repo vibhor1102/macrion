@@ -91,9 +91,10 @@ interface ScenarioDao {
      * Update the selected scenario.
      *
      * @param scenarioEntity the scenario to be updated.
+     * @return the number of updated rows.
      */
     @Update
-    suspend fun update(scenarioEntity: ScenarioEntity)
+    suspend fun update(scenarioEntity: ScenarioEntity): Int
 
     /**
      * Delete the provided click scenario from the database.

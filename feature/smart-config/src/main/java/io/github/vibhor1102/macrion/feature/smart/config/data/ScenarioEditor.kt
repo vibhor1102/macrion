@@ -35,8 +35,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flatMapLatest
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ScenarioEditor {
@@ -73,10 +71,6 @@ internal class ScenarioEditor {
                 addAll(triggerEvents)
             }
         }
-
-    val editedEvent: Flow<Event?> = currentEventEditor.flatMapLatest { eventsEditor ->
-        eventsEditor?.editedItem ?: emptyFlow()
-    }
 
     val editedScreenEventListState: Flow<EditedListState<ScreenEvent>> = imageEventsEditor.listState
     val editedScreenEventState: Flow<EditedElementState<ScreenEvent>> = imageEventsEditor.editedItemState
@@ -143,6 +137,7 @@ internal class ScenarioEditor {
         imageEventsEditor.stopEdition()
         triggerEventsEditor.stopEdition()
         counterListEditor.stopEdition()
+        _currentEventEditor.value = null
 
         referenceScenario.value = null
         _editedScenario.value = null

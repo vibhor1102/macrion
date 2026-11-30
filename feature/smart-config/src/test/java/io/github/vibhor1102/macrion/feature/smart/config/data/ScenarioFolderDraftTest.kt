@@ -32,6 +32,17 @@ class ScenarioFolderDraftTest {
     }
 
     @Test
+    fun closingTheScenarioClearsTheCurrentEventEditor() {
+        val source = event(1)
+        val editor = editor(listOf(source), emptyList())
+        editor.startEventEdition(source)
+
+        editor.stopEdition()
+
+        assertNull(editor.currentEventEditor.value)
+    }
+
+    @Test
     fun addingToEmptyFolderInsertsAtItsPositionAndShiftsFollowingFolders() {
         val editor = editor(listOf(event(1), event(2)), listOf(ScenarioFolder("Empty", 1), ScenarioFolder("After", 1)))
         editor.startEventEdition(event(3, "Empty"))

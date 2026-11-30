@@ -72,6 +72,20 @@ class DumbScenarioTransactionsTests {
     }
 
     @Test
+    fun savingADraftAfterDeletionReportsFailureEvenWhenItHasNoActions() = runTest {
+        dataSource.addDumbScenario(newScenario())
+        val draft = dataSource.getAllDumbScenarios.first().single()
+        dataSource.deleteDumbScenario(draft)
+
+        val failure = runCatching {
+            dataSource.updateDumbScenario(draft.copy(dumbActions = emptyList()))
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertTrue(dataSource.getAllDumbScenarios.first().isEmpty())
+    }
+
+    @Test
     fun copyRollsBackNewScenarioWhenActionInsertFails() = runTest {
         dataSource.addDumbScenario(newScenario())
         val original = dataSource.getAllDumbScenarios.first().single()

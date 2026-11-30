@@ -23,7 +23,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -182,6 +184,57 @@ class ScenarioContentWriterTests {
 
             repository.discardUnreferencedConditionImages(retained.release())
             verify(images).deleteImageConditionBitmaps(listOf(path))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun savingADraftAfterDeletionReportsFailureEvenWhenItHasNoEvents() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "Original", 600)
+            val id = requireNotNull(dataSource.addCompleteScenario(scenario, emptyList(), emptyList()))
+            val draft = requireNotNull(dataSource.getScenarioContent(id))
+
+            dataSource.deleteScenario(draft.scenario.id) {}
+            var cleanupCalls = 0
+            val saved = dataSource.updateScenario(draft.scenario, emptyList(), emptyList()) { cleanupCalls++ }
+
+            assertFalse(saved)
+            assertEquals(0, cleanupCalls)
+            assertNull(dataSource.getScenarioContent(id))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun changingTheImageOfAnExistingConditionReportsThePreviousPath() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "Original", 600)
+            val source = event(scenario.id, Identifier(tempId = 2), "original.png")
+            val id = requireNotNull(dataSource.addCompleteScenario(scenario, listOf(source), emptyList()))
+            val draft = requireNotNull(dataSource.getScenarioContent(id))
+            val savedEvent = draft.screenEvents.single()
+            val savedImage = savedEvent.conditions.single() as ScreenCondition.Image
+            val updated = savedEvent.copy(conditions = listOf(savedImage.copy(path = "replacement.png")))
+
+            var cleanupCandidates = emptyList<String>()
+            assertTrue(dataSource.updateScenario(draft.scenario, listOf(updated), emptyList()) { paths ->
+                cleanupCandidates = paths
+            })
+
+            assertEquals(listOf("original.png"), cleanupCandidates)
+            val condition = requireNotNull(dataSource.getScenarioContent(id)).screenEvents.single().conditions.single()
+            assertEquals(savedImage.copy(path = "replacement.png"), condition)
         } finally {
             database.close()
         }
