@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.dumb.config.domain
 
 import android.util.Log
 
+import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
@@ -179,7 +180,13 @@ class DumbEditionRepository @Inject constructor(
         )
     }
 
-    fun updateDumbActions(dumbActions: List<DumbAction>) {
+    fun reorderDumbActions(order: List<Identifier>) {
+        val editedScenario = _editedDumbScenario.value ?: return
+        val dumbActions = editedScenario.dumbActions.reorderedByIds(order) ?: return
+        updateDumbActions(dumbActions)
+    }
+
+    private fun updateDumbActions(dumbActions: List<DumbAction>) {
         val editedScenario = _editedDumbScenario.value ?: return
 
         Log.d(TAG, "Updating dumb action list with $dumbActions")

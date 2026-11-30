@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.dumb.config.ui.brief
 
 import android.content.Context
 import android.graphics.Point
-import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 import androidx.core.graphics.toPoint
@@ -286,10 +285,8 @@ class DumbScenarioBriefViewModel @Inject constructor(
         } else if (move.handle.sourceChildIndex == null) moveTouch(this) else null
     }
 
-    fun updateDumbActionsOrder(order: List<Identifier>) {
-        val current = dumbEditionRepository.editedDumbScenario.value?.dumbActions ?: return
-        current.reorderedByIds(order)?.let(dumbEditionRepository::updateDumbActions)
-    }
+    fun updateDumbActionsOrder(order: List<Identifier>) =
+        dumbEditionRepository.reorderDumbActions(order)
 
     fun deleteDumbAction(index: Int) {
         val actions = dumbEditionRepository.editedDumbScenario.value?.dumbActions ?: return

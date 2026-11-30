@@ -8,6 +8,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.imageevents
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.UiImageEvent
@@ -95,6 +96,27 @@ object ScenarioFolderReorderHelper {
         return result
     }
 
+    /** Apply a drop only while its original visible structure still describes the draft. */
+    internal fun applyLayout(
+        original: List<ScenarioListItem>,
+        moved: List<ScenarioListItem>,
+        currentEvents: List<UiImageEvent>,
+        currentFolders: List<ScenarioFolder>,
+        collapsedFolders: Set<String>,
+    ): ReorderedScenarioLayout? {
+        val startingKeys = original.map { it.key }
+        val currentKeys = buildVisibleItems(currentEvents, currentFolders, collapsedFolders).map { it.key }
+        if (startingKeys != currentKeys) return null
+
+        val movedKeys = moved.map { it.key }
+        if (movedKeys.size != startingKeys.size || movedKeys.toSet() != startingKeys.toSet()) return null
+
+        return ReorderedScenarioLayout(
+            events = reconstructEvents(moved, currentEvents).mapIndexed { priority, event -> event.copy(priority = priority) },
+            folders = reconstructFolders(moved, currentEvents),
+        )
+    }
+
     /** Capture every header, even an empty one, at its position in the full event sequence. */
     fun reconstructFolders(
         items: List<ScenarioListItem>,
@@ -176,52 +198,35 @@ object ScenarioFolderReorderHelper {
     ): List<ScreenEvent> {
         val result = mutableListOf<ScreenEvent>()
         var currentFolder: String? = null
-        val seenEventIds = mutableSetOf<Long>()
-        val allEventsByFolder = allSourceEvents.groupBy { it.folder?.trim()?.ifEmpty { null } }
+        val seenEventIds = mutableSetOf<Identifier>()
+        val eventsById = allSourceEvents.associateBy { it.event.id }
+        val eventsByFolder = allSourceEvents.groupBy { it.folder?.trim()?.ifEmpty { null } }
 
         for (item in visibleItems) {
             when (item) {
                 is ScenarioListItem.FolderHeader -> {
+                    currentFolder = item.name.takeIf { item.isExpanded }
                     if (!item.isExpanded) {
-                        // Emit all events belonging to this collapsed folder atomically
-                        val folderEvents = allEventsByFolder[item.name].orEmpty()
-                        for (uiEvent in folderEvents) {
-                            val idKey = uiEvent.event.id.let {
-                                if (it.databaseId != 0L) it.databaseId else -requireNotNull(it.tempId)
-                            }
-                            if (seenEventIds.add(idKey)) {
-                                result.add(uiEvent.event.copy(folder = item.name))
-                            }
+                        for (member in eventsByFolder[item.name].orEmpty()) {
+                            if (seenEventIds.add(member.event.id)) result.add(member.event.copy(folder = item.name))
                         }
-                        currentFolder = null
-                    } else {
-                        currentFolder = item.name
                     }
                 }
-                is ScenarioListItem.FolderEndBoundary -> {
-                    currentFolder = null
-                }
+                is ScenarioListItem.FolderEndBoundary -> currentFolder = null
                 is ScenarioListItem.EventItem -> {
-                    val idKey = item.item.event.id.let {
-                        if (it.databaseId != 0L) it.databaseId else -requireNotNull(it.tempId)
-                    }
-                    if (seenEventIds.add(idKey)) {
-                        result.add(item.item.event.copy(folder = currentFolder))
-                    }
+                    val event = eventsById[item.item.event.id]?.event ?: continue
+                    if (seenEventIds.add(event.id)) result.add(event.copy(folder = currentFolder))
                 }
             }
         }
 
-        // Safety fallback: any event from allSourceEvents not yet added is preserved
-        for (uiEvent in allSourceEvents) {
-            val idKey = uiEvent.event.id.let {
-                if (it.databaseId != 0L) it.databaseId else -requireNotNull(it.tempId)
-            }
-            if (seenEventIds.add(idKey)) {
-                result.add(uiEvent.event)
-            }
+        // Hidden or unrepresented events keep their current values.
+        for (item in allSourceEvents) {
+            if (seenEventIds.add(item.event.id)) result.add(item.event)
         }
 
         return result
     }
 }
+
+internal data class ReorderedScenarioLayout(val events: List<ScreenEvent>, val folders: List<ScenarioFolder>)

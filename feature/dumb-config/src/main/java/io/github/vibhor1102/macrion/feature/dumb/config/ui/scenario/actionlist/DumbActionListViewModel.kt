@@ -70,21 +70,9 @@ class DumbActionListViewModel @Inject constructor(
     }
 
     fun updateDumbActionOrder(actions: List<DumbActionDetails>) {
-        dumbEditionRepository.updateDumbActions(actions.map { it.action })
+        dumbEditionRepository.reorderDumbActions(actions.map { it.action.id })
     }
 
-    fun deleteDumbAction(dumbAction: DumbAction) {
-        val actionList = userModifications.value?.dumbActions ?: return
-
-        val actionIndex = actionList.indexOfFirst { it.id == dumbAction.id }
-        if (actionIndex == -1) return
-
-        userModifications.value?.copy(
-            dumbActions = actionList.toMutableList().apply {
-                removeAt(actionIndex)
-            }
-        )?.let {
-            dumbEditionRepository.updateDumbScenario(it)
-        }
-    }
+    fun deleteDumbAction(dumbAction: DumbAction) =
+        dumbEditionRepository.deleteDumbAction(dumbAction)
 }

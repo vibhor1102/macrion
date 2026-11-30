@@ -134,18 +134,18 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
 
     @Composable private fun Content() {
         val sourceItems = viewModel.dumbActionsDetails.collectAsStateWithLifecycle(null).value
-        var displayedItems by remember { mutableStateOf(emptyList<DumbActionDetails>()) }
-        var isReordering by remember { mutableStateOf(false) }
+        var draggedItems by remember { mutableStateOf<List<DumbActionDetails>?>(null) }
+        val displayedItems = draggedItems ?: sourceItems.orEmpty()
         val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
-        if (!isReordering && sourceItems != null && displayedItems != sourceItems) {
-            displayedItems = sourceItems
-        }
-
-        LaunchedEffect(sourceItems) { if (!isReordering) displayedItems = sourceItems ?: emptyList() }
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val reorderState = rememberReorderableLazyListState(listState) { from, to ->
-            displayedItems = displayedItems.toMutableList().apply { add(to.index, removeAt(from.index)) }
+            val current = draggedItems ?: return@rememberReorderableLazyListState
+            val fromIndex = current.indexOfFirst { it.listKey() == from.key }
+            val toIndex = current.indexOfFirst { it.listKey() == to.key }
+            if (fromIndex in current.indices && toIndex in current.indices && fromIndex != toIndex) {
+                draggedItems = current.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+            }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
             when {
@@ -159,11 +159,10 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
                     }
                 }
                 else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                    items(displayedItems.ifEmpty { sourceItems }, key = { it.action.id.databaseId.takeIf { id -> id != 0L } ?: -requireNotNull(it.action.id.tempId) }) { item ->
-                        val key = item.action.id.databaseId.takeIf { it != 0L } ?: -requireNotNull(item.action.id.tempId)
+                    items(displayedItems, key = { it.listKey() }) { item ->
                         ReorderableItem(
                             state = reorderState,
-                            key = key,
+                            key = item.listKey(),
                         ) { dragging ->
                             DumbActionListItem(
                                 details = item,
@@ -171,9 +170,12 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
                                 reorderHandleModifier = Modifier.draggableHandle(
                                     onDragStarted = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                        isReordering = true
+                                        draggedItems = displayedItems
                                     },
-                                    onDragStopped = { viewModel.updateDumbActionOrder(displayedItems); isReordering = false },
+                                    onDragStopped = {
+                                        draggedItems?.let(viewModel::updateDumbActionOrder)
+                                        draggedItems = null
+                                    },
                                     dragGestureDetector = io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DualDragGestureDetector,
                                 ).clearAndSetSemantics { },
                                 isBeingDragged = dragging,
@@ -187,3 +189,6 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
         }
     }
 }
+
+private fun DumbActionDetails.listKey(): Long =
+    action.id.databaseId.takeIf { it != 0L } ?: -requireNotNull(action.id.tempId)

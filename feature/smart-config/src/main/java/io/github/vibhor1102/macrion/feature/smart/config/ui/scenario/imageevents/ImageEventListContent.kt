@@ -137,14 +137,11 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             val draft by viewModel.listState.collectAsStateWithLifecycle(null)
             val sourceItems = draft?.events
             val folders = draft?.folders.orEmpty()
-            var dragActive by remember { mutableStateOf(false) }
-            var pendingEvents by remember { mutableStateOf<List<ScreenEvent>?>(null) }
-            var pendingFolders by remember {
-                mutableStateOf<List<io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder>?>(null)
-            }
             val storedCollapsedFolders by viewModel.collapsedFolders.collectAsStateWithLifecycle()
             val collapsedFolders = storedCollapsedFolders ?: return@CompositionLocalProvider
-            var reorderedVisibleItems by remember { mutableStateOf<List<ScenarioListItem>?>(null) }
+            var dragOrigin by remember { mutableStateOf<List<ScenarioListItem>?>(null) }
+            var draggedItems by remember { mutableStateOf<List<ScenarioListItem>?>(null) }
+            var committedPreview by remember { mutableStateOf<LayoutPreview?>(null) }
 
             // Dialog states
             var showNewFolderDialog by remember { mutableStateOf(false) }
@@ -171,43 +168,42 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 ScenarioFolderReorderHelper.buildVisibleItems(sourceItems ?: emptyList(), folders, collapsedFolders)
             }
 
-            val itemsToDisplay = reorderedVisibleItems ?: visibleItems
+            val preview = committedPreview?.takeIf { it.source === draft && it.collapsedFolders == collapsedFolders }
+            val itemsToDisplay = draggedItems ?: preview?.items ?: visibleItems
             val lazyListState = rememberLazyListState()
 
             val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
-                val current = reorderedVisibleItems ?: visibleItems
-                reorderedVisibleItems = ScenarioFolderReorderHelper.moveItem(
+                val current = draggedItems ?: return@rememberReorderableLazyListState
+                draggedItems = ScenarioFolderReorderHelper.moveItem(
                     current, current.indexOfFirst { it.key == from.key }, current.indexOfFirst { it.key == to.key },
                 )
             }
 
-            LaunchedEffect(sourceItems, folders, collapsedFolders, dragActive, pendingEvents, pendingFolders) {
-                val expectedEvents = pendingEvents
-                if (!dragActive && (expectedEvents == null ||
-                    (sourceItems?.map { it.event } == expectedEvents && folders == pendingFolders))) {
-                    reorderedVisibleItems = null
-                    pendingEvents = null
-                    pendingFolders = null
+            LaunchedEffect(draft, collapsedFolders) {
+                if (committedPreview?.source !== draft || committedPreview?.collapsedFolders != collapsedFolders) {
+                    committedPreview = null
                 }
             }
 
             val onDragStarted: (androidx.compose.ui.geometry.Offset) -> Unit = {
-                dragActive = true
+                dragOrigin = itemsToDisplay
+                draggedItems = itemsToDisplay
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
             }
 
-            fun commitLayout(items: List<ScenarioListItem>) {
-                val source = sourceItems.orEmpty()
-                reorderedVisibleItems = items
-                pendingEvents = ScenarioFolderReorderHelper.reconstructEvents(items, source)
-                    .mapIndexed { index, event -> event.copy(priority = index) }
-                pendingFolders = ScenarioFolderReorderHelper.reconstructFolders(items, source)
-                viewModel.updateLayout(items, source)
+            fun commitLayout(original: List<ScenarioListItem>, items: List<ScenarioListItem>) {
+                if (original.map { it.key } == items.map { it.key }) return
+                committedPreview = if (viewModel.updateLayout(original, items)) {
+                    LayoutPreview(draft, collapsedFolders, items)
+                } else null
             }
 
             val onDragStopped: () -> Unit = {
-                reorderedVisibleItems?.let { commitLayout(it) }
-                dragActive = false
+                val original = dragOrigin
+                val items = draggedItems
+                if (original != null && items != null) commitLayout(original, items)
+                dragOrigin = null
+                draggedItems = null
             }
 
             val allFolderNames = remember(sourceItems, folders) {
@@ -340,7 +336,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                             onMoveEvent = { fromIdx, toIdx ->
                                                 val current = itemsToDisplay
                                                 val updated = ScenarioFolderReorderHelper.moveItem(current, fromIdx, toIdx)
-                                                commitLayout(updated)
+                                                commitLayout(current, updated)
                                             },
                                             context = context,
                                         )
@@ -740,3 +736,9 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
  */
 private fun io.github.vibhor1102.macrion.core.base.identifier.Identifier.toLazyListKey(): Long =
     if (databaseId != 0L) databaseId else -requireNotNull(tempId)
+
+private data class LayoutPreview(
+    val source: ImageEventListState?,
+    val collapsedFolders: Set<String>,
+    val items: List<ScenarioListItem>,
+)

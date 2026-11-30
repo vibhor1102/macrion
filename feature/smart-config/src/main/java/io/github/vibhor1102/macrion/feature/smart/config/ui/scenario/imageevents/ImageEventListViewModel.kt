@@ -92,18 +92,20 @@ class ImageEventListViewModel @Inject constructor(
     /** Drop all changes made to the currently edited event. */
     fun dismissEditedEvent() = editionRepository.stopEventEdition()
 
-    /** Update the priority of the events in the scenario. */
-    fun updateEventsPriority(uiEvents: List<UiImageEvent>) =
-        editionRepository.updateImageEventsOrder(
-            uiEvents.map { it.event }
-        )
+    /** Store events and header positions in the scenario draft. Save persists both together. */
+    fun updateLayout(original: List<ScenarioListItem>, moved: List<ScenarioListItem>): Boolean {
+        val scenario = editionRepository.editionState.getScenario() ?: return false
+        val collapsed = _collapsedFolders.value ?: return false
+        val currentEvents = editionRepository.getScreenEvents()
+        val layout = ScenarioFolderReorderHelper.applyLayout(
+            original, moved, currentEvents.map { it.toUiImageEvent(inError = !it.isComplete()) },
+            scenario.folders, collapsed,
+        ) ?: return false
+        if (layout.events == currentEvents && layout.folders == scenario.folders) return false
 
-    /** Store events and header positions in the scenario draft; Save persists both together. */
-    fun updateLayout(items: List<ScenarioListItem>, source: List<UiImageEvent>) {
-        val events = ScenarioFolderReorderHelper.reconstructEvents(items, source)
-        val folders = ScenarioFolderReorderHelper.reconstructFolders(items, source)
-        editionRepository.updateImageEventsOrder(events)
-        updateFolders(folders)
+        editionRepository.updateImageEventsOrder(layout.events)
+        updateFolders(layout.folders)
+        return true
     }
 
     fun createFolder(name: String) {

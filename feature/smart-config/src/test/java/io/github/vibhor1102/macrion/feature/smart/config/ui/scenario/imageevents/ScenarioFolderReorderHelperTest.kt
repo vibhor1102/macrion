@@ -34,6 +34,39 @@ class ScenarioFolderReorderHelperTest {
     }
 
     @Test
+    fun aDropAppliesFolderMembershipToTheCurrentEventValues() {
+        val ungrouped = createTestEvent(1, "Before edit")
+        val grouped = createTestEvent(2, "Existing member", "Group")
+        val folders = listOf(ScenarioFolder("Group", 1))
+        val original = ScenarioFolderReorderHelper.buildVisibleItems(
+            listOf(ungrouped, grouped).map { it.toUiImageEvent(false) }, folders, emptySet(),
+        )
+        val moved = ScenarioFolderReorderHelper.moveItem(original, 0, 2)
+        val current = listOf(ungrouped.copy(name = "Current name", enabledOnStart = false), grouped)
+        val layout = checkNotNull(ScenarioFolderReorderHelper.applyLayout(
+            original, moved, current.map { it.toUiImageEvent(false) }, folders, emptySet(),
+        ))
+
+        assertEquals(listOf("Existing member", "Current name"), layout.events.map { it.name })
+        assertEquals(listOf("Group", "Group"), layout.events.map { it.folder })
+        assertEquals(listOf(0, 1), layout.events.map { it.priority })
+        assertEquals(false, layout.events.last().enabledOnStart)
+        assertEquals(listOf(ScenarioFolder("Group", 0)), layout.folders)
+    }
+
+    @Test
+    fun aDropIsRejectedWhenAnEventOrFolderWasRemovedDuringTheDrag() {
+        val first = createTestEvent(1, "First").toUiImageEvent(false)
+        val second = createTestEvent(2, "Second").toUiImageEvent(false)
+        val folders = listOf(ScenarioFolder("Empty", 2))
+        val original = ScenarioFolderReorderHelper.buildVisibleItems(listOf(first, second), folders, emptySet())
+        val moved = ScenarioFolderReorderHelper.moveItem(original, 0, 1)
+
+        assertNull(ScenarioFolderReorderHelper.applyLayout(original, moved, listOf(first), folders, emptySet()))
+        assertNull(ScenarioFolderReorderHelper.applyLayout(original, moved, listOf(first, second), emptyList(), emptySet()))
+    }
+
+    @Test
     fun `buildVisibleItems correctly structures ungrouped and expanded folder items`() {
         val events = listOf(
             createTestEvent(1, "Event 1", null),

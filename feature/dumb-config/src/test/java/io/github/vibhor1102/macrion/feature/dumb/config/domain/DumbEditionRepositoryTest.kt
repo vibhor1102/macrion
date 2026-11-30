@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.feature.dumb.config.domain
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,26 @@ import org.robolectric.annotation.Config
 @Config(sdk = [29])
 class DumbEditionRepositoryTest {
     private val original = DumbScenario(Identifier(databaseId = 1), "Original", emptyList(), 1, false, 1, true, false)
+
+    @Test
+    fun reorderUsesTheCurrentActionsAndIgnoresAnOrderWithRemovedIds() = runTest {
+        val first = DumbAction.DumbPause(Identifier(databaseId = 11), original.id, "Wait", pauseDurationMs = 1_000)
+        val second = DumbAction.DumbPause(Identifier(databaseId = 12), original.id, "Other Wait", pauseDurationMs = 2_000)
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(original.copy(dumbActions = listOf(first, second)))
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+        val changed = first.copy(name = "Edited", pauseDurationMs = 3_000)
+        edition.updateDumbAction(changed)
+
+        val order = listOf(second.id, first.id)
+        edition.reorderDumbActions(order)
+        assertEquals(listOf(second, changed.copy(priority = 1)), edition.editedDumbScenario.value?.dumbActions)
+
+        edition.deleteDumbAction(second)
+        edition.reorderDumbActions(order)
+        assertEquals(listOf(changed), edition.editedDumbScenario.value?.dumbActions)
+    }
 
     @Test
     fun aWithdrawnOpenRequestDoesNotReplaceTheCurrentDraft() = runTest {
