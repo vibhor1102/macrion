@@ -1,8 +1,12 @@
 package io.github.vibhor1102.macrion.feature.backup.data.base
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -69,6 +73,39 @@ class StagedImportFilesTests {
             assertEquals(listOf("already-used.png"), destination.listFiles()?.map { it.name })
             assertArrayEquals(byteArrayOf(2), destination.resolve("already-used.png").readBytes())
         }
+    }
+
+    @Test
+    fun cancellationAfterPublishingAnImageRollsBackTheNewFileAndKeepsReusedImages() {
+        val staging = temporaryFolder.newFolder("staging")
+        val destination = temporaryFolder.newFolder("destination")
+        val original = byteArrayOf(9)
+        staging.resolve("shared.png").writeBytes(original)
+        destination.resolve("shared.png").writeBytes(original)
+        staging.resolve("copied.png").writeBytes(byteArrayOf(2))
+        staging.resolve("remaining.png").writeBytes(byteArrayOf(3))
+        val job = Job()
+        val paths = listOf("shared.png", "copied.png", "remaining.png")
+        val cancellablePaths = object : Collection<String> by paths {
+            override fun iterator(): Iterator<String> {
+                val iterator = paths.iterator()
+                return object : Iterator<String> by iterator {
+                    override fun next(): String = iterator.next().also { path ->
+                        if (path == "remaining.png") {
+                            assertTrue(destination.resolve("copied.png").exists())
+                            job.cancel()
+                        }
+                    }
+                }
+            }
+        }
+
+        assertThrows(CancellationException::class.java) {
+            commitStagedFiles(staging, destination, cancellablePaths, job)
+        }
+
+        assertEquals(listOf("shared.png"), destination.list()?.toList())
+        assertArrayEquals(original, destination.resolve("shared.png").readBytes())
     }
 
     @Test(expected = IOException::class)

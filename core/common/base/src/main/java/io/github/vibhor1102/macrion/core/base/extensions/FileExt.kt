@@ -58,7 +58,7 @@ private fun File.safeExists(): Boolean =
     }
 
 /** Compare complete file contents using bounded buffers. */
-fun File.hasSameContents(other: File): Boolean {
+fun File.hasSameContents(other: File, checkActive: () -> Unit = {}): Boolean {
     var remaining = length()
     if (!other.isFile || remaining != other.length()) return false
 
@@ -67,6 +67,7 @@ fun File.hasSameContents(other: File): Boolean {
             val leftBuffer = ByteArray(DEFAULT_BUFFER_SIZE)
             val rightBuffer = ByteArray(DEFAULT_BUFFER_SIZE)
             while (remaining > 0) {
+                checkActive()
                 val count = minOf(remaining, leftBuffer.size.toLong()).toInt()
                 left.readFully(leftBuffer, 0, count)
                 right.readFully(rightBuffer, 0, count)
@@ -75,6 +76,7 @@ fun File.hasSameContents(other: File): Boolean {
                 }
                 remaining -= count
             }
+            checkActive()
             return left.read() == -1 && right.read() == -1
         }
     }

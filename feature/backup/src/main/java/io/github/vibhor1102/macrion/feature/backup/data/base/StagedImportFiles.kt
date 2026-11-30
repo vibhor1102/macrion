@@ -1,9 +1,14 @@
 package io.github.vibhor1102.macrion.feature.backup.data.base
 
 import io.github.vibhor1102.macrion.core.base.extensions.hasSameContents
+import io.github.vibhor1102.macrion.core.base.extensions.safeDelete
 import io.github.vibhor1102.macrion.core.bitmaps.CONDITION_FILE_PREFIX
+import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 
 internal data class PublishedConditionImages(
@@ -17,12 +22,14 @@ internal fun commitStagedFiles(
     stagingDir: File,
     destinationDir: File,
     referencedPaths: Collection<String>,
+    context: CoroutineContext = EmptyCoroutineContext,
 ): PublishedConditionImages {
     val createdFiles = mutableListOf<File>()
     val renamedPaths = mutableMapOf<String, String>()
 
     try {
         referencedPaths.forEach { path ->
+            context.ensureActive()
             val stagedFile = resolveContainedFile(stagingDir, path)
             val preferredDestination = resolveContainedFile(destinationDir, path)
             if (!stagedFile.isFile) {
@@ -30,18 +37,19 @@ internal fun commitStagedFiles(
             }
             val destinationFile = when {
                 preferredDestination.createNewFile() -> preferredDestination
-                stagedFile.hasSameContents(preferredDestination) -> return@forEach
+                stagedFile.hasSameContents(preferredDestination, context::ensureActive) -> return@forEach
                 else -> destinationDir.reserveConditionImage(stagedFile.extension).also {
                     renamedPaths[path] = it.name
                 }
             }
             createdFiles.add(destinationFile)
-            stagedFile.inputStream().use { input ->
+            stagedFile.inputStream().checkingCancellation(context).use { input ->
                 destinationFile.outputStream().use { output -> input.copyTo(output) }
             }
         }
+        context.ensureActive()
     } catch (error: Exception) {
-        createdFiles.forEach(File::delete)
+        createdFiles.forEach(File::safeDelete)
         throw error
     }
     return PublishedConditionImages(renamedPaths, createdFiles.map(File::getName))

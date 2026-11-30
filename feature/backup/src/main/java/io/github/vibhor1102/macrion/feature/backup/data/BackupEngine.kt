@@ -209,8 +209,9 @@ internal class BackupEngine(
                 importSmartDataSource.verifyExtractedScenarios(screenSize)
                 coroutineContext.ensureActive()
                 conditionImageWrites.withLock {
-                    val publication = importSmartDataSource.publishVerifiedImages(appDataDir)
+                    val publication = importSmartDataSource.publishVerifiedImages(appDataDir, coroutineContext)
                     createdImagePaths = publication.createdImagePaths
+                    coroutineContext.ensureActive()
                     Log.i(TAG, "Inserting extracted scenarios into database")
                     progress.onCompleted(
                         importDumbDataSource.validBackups,
@@ -236,10 +237,17 @@ internal class BackupEngine(
                 Log.e(TAG, "Error while loading backup archive, file path is null", npEx)
                 progress.onError(BackupError.GENERIC)
             } finally {
-                importStagingDir.deleteRecursively()
                 // The repository checks Room under the same lock. Re-enter it only after import leaves it.
-                if (createdImagePaths.isNotEmpty()) withContext(NonCancellable) {
-                    discardUnreferencedImages(createdImagePaths)
+                try {
+                    if (createdImagePaths.isNotEmpty()) withContext(NonCancellable) {
+                        discardUnreferencedImages(createdImagePaths)
+                    }
+                } finally {
+                    try {
+                        if (!importStagingDir.deleteRecursively()) Log.w(TAG, "Could not remove backup staging files")
+                    } catch (error: SecurityException) {
+                        Log.w(TAG, "Could not remove backup staging files", error)
+                    }
                 }
             }
         }

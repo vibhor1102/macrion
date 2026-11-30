@@ -43,6 +43,8 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.StagedConditionImag
 
 import java.io.File
 import java.util.zip.ZipInputStream
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 internal class SmartBackupDataSource(
     private val appDataDir: File,
@@ -169,14 +171,17 @@ internal class SmartBackupDataSource(
     }
 
     /** Publish only assets referenced by scenarios which passed verification. */
-    fun publishVerifiedImages(destinationDir: File): PublishedSmartScenarios {
+    fun publishVerifiedImages(
+        destinationDir: File,
+        context: CoroutineContext = EmptyCoroutineContext,
+    ): PublishedSmartScenarios {
         val referencedPaths = validBackups
             .flatMap { scenario -> scenario.events }
             .flatMap { event -> event.conditions }
             .filter { condition -> condition.type == ConditionType.ON_IMAGE_DETECTED }
             .mapNotNull(ConditionEntity::path)
             .toSet()
-        val publication = commitStagedFiles(appDataDir, destinationDir, referencedPaths)
+        val publication = commitStagedFiles(appDataDir, destinationDir, referencedPaths, context)
         val scenarios = if (publication.renamedPaths.isEmpty()) validBackups else validBackups.map { scenario ->
             scenario.mapConditionPaths { path -> publication.renamedPaths[path] ?: path }
         }
