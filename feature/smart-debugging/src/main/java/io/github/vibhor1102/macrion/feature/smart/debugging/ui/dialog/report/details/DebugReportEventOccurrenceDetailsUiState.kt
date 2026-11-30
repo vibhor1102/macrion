@@ -16,6 +16,10 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.details
 
-data class DebugReportEventOccurrenceUiState(
-    val dialogTitle: String,
-)
+import io.github.vibhor1102.macrion.core.domain.model.event.Event
+
+sealed interface DebugReportEventOccurrenceUiState {
+    data object Loading : DebugReportEventOccurrenceUiState
+    data object Unavailable : DebugReportEventOccurrenceUiState
+    data class Available(val event: Event) : DebugReportEventOccurrenceUiState
+}

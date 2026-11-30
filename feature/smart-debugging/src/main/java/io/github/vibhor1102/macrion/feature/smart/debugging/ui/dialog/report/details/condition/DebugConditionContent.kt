@@ -29,6 +29,9 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.di.DebuggingViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportFastScroller
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportLoading
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportEmptyMessage
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.details.DebugReportEventOccurrenceUiState
+import kotlinx.coroutines.flow.StateFlow
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.adapter.ReportKeyValueCard
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.adapter.ReportTriggerConditionCard
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.details.condition.adapter.ScreenConditionResultRow
@@ -40,7 +43,7 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.pre
 
 class DebugConditionContent(
     appContext: Context,
-    private val scenarioId: Long,
+    private val eventState: StateFlow<DebugReportEventOccurrenceUiState>,
     private val eventOccurrence: DebugReportEventOccurrence,
 ) : NavBarDialogContent(appContext) {
     private val viewModel: DebugConditionContentViewModel by viewModels(
@@ -48,7 +51,6 @@ class DebugConditionContent(
         creator = { debugConditionContentViewModel() },
     )
     override fun onCreateView(container: ViewGroup): ViewGroup {
-        viewModel.setOccurrence(scenarioId, eventOccurrence)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@DebugConditionContent.Content() } }
@@ -57,13 +59,16 @@ class DebugConditionContent(
     override fun onViewCreated() = Unit
 
     @Composable private fun Content() {
-        val state = viewModel.uiState.collectAsStateWithLifecycle().value
+        val state = eventState.collectAsStateWithLifecycle().value
         var previewData by remember { mutableStateOf<ConditionPreviewData?>(null) }
         Box(Modifier.fillMaxSize()) {
             when (state) {
-                DebugConditionContentUiState.Loading -> ReportLoading()
-                is DebugConditionContentUiState.Available -> ConditionOccurrenceList(
-                    items = state.items,
+                DebugReportEventOccurrenceUiState.Loading -> ReportLoading()
+                DebugReportEventOccurrenceUiState.Unavailable -> ReportEmptyMessage(
+                    stringResource(R.string.title_condition_performance_unavailable),
+                )
+                is DebugReportEventOccurrenceUiState.Available -> ConditionOccurrenceList(
+                    items = remember(state.event, eventOccurrence) { viewModel.getItems(state.event, eventOccurrence) },
                     bitmapProvider = viewModel::loadConditionBitmap,
                     onThumbnailClick = { screenItem, bitmap, bitmapFailed ->
                         previewData = ConditionPreviewData(screenItem.condition, bitmap, bitmapFailed)

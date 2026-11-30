@@ -20,14 +20,6 @@ import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 
-sealed interface DebugConditionContentUiState {
-
-    data object Loading : DebugConditionContentUiState
-    data class Available(
-        val items: List<EventOccurrenceItem>,
-    ) : DebugConditionContentUiState
-}
-
 sealed interface EventOccurrenceItem {
 
     data class Header(

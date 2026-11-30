@@ -101,19 +101,17 @@ class DebugReportEventOccurrenceDetailsDialog(
         when (navItemId) {
             R.id.page_conditions -> DebugConditionContent(
                 appContext = context.applicationContext,
-                scenarioId = scenarioId,
+                eventState = viewModel.uiState,
                 eventOccurrence = eventOccurrence,
             )
 
             R.id.page_events_state -> DebugEventsStateContent(
                 appContext = context.applicationContext,
-                scenarioId = scenarioId,
                 eventOccurrence = eventOccurrence,
             )
 
             R.id.page_counters -> DebugCounterStateContent(
                 appContext = context.applicationContext,
-                scenarioId = scenarioId,
                 eventOccurrence = eventOccurrence,
             )
 
@@ -142,9 +140,10 @@ class DebugReportEventOccurrenceDetailsDialog(
         }
     }
 
-    private fun updateUiState(uiState: DebugReportEventOccurrenceUiState?) {
-        uiState ?: return
-        topBarBinding.setTitle(uiState.dialogTitle)
+    private fun updateUiState(uiState: DebugReportEventOccurrenceUiState) {
+        if (uiState is DebugReportEventOccurrenceUiState.Available) {
+            topBarBinding.setTitle(uiState.event.name)
+        }
     }
 }
 

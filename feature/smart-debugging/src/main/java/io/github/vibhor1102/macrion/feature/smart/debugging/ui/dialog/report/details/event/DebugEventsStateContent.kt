@@ -29,7 +29,6 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ada
 
 class DebugEventsStateContent(
     appContext: Context,
-    private val scenarioId: Long,
     private val eventOccurrence: DebugReportEventOccurrence,
 ) : NavBarDialogContent(appContext) {
     private val viewModel: DebugEventsStateContentViewModel by viewModels(
@@ -37,7 +36,7 @@ class DebugEventsStateContent(
         creator = { debugEventStateContentViewModel() },
     )
     override fun onCreateView(container: ViewGroup): ViewGroup {
-        viewModel.setOccurrence(scenarioId, eventOccurrence)
+        viewModel.setOccurrence(eventOccurrence)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@DebugEventsStateContent.Content() } }

@@ -19,14 +19,11 @@ package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.de
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
-import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugOccurrenceAllScreenEventStateUseCase
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugOccurrenceAllTriggerEventStateUseCase
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
-import io.github.vibhor1102.macrion.feature.smart.debugging.utils.findWithId
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -38,30 +35,26 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebugEventsStateContentViewModel @Inject constructor(
-    private val smartRepository: IRepository,
     private val getAllImgEvtStateUseCase: GetDebugOccurrenceAllScreenEventStateUseCase,
     private val getAllTrigEvtStateUseCase: GetDebugOccurrenceAllTriggerEventStateUseCase,
 ) : ViewModel() {
 
-    private val eventOccurrence: MutableStateFlow<Pair<Event?, DebugReportEventOccurrence?>> =
-        MutableStateFlow(Pair(null, null))
+    private val eventOccurrence = MutableStateFlow<DebugReportEventOccurrence?>(null)
 
 
     private val imageEventsState: Flow<List<DebugEventStateItem.EventState>?> = eventOccurrence
-        .flatMapLatest { (event, occurrence) ->
-            if (event == null || occurrence == null) flowOf(null)
+        .flatMapLatest { occurrence ->
+            if (occurrence == null) flowOf(null)
             else getAllImgEvtStateUseCase(occurrence).map { states -> states.toUiItems() }
         }
 
     private val triggerEventsState: Flow<List<DebugEventStateItem.EventState>?> = eventOccurrence
-        .flatMapLatest { (event, occurrence) ->
-            if (event == null || occurrence == null) flowOf(null)
+        .flatMapLatest { occurrence ->
+            if (occurrence == null) flowOf(null)
             else getAllTrigEvtStateUseCase(occurrence).map { states -> states.toUiItems() }
         }
 
@@ -83,15 +76,8 @@ class DebugEventsStateContentViewModel @Inject constructor(
         )
 
 
-    fun setOccurrence(scenarioId: Long, occurrence: DebugReportEventOccurrence) {
-        viewModelScope.launch {
-            val event = when (occurrence) {
-                is DebugReportEventOccurrence.ScreenEvent -> smartRepository.getScreenEvents(scenarioId)
-                is DebugReportEventOccurrence.TriggerEvent -> smartRepository.getTriggerEvents(scenarioId)
-            }.findWithId(occurrence.eventId) ?: return@launch
-
-            eventOccurrence.update { event to occurrence }
-        }
+    fun setOccurrence(occurrence: DebugReportEventOccurrence) {
+        eventOccurrence.value = occurrence
     }
 
     private fun List<DebugEventOccurrenceEventState>.toUiItems(): List<DebugEventStateItem.EventState> =

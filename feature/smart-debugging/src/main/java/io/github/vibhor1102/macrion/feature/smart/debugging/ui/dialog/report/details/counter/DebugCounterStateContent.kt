@@ -29,7 +29,6 @@ import io.github.vibhor1102.macrion.core.base.extensions.toNaturalString
 
 class DebugCounterStateContent(
     appContext: Context,
-    private val scenarioId: Long,
     private val eventOccurrence: DebugReportEventOccurrence,
 ) : NavBarDialogContent(appContext) {
     private val viewModel: DebugCounterStateContentViewModel by viewModels(
@@ -37,7 +36,7 @@ class DebugCounterStateContent(
         creator = { debugCounterStateContentViewModel() },
     )
     override fun onCreateView(container: ViewGroup): ViewGroup {
-        viewModel.setOccurrence(scenarioId, eventOccurrence)
+        viewModel.setOccurrence(eventOccurrence)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@DebugCounterStateContent.Content() } }

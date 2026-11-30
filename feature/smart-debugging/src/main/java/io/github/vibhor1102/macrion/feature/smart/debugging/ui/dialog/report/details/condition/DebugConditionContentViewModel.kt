@@ -20,10 +20,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
-import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.OR
@@ -43,63 +41,26 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
-import io.github.vibhor1102.macrion.feature.smart.debugging.utils.findWithId
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugDuration
 
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import io.github.vibhor1102.macrion.core.base.extensions.toNaturalString
 import javax.inject.Inject
 
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DebugConditionContentViewModel @Inject constructor(
-    @ApplicationContext context: Context,
-    private val smartRepository: IRepository,
+    @ApplicationContext private val context: Context,
     private val bitmapRepository: BitmapRepository,
 ) : ViewModel() {
 
 
-    private val eventOccurrence: MutableStateFlow<Pair<Event?, DebugReportEventOccurrence?>> =
-        MutableStateFlow(Pair(null, null))
-
-    val uiState: StateFlow<DebugConditionContentUiState> = eventOccurrence
-        .mapNotNull { (event, occurrence) ->
-            if (event == null || occurrence == null) return@mapNotNull null
-            else DebugConditionContentUiState.Available(
-                items = buildList {
-                    add(event.toHeaderItem(context))
-                    addAll(occurrence.conditionsResults.toItems(context, event))
-                },
-            )
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = DebugConditionContentUiState.Loading,
-        )
+    internal fun getItems(event: Event, occurrence: DebugReportEventOccurrence): List<EventOccurrenceItem> = buildList {
+        add(event.toHeaderItem(context))
+        addAll(occurrence.conditionsResults.toItems(context, event))
+    }
 
     suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
         bitmapRepository.getConditionBitmap(condition)
-
-
-    fun setOccurrence(scenarioId: Long, occurrence: DebugReportEventOccurrence) {
-        viewModelScope.launch {
-            val event = when (occurrence) {
-                is DebugReportEventOccurrence.ScreenEvent -> smartRepository.getScreenEvents(scenarioId)
-                is DebugReportEventOccurrence.TriggerEvent -> smartRepository.getTriggerEvents(scenarioId)
-            }.findWithId(occurrence.eventId) ?: return@launch
-
-            eventOccurrence.update { event to occurrence }
-        }
-    }
-
 
     private fun Event.toHeaderItem(context: Context): EventOccurrenceItem.Header =
         EventOccurrenceItem.Header(
