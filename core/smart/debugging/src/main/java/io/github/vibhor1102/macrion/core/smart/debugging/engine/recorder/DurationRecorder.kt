@@ -16,22 +16,20 @@
  */
 package io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder
 
+import android.os.SystemClock
+
 internal class DurationRecorder {
 
-    var startTimestampMs: Long = 0L
-        private set
+    private var startedAtMs: Long? = null
 
-    /** Start the duration measuring with now as start time. */
     fun start() {
-        startTimestampMs = System.currentTimeMillis()
+        startedAtMs = SystemClock.elapsedRealtime()
     }
 
-    /** Duration in milliseconds since [start] call. */
-    fun durationMs(): Long =
-        if (startTimestampMs == 0L) 0 else System.currentTimeMillis() - startTimestampMs
+    /** Duration in milliseconds since [start] was called, or zero after [reset]. */
+    fun durationMs(): Long = startedAtMs?.let { SystemClock.elapsedRealtime() - it } ?: 0L
 
-    /** Reset the duration measuring. [startTimestampMs] & [durationMs] will be set to 0. */
     fun reset() {
-        startTimestampMs = 0
+        startedAtMs = null
     }
 }

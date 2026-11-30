@@ -19,15 +19,16 @@ package io.github.vibhor1102.macrion.core.base.workarounds
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Build
+import android.os.SystemClock
 
 // On Pixel devices on Android 15, the InputDispatcher can mess up and block all touch input
-// Google tacker issue: https://issuetracker.google.com/issues/384188031
+// Google tracker issue: https://issuetracker.google.com/issues/384188031
 // A workaround is to inject a multi tap to unblock to InputDispatcher
 
 fun isImpactedByInputBlock(): Boolean =
     Build.VERSION.SDK_INT == Build.VERSION_CODES.VANILLA_ICE_CREAM
             && Build.BRAND == GOOGLE_DEVICE_BRAND
-            && Build.MODEL.lowercase().contains(GOGGLE_MODE_PIXEL)
+            && Build.MODEL.lowercase().contains(GOOGLE_MODEL_PIXEL)
 
 
 fun GestureDescription.Builder.buildUnblockGesture(): GestureDescription =
@@ -46,10 +47,10 @@ private fun createUnblockClickStroke(posX: Float, posY: Float): GestureDescripti
 
 class UnblockGestureScheduler {
 
-    private var lastUnblockTimeMs = System.currentTimeMillis()
+    private var lastUnblockTimeMs = SystemClock.elapsedRealtime()
 
     fun shouldTrigger(): Boolean {
-        val currentTime = System.currentTimeMillis()
+        val currentTime = SystemClock.elapsedRealtime()
         if (currentTime >= (lastUnblockTimeMs + UNBLOCK_GESTURE_DELAY_MS)) {
             lastUnblockTimeMs = currentTime
             return true
@@ -60,6 +61,6 @@ class UnblockGestureScheduler {
 }
 
 private const val GOOGLE_DEVICE_BRAND = "google"
-private const val GOGGLE_MODE_PIXEL = "pixel"
+private const val GOOGLE_MODEL_PIXEL = "pixel"
 
 private const val UNBLOCK_GESTURE_DELAY_MS = 10000L

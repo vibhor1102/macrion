@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.core.common.tutorial.impl.engine.subject
 
+import android.os.SystemClock
 import android.util.Log
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialSubjectController
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.tutorial.subject.TutorialSubject
@@ -42,7 +43,7 @@ internal class TimingGameEngine @Inject constructor(
             return
         }
 
-        lastClickTimestamp = System.currentTimeMillis()
+        lastClickTimestamp = SystemClock.elapsedRealtime()
         _state.update { old ->
             old.copy(
                 isStarted = true,
@@ -59,7 +60,7 @@ internal class TimingGameEngine @Inject constructor(
         if (!previousGameState.isStarted || previousGameState.isWon != null) return
 
         val previousTimestampMs = lastClickTimestamp ?: return
-        val newTimestampMs = System.currentTimeMillis()
+        val newTimestampMs = SystemClock.elapsedRealtime()
         lastClickTimestamp = newTimestampMs
 
         val diffMs = game.frequencyMs - (newTimestampMs - previousTimestampMs)
