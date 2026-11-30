@@ -22,6 +22,8 @@ internal sealed class OverlayNavigationRequest {
 
     data object NavigateUp : OverlayNavigationRequest()
 
+    data class BackFrom(val overlay: Overlay) : OverlayNavigationRequest()
+
     data class NavigateTo(
         val overlay: Overlay,
         val hideCurrent: Boolean = false,

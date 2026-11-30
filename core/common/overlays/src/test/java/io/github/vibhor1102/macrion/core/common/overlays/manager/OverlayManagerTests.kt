@@ -209,6 +209,46 @@ class OverlayManagerTests {
         Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay3))
     }
 
+    @Test fun aSecondBackFromAClosingOverlayCannotPopItsParent() {
+        mockOverlay1.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+        mockOverlay2.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay2)
+        val dismissal = argumentCaptor<((Context, Overlay) -> Unit)?>()
+        Mockito.verify(mockOverlay2).create(anyNotNull(), dismissal.capture())
+
+        Assert.assertTrue(overlayManager.navigateBackFrom(mockContext, mockOverlay2))
+        Assert.assertTrue(overlayManager.navigateBackFrom(mockContext, mockOverlay2))
+        dismissal.value?.invoke(mockContext, mockOverlay2)
+
+        Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay1))
+        Mockito.verify(mockOverlay1, Mockito.never()).destroy()
+        Assert.assertFalse(overlayManager.navigateBackFrom(mockContext, mockOverlay2))
+    }
+
+    @Test fun aParentCanQueueItsBackWhileItsChildIsClosing() {
+        mockOverlay1.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+        mockOverlay2.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay2)
+        mockOverlay2.setupDismissMock()
+        mockOverlay3.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay3)
+        val dismissal = argumentCaptor<((Context, Overlay) -> Unit)?>()
+        Mockito.verify(mockOverlay3).create(anyNotNull(), dismissal.capture())
+
+        // A callback from an open child cannot close an overlay underneath it.
+        Assert.assertTrue(overlayManager.navigateBackFrom(mockContext, mockOverlay2))
+        Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay3))
+
+        Assert.assertTrue(overlayManager.navigateBackFrom(mockContext, mockOverlay3))
+        Assert.assertTrue(overlayManager.navigateBackFrom(mockContext, mockOverlay2))
+        dismissal.value?.invoke(mockContext, mockOverlay3)
+
+        Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay1))
+        Mockito.verify(mockOverlay2).destroy()
+    }
+
     @Test fun anOverlayLosesOwnershipAsSoonAsTeardownStarts() {
         mockOverlay1.withLifecycle()
         overlayManager.navigateTo(mockContext, mockOverlay1)

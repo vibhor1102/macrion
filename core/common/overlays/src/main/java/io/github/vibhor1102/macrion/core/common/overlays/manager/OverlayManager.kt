@@ -179,6 +179,14 @@ class OverlayManager @Inject internal constructor(
         return true
     }
 
+    /** Close this overlay if it still owns the top when its Back request runs. */
+    internal fun navigateBackFrom(context: Context, overlay: Overlay): Boolean {
+        if (!overlayBackStack.contains(overlay)) return false
+        overlayNavigationRequestStack.push(OverlayNavigationRequest.BackFrom(overlay))
+        if (isNavigating.value == null) executeNextNavigationRequest(context)
+        return true
+    }
+
     /** Destroys all overlays on the back stack. */
     fun closeAll(context: Context) {
         if (topOverlay == null && overlayBackStack.isEmpty()) return
@@ -191,8 +199,11 @@ class OverlayManager @Inject internal constructor(
         topOverlay?.destroy()
         topOverlay = null
         topOverlaySavedState = null
-        val pendingDismissals = overlayBackStack.size -
-            if (isNavigating.value == OverlayNavigationRequest.NavigateUp) 1 else 0
+        val dismissingTop = when (isNavigating.value) {
+            OverlayNavigationRequest.NavigateUp, is OverlayNavigationRequest.BackFrom -> true
+            else -> false
+        }
+        val pendingDismissals = overlayBackStack.size - if (dismissingTop) 1 else 0
         repeat(pendingDismissals) {
             overlayNavigationRequestStack.push(OverlayNavigationRequest.NavigateUp)
         }
@@ -371,6 +382,10 @@ class OverlayManager @Inject internal constructor(
         when (request) {
             is OverlayNavigationRequest.NavigateTo -> executeNavigateTo(context, request)
             OverlayNavigationRequest.NavigateUp -> executeNavigateUp(context)
+            is OverlayNavigationRequest.BackFrom -> {
+                if (overlayBackStack.top === request.overlay) executeNavigateUp(context)
+                else executeNextNavigationRequest(context)
+            }
             null -> onNavigationCompleted()
         }
     }

@@ -37,7 +37,7 @@ class RequestNotificationPermissionActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_REQUEST_ID = "starterRequestId"
-        private const val STATE_HID_OVERLAYS = "hidOverlays"
+        private const val STATE_HIDE_REQUEST_ID = "hideRequestId"
 
         internal fun getStartIntent(context: Context, requestId: String): Intent =
             Intent(context, RequestNotificationPermissionActivity::class.java)
@@ -47,12 +47,13 @@ class RequestNotificationPermissionActivity : ComponentActivity() {
 
     @Inject lateinit var permissionController: PermissionsController
     @Inject lateinit var overlayManager: OverlayManager
-    private var hidOverlays = false
+    private var hideRequestId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hideRequestId = savedInstanceState?.getString(STATE_HIDE_REQUEST_ID)
         if (!ownsRequest()) {
-            finish()
+            finishActivity()
             return
         }
         setContent {
@@ -61,9 +62,7 @@ class RequestNotificationPermissionActivity : ComponentActivity() {
             }
         }
 
-        hidOverlays = savedInstanceState?.getBoolean(STATE_HID_OVERLAYS)
-            ?: !overlayManager.isOverlayStackHidden()
-        if (hidOverlays) overlayManager.hideAll()
+        if (savedInstanceState == null) hideRequestId = overlayManager.hideAllForActivity()
         onBackPressedDispatcher.addCallback(this) { finishActivity() }
         permissionController.startPermissionsUiFlow(
             this,
@@ -75,7 +74,7 @@ class RequestNotificationPermissionActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean(STATE_HID_OVERLAYS, hidOverlays)
+        outState.putString(STATE_HIDE_REQUEST_ID, hideRequestId)
         super.onSaveInstanceState(outState)
     }
 
@@ -83,10 +82,9 @@ class RequestNotificationPermissionActivity : ComponentActivity() {
         overlayManager.ownsStarterRequest(intent.getStringExtra(EXTRA_REQUEST_ID))
 
     private fun closeStarterOverlay() {
-        if (!ownsRequest()) return
-        overlayManager.navigateUp(this)
-        if (hidOverlays) overlayManager.restoreVisibility()
-        hidOverlays = false
+        if (ownsRequest()) overlayManager.navigateUp(this)
+        hideRequestId?.let(overlayManager::restoreVisibilityForActivity)
+        hideRequestId = null
     }
 
     private fun finishActivity() {

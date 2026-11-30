@@ -45,6 +45,8 @@ An export holds the condition images from its scenario snapshot through review a
 
 The action and condition brief overlay keeps preview state and input handling in `ItemBriefOverlayView`. Both orientations use the same carousel and controls. The panel file handles their arrangement and the background fade. [Brief panel](../../core/common/overlays/src/main/java/io/github/vibhor1102/macrion/core/common/overlays/menu/implementation/brief/ItemBriefPanel.kt)
 
+Overlay Back requests carry the originating window. The navigation manager closes it only if it still owns the top when the request runs. Notification permission carries a separate visibility token through Activity recreation, so its result can release only the hide it started. [Overlay navigation manager](../../core/common/overlays/src/main/java/io/github/vibhor1102/macrion/core/common/overlays/manager/OverlayManager.kt)
+
 The floating toolbar keeps window attachment and lifecycle in `OverlayMenu`. `TuckedMenuTouchHandler` takes care of taps, docking, dragging, and the dismiss target. Its geometry uses the toolbar scale for the tab and Android display density for the dismiss target. [Tucked tab touch handler](../../core/common/overlays/src/main/java/io/github/vibhor1102/macrion/core/common/overlays/menu/TuckedMenuTouchHandler.kt)
 
 Simple editor reads, writes, and discards share a repository lock. A confirmed write that has reached the repository finishes even if its toolbar closes. The next toolbar opens its draft after the write and teardown finish. [Simple edition repository](../../feature/dumb-config/src/main/java/io/github/vibhor1102/macrion/feature/dumb/config/domain/DumbEditionRepository.kt)

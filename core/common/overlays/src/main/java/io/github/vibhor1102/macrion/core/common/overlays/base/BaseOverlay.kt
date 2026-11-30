@@ -130,7 +130,7 @@ abstract class BaseOverlay internal constructor(
     }
 
     override fun back() {
-        if (!overlayManager.navigateUp(context)) {
+        if (!overlayManager.navigateBackFrom(context, this)) {
             Log.w(TAG, "Overlay ${hashCode()} can't be removed from back stack, destroying manually...")
             destroy()
         }

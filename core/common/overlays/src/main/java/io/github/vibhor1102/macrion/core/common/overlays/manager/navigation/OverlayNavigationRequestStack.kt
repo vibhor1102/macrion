@@ -23,21 +23,19 @@ import java.io.PrintWriter
 
 internal class OverlayNavigationRequestStack : LifoStack<OverlayNavigationRequest>(), Dumpable {
 
-    override fun push(element: OverlayNavigationRequest) =
-        when(element) {
+    override fun push(element: OverlayNavigationRequest) {
+        when (element) {
             is OverlayNavigationRequest.NavigateUp -> pushNavigateUp(element)
-            is OverlayNavigationRequest.NavigateTo -> pushNavigateTo(element)
+            is OverlayNavigationRequest.NavigateTo,
+            is OverlayNavigationRequest.BackFrom -> if (!contains(element)) super.push(element)
         }
+    }
 
     private fun pushNavigateUp(request: OverlayNavigationRequest.NavigateUp) {
         when {
             isNotEmpty() && top is OverlayNavigationRequest.NavigateTo -> pop()
             else -> super.push(request)
         }
-    }
-
-    private fun pushNavigateTo(request: OverlayNavigationRequest.NavigateTo) {
-        if (!contains(request)) super.push(request)
     }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {
