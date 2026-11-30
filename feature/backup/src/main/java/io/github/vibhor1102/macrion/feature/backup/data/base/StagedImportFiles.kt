@@ -6,13 +6,18 @@ import java.io.File
 import java.io.IOException
 import kotlin.random.Random
 
-/** Promote validated images and return the paths renamed to preserve existing local files. */
+internal data class PublishedConditionImages(
+    val renamedPaths: Map<String, String>,
+    val createdPaths: List<String>,
+)
+
+/** Promote validated images and track publications separately from files reused in place. */
 @Synchronized
 internal fun commitStagedFiles(
     stagingDir: File,
     destinationDir: File,
     referencedPaths: Collection<String>,
-): Map<String, String> {
+): PublishedConditionImages {
     val createdFiles = mutableListOf<File>()
     val renamedPaths = mutableMapOf<String, String>()
 
@@ -39,7 +44,7 @@ internal fun commitStagedFiles(
         createdFiles.forEach(File::delete)
         throw error
     }
-    return renamedPaths
+    return PublishedConditionImages(renamedPaths, createdFiles.map(File::getName))
 }
 
 internal fun File.reserveConditionImage(extension: String): File {

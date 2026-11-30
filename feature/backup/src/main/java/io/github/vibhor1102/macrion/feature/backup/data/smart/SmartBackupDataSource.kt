@@ -168,19 +168,19 @@ internal class SmartBackupDataSource(
         return backup.scenario.copy(events = resolvedEvents)
     }
 
-    /** Move only assets referenced by scenarios which passed verification into live app storage. */
-    fun commitValidAdditionalFiles(destinationDir: File): List<CompleteScenario> {
+    /** Publish only assets referenced by scenarios which passed verification. */
+    fun publishVerifiedImages(destinationDir: File): PublishedSmartScenarios {
         val referencedPaths = validBackups
             .flatMap { scenario -> scenario.events }
             .flatMap { event -> event.conditions }
             .filter { condition -> condition.type == ConditionType.ON_IMAGE_DETECTED }
             .mapNotNull(ConditionEntity::path)
             .toSet()
-        val renamedPaths = commitStagedFiles(appDataDir, destinationDir, referencedPaths)
-        if (renamedPaths.isEmpty()) return validBackups
-        return validBackups.map { scenario ->
-            scenario.mapConditionPaths { path -> renamedPaths[path] ?: path }
+        val publication = commitStagedFiles(appDataDir, destinationDir, referencedPaths)
+        val scenarios = if (publication.renamedPaths.isEmpty()) validBackups else validBackups.map { scenario ->
+            scenario.mapConditionPaths { path -> publication.renamedPaths[path] ?: path }
         }
+        return PublishedSmartScenarios(scenarios, publication.createdPaths)
     }
 
     private fun ConditionEntity.isScreenCondition(): Boolean =
@@ -207,6 +207,11 @@ internal class SmartBackupDataSource(
             ConditionType.ON_TEXT_DETECTED -> false
         }
 }
+
+internal data class PublishedSmartScenarios(
+    val scenarios: List<CompleteScenario>,
+    val createdImagePaths: List<String>,
+)
 
 internal fun CompleteScenario.exportedConditionImagePaths(): Sequence<String> = events.asSequence()
     .filter { it.event.type == EventType.IMAGE_EVENT }

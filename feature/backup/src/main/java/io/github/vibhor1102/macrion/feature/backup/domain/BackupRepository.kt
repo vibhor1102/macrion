@@ -66,6 +66,7 @@ class BackupRepository @Inject constructor(
         appDataDir = context.filesDir,
         contentResolver = context.contentResolver,
         conditionImageWrites = conditionImageWrites,
+        discardUnreferencedImages = smartRepository::discardUnreferencedConditionImages,
     )
 
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)

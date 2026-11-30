@@ -5,6 +5,16 @@ import android.graphics.Point
 import android.net.Uri
 import android.os.Build
 import androidx.room.Room
+import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
+import io.github.vibhor1102.macrion.core.database.entity.ActionType
+import io.github.vibhor1102.macrion.core.database.entity.CompleteActionEntity
+import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
+import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
+import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
+import io.github.vibhor1102.macrion.core.database.entity.ConditionType
+import io.github.vibhor1102.macrion.core.database.entity.EventEntity
+import io.github.vibhor1102.macrion.core.database.entity.EventType
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
@@ -16,6 +26,11 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -34,7 +49,7 @@ class BackupImportPreparationTests {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("backup-export-cancel").toFile()
         try {
-            val engine = BackupEngine(directory, context.contentResolver, ConditionImageWrites())
+            val engine = BackupEngine(directory, context.contentResolver, ConditionImageWrites()) { fail("No Smart images were published") }
             val destination = File(directory, "cancelled.zip").apply { createNewFile() }
             val cancellation = CancellationException("Export screen closed")
             val progress = BackupProgress(
@@ -72,7 +87,7 @@ class BackupImportPreparationTests {
             source.writeText("provider changed the original file")
             assertArrayEquals(bytes, plan.source.readBytes())
             val appFiles = directory.resolve("app-files").apply { mkdirs() }
-            val engine = BackupEngine(appFiles, context.contentResolver, ConditionImageWrites())
+            val engine = BackupEngine(appFiles, context.contentResolver, ConditionImageWrites()) { fail("No Smart images were published") }
             var restoredCount = 0
             val progress = BackupProgress(
                 onProgressChanged = { _, _ -> },
@@ -125,6 +140,91 @@ class BackupImportPreparationTests {
             } catch (_: MalformedBackupArchiveException) { }
             assertEquals(listOf("source.zip"), directory.listFiles().orEmpty().map { it.name })
         } finally { directory.deleteRecursively() }
+    }
+
+    @Test
+    fun cancellingAfterPublicationChecksNewImagesForCleanupAndKeepsReusedFiles() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("backup-import-image-cancel").toFile()
+        val sharedPath = "Condition_1.png"
+        val newPath = "Condition_2.png"
+        val sharedBytes = byteArrayOf(1, 2, 3)
+        val newBytes = byteArrayOf(4, 5, 6)
+        val screenSize = Point(1080, 1920)
+        try {
+            val backupFiles = directory.resolve("source-images").apply { mkdir() }
+            backupFiles.resolve(sharedPath).writeBytes(sharedBytes)
+            backupFiles.resolve(newPath).writeBytes(newBytes)
+            val smart = CompleteScenario(
+                scenario = ScenarioEntity(1, "Fixture", 600, 0.0, false),
+                counters = emptyList(),
+                events = listOf(CompleteEventEntity(
+                    event = EventEntity(1, 1, "Event", 1, 0, true, EventType.IMAGE_EVENT),
+                    conditions = listOf(sharedPath, newPath).mapIndexed { index, path ->
+                        ConditionEntity(
+                            id = index + 1L, eventId = 1, name = "Image ${index + 1}",
+                            type = ConditionType.ON_IMAGE_DETECTED, priority = index, path = path,
+                            shouldBeDetected = true, threshold = 4, detectionType = 1,
+                            areaLeft = 0, areaTop = 0, areaRight = 20, areaBottom = 20,
+                        )
+                    },
+                    actions = listOf(CompleteActionEntity(
+                        action = ActionEntity(id = 1, eventId = 1, name = "Wait", type = ActionType.PAUSE, pauseDuration = 200),
+                        intentExtras = emptyList(), eventsToggle = emptyList(),
+                    )),
+                )),
+            )
+            val source = directory.resolve("source.zip").apply { createNewFile() }
+            val exporter = BackupEngine(backupFiles, context.contentResolver, ConditionImageWrites()) {
+                fail("Export does not publish images")
+            }
+            exporter.createBackup(
+                Uri.fromFile(source),
+                BackupExportPlan(emptyList(), listOf(smart), BackupArchiveFormat.MACRION_NATIVE),
+                screenSize,
+                BackupProgress(
+                    onProgressChanged = { _, _ -> },
+                    onError = { fail("Unexpected export error: $it") },
+                    onCompleted = { _, _, _, _, _ -> },
+                ),
+            )
+            val appFiles = directory.resolve("app-files").apply { mkdir() }
+            appFiles.resolve(sharedPath).writeBytes(sharedBytes)
+            val imageWrites = ConditionImageWrites()
+            var cleanedPaths = emptyList<String>()
+            val engine = BackupEngine(appFiles, context.contentResolver, imageWrites) { paths ->
+                withTimeout(5_000) {
+                    imageWrites.withLock {
+                        cleanedPaths = paths
+                        paths.forEach { appFiles.resolve(it).delete() }
+                    }
+                }
+            }
+            val plan = BackupImportPreparer(directory, context.contentResolver).prepare(Uri.fromFile(source))
+            try {
+                assertFalse(plan.issues.toString(), plan.requiresReview)
+                val progress = BackupProgress(
+                    onProgressChanged = { _, _ -> },
+                    onError = { fail("Unexpected archive error: $it") },
+                    onCompleted = { _, smartScenarios, _, _, _ ->
+                        assertEquals(1, smartScenarios.size)
+                        assertArrayEquals(newBytes, appFiles.resolve(newPath).readBytes())
+                        currentCoroutineContext().cancel()
+                        currentCoroutineContext().ensureActive()
+                    },
+                )
+                val importing = launch { engine.loadBackup(plan, screenSize, progress) }
+                importing.join()
+                assertTrue(importing.isCancelled)
+                assertEquals(listOf(newPath), cleanedPaths)
+                assertFalse(appFiles.resolve(newPath).exists())
+                assertArrayEquals(sharedBytes, appFiles.resolve(sharedPath).readBytes())
+            } finally {
+                plan.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun failedScenarioCopyRollsBackEvenIfRepositoryAlreadyInsertedItsParent() = runTest {

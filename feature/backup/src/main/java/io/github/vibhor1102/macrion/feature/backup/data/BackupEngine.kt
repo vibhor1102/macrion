@@ -31,6 +31,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArch
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -46,6 +47,7 @@ internal class BackupEngine(
     private val appDataDir: File,
     private val contentResolver: ContentResolver,
     private val conditionImageWrites: ConditionImageWrites,
+    private val discardUnreferencedImages: suspend (List<String>) -> Unit,
 ) {
 
     /**
@@ -155,6 +157,7 @@ internal class BackupEngine(
                 return@withContext
             }
 
+            var createdImagePaths = emptyList<String>()
             try {
                 val importDumbDataSource = DumbBackupDataSource(importStagingDir)
                 val importSmartDataSource = SmartBackupDataSource(importStagingDir)
@@ -204,11 +207,12 @@ internal class BackupEngine(
                 importSmartDataSource.verifyExtractedScenarios(screenSize)
                 coroutineContext.ensureActive()
                 conditionImageWrites.withLock {
-                    val restoredSmartScenarios = importSmartDataSource.commitValidAdditionalFiles(appDataDir)
+                    val publication = importSmartDataSource.publishVerifiedImages(appDataDir)
+                    createdImagePaths = publication.createdImagePaths
                     Log.i(TAG, "Inserting extracted scenarios into database")
                     progress.onCompleted(
                         importDumbDataSource.validBackups,
-                        restoredSmartScenarios,
+                        publication.scenarios,
                         importDumbDataSource.failureCount + importSmartDataSource.failureCount,
                         importSmartDataSource.screenCompatWarning,
                         0,
@@ -231,6 +235,10 @@ internal class BackupEngine(
                 progress.onError(BackupError.GENERIC)
             } finally {
                 importStagingDir.deleteRecursively()
+                // The repository checks Room under the same lock. Re-enter it only after import leaves it.
+                if (createdImagePaths.isNotEmpty()) withContext(NonCancellable) {
+                    discardUnreferencedImages(createdImagePaths)
+                }
             }
         }
     }

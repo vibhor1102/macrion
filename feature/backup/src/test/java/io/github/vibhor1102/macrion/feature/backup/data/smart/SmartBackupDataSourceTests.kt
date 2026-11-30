@@ -120,11 +120,12 @@ class SmartBackupDataSourceTests {
             }
         }
         dataSource.verifyExtractedScenarios(Point(1080, 1920))
-        val restored = dataSource.commitValidAdditionalFiles(destination)
-        val paths = restored.associate { scenario ->
+        val restored = dataSource.publishVerifiedImages(destination)
+        val paths = restored.scenarios.associate { scenario ->
             scenario.scenario.id to requireNotNull(scenario.events.single().conditions.single().path)
         }
         assertEquals(assetByScenario.keys, paths.keys)
+        assertEquals(paths.values.toSet(), restored.createdImagePaths.toSet())
         assertNotEquals(paths[1], paths[2])
         assertEquals(paths[1], paths[3])
         assertArrayEquals(byteArrayOf(4), destination.resolve("Condition_1.png").readBytes())

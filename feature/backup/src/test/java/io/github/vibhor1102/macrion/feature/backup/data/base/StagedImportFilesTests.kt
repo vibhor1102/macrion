@@ -35,8 +35,9 @@ class StagedImportFilesTests {
         staging.resolve("shared.png").writeBytes(contents)
         destination.resolve("shared.png").writeBytes(contents)
 
-        commitStagedFiles(staging, destination, listOf("shared.png"))
+        val publication = commitStagedFiles(staging, destination, listOf("shared.png"))
 
+        assertEquals(emptyList<String>(), publication.createdPaths)
         assertArrayEquals(contents, destination.resolve("shared.png").readBytes())
     }
 
@@ -49,10 +50,10 @@ class StagedImportFilesTests {
         staging.resolve("conflict.png").writeBytes(changed)
         destination.resolve("conflict.png").writeBytes(original)
 
-        val renamedPaths = commitStagedFiles(staging, destination, listOf("conflict.png"))
+        val publication = commitStagedFiles(staging, destination, listOf("conflict.png"))
 
         assertArrayEquals(original, destination.resolve("conflict.png").readBytes())
-        assertArrayEquals(changed, destination.resolve(renamedPaths.getValue("conflict.png")).readBytes())
+        assertArrayEquals(changed, destination.resolve(publication.renamedPaths.getValue("conflict.png")).readBytes())
     }
 
     @Test(expected = IOException::class)
