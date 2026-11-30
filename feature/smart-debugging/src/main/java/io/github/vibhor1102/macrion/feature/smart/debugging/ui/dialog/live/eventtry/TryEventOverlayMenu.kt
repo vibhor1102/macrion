@@ -65,15 +65,20 @@ class TryEventOverlayMenu(
         createDebugOverlayMenu(context, contentWidthDp = 200, contentHeightDp = 152) { ResultPanel(result) }
     override fun onCreateOverlayView(): View = DebugOverlayView(context)
 
-    override fun onStart() {
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) {
-            viewModel.displayResults.collect { state ->
-                result = state
-                (screenOverlayView as? DebugOverlayView)?.setResults(state?.detectionResults ?: emptyList())
+    override fun onCreate() {
+        super.onCreate()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.displayResults.collect { state ->
+                    result = state
+                    (screenOverlayView as? DebugOverlayView)?.setResults(state?.detectionResults ?: emptyList())
+                }
             }
-        } }
-        viewModel.startTry(context, scenario, triedElement)
+        }
     }
+
+    override fun onStart() = viewModel.startTry(context, scenario, triedElement)
+
     override fun onStop() = viewModel.stopTry()
     override fun onMenuItemClicked(viewId: Int) {
         if (viewId == R.id.btn_back) { viewModel.stopTry(); back() }

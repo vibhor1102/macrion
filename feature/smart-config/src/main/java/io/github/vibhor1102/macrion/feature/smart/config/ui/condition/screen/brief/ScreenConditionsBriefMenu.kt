@@ -225,7 +225,7 @@ class ScreenConditionsBriefMenu(
                     scenario = scenario,
                     imageCondition = condition,
                     onNewThresholdSelected = { threshold ->
-                        viewModel.updateConditionThreshold(threshold)
+                        viewModel.updateConditionThreshold(scenario.id, condition, threshold)
                     }
                 ),
                 hideCurrent = true,

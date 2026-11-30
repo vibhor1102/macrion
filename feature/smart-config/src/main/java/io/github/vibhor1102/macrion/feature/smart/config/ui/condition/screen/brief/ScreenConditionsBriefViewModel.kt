@@ -38,6 +38,7 @@ import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
 import io.github.vibhor1102.macrion.core.domain.model.WHOLE_SCREEN
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.state.TutorialState
@@ -143,8 +144,13 @@ class ScreenConditionsBriefViewModel @Inject constructor(
     fun removeEditedCondition() = editionRepository.deleteEditedCondition()
     fun dismissEditedCondition() = editionRepository.stopConditionEdition()
 
-    fun updateConditionThreshold(newThreshold: Int) {
-        val condition = focusedCondition.value?.first ?: return
+    fun updateConditionThreshold(scenarioId: Identifier, previewedCondition: ScreenCondition, newThreshold: Int) {
+        val state = editionRepository.editionState
+        val event = state.getEditedEvent() as? ScreenEvent ?: return
+        if (getEditedScenario()?.id != scenarioId || event.id != previewedCondition.eventId) return
+        if (state.getEditedCondition<Condition>() != null) return
+        val condition = state.getEditedEventConditions<ScreenCondition>()
+            ?.firstOrNull { it.id == previewedCondition.id } ?: return
         if (condition.threshold == newThreshold) return
 
         editionRepository.apply {

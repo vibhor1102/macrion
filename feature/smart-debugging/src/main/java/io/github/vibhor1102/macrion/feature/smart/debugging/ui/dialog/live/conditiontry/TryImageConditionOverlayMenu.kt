@@ -72,18 +72,30 @@ class TryImageConditionOverlayMenu(
     override fun getMenuWindowWidth(): Int =
         (343 * context.resources.displayMetrics.density).toInt()
 
-    override fun onStart() {
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch { viewModel.displayResults.collect { state ->
-                result = state
-                (screenOverlayView as? DebugOverlayView)?.setResults(state?.let(::listOf) ?: emptyList())
-            } }
-            launch { viewModel.thresholdText.collect { thresholdText = it } }
-            launch { viewModel.maxThreshold.collect { maxThreshold = it } }
-        } }
-        viewModel.startTry(context, scenario, imageCondition)
+    override fun onCreate() {
+        super.onCreate()
+        viewModel.initializePreview(imageCondition)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.displayResults.collect { state ->
+                        result = state
+                        (screenOverlayView as? DebugOverlayView)?.setResults(state?.let(::listOf) ?: emptyList())
+                    }
+                }
+                launch { viewModel.thresholdText.collect { thresholdText = it } }
+                launch { viewModel.maxThreshold.collect { maxThreshold = it } }
+            }
+        }
     }
-    override fun onStop() { viewModel.stopTry(); onNewThresholdSelected(viewModel.getSelectedThreshold()) }
+
+    override fun onStart() = viewModel.startTry(context, scenario, imageCondition)
+
+    override fun onStop() {
+        viewModel.stopTry()
+        onNewThresholdSelected(viewModel.getSelectedThreshold())
+    }
+
     override fun onMenuItemClicked(viewId: Int) {
         if (viewId == R.id.btn_back) { viewModel.stopTry(); back() }
     }

@@ -71,8 +71,7 @@ class TryImageConditionViewModel @Inject constructor(
     private val detectionResult: Flow<ScreenConditionResultUiState?> = detectionResultUseCase(filterNotFulfilled = false)
         .combine(isPlaying) { results, playing -> if (playing) results else null }
         .map { results ->
-            if (results == null || results.conditionsResults.isEmpty()) null
-            else (results.conditionsResults.first() as DebugLiveEventConditionResult.Screen).toConditionUiState()
+            (results?.conditionsResults?.firstOrNull() as? DebugLiveEventConditionResult.Screen)?.toConditionUiState()
         }
 
     val displayResults: Flow<ScreenConditionResultUiState?> =
@@ -89,17 +88,17 @@ class TryImageConditionViewModel @Inject constructor(
 
 
     fun setThreshold(newThreshold: Int) {
-        viewModelScope.launch {
-            userThreshold.value = newThreshold
-        }
+        userThreshold.value = newThreshold
+    }
+
+    fun initializePreview(condition: ScreenCondition) {
+        useUserThreshold.value = condition !is ScreenCondition.Number
+        userThreshold.value = condition.threshold
     }
 
     fun startTry(context: Context, scenario: Scenario, screenCondition: ScreenCondition) {
         tryStartJob?.cancel()
         tryStartJob = viewModelScope.launch {
-            useUserThreshold.value = screenCondition !is ScreenCondition.Number
-            userThreshold.value = screenCondition.threshold
-
             delay(500.milliseconds)
             smartProcessingRepository.tryScreenCondition(context, scenario, screenCondition)
         }

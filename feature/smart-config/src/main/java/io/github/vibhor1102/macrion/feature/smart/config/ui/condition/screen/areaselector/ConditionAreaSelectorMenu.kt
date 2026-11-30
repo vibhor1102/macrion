@@ -72,8 +72,8 @@ class ConditionAreaSelectorMenu(
         setContent { MacrionTheme { SelectorOverlay(selectorController) } }
     }
 
-    override fun onStart() {
-        super.onStart()
+    override fun onCreate() {
+        super.onCreate()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
