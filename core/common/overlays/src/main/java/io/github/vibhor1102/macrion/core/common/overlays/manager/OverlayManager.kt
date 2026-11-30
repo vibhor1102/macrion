@@ -139,9 +139,9 @@ class OverlayManager @Inject internal constructor(
         .onEach(::onKeyguardStateChanged)
         .launchIn(mainScope)
 
-    /** @return the top of the overlay back stack. */
+    /** Returns the last published stack top, including for readers outside the main thread. */
     fun getBackStackTop(): Overlay? =
-        overlayBackStack.top
+        overlayBackStack.topFlow.value
 
     /** Whether [overlay] still owns the top of the stack and no navigation is in progress. */
     fun isCurrentOverlay(overlay: Overlay): Boolean =
