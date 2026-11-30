@@ -21,16 +21,13 @@ import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugOccurrenceAllScreenEventStateUseCase
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugOccurrenceAllTriggerEventStateUseCase
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugOccurrenceAllEventStateUseCase
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -39,42 +36,28 @@ import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebugEventsStateContentViewModel @Inject constructor(
-    private val getAllImgEvtStateUseCase: GetDebugOccurrenceAllScreenEventStateUseCase,
-    private val getAllTrigEvtStateUseCase: GetDebugOccurrenceAllTriggerEventStateUseCase,
+    private val getEventStates: GetDebugOccurrenceAllEventStateUseCase,
 ) : ViewModel() {
 
     private val eventOccurrence = MutableStateFlow<DebugReportEventOccurrence?>(null)
 
-
-    private val imageEventsState: Flow<List<DebugEventStateItem.EventState>?> = eventOccurrence
+    val uiState: StateFlow<DebugEventsStateContentUiState> = eventOccurrence
         .flatMapLatest { occurrence ->
-            if (occurrence == null) flowOf(null)
-            else getAllImgEvtStateUseCase(occurrence).map { states -> states.toUiItems() }
-        }
-
-    private val triggerEventsState: Flow<List<DebugEventStateItem.EventState>?> = eventOccurrence
-        .flatMapLatest { occurrence ->
-            if (occurrence == null) flowOf(null)
-            else getAllTrigEvtStateUseCase(occurrence).map { states -> states.toUiItems() }
-        }
-
-    val uiState: StateFlow<DebugEventsStateContentUiState> =
-        combine(imageEventsState, triggerEventsState) { imgEvents, trigEvents ->
-            if (imgEvents.isNullOrEmpty() && trigEvents.isNullOrEmpty())
-                return@combine DebugEventsStateContentUiState.Empty
-
-            DebugEventsStateContentUiState.Available(
-                eventsState = buildEventsStateItems(
-                    imgItems = imgEvents,
-                    trigItems = trigEvents,
+            if (occurrence == null) return@flatMapLatest flowOf(DebugEventsStateContentUiState.Loading)
+            getEventStates(occurrence).map { states ->
+                if (states.isEmpty()) DebugEventsStateContentUiState.Empty
+                else DebugEventsStateContentUiState.Available(
+                    eventsState = buildEventsStateItems(
+                        imgItems = states.filterIsInstance<DebugEventOccurrenceEventState.Screen>().toUiItems(),
+                        trigItems = states.filterIsInstance<DebugEventOccurrenceEventState.Trigger>().toUiItems(),
+                    ),
                 )
-            )
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = DebugEventsStateContentUiState.Loading,
         )
-
 
     fun setOccurrence(occurrence: DebugReportEventOccurrence) {
         eventOccurrence.value = occurrence
@@ -91,16 +74,16 @@ class DebugEventsStateContentViewModel @Inject constructor(
         }
 
     private fun buildEventsStateItems(
-        imgItems: List<DebugEventStateItem>?,
-        trigItems: List<DebugEventStateItem>?,
+        imgItems: List<DebugEventStateItem>,
+        trigItems: List<DebugEventStateItem>,
     ): List<DebugEventStateItem> = buildList {
 
-        if (!imgItems.isNullOrEmpty()) {
+        if (imgItems.isNotEmpty()) {
             add(getImageEventsHeader())
             addAll(imgItems)
         }
 
-        if (!trigItems.isNullOrEmpty()) {
+        if (trigItems.isNotEmpty()) {
             add(getTriggerEventsHeader())
             addAll(trigItems)
         }

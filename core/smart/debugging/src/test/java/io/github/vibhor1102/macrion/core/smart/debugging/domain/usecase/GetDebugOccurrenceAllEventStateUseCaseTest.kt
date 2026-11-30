@@ -1,0 +1,68 @@
+/* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase
+
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActionResult.EventStateChange
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class GetDebugOccurrenceAllEventStateUseCaseTest {
+    @Test
+    fun bothEventKindsUseOneScenarioReadAndKeepTheValueBeforeRepeatedChanges() = runTest {
+        val screen = mockk<ScreenEvent> {
+            every { id } returns Identifier(databaseId = 1)
+            every { name } returns "Screen"
+            every { enabledOnStart } returns true
+            every { priority } returns 3
+        }
+        val trigger = mockk<TriggerEvent> {
+            every { id } returns Identifier(databaseId = 2)
+            every { name } returns "Trigger"
+            every { enabledOnStart } returns true
+        }
+        val early = occurrence(10, EventStateChange(1, false))
+        val selected = occurrence(20, EventStateChange(1, true), EventStateChange(1, false), EventStateChange(2, false))
+        val later = occurrence(30, EventStateChange(2, true))
+        val overview = mockk<DebugReportOverview> { every { scenarioId } returns 7 }
+        val debugging = mockk<DebuggingRepository> {
+            every { getLastReportActivity() } returns flowOf(
+                DebugReportActivity(overview, listOf(early, selected, later), emptyList()),
+            )
+        }
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(7) } returns ScenarioContent(mockk(), listOf(screen), listOf(trigger), emptyList())
+        }
+
+        val result = GetDebugOccurrenceAllEventStateUseCase(repository, debugging)(selected).first()
+
+        assertEquals(listOf(
+            DebugEventOccurrenceEventState.Screen(1, "Screen", false, previousValue = false, eventPriority = 3),
+            DebugEventOccurrenceEventState.Trigger(2, "Trigger", false, previousValue = true),
+        ), result)
+        coVerify(exactly = 1) { repository.getScenarioContent(7) }
+    }
+
+    private fun occurrence(timestamp: Long, vararg changes: EventStateChange) = DebugReportEventOccurrence.TriggerEvent(
+        eventId = 4,
+        relativeTimestampMs = timestamp,
+        conditionsResults = emptyList(),
+        counterChanges = emptyList(),
+        eventStateChanges = changes.toList(),
+    )
+}
