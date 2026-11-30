@@ -22,8 +22,10 @@ import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
+import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityService
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.IRepository
@@ -38,15 +40,18 @@ import io.github.vibhor1102.macrion.core.common.tutorial.impl.data.TutorialCompl
 import io.github.vibhor1102.macrion.core.common.tutorial.impl.engine.TutorialEngine
 import io.github.vibhor1102.macrion.core.common.tutorial.impl.monitoring.MonitoredViewsManagerImpl
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.floor
@@ -55,6 +60,7 @@ import kotlin.math.max
 @Singleton
 internal class TutorialRepositoryImpl @Inject constructor(
     @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
+    @Dispatcher(Main) mainDispatcher: CoroutineDispatcher,
     private val displayConfigManager: DisplayConfigManager,
     private val accessibilityServiceConnection: LocalAccessibilityServiceConnection,
     private val smartRepository: IRepository,
@@ -64,9 +70,21 @@ internal class TutorialRepositoryImpl @Inject constructor(
     private val tutorialCompletionStateDataSource: TutorialCompletionStateDataSource,
 ) : TutorialRepository {
 
-    private val coroutineScope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private data class Session(val service: LocalAccessibilityService, val scenarioId: Identifier)
 
-    private val tutorialScenarioDbId: MutableStateFlow<Identifier?> = MutableStateFlow(null)
+    private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val sessionScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val sessionMutex = Mutex()
+    private var session: Session? = null
+
+    init {
+        accessibilityServiceConnection.localServiceFlow.onEach {
+            sessionMutex.withLock {
+                val active = session ?: return@withLock
+                if (accessibilityServiceConnection.getLocalService() !== active.service) finish(active, stopService = false)
+            }
+        }.launchIn(sessionScope)
+    }
 
     override val tutorialsCompletionState: Flow<Map<String, Boolean>>
         get() = tutorialCompletionStateDataSource.getTutorialsCompletionState()
@@ -79,58 +97,83 @@ internal class TutorialRepositoryImpl @Inject constructor(
 
 
     override fun startTutorial(tutorial: Tutorial, mpResultCode: Int, mpData: Intent) {
-        coroutineScope.launch {
-            val localService = accessibilityServiceConnection.getLocalService()
-            if (localService == null) {
-                Log.e(TAG, "Can't start tutorial, accessibility service is not started")
-                return@launch
+        sessionScope.launch {
+            sessionMutex.withLock {
+                if (session != null) return@withLock
+                val service = accessibilityServiceConnection.getLocalService()
+                if (service == null) {
+                    Log.e(TAG, "Cannot start the tutorial without accessibility")
+                    return@withLock
+                }
+
+                val draft = Scenario(
+                    id = Identifier(databaseId = DATABASE_ID_INSERTION, tempId = 0L),
+                    name = "Tutorial",
+                    detectionQuality = getDefaultDetectionQuality(),
+                    randomize = false,
+                )
+                val scenarioId = try {
+                    Identifier(databaseId = smartRepository.addScenario(draft))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e(TAG, "Could not create the tutorial scenario", error)
+                    return@withLock
+                }
+                val active = Session(service, scenarioId)
+                var accepted = false
+                try {
+                    if (accessibilityServiceConnection.getLocalService() !== service) return@withLock
+                    accepted = service.launchSmartScenario(mpResultCode, mpData, draft.copy(id = scenarioId))
+                    if (!accepted) return@withLock
+
+                    session = active
+                    monitoredViewsManager.setViewMonitoringState(true)
+                    tutorialEngine.startTutorial(tutorial)
+                } catch (cancelled: CancellationException) {
+                    if (accepted) finish(active, stopService = true)
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e(TAG, "Could not start the tutorial", error)
+                    if (accepted) finish(active, stopService = true)
+                } finally {
+                    if (!accepted) deleteTemporaryScenario(scenarioId)
+                }
             }
-
-            // Add a dummy scenario to contains the user changes during the tutorial
-            // Must be deleted once the tutorial is finished
-            val scenario = Scenario(
-                id = Identifier(databaseId = DATABASE_ID_INSERTION, tempId = 0L),
-                name = "Tutorial",
-                detectionQuality = getDefaultDetectionQuality(),
-                randomize = false,
-            )
-            val scenarioDbId = smartRepository.addScenario(scenario)
-            val scenarioId = Identifier(databaseId = scenarioDbId)
-
-            // Use the database identifier
-            tutorialScenarioDbId.update { scenarioId }
-            val insertedScenario = scenario.copy(id = scenarioId)
-
-            // Load the scenario
-            localService.launchSmartScenario(
-                scenario = insertedScenario,
-                resultCode = mpResultCode,
-                data = mpData,
-            )
-
-            monitoredViewsManager.setViewMonitoringState(true)
-            tutorialEngine.startTutorial(tutorial)
         }
     }
 
     override fun stopTutorial() {
-        coroutineScope.launch {
-            val localService = accessibilityServiceConnection.getLocalService()
-            if (localService == null) {
-                Log.e(TAG, "Can't stop tutorial, accessibility service is not started")
-                return@launch
+        sessionScope.launch {
+            sessionMutex.withLock {
+                session?.let { finish(it, stopService = true) }
             }
+        }
+    }
 
+    private suspend fun finish(active: Session, stopService: Boolean) {
+        session = null
+        try {
             monitoredViewsManager.setViewMonitoringState(false)
             tutorialEngine.stopTutorial()
-            localService.stopScenario()
-
-            tutorialScenarioDbId.update { scenarioDbId ->
-                scenarioDbId?.let { id ->
-                    smartRepository.deleteScenario(id)
+            if (stopService && accessibilityServiceConnection.getLocalService() === active.service) {
+                val smartId = active.service.getSmartScenarioId()
+                if (active.service.getDumbScenarioId() == null && (smartId == null || smartId == active.scenarioId.databaseId)) {
+                    active.service.stopScenario()
                 }
-                null
             }
+        } finally {
+            deleteTemporaryScenario(active.scenarioId)
+        }
+    }
+
+    private suspend fun deleteTemporaryScenario(scenarioId: Identifier) {
+        try {
+            smartRepository.deleteScenario(scenarioId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not remove the temporary tutorial scenario", error)
         }
     }
 
@@ -152,7 +195,7 @@ internal class TutorialRepositoryImpl @Inject constructor(
             }
 
     override fun dontShowTipAgain(tip: Tip) {
-        coroutineScope.launch {
+        ioScope.launch {
             tutorialTipsStateDataSource.setTipsDontShowAgain(tip)
         }
     }

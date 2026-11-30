@@ -580,6 +580,23 @@ class TutorialEngineTest {
         assertEquals(step1, state.currentStep)
     }
 
+    @Test
+    fun aLateClickFromThePreviousStepDoesNotAdvanceTheCurrentStep() {
+        val click = MonitoredViewType.MAIN_MENU_BUTTON_PLAY
+        val first = makeStep(endCondition = TutorialStepEndCondition.MonitoredViewClicked(click))
+        val second = makeStep(textResId = 2)
+        engine.startTutorial(makeTutorial(first, second))
+        val listener = argumentCaptor<() -> Unit>()
+        verify(mockMonitoredViewsManager).monitorNextClick(eq(click), listener.capture())
+
+        engine.nextStep()
+        listener.firstValue.invoke()
+
+        val state = engine.tutorialState.value as TutorialState.Started
+        assertEquals(second, state.currentStep)
+        assertFalse(state.isCompleted)
+    }
+
     // --- OverlayStackVisibilityChanged end condition ---
 
     @Test

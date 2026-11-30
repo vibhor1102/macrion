@@ -26,8 +26,10 @@ import io.github.vibhor1102.macrion.core.common.tutorial.impl.monitoring.Monitor
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -55,23 +57,20 @@ internal class TutorialStepStartConditionMonitor @Inject constructor(
             }
 
             is TutorialStepStartCondition.MonitoredOverlayDisplayed -> {
-                stepConditionMonitoringJob = coroutineScopeIo.launch {
-                    // If we already are on the overlay wanted, we want to user to go away and then go back
-                    val currentTop = overlayManager.getBackStackTop()
-                    var awaitingCurrentLeave = currentTop?.tutorialMonitoringTag() == condition.type.name
-
-                    overlayManager.backStackTopFlow.collect { newTop ->
-                        if (awaitingCurrentLeave && condition.type.name == newTop?.tutorialMonitoringTag())
-                            return@collect
-
-                        awaitingCurrentLeave = false
-                        if (condition.type.name != newTop?.tutorialMonitoringTag()) return@collect
-
-                        onConditionReached()
-                        stepConditionMonitoringJob?.cancel()
-                        stepConditionMonitoringJob = null
+                val target = condition.type.name
+                // When it is already on top, wait for the user to leave it and come back.
+                var awaitingCurrentLeave = overlayManager.getBackStackTop()?.tutorialMonitoringTag() == target
+                val monitor = coroutineScopeIo.launch(start = CoroutineStart.LAZY) {
+                    overlayManager.backStackTopFlow.first { overlay ->
+                        val isTargetOnTop = overlay?.tutorialMonitoringTag() == target
+                        if (!isTargetOnTop) awaitingCurrentLeave = false
+                        isTargetOnTop && !awaitingCurrentLeave
                     }
+                    onConditionReached()
                 }
+                stepConditionMonitoringJob = monitor
+                monitor.start()
+                Unit
             }
 
             is TutorialStepStartCondition.MonitoredTextInput -> {

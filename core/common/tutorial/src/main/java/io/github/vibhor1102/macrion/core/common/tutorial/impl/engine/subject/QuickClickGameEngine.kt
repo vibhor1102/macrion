@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 
@@ -45,7 +46,7 @@ internal class QuickClickGameEngine (
     private val coroutineScopeIo: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private var gameJob: Job? = null
-    private var onGameCompleted: ((isWon: Boolean) -> Boolean)? = null
+    private val onGameCompleted = AtomicReference<((isWon: Boolean) -> Boolean)?>(null)
 
 
     private val _state: MutableStateFlow<TutorialSubjectState.QuickClickGame> = MutableStateFlow(defaultState())
@@ -95,8 +96,8 @@ internal class QuickClickGameEngine (
                 )
             }
 
-            val consumed = onGameCompleted?.invoke(isWon) ?: true
-            if (consumed) onGameCompleted = null
+            val listener = onGameCompleted.get()
+            if (listener?.invoke(isWon) == true) onGameCompleted.compareAndSet(listener, null)
             gameJob = null
         }
     }
@@ -104,7 +105,7 @@ internal class QuickClickGameEngine (
     override fun stop() {
         Log.d(TAG, "Stop game")
 
-        onGameCompleted = null
+        onGameCompleted.set(null)
         gameJob?.cancel()
         gameJob = null
 
@@ -122,7 +123,7 @@ internal class QuickClickGameEngine (
     }
 
     fun monitorNextCompletion(listener: ((isWon: Boolean) -> Boolean)?) {
-        onGameCompleted = listener
+        onGameCompleted.set(listener)
     }
 
     private fun defaultState(): TutorialSubjectState.QuickClickGame =

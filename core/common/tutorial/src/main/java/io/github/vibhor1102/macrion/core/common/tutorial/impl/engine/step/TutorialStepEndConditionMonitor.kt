@@ -24,8 +24,10 @@ import io.github.vibhor1102.macrion.core.common.tutorial.impl.monitoring.Monitor
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -53,15 +55,13 @@ internal class TutorialStepEndConditionMonitor @Inject constructor(
 
         is TutorialStepEndCondition.OverlayStackVisibilityChanged -> {
             val expectedVisibility = condition.newVisibility
-            stepConditionMonitoringJob = coroutineScopeIo.launch {
-                overlayManager.isStackHidden.collect { isStackHidden ->
-                    if (isStackHidden == expectedVisibility) return@collect
-
-                    onConditionReached()
-                    stepConditionMonitoringJob?.cancel()
-                    stepConditionMonitoringJob = null
-                }
+            val monitor = coroutineScopeIo.launch(start = CoroutineStart.LAZY) {
+                overlayManager.isStackHidden.first { isHidden -> isHidden != expectedVisibility }
+                onConditionReached()
             }
+            stepConditionMonitoringJob = monitor
+            monitor.start()
+            Unit
         }
 
         TutorialStepEndCondition.Immediate ->

@@ -28,6 +28,8 @@ Copying a saved Smart scenario reads the source and writes the copy in the same 
 
 Toolbar auto-hide reads its enabled flag and delay from one preference snapshot. Choosing a delay writes both values together. Selecting Never disables auto-hide and keeps the previous delay for the toolbar toggle. [Settings data source](../../core/common/settings/src/main/java/io/github/vibhor1102/macrion/core/settings/engine/data/SettingsDataSource.kt)
 
+The tutorial repository owns the temporary Smart scenario and the accessibility connection that accepted it. It deletes that scenario after a rejected launch or a disconnect and leaves a replacement scenario running. Tutorial callbacks can advance only the step that registered them. [Tutorial repository](../../core/common/tutorial/src/main/java/io/github/vibhor1102/macrion/core/common/tutorial/impl/TutorialRepositoryImpl.kt)
+
 ## Verify a change
 
 Host-side tests live beside the code they exercise in `src/test`. Start with the module in the table, then check its direct callers when a contract changes. Use the [deployment helper](../../scripts/DEPLOY_DEBUG.md) for local focused tests and the Android emulator.

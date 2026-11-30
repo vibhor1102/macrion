@@ -26,15 +26,15 @@ import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.collections.set
 
 @Singleton
 internal class MonitoredViewsManagerImpl @Inject constructor(
@@ -49,19 +49,19 @@ internal class MonitoredViewsManagerImpl @Inject constructor(
     private val composeClickHandlers: MutableMap<MonitoredViewType, () -> Unit> = mutableMapOf()
 
     private var textMonitoringJob: Job? = null
-    private var numberMonitoringJob: Job? = null
 
-    private var isViewMonitoringEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    private val isViewMonitoringEnabled = MutableStateFlow(false)
 
     internal fun setViewMonitoringState(isEnabled: Boolean) {
-        isViewMonitoringEnabled.update { isEnabled }
+        isViewMonitoringEnabled.value = isEnabled
     }
 
     override fun isViewMonitoringEnabled(): StateFlow<Boolean> = isViewMonitoringEnabled
 
+    @Synchronized
     override fun updatePosition(type: MonitoredViewType, position: Rect) {
         val safeInset = displayConfigManager.displayConfig.safeInsetTopPx
-        val adjusted = if (position.isEmpty) position else Rect(
+        val adjusted = if (position.isEmpty) Rect(position) else Rect(
             position.left,
             position.top - safeInset,
             position.right,
@@ -71,15 +71,18 @@ internal class MonitoredViewsManagerImpl @Inject constructor(
         flow.value = adjusted
     }
 
+    @Synchronized
     override fun setClickHandler(type: MonitoredViewType, onClick: () -> Unit) {
         composeClickHandlers[type] = onClick
     }
 
+    @Synchronized
     override fun updateText(type: MonitoredViewType, text: String?) {
         val flow = composeTexts.getOrPut(type) { MutableStateFlow(null) }
         flow.value = text
     }
 
+    @Synchronized
     override fun detach(type: MonitoredViewType) {
         composeClickHandlers.remove(type)
         composePositions[type]?.value = Rect()
@@ -87,82 +90,72 @@ internal class MonitoredViewsManagerImpl @Inject constructor(
     }
 
     override fun notifyClick(type: MonitoredViewType) {
-        monitoredClicks[type]?.invoke()
+        val listener = synchronized(this) { monitoredClicks.remove(type) }
+        listener?.invoke()
     }
 
-    override fun getViewPosition(type: MonitoredViewType): StateFlow<Rect>? =
+    @Synchronized
+    override fun getViewPosition(type: MonitoredViewType): StateFlow<Rect> =
         composePositions.getOrPut(type) { MutableStateFlow(Rect()) }
 
     override fun performClick(type: MonitoredViewType): Boolean {
         notifyClick(type)
-        composeClickHandlers[type]?.let { handler ->
+        synchronized(this) { composeClickHandlers[type] }?.let { handler ->
             handler.invoke()
             return true
         }
         return false
     }
 
+    @Synchronized
     fun setExpectedViews(types: Set<MonitoredViewType>) {
         types.forEach { type ->
-            if (!composePositions.contains(type)) composePositions[type] = MutableStateFlow(Rect())
+            composePositions.getOrPut(type) { MutableStateFlow(Rect()) }
         }
     }
 
+    @Synchronized
     fun clearExpectedViews() {
+        monitoredClicks.clear()
+        textMonitoringJob?.cancel()
+        textMonitoringJob = null
         composePositions.clear()
         composeTexts.clear()
         composeClickHandlers.clear()
     }
 
+    @Synchronized
     fun monitorNextClick(type: MonitoredViewType, listener: () -> Unit) {
-        monitoredClicks[type] = {
-            monitoredClicks.remove(type)
-            listener()
-        }
+        monitoredClicks[type] = listener
     }
 
+    @Synchronized
     fun stopNextClickMonitoring(type: MonitoredViewType) {
         monitoredClicks.remove(type)
     }
 
-    fun monitorText(type: MonitoredViewType, text: String, listener: () -> Unit) {
-        textMonitoringJob = coroutineScopeIo.launch {
+    fun monitorText(type: MonitoredViewType, text: String, listener: () -> Unit) =
+        monitorValue(type, matches = { it == text }, listener)
+
+    fun monitorNumber(type: MonitoredViewType, number: Double, listener: () -> Unit) =
+        monitorValue(type, matches = { it?.toDoubleOrNull() == number }, listener)
+
+    private fun monitorValue(type: MonitoredViewType, matches: (String?) -> Boolean, listener: () -> Unit) {
+        val monitor = synchronized(this) {
+            textMonitoringJob?.cancel()
             val flow = composeTexts.getOrPut(type) { MutableStateFlow(null) }
-            flow.collect { viewText ->
-                if (text != viewText) return@collect
-
-                monitoredClicks.remove(type)
+            coroutineScopeIo.launch(start = CoroutineStart.LAZY) {
+                flow.first(matches)
                 listener()
-
-                textMonitoringJob?.cancel()
-                textMonitoringJob = null
-            }
+            }.also { textMonitoringJob = it }
         }
+        monitor.start()
     }
 
-    fun monitorNumber(type: MonitoredViewType, number: Double, listener: () -> Unit) {
-        numberMonitoringJob = coroutineScopeIo.launch {
-            val flow = composeTexts.getOrPut(type) { MutableStateFlow(null) }
-            flow.collect { viewText ->
-                val value = viewText?.toDoubleOrNull()
-                if (value != number) return@collect
-
-                monitoredClicks.remove(type)
-                listener()
-
-                numberMonitoringJob?.cancel()
-                numberMonitoringJob = null
-            }
-        }
-    }
-
+    @Synchronized
     fun stopMonitoring(type: MonitoredViewType) {
         monitoredClicks.remove(type)
-
         textMonitoringJob?.cancel()
         textMonitoringJob = null
-
-        numberMonitoringJob?.cancel()
-        numberMonitoringJob = null
     }
 }

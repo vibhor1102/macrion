@@ -60,12 +60,15 @@ internal class TutorialEngine @Inject constructor(
     val tutorialState: StateFlow<TutorialState> = _tutorialState
 
     private val _tutorialSubjectController: MutableStateFlow<TutorialSubjectController?> = MutableStateFlow(null)
-    val tutorialSubjectController: StateFlow<TutorialSubjectController?> =_tutorialSubjectController
+    val tutorialSubjectController: StateFlow<TutorialSubjectController?> = _tutorialSubjectController
+
+    private var activeStep: Any? = null
 
 
     fun isStarted(): Boolean =
         tutorialState.value != TutorialState.Stopped
 
+    @Synchronized
     fun startTutorial(newTutorial: Tutorial): TutorialSubjectController {
         val currentController = _tutorialSubjectController.value
         if (currentController != null) return currentController
@@ -98,9 +101,11 @@ internal class TutorialEngine @Inject constructor(
         return controller
     }
 
+    @Synchronized
     fun stopTutorial() {
         Log.d(TAG, "Stop tutorial")
 
+        if (activeStep != null) stepsOrchestrator.getCurrentStep()?.let(::onStepEnded)
         stepStartConditionMonitor.clearMonitoring()
         stepEndConditionMonitor.clearMonitoring()
         monitoredViewsManager.clearExpectedViews()
@@ -113,13 +118,17 @@ internal class TutorialEngine @Inject constructor(
         }
     }
 
+    @Synchronized
     fun nextStep() {
-        stepsOrchestrator.nextStep()
+        val state = tutorialState.value as? TutorialState.Started ?: return
+        if (!state.isCompleted) stepsOrchestrator.nextStep()
     }
 
+    @Synchronized
     fun skipTutorial() {
         Log.d(TAG, "skipTutorial")
 
+        if (activeStep != null) stepsOrchestrator.getCurrentStep()?.let(::onStepEnded)
         stepStartConditionMonitor.clearMonitoring()
         stepEndConditionMonitor.clearMonitoring()
         stepsOrchestrator.clear()
@@ -134,17 +143,20 @@ internal class TutorialEngine @Inject constructor(
         }
     }
 
+    @Synchronized
     fun onNextStepButtonPressed() {
         val state = tutorialState.value
         if (state !is TutorialState.Started) return
 
         val currentStep = state.currentStep ?: return
         if (currentStep.stepEndCondition is TutorialStepEndCondition.NextButton) {
-            onStepEndConditionReached(currentStep)
+            val token = activeStep ?: return
+            onStepEndConditionReached(token)
         }
     }
 
     private fun onStepEnded(step: TutorialStep) {
+        activeStep = null
         val controller = _tutorialSubjectController.value ?: return
 
         Log.d(TAG, "onStepEnded: $step")
@@ -162,6 +174,8 @@ internal class TutorialEngine @Inject constructor(
     private fun onNewStep(step: TutorialStep) {
         val controller = _tutorialSubjectController.value ?: return
 
+        val token = Any()
+        activeStep = token
         Log.d(TAG, "onNewStep: $step")
 
         _tutorialState.update { old ->
@@ -175,47 +189,42 @@ internal class TutorialEngine @Inject constructor(
         stepStartConditionMonitor.monitorCondition(
             condition = step.stepStartCondition,
             subjectController = controller,
-            onConditionReached = { onStepStartConditionReached(step) },
+            onConditionReached = { onStepStartConditionReached(step, token) },
         )
     }
 
-    private fun onStepStartConditionReached(step: TutorialStep) {
+    @Synchronized
+    private fun onStepStartConditionReached(step: TutorialStep, token: Any) {
+        if (activeStep !== token) return
+        val state = tutorialState.value as? TutorialState.Started ?: return
+        if (state.isCurrentStepStarted || state.isCompleted) return
+
         Log.d(TAG, "onStepStartConditionReached: $step")
-
-        // Update state as started
-        _tutorialState.update { old ->
-            if (old !is TutorialState.Started) old
-            else old.copy(isCurrentStepStarted = true)
-        }
-
-        // Start monitoring for end condition
+        _tutorialState.value = state.copy(isCurrentStepStarted = true)
         stepEndConditionMonitor.monitorCondition(
             condition = step.stepEndCondition,
-            onConditionReached = { onStepEndConditionReached(step) },
+            onConditionReached = { onStepEndConditionReached(token) },
         )
     }
 
-    private fun onStepEndConditionReached(step: TutorialStep) {
-        Log.d(TAG, "onStepEndConditionReached: $step")
-
+    @Synchronized
+    private fun onStepEndConditionReached(token: Any) {
+        if (activeStep !== token) return
         nextStep()
     }
 
     private fun onTutorialCompleted() {
+        val state = tutorialState.value as? TutorialState.Started ?: return
         Log.d(TAG, "onTutorialCompleted")
 
-        _tutorialState.update { old ->
-            if (old !is TutorialState.Started) old
-            else old.copy(
-                isCompleted = true,
-                isCurrentStepStarted = true,
-                currentStep = TutorialStep.EndStep(completed = true),
-            )
-        }
+        _tutorialState.value = state.copy(
+            isCompleted = true,
+            isCurrentStepStarted = true,
+            currentStep = TutorialStep.EndStep(completed = true),
+        )
 
         coroutineScopeIo.launch {
-            val tutorial = (_tutorialState.value as? TutorialState.Started)?.tutorial ?: return@launch
-            completionStateDataSource.setTutorialCompleted(tutorial)
+            completionStateDataSource.setTutorialCompleted(state.tutorial)
         }
     }
 
