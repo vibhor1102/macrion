@@ -58,6 +58,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionDialogSurface
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.crash.CrashReportFlow
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupDialog
+import io.github.vibhor1102.macrion.feature.backup.ui.BackupRequest
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupViewModel
 import io.github.vibhor1102.macrion.scenarios.creation.ScenarioCreationSheet
 import io.github.vibhor1102.macrion.scenarios.creation.ScenarioCreationViewModel
@@ -75,11 +76,7 @@ sealed interface ActiveScenarioDialog {
     data class Copy(val item: ScenarioListUiState.Item.ScenarioItem.Valid) : ActiveScenarioDialog
     data class Delete(val item: ScenarioListUiState.Item.ScenarioItem) : ActiveScenarioDialog
     data object ImportExport : ActiveScenarioDialog
-    data class Backup(
-        val isImport: Boolean,
-        val smartScenariosToBackup: Collection<Long>? = null,
-        val dumbScenariosToBackup: Collection<Long>? = null,
-    ) : ActiveScenarioDialog
+    data object Backup : ActiveScenarioDialog
     data object ConditionsMigration : ActiveScenarioDialog
     data class CrashReport(val reportId: String) : ActiveScenarioDialog
     data object BackgroundLaunchHelp : ActiveScenarioDialog
@@ -108,7 +105,12 @@ class ScenarioListHost(
 
     private var uiState by mutableStateOf<ScenarioListUiState?>(null)
     private var searchQuery by mutableStateOf("")
-    private var activeDialog by mutableStateOf<ActiveScenarioDialog?>(null)
+    private var activeDialog by mutableStateOf<ActiveScenarioDialog?>(
+        ActiveScenarioDialog.Backup.takeIf { backupViewModel.activeRequest != null },
+    )
+    private var needsConditionMigration = false
+
+    fun isShowingBackupDialog(): Boolean = activeDialog == ActiveScenarioDialog.Backup
 
     fun hasActiveDialog(): Boolean = activeDialog != null
 
@@ -127,7 +129,9 @@ class ScenarioListHost(
     }
 
     private fun dismissActiveDialog() {
+        val wasBackup = isShowingBackupDialog()
         activeDialog = null
+        if (wasBackup && needsConditionMigration) onConditionMigrationRequired(true)
         onDialogDismissed()
     }
 
@@ -237,11 +241,8 @@ class ScenarioListHost(
                                 }
                             }
                         }
-                        is ActiveScenarioDialog.Backup -> {
+                        ActiveScenarioDialog.Backup -> {
                             BackupDialog(
-                                isImport = currentDialog.isImport,
-                                exportSmartScenarios = currentDialog.smartScenariosToBackup?.toList().orEmpty(),
-                                exportDumbScenarios = currentDialog.dumbScenariosToBackup?.toList().orEmpty(),
                                 viewModel = backupViewModel,
                                 onDismiss = ::dismissActiveDialog,
                             )
@@ -315,7 +316,8 @@ class ScenarioListHost(
     }
 
     private fun onConditionMigrationRequired(isRequired: Boolean) {
-        if (!isRequired) return
+        needsConditionMigration = isRequired
+        if (!isRequired || isShowingBackupDialog()) return
         if (activeDialog == ActiveScenarioDialog.ConditionsMigration) return
         activeDialog = ActiveScenarioDialog.ConditionsMigration
     }
@@ -390,11 +392,12 @@ class ScenarioListHost(
         smartScenariosToBackup: Collection<Long>? = null,
         dumbScenariosToBackup: Collection<Long>? = null,
     ) {
-        activeDialog = ActiveScenarioDialog.Backup(
-            isImport = isImport,
-            smartScenariosToBackup = smartScenariosToBackup,
-            dumbScenariosToBackup = dumbScenariosToBackup,
+        val request = if (isImport) BackupRequest.Import else BackupRequest.Export(
+            dumbScenarioIds = dumbScenariosToBackup?.toList().orEmpty(),
+            smartScenarioIds = smartScenariosToBackup?.toList().orEmpty(),
         )
+        backupViewModel.openRequest(activity, request)
+        activeDialog = ActiveScenarioDialog.Backup
         scenarioListViewModel.setUiState(ScenarioListUiState.Type.SELECTION)
     }
 

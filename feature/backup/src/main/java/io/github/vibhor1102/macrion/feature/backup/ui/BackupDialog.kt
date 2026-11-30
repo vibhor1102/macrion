@@ -26,7 +26,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -39,31 +38,18 @@ private const val TAG = "BackupDialog"
 
 @Composable
 fun BackupDialog(
-    isImport: Boolean,
-    exportSmartScenarios: List<Long> = emptyList(),
-    exportDumbScenarios: List<Long> = emptyList(),
     viewModel: BackupViewModel,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-
-    LaunchedEffect(isImport) {
-        viewModel.initialize(context, isImport)
-    }
+    val request = viewModel.activeRequest ?: return
+    val isImport = request == BackupRequest.Import
 
     val backupActivityResult = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.data?.also { uri ->
-                viewModel.startBackup(
-                    context = context,
-                    uri = uri,
-                    isImport = isImport,
-                    dumbScenarios = exportDumbScenarios,
-                    smartScenarios = exportSmartScenarios,
-                )
-            }
+            result.data?.data?.let { uri -> viewModel.startBackup(context, uri) }
         }
     }
 
@@ -108,11 +94,7 @@ fun BackupDialog(
                     stateFlow = viewModel.backupState,
                     onFileSelection = { state ->
                         if (state.requiresCompatibilityPreparation) {
-                            viewModel.prepareKlickrCompatibleExport(
-                                context,
-                                exportDumbScenarios,
-                                exportSmartScenarios,
-                            )
+                            viewModel.prepareKlickrCompatibleExport(context)
                         } else {
                             launchDocumentPickerOrShowError()
                         }

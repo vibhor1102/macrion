@@ -61,11 +61,11 @@ class BackupViewModelTests {
 
         val model = BackupViewModel(repository, display)
         try {
-            model.initialize(context, isImport = false)
+            model.openRequest(context, BackupRequest.Export(emptyList(), emptyList()))
             model.setKlickrCompatibleExport(context, enabled = true)
-            model.prepareKlickrCompatibleExport(context, emptyList(), emptyList())
+            model.prepareKlickrCompatibleExport(context)
             runCurrent()
-            model.startBackup(context, Uri.parse("content://backup/export"), isImport = false)
+            model.startBackup(context, Uri.parse("content://backup/export"))
             runCurrent()
 
             model.reset()
@@ -80,18 +80,65 @@ class BackupViewModelTests {
     }
 
     @Test
-    fun initialize_whenAlreadyInitialized_preservesCurrentState() {
+    fun openingAnotherRequestKeepsTheActiveRequestAndExportFormat() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val viewModel = BackupViewModel(
             repository = mockk<BackupRepository>(),
             displayConfigManager = mockk<DisplayConfigManager>(),
         )
-        viewModel.initialize(context, isImport = false)
+        val request = BackupRequest.Export(dumbScenarioIds = listOf(3), smartScenarioIds = listOf(7))
+        viewModel.openRequest(context, request)
         viewModel.setKlickrCompatibleExport(context, enabled = true)
 
-        viewModel.initialize(context, isImport = false)
+        viewModel.openRequest(context, BackupRequest.Import)
 
+        assertEquals(request, viewModel.activeRequest)
         assertTrue(viewModel.backupState.value?.klickrCompatibleChecked == true)
+    }
+
+    @Test
+    fun compatibleExportWithoutAReviewedPlanNeverFallsBackToNative() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        val model = BackupViewModel(repository, mockk())
+        try {
+            model.openRequest(context, BackupRequest.Export(listOf(3), listOf(7)))
+            model.setKlickrCompatibleExport(context, enabled = true)
+
+            model.startBackup(context, Uri.parse("content://backup/export"))
+            runCurrent()
+
+            verify(exactly = 0) { repository.createNativeScenarioBackup(any(), any(), any(), any()) }
+            assertEquals(
+                context.getString(R.string.message_backup_create_error),
+                model.backupState.value?.textStatusText,
+            )
+        } finally {
+            model.reset()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun aPickerResultAfterClosingTheRequestDoesNotStartAnotherBackup() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        val model = BackupViewModel(repository, mockk())
+        try {
+            model.openRequest(context, BackupRequest.Export(listOf(3), listOf(7)))
+            model.reset()
+
+            model.startBackup(context, Uri.parse("content://backup/late"))
+            runCurrent()
+
+            verify(exactly = 0) { repository.createNativeScenarioBackup(any(), any(), any(), any()) }
+            assertNull(model.activeRequest)
+            assertNull(model.backupState.value)
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
@@ -105,8 +152,8 @@ class BackupViewModelTests {
             flow { throw IOException("Backup could not be opened") }
         val model = BackupViewModel(repository, display)
         try {
-            model.initialize(context, isImport = false)
-            model.startBackup(context, Uri.parse("content://backup/export"), isImport = false)
+            model.openRequest(context, BackupRequest.Export(emptyList(), emptyList()))
+            model.startBackup(context, Uri.parse("content://backup/export"))
             runCurrent()
 
             val state = checkNotNull(model.backupState.value)

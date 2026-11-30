@@ -55,7 +55,8 @@ class BackupViewModel @Inject constructor(
     private val displayConfigManager: DisplayConfigManager,
 ) : ViewModel() {
 
-    private var isImportMode: Boolean = false
+    var activeRequest: BackupRequest? = null
+        private set
     private var klickrCompatibleExport: Boolean = false
     private var preparedKlickrExport: PreparedBackupExport? = null
     private var preparedImport: BackupImportPlan? = null
@@ -66,15 +67,10 @@ class BackupViewModel @Inject constructor(
     /** The current UI state of the backup. Null if not started yet. */
     val backupState: StateFlow<BackupDialogUiState?> = _backupState
 
-    /**
-     * Setup this view model by specifying if we want to import or export.
-     * @param isImport true for import, false for export.
-     */
-    fun initialize(context: Context, isImport: Boolean) {
-        if (_backupState.value != null) return
-
-        isImportMode = isImport
-        _backupState.value = getInitialState(context, isImport)
+    fun openRequest(context: Context, request: BackupRequest) {
+        if (activeRequest != null) return
+        activeRequest = request
+        _backupState.value = getInitialState(context, isImport = request == BackupRequest.Import)
     }
 
     fun reset() {
@@ -82,30 +78,30 @@ class BackupViewModel @Inject constructor(
         backupJob = null
         discardReviewedImport()
         _backupState.value = null
+        activeRequest = null
         discardReviewedExport()
         klickrCompatibleExport = false
     }
 
     fun setKlickrCompatibleExport(context: Context, enabled: Boolean) {
-        if (isImportMode || backupJob?.isActive == true) return
+        if (activeRequest !is BackupRequest.Export || backupJob?.isActive == true) return
         klickrCompatibleExport = enabled
         discardReviewedExport()
         _backupState.value = getInitialState(context, isImport = false)
     }
 
-    fun prepareKlickrCompatibleExport(
-        context: Context,
-        dumbScenarios: List<Long>,
-        smartScenarios: List<Long>,
-    ) {
-        if (isImportMode || !klickrCompatibleExport) return
+    fun prepareKlickrCompatibleExport(context: Context) {
+        val request = activeRequest as? BackupRequest.Export ?: return
+        if (!klickrCompatibleExport) return
 
         if (backupJob?.isActive == true) return
         discardReviewedExport()
         _backupState.value = getCompatibilityAnalysisState(context)
         backupJob = viewModelScope.launch {
             try {
-                val plan = repository.prepareScenarioBackup(dumbScenarios, smartScenarios, klickrCompatible = true)
+                val plan = repository.prepareScenarioBackup(
+                    request.dumbScenarioIds, request.smartScenarioIds, klickrCompatible = true,
+                )
                 preparedKlickrExport = plan
                 _backupState.value = getCompatibilityReviewState(context, plan.value)
             } catch (cancelled: CancellationException) {
@@ -135,22 +131,11 @@ class BackupViewModel @Inject constructor(
             type = MIME_TYPE_ZIP
         }
 
-    /**
-     * Start the backup.
-     *
-     * @param uri the uri of the file provided by [createBackupFileCreationIntent] or
-     * [createBackupRestorationFileSelectionIntent] intent data result.
-     * @param isImport true for an import, false for an export.
-     * @param smartScenarios the list of scenario to be exported. Ignored for an import.
-     */
-    fun startBackup(
-        context: Context,
-        uri: Uri,
-        isImport: Boolean,
-        dumbScenarios: List<Long> = emptyList(),
-        smartScenarios: List<Long> = emptyList(),
-    ) {
+    /** Start the backup associated with the open dialog using the selected document. */
+    fun startBackup(context: Context, uri: Uri) {
+        val request = activeRequest ?: return
         if (backupJob?.isActive == true) return
+        val isImport = request == BackupRequest.Import
         discardReviewedImport()
         backupJob = viewModelScope.launch {
             try {
@@ -163,15 +148,18 @@ class BackupViewModel @Inject constructor(
                     } else {
                         restorePreparedImport(context, plan, allowPartial = false)
                     }
-                } else {
+                } else if (request is BackupRequest.Export) {
                     val prepared = preparedKlickrExport
+                    check(!klickrCompatibleExport || prepared != null) { "Klick'r export requires a reviewed plan" }
                     preparedKlickrExport = null
                     try {
                         val screenSize = displayConfigManager.displayConfig.sizePx
                         val backupFlow = if (prepared != null) {
                             repository.createPreparedScenarioBackup(uri, prepared, screenSize)
                         } else {
-                            repository.createNativeScenarioBackup(uri, dumbScenarios, smartScenarios, screenSize)
+                            repository.createNativeScenarioBackup(
+                                uri, request.dumbScenarioIds, request.smartScenarioIds, screenSize,
+                            )
                         }
                         backupFlow.collect { backup -> updateBackupState(context, backup, false) }
                     } finally {

@@ -99,7 +99,11 @@ class ScenarioActivity : ComponentActivity() {
             conditionsMigrationViewModel = conditionsMigrationViewModel,
             permissionsController = scenarioViewModel.permissionController,
             onLaunchScenario = ::launchScenario,
-            onDialogDismissed = { window.decorView.post { offerLocalCrashReport() } },
+            onDialogDismissed = {
+                window.decorView.post {
+                    if (startupHelpChecked) offerLocalCrashReport() else checkStartupHelp()
+                }
+            },
         )
         mediaProjectionRequest.registerForActivityResult(this)
         setContent {
@@ -141,8 +145,13 @@ class ScenarioActivity : ComponentActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        checkStartupHelp()
+    }
+
+    private fun checkStartupHelp() {
         if (startupCheckJob?.isActive == true) return
         startupHelpChecked = false
+        if (scenarioListHost.isShowingBackupDialog()) return
         startupCheckJob = lifecycleScope.launch {
             val needsHelp = localePluginLaunchFailureStore.consumePendingDirectLaunchFailure()
             lifecycle.withResumed {

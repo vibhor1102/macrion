@@ -37,8 +37,8 @@ class BackupImportReviewTests {
             every { repository.restorePreparedScenarioBackup(plan, any(), true) } returns flowOf(Backup.Completed(1, 0, false))
             val context = ApplicationProvider.getApplicationContext<Context>()
             val viewModel = BackupViewModel(repository, display)
-            viewModel.initialize(context, true)
-            viewModel.startBackup(context, Uri.parse("content://backup/test"), true)
+            viewModel.openRequest(context, BackupRequest.Import)
+            viewModel.startBackup(context, Uri.parse("content://backup/test"))
             runCurrent()
             assertEquals(BackupConfirmation.REVIEW_PARTIAL_IMPORT, viewModel.backupState.value?.confirmation)
             verify(exactly = 0) { repository.restorePreparedScenarioBackup(any(), any(), any()) }
@@ -61,8 +61,8 @@ class BackupImportReviewTests {
             coEvery { repository.prepareScenarioImport(any()) } returns plan
             val context = ApplicationProvider.getApplicationContext<Context>()
             val model = BackupViewModel(repository, mockk())
-            model.initialize(context, true)
-            model.startBackup(context, Uri.parse("content://backup/test"), true)
+            model.openRequest(context, BackupRequest.Import)
+            model.startBackup(context, Uri.parse("content://backup/test"))
             runCurrent()
             model.reset()
             assertFalse(plan.directory.exists())
@@ -81,8 +81,8 @@ class BackupImportReviewTests {
             every { repository.restorePreparedScenarioBackup(plan, any(), false) } returns flowOf(Backup.Completed(1, 0, false))
             val context = ApplicationProvider.getApplicationContext<Context>()
             val model = BackupViewModel(repository, display)
-            model.initialize(context, true)
-            model.startBackup(context, Uri.parse("content://backup/test"), true)
+            model.openRequest(context, BackupRequest.Import)
+            model.startBackup(context, Uri.parse("content://backup/test"))
             runCurrent()
             verify(exactly = 1) { repository.restorePreparedScenarioBackup(plan, any(), false) }
             assertEquals(BackupConfirmation.CLOSE, model.backupState.value?.confirmation)
@@ -110,14 +110,14 @@ class BackupImportReviewTests {
             }
             val context = ApplicationProvider.getApplicationContext<Context>()
             val model = BackupViewModel(repository, display)
-            model.initialize(context, true)
-            model.startBackup(context, Uri.parse("content://backup/active"), true)
+            model.openRequest(context, BackupRequest.Import)
+            model.startBackup(context, Uri.parse("content://backup/active"))
             runCurrent()
 
             model.reset()
             assertTrue(activePlan.source.isFile)
-            model.initialize(context, true)
-            model.startBackup(context, Uri.parse("content://backup/next"), true)
+            model.openRequest(context, BackupRequest.Import)
+            model.startBackup(context, Uri.parse("content://backup/next"))
             runCurrent()
             assertEquals(BackupConfirmation.REVIEW_PARTIAL_IMPORT, model.backupState.value?.confirmation)
 
