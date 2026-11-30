@@ -45,6 +45,9 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -201,7 +204,17 @@ internal class Repository @Inject internal constructor(
                     continue
                 }
 
-                dataSource.updateLegacyImageConditionPath(oldPath, newPath)
+                currentCoroutineContext().ensureActive()
+                withContext(NonCancellable) {
+                    dataSource.updateLegacyImageConditionPath(oldPath, newPath)
+                    try {
+                        clearRemovedConditionsBitmaps(listOf(oldPath))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Could not clean up the converted legacy image $oldPath", error)
+                    }
+                }
             } catch (error: IOException) {
                 success = false
                 Log.w(TAG, "Can't convert legacy image $oldPath", error)

@@ -159,7 +159,7 @@ class RepositoryTests {
     }
 
     @Test
-    fun legacyImageWithSharedReferencesCanRetryAfterADatabaseFailure() = runTest {
+    fun legacyImageSurvivesAFailedConversionAndRemainsAvailableToReadersAfterRetry() = runTest {
         val path = "Condition_123"
         val dimensions = Rect(1, 2, 11, 22)
         val first = ConditionTestsData.getNewImageConditionEntity(
@@ -168,15 +168,23 @@ class RepositoryTests {
         val second = first.copy(id = 5, eventId = 3)
         mockWhen(mockConditionDao.getLegacyImageConditions()).thenReturn(listOf(first, second))
         mockWhen(mockBitmapManager.migrateImageConditionBitmap(path, 10, 20)).thenReturn("converted.png")
+        mockWhen(mockConditionDao.getReferencedImagePaths(listOf(path))).thenReturn(emptySet())
+        val retained = conditionImageWrites.retainForRead(paths = { it }) { listOf(path) }
         doThrow(SQLiteException("interrupted write")).doAnswer { Unit }
             .`when`(mockConditionDao).replaceImageConditionPath(path, "converted.png")
 
         assertFalse(repository.migrateLegacyImageConditions())
+        verify(mockConditionDao, never()).getReferencedImagePaths(listOf(path))
+        verify(mockBitmapManager, never()).deleteImageConditionBitmaps(listOf(path))
+
         assertTrue(repository.migrateLegacyImageConditions())
 
         verify(mockBitmapManager, times(2)).migrateImageConditionBitmap(path, 10, 20)
         verify(mockConditionDao, times(2)).replaceImageConditionPath(path, "converted.png")
         verify(mockBitmapManager, never()).deleteImageConditionBitmaps(listOf(path))
+
+        repository.discardUnreferencedConditionImages(retained.release())
+        verify(mockBitmapManager).deleteImageConditionBitmaps(listOf(path))
     }
 
     @Test
