@@ -356,8 +356,10 @@ def options():
     if is_test_only and not args.test:
         parser.error("Test-only mode requires at least one --test TASK FILTER")
     for task, pattern in args.test:
-        if not re.fullmatch(r":[A-Za-z0-9_:-]+:test[A-Za-z0-9]*DebugUnitTest", task):
-            parser.error("--test requires a fully qualified debug unit-test task")
+        android_test = re.fullmatch(r":[A-Za-z0-9_:-]+:test[A-Za-z0-9]*DebugUnitTest", task)
+        build_logic_test = re.fullmatch(r":build-logic:[A-Za-z0-9_-]+:test", task)
+        if not android_test and not (is_test_only and build_logic_test):
+            parser.error("--test requires a fully qualified debug unit-test task or a build-logic test in test-only mode")
         if not pattern or pattern.startswith("-") or pattern == "*":
             parser.error("--test requires a focused class or method filter")
     return args

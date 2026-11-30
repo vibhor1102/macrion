@@ -89,6 +89,15 @@ scripts/deploy-debug.py --test-only \
   --test :core:common:settings:testFDroidDebugUnitTest '*ScenarioSortItemTest'
 ```
 
+To check the Gradle plugin that prepares the native dependency sources:
+
+```sh
+scripts/deploy-debug.py --test-only \
+  --test :build-logic:source-download:test '*SourceArchiveTest'
+```
+
+These tests use local ZIP fixtures and leave the emulator off.
+
 Tests and assembly share one Gradle invocation unless `--test-only` is passed. Deployment requires the whole
 invocation to succeed. A test task uses one worker JVM; empty test discovery or
 unmatched filters fail. Different selected modules can still run in parallel

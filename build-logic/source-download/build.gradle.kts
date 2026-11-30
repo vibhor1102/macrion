@@ -23,8 +23,8 @@ plugins {
 
 group = "com.buzbuz.gradle.buildlogic.convention"
 
-// Configure the build-logic plugins to target JDK 17
-// This matches the JDK used to build the project, and is not related to what is running on device.
+// Configure the build-logic plugins to target JDK 21
+// This is the build plugin bytecode target.
 java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
@@ -37,6 +37,7 @@ tasks.withType<KotlinCompile>().configureEach {
 
 dependencies {
     compileOnly(libs.kotlin.gradlePlugin)
+    testImplementation(libs.junit)
 }
 
 tasks {

@@ -22,7 +22,6 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.register
-import java.io.File
 
 class SourceDownloadPlugin : Plugin<Project> {
 
@@ -36,9 +35,10 @@ class SourceDownloadPlugin : Plugin<Project> {
                 val downloadZipTask = target.registerDownloadTask(gitHubProject, taskNameSuffix)
                 val extractZipTask = target.registerExtractTask(downloadZipTask, gitHubProject, taskNameSuffix)
 
-                project.tasks
-                    .filter { it.name.startsWith(gitHubProject.requiredForTask.get()) }
-                    .forEach { requiredTask -> requiredTask.dependsOn(extractZipTask) }
+                val requiredTaskPrefix = gitHubProject.requiredForTask.get()
+                target.tasks.matching { it.name.startsWith(requiredTaskPrefix) }.configureEach {
+                    dependsOn(extractZipTask)
+                }
             }
         }
     }
@@ -54,9 +54,9 @@ class SourceDownloadPlugin : Plugin<Project> {
             projectName.set(sourceProject.projectName)
             projectVersion.set(sourceProject.projectVersion)
             outputFile.set(
-                layout.buildDirectory.dir("$PLUGIN_INTERMEDIATES_FOLDER/$TASK_NAME_DOWNLOAD_ZIP").map { directory ->
-                    File(directory.asFile, sourceProject.getSourceZipFileName().get())
-                }
+                layout.buildDirectory.file(sourceProject.getSourceZipFileName().map { name ->
+                    "$PLUGIN_INTERMEDIATES_FOLDER/$TASK_NAME_DOWNLOAD_ZIP/$name"
+                })
             )
         }
 
@@ -64,8 +64,9 @@ class SourceDownloadPlugin : Plugin<Project> {
         downloadTask: TaskProvider<DownloadZipTask>,
         sourceProject: SourceProject,
         taskNameSuffix: String,
-    ): TaskProvider<ExtractZipTask> =
-        tasks.register<ExtractZipTask>(TASK_NAME_EXTRACT_ZIP + taskNameSuffix) {
+    ): TaskProvider<ExtractZipTask> {
+        val projectDirectory = layout.projectDirectory
+        return tasks.register<ExtractZipTask>(TASK_NAME_EXTRACT_ZIP + taskNameSuffix) {
             dependsOn(downloadTask)
             group = TASKS_GROUP_NAME
 
@@ -75,10 +76,11 @@ class SourceDownloadPlugin : Plugin<Project> {
             foldersMapping.set(sourceProject.foldersMapping)
             outputDirectory.set(
                 sourceProject.unzipPath.map { path ->
-                    layout.projectDirectory.dir(path.path)
+                    projectDirectory.dir(path.path)
                 }
             )
         }
+    }
 
     private fun SourceProject.getSourceZipFileName(): Provider<String> =
         projectName.zip(projectVersion) { name, version ->

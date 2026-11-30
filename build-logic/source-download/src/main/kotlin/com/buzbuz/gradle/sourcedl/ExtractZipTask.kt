@@ -18,25 +18,33 @@ package com.buzbuz.gradle.sourcedl
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipEntry
+import java.io.IOException
+import java.nio.file.Files
 import java.util.zip.ZipFile
 
 abstract class ExtractZipTask : DefaultTask() {
 
     @get:Input
     abstract val sourceVersion: Property<String>
-    @get:Input
-    abstract val inputZipFile: Property<File>
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val inputZipFile: RegularFileProperty
+
     @get:Input
     abstract val fileFiltersRegexes: ListProperty<String>
+
     @get:Input
     abstract val foldersMapping: MapProperty<String, String>
 
@@ -45,62 +53,50 @@ abstract class ExtractZipTask : DefaultTask() {
 
     @TaskAction
     fun extract() {
-        val outputDir = outputDirectory.get()
-
-        val sourceCodeVersionFile = project.file("${outputDir.asFile.path}/version.txt")
-        if (sourceCodeVersionFile.exists()) {
-            if (sourceCodeVersionFile.readText() != sourceVersion.get()) {
-                project.delete(outputDir)
-            } else {
-                return
-            }
-        }
-        project.mkdir(outputDir)
-
-
-        val filters = fileFiltersRegexes.get().map { Regex(it) }
-        val mapping = foldersMapping.get()
-
-        ZipFile(inputZipFile.get()).use { zipFile ->
-            zipFile.entries().asSequence().forEach { entry ->
-                zipFile.copyZipEntryIfNeeded(entry, outputDir.asFile, filters, mapping)
-            }
-        }
-
-        project.file(sourceCodeVersionFile.toPath())
-            .writeText(sourceVersion.get())
+        extractSourceZip(
+            archive = inputZipFile.get().asFile,
+            destination = outputDirectory.get().asFile,
+            version = sourceVersion.get(),
+            filters = fileFiltersRegexes.get().map(::Regex),
+            mapping = foldersMapping.get(),
+        )
     }
+}
 
-    private fun ZipFile.copyZipEntryIfNeeded(entry: ZipEntry, outputDir: File, filters: List<Regex>, mapping: Map<String, String>) {
-        if (entry.isDirectory) return
-        var entryPath = entry.name.split("/").drop(1).joinToString("/")
+/** Prepare a whole tree before replacing the previous generated sources. */
+internal fun extractSourceZip(
+    archive: File,
+    destination: File,
+    version: String,
+    filters: List<Regex>,
+    mapping: Map<String, String>,
+) {
+    val parent = Files.createDirectories(destination.toPath().toAbsolutePath().parent)
+    val staging = Files.createTempDirectory(parent, ".source-extract-")
+    try {
+        ZipFile(archive).use { zip ->
+            for (entry in zip.entries().asSequence()) {
+                if (entry.isDirectory) continue
+                val path = entry.name.substringAfter('/', missingDelimiterValue = "")
+                if (filters.isNotEmpty() && filters.none { it.matches(path) }) continue
 
-        // Filters unwanted files
-        if (filters.isNotEmpty() && !entryPath.matchFilters(filters)) return
-
-        // Map to new folder if needed
-        entryPath.getMapping(mapping)?.let { (toReplace, replacement) ->
-            entryPath = entryPath.replace(toReplace, replacement)
-        }
-
-        File("${outputDir.path}/$entryPath").let { outputFile ->
-            project.mkdir(outputFile.parentFile.toPath())
-            getInputStream(entry).use { input ->
-                FileOutputStream(outputFile).use { output ->
-                    input.copyTo(output)
+                val rule = mapping.entries.firstOrNull { path.startsWith(it.key) }
+                val mappedPath = if (rule == null) path else path.replace(rule.key, rule.value)
+                val output = staging.resolve(mappedPath).normalize()
+                if (output == staging || !output.startsWith(staging)) {
+                    throw IOException("Invalid source archive output path: ${entry.name}")
+                }
+                Files.createDirectories(output.parent)
+                zip.getInputStream(entry).use { input ->
+                    Files.newOutputStream(output).use { stream -> input.copyTo(stream) }
                 }
             }
         }
-    }
+        Files.writeString(staging.resolve("version.txt"), version)
 
-    private fun String.matchFilters(filters: List<Regex>): Boolean =
-        filters.find { filter -> matches(filter) } != null
-
-    private fun String.getMapping(mapping: Map<String, String>): Pair<String, String>? {
-        mapping.forEach { (toReplace, replacement) ->
-            if (startsWith(toReplace)) return toReplace to replacement
-        }
-
-        return null
+        if (!destination.deleteRecursively()) throw IOException("Could not replace generated sources at $destination")
+        Files.move(staging, destination.toPath())
+    } finally {
+        staging.toFile().deleteRecursively()
     }
 }
