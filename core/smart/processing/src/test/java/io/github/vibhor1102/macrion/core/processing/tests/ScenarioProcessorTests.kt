@@ -42,6 +42,7 @@ import io.github.vibhor1102.macrion.core.processing.data.processor.ScenarioProce
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
+import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 import io.github.vibhor1102.macrion.core.processing.shadows.ShadowBitmapCreator
 import io.github.vibhor1102.macrion.core.processing.utils.ProcessingData.newCondition
 import io.github.vibhor1102.macrion.core.processing.utils.ProcessingData.newEvent
@@ -257,6 +258,23 @@ class ScenarioProcessorTests {
 
         verify(mockImageDetector).setScreenBitmap(mockScreenBitmap, "")
         verifyNoInteractions(mockBitmapSupplier, mockAndroidExecutor, mockEndListener)
+    }
+
+    @Test
+    fun conditionWithoutScalingStillReportsAnUnfulfilledEvaluation() = runTest {
+        val condition = newCondition(TEST_CONDITION_PATH_1, TEST_CONDITION_AREA_1, 4, EXACT)
+        val event = newEvent(conditions = listOf(condition), actions = listOf(newDefaultClickAction()))
+        scenarioProcessor = createNewScenarioProcessor(listOf(event), emptyList())
+
+        scenarioProcessor.process(mockScreenBitmap)
+
+        val result = argumentCaptor<ProcessedConditionResult.Screen>()
+        val callbacks = Mockito.inOrder(mockProgressListener)
+        callbacks.verify(mockProgressListener).onScreenConditionProcessingStarted()
+        callbacks.verify(mockProgressListener).onScreenConditionProcessingCompleted(result.capture())
+        Assert.assertEquals(condition, result.lastValue.condition)
+        Assert.assertFalse(result.lastValue.isFulfilled)
+        verifyNoInteractions(mockBitmapSupplier, mockAndroidExecutor)
     }
 
     @Test

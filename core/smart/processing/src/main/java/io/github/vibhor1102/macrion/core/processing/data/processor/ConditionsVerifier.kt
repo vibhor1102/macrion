@@ -20,6 +20,7 @@ package io.github.vibhor1102.macrion.core.processing.data.processor
 import android.graphics.Bitmap
 import android.os.SystemClock
 
+import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.NumberFormatType as DetectionNumberFormatType
 import io.github.vibhor1102.macrion.core.domain.model.condition.NumberFormatType as DomainNumberFormatType
@@ -56,15 +57,9 @@ internal class ConditionsVerifier(
     /** List of results for the last call to verifyConditions. */
     private val verificationResults: ConditionsResults = ConditionsResults()
 
-    /**
-     * Elapsed realtime at the start of [verifyConditions].
-     * This allows to use the same reference time for all conditions during the same verification loop.
-     */
-    private var currentVerificationTsMs: Long? = null
-
     suspend fun verifyConditions(@ConditionOperator operator: Int, conditions: List<Condition>): ConditionsResults {
         verificationResults.reset()
-        currentVerificationTsMs = SystemClock.elapsedRealtime()
+        val verificationStartedAtMs = SystemClock.elapsedRealtime()
         val currentTsNs = SystemClock.elapsedRealtimeNanos()
 
         var verificationResult: ProcessedConditionResult
@@ -76,14 +71,14 @@ internal class ConditionsVerifier(
             } else {
                 verificationResult = debugReportTimingListener?.let { timingListener ->
                     val startTimestampNs = SystemClock.elapsedRealtimeNanos()
-                    val result = verifyCondition(condition)
+                    val result = verifyCondition(condition, verificationStartedAtMs)
                     timingListener.onConditionChecked(
                         conditionId = condition.getValidId(),
                         durationNs = SystemClock.elapsedRealtimeNanos() - startTimestampNs,
                         fulfilled = result.isFulfilled,
                     )
                     result
-                } ?: verifyCondition(condition)
+                } ?: verifyCondition(condition, verificationStartedAtMs)
 
                 state.recordConditionRun(conditionId, currentTsNs, verificationResult)
             }
@@ -105,187 +100,126 @@ internal class ConditionsVerifier(
         return verificationResults
     }
 
-    private suspend fun verifyCondition(condition: Condition): ProcessedConditionResult =
+    private suspend fun verifyCondition(condition: Condition, verificationStartedAtMs: Long): ProcessedConditionResult =
         when (condition) {
+            is ScreenCondition -> verifyScreenCondition(condition)
+            is TriggerCondition -> condition.toConditionResult(verifyTriggerCondition(condition, verificationStartedAtMs))
+        }
+
+    private suspend fun verifyScreenCondition(condition: ScreenCondition): ProcessedConditionResult.Screen {
+        progressListener?.onScreenConditionProcessingStarted()
+        val result = when (condition) {
             is ScreenCondition.Color -> verifyColorCondition(condition)
             is ScreenCondition.Image -> verifyImageCondition(condition)
             is ScreenCondition.Text -> verifyTextCondition(condition)
             is ScreenCondition.Number -> verifyNumberCondition(condition)
-            is TriggerCondition -> condition.toConditionResult(verifyTriggerCondition(condition))
         }
+        progressListener?.onScreenConditionProcessingCompleted(result)
+        return result
+    }
 
-    private fun verifyTriggerCondition(condition: TriggerCondition): Boolean =
+    private fun verifyTriggerCondition(condition: TriggerCondition, verificationStartedAtMs: Long): Boolean =
         when (condition) {
             is TriggerCondition.OnBroadcastReceived -> verifyOnBroadcastReceived(condition)
             is TriggerCondition.OnCounterCountReached -> verifyOnCounterReached(condition)
-            is TriggerCondition.OnTimerReached -> verifyOnTimerReached(condition)
+            is TriggerCondition.OnTimerReached -> verifyOnTimerReached(condition, verificationStartedAtMs)
         }
 
     private fun verifyOnBroadcastReceived(condition: TriggerCondition.OnBroadcastReceived): Boolean =
         state.isBroadcastReceived(condition)
 
-    private fun verifyOnCounterReached(condition: TriggerCondition.OnCounterCountReached): Boolean =
-        state.getCounterValue(condition.counterName)?.let { counterValue ->
+    private fun verifyOnCounterReached(condition: TriggerCondition.OnCounterCountReached): Boolean {
+        val counterValue = state.getCounterValue(condition.counterName) ?: return false
+        val operandValue = condition.counterValue.getComparisonValue() ?: return false
+        return condition.comparisonOperation.matches(counterValue, operandValue)
+    }
 
-            val operandValue = when (val operationValue = condition.counterValue) {
-                is CounterOperationValue.Counter -> state.getCounterValue(operationValue.value) ?: 0.0
-                is CounterOperationValue.ConditionPosition -> return false
-                is CounterOperationValue.Number -> operationValue.value
-            }
-
-            when (condition.comparisonOperation) {
-                ComparisonOperation.GREATER -> counterValue > operandValue
-                ComparisonOperation.GREATER_OR_EQUALS -> counterValue >= operandValue
-                ComparisonOperation.EQUALS -> abs(counterValue - operandValue) < DOUBLE_EQUALS_EPSILON
-                ComparisonOperation.LOWER_OR_EQUALS -> counterValue <= operandValue
-                ComparisonOperation.LOWER -> counterValue < operandValue
-            }
-        } ?: false
-
-    private fun verifyOnTimerReached(condition: TriggerCondition.OnTimerReached): Boolean {
-        val currentTsMs = currentVerificationTsMs ?: return false
+    private fun verifyOnTimerReached(
+        condition: TriggerCondition.OnTimerReached,
+        verificationStartedAtMs: Long,
+    ): Boolean {
         val timerEndMs = state.getTimerEndMs(condition.id) ?: return false
+        if (verificationStartedAtMs <= timerEndMs) return false
 
-        return if (currentTsMs > timerEndMs) {
-            if (condition.restartWhenReached) state.setTimerStartToNow(condition)
-            else state.setTimerToDisabled(condition.id)
-            true
-        } else false
+        if (condition.restartWhenReached) state.setTimerStartToNow(condition)
+        else state.setTimerToDisabled(condition.id)
+        return true
     }
 
     private fun verifyColorCondition(condition: ScreenCondition.Color): ProcessedConditionResult.Screen {
-        progressListener?.onScreenConditionProcessingStarted()
-
-        val conditionScalingInfo = scalingManager
-            .getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Color
+        val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Color
             ?: return condition.toInvalidConditionResult()
 
-        val detectionResult = imageDetector.detectColor(
+        return imageDetector.detectColor(
             conditionColor = condition.color,
-            detectionArea = conditionScalingInfo.detectionArea,
+            detectionArea = scaling.detectionArea,
             threshold = condition.threshold,
-        )
-
-        val result = ProcessedConditionResult.Screen(
-            isFulfilled = detectionResult.isDetected == condition.shouldBeDetected,
-            haveBeenDetected = detectionResult.isDetected,
-            condition = condition,
-            confidenceRate = detectionResult.confidenceRate,
-            position = scalingManager.scaleUpDetectionResult(detectionResult.position),
-            size = scalingManager.scaleUpDetectionResult(detectionResult.size),
-        )
-
-        progressListener?.onScreenConditionProcessingCompleted(result)
-        return result
+        ).toConditionResult(condition)
     }
 
     private suspend fun verifyImageCondition(condition: ScreenCondition.Image): ProcessedConditionResult.Screen {
-        progressListener?.onScreenConditionProcessingStarted()
-
-        val conditionScalingInfo = scalingManager
-            .getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Image
+        val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Image
             ?: return condition.toInvalidConditionResult()
+        val width = scaling.imageArea.width()
+        val height = scaling.imageArea.height()
+        val bitmap = bitmapSupplier(condition.path, width, height) ?: return condition.toInvalidConditionResult()
 
-        val bitmap = bitmapSupplier(
-            condition.path,
-            conditionScalingInfo.imageArea.width(),
-            conditionScalingInfo.imageArea.height(),
-        )
-
-        val result = bitmap?.let { conditionBitmap ->
-            val detectionResult = imageDetector.detectImage(
-                conditionBitmap = conditionBitmap,
-                conditionWidth = conditionScalingInfo.imageArea.width(),
-                conditionHeight = conditionScalingInfo.imageArea.height(),
-                detectionArea = conditionScalingInfo.detectionArea,
-                threshold = condition.threshold,
-            )
-
-            ProcessedConditionResult.Screen(
-                isFulfilled = detectionResult.isDetected == condition.shouldBeDetected,
-                haveBeenDetected = detectionResult.isDetected,
-                condition = condition,
-                position = scalingManager.scaleUpDetectionResult(detectionResult.position),
-                confidenceRate = detectionResult.confidenceRate,
-                size = scalingManager.scaleUpDetectionResult(detectionResult.size),
-            )
-        } ?: condition.toInvalidConditionResult()
-
-        progressListener?.onScreenConditionProcessingCompleted(result)
-        return result
+        return imageDetector.detectImage(
+            conditionBitmap = bitmap,
+            conditionWidth = width,
+            conditionHeight = height,
+            detectionArea = scaling.detectionArea,
+            threshold = condition.threshold,
+        ).toConditionResult(condition)
     }
 
     private fun verifyNumberCondition(condition: ScreenCondition.Number): ProcessedConditionResult.Screen {
-        progressListener?.onScreenConditionProcessingStarted()
-
-        val conditionScalingInfo = scalingManager
-            .getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Number
+        val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Number
             ?: return condition.toInvalidConditionResult()
-
-        val detectionResult = imageDetector.detectNumber(
-            detectionArea = conditionScalingInfo.detectionArea,
+        val detection = imageDetector.detectNumber(
+            detectionArea = scaling.detectionArea,
             threshold = condition.threshold,
             numberFormatType = condition.numberFormatType.toDetectionNumberFormatType(),
         )
 
-        val numberDetected: Double? = detectionResult.numberDetected
-        val result =
-            if (!detectionResult.isDetected || numberDetected == null) condition.toInvalidConditionResult()
-            else {
-                val operandValue = when (val operationValue = condition.counterValue) {
-                    is CounterOperationValue.Counter -> state.getCounterValue(operationValue.value) ?: 0.0
-                    is CounterOperationValue.ConditionPosition -> return condition.toInvalidConditionResult()
-                    is CounterOperationValue.Number -> operationValue.value
-                }
+        val number = detection.numberDetected
+        if (!detection.isDetected || number == null) return condition.toInvalidConditionResult()
 
-                val comparisonResult = when (condition.comparisonOperation) {
-                    ComparisonOperation.GREATER -> numberDetected > operandValue
-                    ComparisonOperation.GREATER_OR_EQUALS -> numberDetected >= operandValue
-                    ComparisonOperation.EQUALS -> abs(numberDetected - operandValue) < DOUBLE_EQUALS_EPSILON
-                    ComparisonOperation.LOWER_OR_EQUALS -> numberDetected <= operandValue
-                    ComparisonOperation.LOWER -> numberDetected < operandValue
-                }
-
-                ProcessedConditionResult.Screen(
-                    isFulfilled = comparisonResult,
-                    haveBeenDetected = true,
-                    condition = condition,
-                    position = scalingManager.scaleUpDetectionResult(detectionResult.position),
-                    confidenceRate = detectionResult.confidenceRate,
-                    size = scalingManager.scaleUpDetectionResult(detectionResult.size),
-                )
-            }
-
-        progressListener?.onScreenConditionProcessingCompleted(result)
-        return result
+        val operandValue = condition.counterValue.getComparisonValue() ?: return condition.toInvalidConditionResult()
+        return detection.toConditionResult(condition, condition.comparisonOperation.matches(number, operandValue))
     }
 
     private fun verifyTextCondition(condition: ScreenCondition.Text): ProcessedConditionResult.Screen {
-        progressListener?.onScreenConditionProcessingStarted()
-
-        val conditionScalingInfo = scalingManager
-            .getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Text
+        val scaling = scalingManager.getScreenConditionScalingInfo(condition) as? ScreenConditionScalingInfo.Text
             ?: return condition.toInvalidConditionResult()
 
-        val detectionResult = imageDetector.detectText(
+        return imageDetector.detectText(
             conditionText = condition.text,
             recognitionModelId = condition.alphabet.name,
-            detectionArea = conditionScalingInfo.detectionArea,
+            detectionArea = scaling.detectionArea,
             threshold = condition.threshold,
-        )
-
-        val result = ProcessedConditionResult.Screen(
-            isFulfilled = detectionResult.isDetected == condition.shouldBeDetected,
-            haveBeenDetected = detectionResult.isDetected,
-            condition = condition,
-            position = scalingManager.scaleUpDetectionResult(detectionResult.position),
-            confidenceRate = detectionResult.confidenceRate,
-            size = scalingManager.scaleUpDetectionResult(detectionResult.size),
-        )
-
-        progressListener?.onScreenConditionProcessingCompleted(result)
-        return result
+        ).toConditionResult(condition)
     }
+
+    private fun CounterOperationValue.getComparisonValue(): Double? =
+        when (this) {
+            is CounterOperationValue.Counter -> state.getCounterValue(value) ?: 0.0
+            is CounterOperationValue.ConditionPosition -> null
+            is CounterOperationValue.Number -> value
+        }
+
+    private fun DetectionResult.toConditionResult(
+        condition: ScreenCondition,
+        fulfilled: Boolean = isDetected == condition.shouldBeDetected,
+    ): ProcessedConditionResult.Screen =
+        ProcessedConditionResult.Screen(
+            isFulfilled = fulfilled,
+            haveBeenDetected = isDetected,
+            condition = condition,
+            confidenceRate = confidenceRate,
+            position = scalingManager.scaleUpDetectionResult(position),
+            size = scalingManager.scaleUpDetectionResult(size),
+        )
 
     private fun ScreenCondition.toInvalidConditionResult(): ProcessedConditionResult.Screen =
         ProcessedConditionResult.Screen(
@@ -309,6 +243,15 @@ internal class ConditionsVerifier(
             is TriggerCondition -> toConditionResult(false)
         }
 }
+
+private fun ComparisonOperation.matches(value: Double, operand: Double): Boolean =
+    when (this) {
+        ComparisonOperation.GREATER -> value > operand
+        ComparisonOperation.GREATER_OR_EQUALS -> value >= operand
+        ComparisonOperation.EQUALS -> abs(value - operand) < DOUBLE_EQUALS_EPSILON
+        ComparisonOperation.LOWER_OR_EQUALS -> value <= operand
+        ComparisonOperation.LOWER -> value < operand
+    }
 
 private fun DomainNumberFormatType.toDetectionNumberFormatType(): DetectionNumberFormatType =
     when (this) {
