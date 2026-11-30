@@ -20,17 +20,29 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.NotificationManagerCompat.NotificationWithIdAndTag
 
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
+import io.github.vibhor1102.macrion.core.base.di.Dispatcher
+import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import io.github.vibhor1102.macrion.core.ui.utils.notificationIconResId
 
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,14 +50,18 @@ import javax.inject.Singleton
 internal class NotificationRequestExecutor @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val notificationIds: NotificationIds,
-    private val scheduler: NotificationScheduler,
+    @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
 ) {
 
     private val notificationManager: NotificationManagerCompat =
         NotificationManagerCompat.from(context)
 
-    private val notificationGroups: ActionNotificationGroups =
-        ActionNotificationGroups(notificationIds)
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
+    // Access under this executor's lock so clearing IDs and pending notifications is one operation.
+    private val pending = mutableMapOf<Int, Notification>()
+    private var scheduledPost: Job? = null
+    private var lastPostedAt: Long? = null
 
     fun init(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -58,39 +74,70 @@ internal class NotificationRequestExecutor @Inject constructor(
         }
     }
 
-    @SuppressLint("MissingPermission")
-    fun postNotification(notificationRequest: ActionNotificationRequest) {
+    @Synchronized
+    fun postNotification(request: ActionNotificationRequest) {
         if (!PermissionPostNotification().checkIfGranted(context)) return
 
-        val channelId = getActionNotificationChannelId(notificationRequest.importance) ?: let {
-            Log.w(LOG_TAG, "Invalid channel id for importance ${notificationRequest.importance}")
-            return
-        }
-        val notificationGroup = notificationGroups.getGroup(context, notificationRequest) ?: let {
-            Log.w(LOG_TAG, "Cannot find notification group for request $notificationRequest")
+        val channelId = getActionNotificationChannelId(request.importance) ?: let {
+            Log.w(TAG, "Invalid channel id for importance ${request.importance}")
             return
         }
 
-        val builder = NotificationCompat.Builder(context, channelId)
-            .setContentTitle(notificationRequest.title)
-            .setContentText(notificationRequest.message)
+        pending[notificationIds.getUserNotificationId(request.actionId)] = NotificationCompat.Builder(context, channelId)
+            .setContentTitle(request.title)
+            .setContentText(request.message)
             .setSmallIcon(notificationIconResId())
             .setCategory(Notification.CATEGORY_REMINDER)
-            .setGroup(notificationGroup.groupName)
+            .setGroup(request.groupName)
+            .build()
 
-        scheduler.schedule(
-            id = notificationIds.getUserNotificationId(notificationRequest.actionId),
-            notification = builder.build(),
-            group = notificationGroup,
-        )
+        pending[notificationIds.getSummaryNotificationId(request.eventId)] = NotificationCompat.Builder(context, channelId)
+            .setContentTitle(request.groupName)
+            .setSmallIcon(notificationIconResId())
+            .setGroup(request.groupName)
+            .setGroupSummary(true)
+            .build()
+
+        if (scheduledPost != null) return
+        val wait = lastPostedAt?.let { (it + UPDATE_SPACING_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0) } ?: 0
+        val post = scope.launch(start = CoroutineStart.LAZY) {
+            delay(wait)
+            synchronized(this@NotificationRequestExecutor) {
+                if (!isActive) return@synchronized
+                scheduledPost = null
+                deliverPending()
+            }
+        }
+        scheduledPost = post
+        post.start()
     }
 
+    @Synchronized
     fun clear() {
-        // We don't want to remove another notification like the foreground service one
-        notificationIds.resetDynamicIdsCache().forEach { notificationId ->
-            notificationManager.cancel(notificationId)
+        scheduledPost?.cancel()
+        scheduledPost = null
+        pending.clear()
+        lastPostedAt = null
+
+        // Remove only scenario notifications, leaving the accessibility service notification alone.
+        notificationIds.resetDynamicIdsCache().forEach(notificationManager::cancel)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun deliverPending() {
+        try {
+            if (PermissionPostNotification().checkIfGranted(context)) {
+                notificationManager.notify(pending.map { (id, notification) -> NotificationWithIdAndTag(id, notification) })
+                lastPostedAt = SystemClock.elapsedRealtime()
+            }
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Notification permission was lost before delivery", error)
+        } finally {
+            pending.clear()
         }
     }
 }
 
-private const val LOG_TAG = "NotificationRequestExecutor"
+/** Space updates to avoid Android's notification rate limit. */
+private const val UPDATE_SPACING_MS = 1250L
+private const val TAG = "NotificationRequestExecutor"
