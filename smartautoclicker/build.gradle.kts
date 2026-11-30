@@ -227,7 +227,6 @@ dependencies {
     implementation(project(":feature:backup"))
     implementation(project(":feature:notifications"))
     implementation(project(":feature:external-launch"))
-    implementation(project(":feature:review"))
     implementation(project(":feature:smart-config"))
     implementation(project(":feature:smart-debugging"))
     implementation(project(":feature:dumb-config"))

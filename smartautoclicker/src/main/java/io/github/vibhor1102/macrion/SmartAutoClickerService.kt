@@ -42,8 +42,6 @@ import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
-import io.github.vibhor1102.macrion.feature.review.ReviewRepository
-import io.github.vibhor1102.macrion.core.base.lifecycle.ActivityLifecycleTracker
 import io.github.vibhor1102.macrion.localservice.LocalService
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.localservice.LocalServiceExternalActions
@@ -83,8 +81,6 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var qualityMetricsMonitor: QualityMetricsMonitor
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var externalLaunchRepository: ExternalLaunchRepository
-    @Inject lateinit var reviewRepository: ReviewRepository
-    @Inject lateinit var activityLifecycleTracker: ActivityLifecycleTracker
     @Inject lateinit var appComponentsProvider: AppComponentsProvider
     @Inject lateinit var actionExecutor: AndroidActionExecutor
     @Inject lateinit var debuggingRepository: DebuggingRepository
@@ -103,7 +99,7 @@ class SmartAutoClickerService : AccessibilityService() {
             dumbEngine.release()
             overlayManager.closeAll(this)
             smartProcessingRepository.stopScreenRecord()
-            onAccessibilityServiceLost()
+            releaseLocalScenarioResources()
         }
 
         qualityMetricsMonitor.onServiceConnected()
@@ -128,8 +124,8 @@ class SmartAutoClickerService : AccessibilityService() {
                 onStart = ::onLocalServiceStarted,
                 onScenarioChanged = ::onLocalScenarioChanged,
                 onScenarioStateChanged = externalLaunchRepository::notifyScenarioStateChanged,
-                onStop = ::onLocalServiceStopped,
-                onAccessibilityLoss = ::onAccessibilityServiceLost,
+                onStop = ::releaseLocalScenarioResources,
+                onAccessibilityLoss = ::releaseLocalScenarioResources,
             )
         )
     }
@@ -155,7 +151,6 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     private fun onLocalServiceStarted(scenarioId: Long, isSmart: Boolean, serviceNotification: Notification?) {
-        reviewRepository.onUserSessionStarted()
         qualityMetricsMonitor.onServiceForegroundStart()
 
         serviceNotification?.let {
@@ -166,27 +161,6 @@ class SmartAutoClickerService : AccessibilityService() {
         displayConfigManager.startMonitoring(this)
         externalLaunchRepository.setTileScenario(scenarioId = scenarioId, isSmart = isSmart)
     }
-
-    private fun onLocalServiceStopped() {
-        releaseLocalScenarioResources()
-        reviewRepository.onUserSessionStopped()
-
-        if (!activityLifecycleTracker.hasActiveActivity() && reviewRepository.isUserCandidateForReview()) {
-            Log.i(TAG, "User is candidate for review")
-
-            reviewRepository.getReviewActivityIntent(this)?.let { intent ->
-                intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                try {
-                    startActivity(intent)
-                } catch (error: RuntimeException) {
-                    Log.w(TAG, "Could not open the review activity", error)
-                }
-            }
-        }
-    }
-
-    /** Release service-owned resources without treating an abnormal accessibility loss as a completed user session. */
-    private fun onAccessibilityServiceLost() = releaseLocalScenarioResources()
 
     private fun releaseLocalScenarioResources() {
         qualityMetricsMonitor.onServiceForegroundEnd()
@@ -240,8 +214,6 @@ class SmartAutoClickerService : AccessibilityService() {
         dumbEngine.dump(writer)
         actionExecutor.dump(writer)
         qualityRepository.dump(writer)
-
-        reviewRepository.dump(writer)
     }
 
     override fun onInterrupt() { /* Unused */ }
