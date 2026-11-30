@@ -45,6 +45,7 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getDetectionModel(): OCRModel.Detection? {
+        localDataSource.awaitDefaultModels()
         if (!localDataSource.isDetectionModelAvailable()) {
             Log.e(TAG, "Can't get multilingual detection model")
             return null
@@ -56,15 +57,15 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getRecognitionModel(alphabet: OCRAlphabet): OCRModel.Recognition {
+        val downloadState = remoteDataSource.currentlyDownloading.value[alphabet]
+        if (downloadState != null) {
+            return OCRModel.Recognition(alphabet = alphabet, state = OCRModelState.Downloading(downloadState))
+        }
+
+        if (alphabet == OCRAlphabet.LATIN) localDataSource.awaitDefaultModels()
         if (!localDataSource.isRecognitionModelAvailable(alphabet)) {
             Log.e(TAG, "Can't get model $alphabet, it is not downloaded.")
             return OCRModel.Recognition(alphabet = alphabet, state = OCRModelState.Downloadable)
-        }
-
-        val downloadState = remoteDataSource.currentlyDownloading.value[alphabet]
-        if (downloadState != null) {
-            Log.w(TAG, "Can't get model $alphabet, it is downloading")
-            return OCRModel.Recognition(alphabet = alphabet, state = OCRModelState.Downloading(downloadState))
         }
 
         return OCRModel.Recognition(
@@ -74,6 +75,7 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getRecognitionModelPath(alphabet: OCRAlphabet): String? {
+        if (alphabet == OCRAlphabet.LATIN) localDataSource.awaitDefaultModels()
         if (!localDataSource.isRecognitionModelAvailable(alphabet)) {
             Log.e(TAG, "Can't get model path for $alphabet, it is not downloaded.")
             return null

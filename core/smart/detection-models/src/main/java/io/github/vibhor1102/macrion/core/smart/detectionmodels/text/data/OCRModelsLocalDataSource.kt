@@ -56,11 +56,12 @@ internal class OCRModelLocalDataSource @Inject constructor(
         .flowOn(ioDispatcher)
 
 
-    init {
-        coroutineScopeIo.launch {
-            ensureDefaultModelsExtracted(context)
-        }
+    private val defaultModelsInstallation = coroutineScopeIo.launch {
+        ensureDefaultModelsExtracted(context)
+        refresh.emit(Unit)
     }
+
+    suspend fun awaitDefaultModels() = defaultModelsInstallation.join()
 
     fun refreshModelsFiles() {
         coroutineScopeIo.launch {
@@ -72,35 +73,27 @@ internal class OCRModelLocalDataSource @Inject constructor(
     fun getDetectionModelDir(): File =
         detectionModelDataDir
 
-    fun isDetectionModelAvailable(): Boolean {
-        return File(detectionModelDataDir, OCR_DETECTION_MODEL_FILE).exists() &&
-                File(detectionModelDataDir, OCR_DETECTION_MODEL_PARAMS_FILE).exists()
-    }
+    fun isDetectionModelAvailable(): Boolean =
+        detectionModelDataDir.containsModel(DETECTION_MODEL_FILES)
 
     fun getRecognitionModelDir(alphabet: OCRAlphabet): File =
         recognitionModelsDataDir.recognitionModelDataDir(alphabet)
 
-    fun isRecognitionModelAvailable(alphabet: OCRAlphabet): Boolean {
-        val alphabetDir = getRecognitionModelDir(alphabet)
-        return File(alphabetDir, OCR_RECOGNITION_MODEL_FILE).exists() &&
-                File(alphabetDir, OCR_RECOGNITION_MODEL_PARAMS_FILE).exists() &&
-                File(alphabetDir, OCR_RECOGNITION_MODEL_DICTIONARY_FILE).exists()
-    }
+    fun isRecognitionModelAvailable(alphabet: OCRAlphabet): Boolean =
+        getRecognitionModelDir(alphabet).containsModel(RECOGNITION_MODEL_FILES)
 
     /** Ensure that models bundled in the APK assets are extracted to the local storage. */
     private fun ensureDefaultModelsExtracted(context: Context) {
-        if (!isDetectionModelAvailable()) {
-            context.extractAssetModel(
-                assetDir = "$OCR_MODELS_ASSET_DIR/$OCR_DETECTION_MODEL_DIR",
-                targetDir = getDetectionModelDir(),
-            )
-        }
-        if (!isRecognitionModelAvailable(OCRAlphabet.LATIN)) {
-            context.extractAssetModel(
-                assetDir = "$OCR_MODELS_ASSET_DIR/$OCR_RECOGNITION_MODEL_DIR/${OCRAlphabet.LATIN.toRecognitionModelDataDirName()}",
-                targetDir = getRecognitionModelDir(OCRAlphabet.LATIN),
-            )
-        }
+        context.extractAssetModel(
+            assetDir = "$OCR_MODELS_ASSET_DIR/$OCR_DETECTION_MODEL_DIR",
+            targetDir = getDetectionModelDir(),
+            requiredFiles = DETECTION_MODEL_FILES,
+        )
+        context.extractAssetModel(
+            assetDir = "$OCR_MODELS_ASSET_DIR/$OCR_RECOGNITION_MODEL_DIR/${OCRAlphabet.LATIN.toRecognitionModelDataDirName()}",
+            targetDir = getRecognitionModelDir(OCRAlphabet.LATIN),
+            requiredFiles = RECOGNITION_MODEL_FILES,
+        )
     }
 
     private fun listRecognitionModels(): Map<OCRAlphabet, String> {
@@ -121,21 +114,18 @@ internal class OCRModelLocalDataSource @Inject constructor(
     }
 }
 
-private fun Context.extractAssetModel(assetDir: String, targetDir: File) {
-    Log.d(TAG, "Extracting OCR model from asset dir $assetDir to $targetDir")
-    targetDir.mkdirs()
+private fun Context.extractAssetModel(assetDir: String, targetDir: File, requiredFiles: List<String>) {
     try {
-        assets.list(assetDir)?.forEach { filename ->
-            assets.open("$assetDir/$filename").use { input ->
-                Log.d(TAG, "Extracting $assetDir/$filename")
-                File(targetDir, filename).outputStream().use { output ->
-                    input.copyTo(output)
+        targetDir.installModel(requiredFiles) { staging ->
+            Log.d(TAG, "Extracting OCR model from $assetDir")
+            for (filename in requiredFiles) {
+                assets.open("$assetDir/$filename").use { input ->
+                    staging.resolve(filename).outputStream().use { output -> input.copyTo(output) }
                 }
             }
         }
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to extract asset model $assetDir", e)
-        targetDir.deleteRecursively()
+    } catch (error: Exception) {
+        Log.e(TAG, "Failed to extract asset model $assetDir", error)
     }
 }
 

@@ -19,6 +19,8 @@ package io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data
 import android.content.Context
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import java.io.File
+import java.io.IOException
+import java.util.UUID
 
 
 internal const val OCR_MODELS_ASSET_DIR = "models/text"
@@ -28,7 +30,6 @@ internal const val OCR_DETECTION_MODEL_DIR = "detect"
 internal const val OCR_DETECTION_MODEL_FILE = "det.ncnn.bin"
 internal const val OCR_DETECTION_MODEL_PARAMS_FILE = "det.ncnn.param"
 
-internal const val ASSET_PACK_RECOGNITION_MODEL_PREFIX = "text_model_rec_"
 internal const val OCR_RECOGNITION_MODEL_DIR = "recognize"
 internal const val OCR_RECOGNITION_MODEL_FILE = "rec.ncnn.bin"
 internal const val OCR_RECOGNITION_MODEL_PARAMS_FILE = "rec.ncnn.param"
@@ -47,11 +48,40 @@ internal fun OCRAlphabet.toRecognitionModelDataDirName(): String =
 internal fun File.recognitionModelDataDir(alphabet: OCRAlphabet): File =
     File(this, alphabet.toRecognitionModelDataDirName())
 
-internal fun OCRAlphabet.recognitionModelDataDirPath(): String =
-    "$OCR_MODELS_DATA_DIR/${OCR_RECOGNITION_MODEL_DIR}/${toRecognitionModelDataDirName()}"
+internal val DETECTION_MODEL_FILES = listOf(OCR_DETECTION_MODEL_FILE, OCR_DETECTION_MODEL_PARAMS_FILE)
+internal val RECOGNITION_MODEL_FILES = listOf(
+    OCR_RECOGNITION_MODEL_FILE,
+    OCR_RECOGNITION_MODEL_PARAMS_FILE,
+    OCR_RECOGNITION_MODEL_DICTIONARY_FILE,
+)
 
-internal fun OCRAlphabet.recognitionModelAssetPackName(): String =
-    "$ASSET_PACK_RECOGNITION_MODEL_PREFIX${toRecognitionModelDataDirName()}"
+internal fun File.containsModel(requiredFiles: List<String>): Boolean =
+    requiredFiles.all { name ->
+        val file = resolve(name)
+        file.isFile && file.length() > 0
+    }
 
-internal fun OCRAlphabet.recognitionModelAssetDir(): String =
-    "$OCR_MODELS_ASSET_DIR/${OCR_RECOGNITION_MODEL_DIR}/${toRecognitionModelDataDirName()}"
+/** Publish the model directory only after all its files are ready. */
+internal fun File.installModel(requiredFiles: List<String>, populate: (File) -> Unit) {
+    if (containsModel(requiredFiles)) return
+    val parent = checkNotNull(parentFile)
+    if (!parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create model storage at $parent")
+    val staging = parent.resolve(".model-${UUID.randomUUID()}")
+    if (!staging.mkdir()) throw IOException("Could not create staging storage at $staging")
+    try {
+        populate(staging)
+        if (!staging.containsModel(requiredFiles)) throw IOException("The model is missing required files")
+        publishModel(staging, this, requiredFiles)
+    } finally {
+        staging.deleteRecursively()
+    }
+}
+
+// Bundled extraction and downloads can both finish installing the same alphabet.
+@Synchronized
+private fun publishModel(staging: File, destination: File, requiredFiles: List<String>) {
+    if (destination.containsModel(requiredFiles)) return
+    if (!destination.deleteRecursively() || !staging.renameTo(destination)) {
+        throw IOException("Could not publish the model at $destination")
+    }
+}
