@@ -56,6 +56,7 @@ import kotlinx.coroutines.channels.Channel
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -65,10 +66,12 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -224,6 +227,36 @@ class DetectorEngineDetectionOrientationTests {
 
         verify(exactly = 1) { mockScalingManager.refreshScaling() }
 
+        stopDetection(engine)
+    }
+
+    @Test
+    fun `failure from a superseded resize does not stop detection`() = runTest {
+        val (engine, orientationListener) = startDetectionAndCaptureOrientationListener()
+        val oldResizeStarted = CompletableDeferred<Unit>()
+        val finishOldResize = CompletableDeferred<Unit>()
+        var resizeAttempts = 0
+        coEvery { mockDisplayRecorder.resizeDisplay(any(), any()) } coAnswers {
+            resizeAttempts++
+            if (resizeAttempts == 1) {
+                oldResizeStarted.complete(Unit)
+                withContext(NonCancellable) {
+                    finishOldResize.await()
+                    throw IllegalStateException("The old capture geometry is obsolete")
+                }
+            }
+        }
+
+        orientationListener(mockContext)
+        advanceTimeBy(ADVANCE_MS)
+        assertTrue(oldResizeStarted.isCompleted)
+
+        orientationListener(mockContext)
+        finishOldResize.complete(Unit)
+        advanceTimeBy(ADVANCE_MS)
+
+        assertEquals(2, resizeAttempts)
+        assertEquals(DetectorState.DETECTING, engine.state.value)
         stopDetection(engine)
     }
 

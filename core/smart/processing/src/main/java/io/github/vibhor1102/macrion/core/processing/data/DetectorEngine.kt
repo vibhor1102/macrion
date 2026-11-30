@@ -57,6 +57,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -370,58 +371,74 @@ class DetectorEngine @Inject constructor(
      * have no exposed screen origin, so their frame coordinates cannot safely drive screen gestures.
      */
     private fun onScreenGeometryChanged() {
-        if (isRecordingStopPending) return
+        synchronized(recordingLock) {
+            val scope = processingScope ?: return
+            if (isRecordingStopPending) return
 
-        Log.d(TAG, "onScreenGeometryChanged")
+            Log.d(TAG, "onScreenGeometryChanged")
+            val revision = geometryRevision.incrementAndGet()
+            orientationChangeJob?.cancel()
+            val job = scope.launch(start = CoroutineStart.LAZY) { applyScreenGeometryChange(revision) }
+            orientationChangeJob = job
+            job.start()
+        }
+    }
 
-        val revision = geometryRevision.incrementAndGet()
-        orientationChangeJob?.cancel()
-        orientationChangeJob = processingScope?.launch {
-            delay(ORIENTATION_CHANGE_DEBOUNCE_MS.milliseconds)
+    private suspend fun applyScreenGeometryChange(revision: Long) {
+        delay(ORIENTATION_CHANGE_DEBOUNCE_MS.milliseconds)
+        if (displayRecorder.isCaptureAreaIncompatible()) {
+            delay(CAPTURE_MISMATCH_GRACE_MS.milliseconds)
             if (displayRecorder.isCaptureAreaIncompatible()) {
-                delay(CAPTURE_MISMATCH_GRACE_MS.milliseconds)
-                if (displayRecorder.isCaptureAreaIncompatible()) {
+                synchronized(recordingLock) {
+                    if (revision != geometryRevision.get() || isRecordingStopPending) return
                     Log.w(TAG, "Captured content size does not match display size")
                     _needsEntireScreenCapture.value = true
                     stopScreenRecord()
-                    return@launch
                 }
+                return
             }
+        }
 
-            recordingStartJob?.join()
-            val stateAfterSetup = _state.first {
-                it != DetectorState.STARTING_DETECTION && it != DetectorState.STOPPING_DETECTION
-            }
-            if (stateAfterSetup != DetectorState.DETECTING && stateAfterSetup != DetectorState.RECORDING) return@launch
-            if (_state.value == DetectorState.DETECTING) {
-                // Signal the loop to exit after the current frame so in-progress actions finish cleanly.
-                orientationChangeRequested = true
-                try {
-                    processingJob?.join()
-                } finally {
-                    orientationChangeRequested = false
-                }
-                debuggingListener.onEventsProcessingCancelled()
-            }
+        recordingStartJob?.join()
+        val stateAfterSetup = _state.first {
+            it != DetectorState.STARTING_DETECTION && it != DetectorState.STOPPING_DETECTION
+        }
+        if (stateAfterSetup != DetectorState.DETECTING && stateAfterSetup != DetectorState.RECORDING) return
 
-            val geometryUpdated = attemptCaptureStep("apply the new capture geometry") {
-                val physicalDisplaySize = displayConfigManager.displayConfig.sizePx
-                displayRecorder.resizeDisplay(
-                    displaySize = scalingManager.refreshScaling(),
-                    sourceDisplaySize = physicalDisplaySize,
-                )
-                scenarioProcessor?.onCaptureGeometryChanged()
+        val processing = synchronized(recordingLock) {
+            if (_state.value == DetectorState.DETECTING && !isRecordingStopPending) {
+                processingJob?.also { orientationChangeRequested = true }
+            } else null
+        }
+        if (processing != null) {
+            // Let the current frame finish before changing its coordinate system.
+            try {
+                processing.join()
+            } finally {
+                orientationChangeRequested = false
             }
+            debuggingListener.onEventsProcessingCancelled()
+        }
+
+        val geometryUpdated = attemptCaptureStep("apply the new capture geometry") {
+            val physicalDisplaySize = displayConfigManager.displayConfig.sizePx
+            displayRecorder.resizeDisplay(
+                displaySize = scalingManager.refreshScaling(),
+                sourceDisplaySize = physicalDisplaySize,
+            )
+            currentCoroutineContext().ensureActive()
+            scenarioProcessor?.onCaptureGeometryChanged()
+        }
+        synchronized(recordingLock) {
+            if (revision != geometryRevision.get() || isRecordingStopPending) return
             if (!geometryUpdated) {
                 stopScreenRecord()
-                return@launch
+                return
             }
-            appliedGeometryRevision = revision
 
+            appliedGeometryRevision = revision
             if (_state.value == DetectorState.DETECTING) {
-                processingScope?.launchProcessingJob {
-                    processScreenImages()
-                }
+                processingScope?.launchProcessingJob { processScreenImages() }
             }
         }
     }
@@ -576,7 +593,7 @@ class DetectorEngine @Inject constructor(
         if (_state.value != DetectorState.DETECTING) return
 
         var processingDurationNs: Long
-        while (processingJob?.isActive == true && !orientationChangeRequested) {
+        while (currentCoroutineContext().isActive && !orientationChangeRequested) {
             if (!isReadyToProcessFrame()) {
                 delay(NO_IMAGE_DELAY_MS.milliseconds)
                 continue
