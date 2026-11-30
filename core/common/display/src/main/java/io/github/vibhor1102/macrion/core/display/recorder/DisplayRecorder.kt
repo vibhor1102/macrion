@@ -222,6 +222,7 @@ class DisplayRecorder @Inject internal constructor(
         return imageReaderProxy.getLastFrame()?.takeIf { isCaptureGeometryReady() }
     }
 
+    /** Returns a bitmap owned by the caller, independent of subsequent screen frames. */
     suspend fun takeScreenshot(): Bitmap? =
         waitForFrame(SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS, SCREENSHOT_RETRY_DELAY_MS) {
             mutex.withLock {

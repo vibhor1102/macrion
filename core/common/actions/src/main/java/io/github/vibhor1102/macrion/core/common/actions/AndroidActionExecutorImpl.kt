@@ -192,7 +192,7 @@ internal class AndroidActionExecutorImpl @Inject constructor(
     }
 
     override suspend fun captureScreenshot(folderUri: String?, folderName: String?): Boolean {
-        return screenshotExecutor.captureScreenshot(folderUri, folderName)
+        return screenshotExecutor.captureScreenshot(folderUri)
     }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {

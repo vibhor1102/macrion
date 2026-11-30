@@ -45,31 +45,31 @@ class ScreenshotExecutorTests {
     fun captureScreenshot_underLimit_returnsTrue() = runTest {
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(3)
 
-        assertTrue(executor.captureScreenshot(null, null))
-        assertTrue(executor.captureScreenshot(null, null))
-        assertTrue(executor.captureScreenshot(null, null))
+        assertTrue(executor.captureScreenshot(null))
+        assertTrue(executor.captureScreenshot(null))
+        assertTrue(executor.captureScreenshot(null))
     }
 
     @Test
     fun captureScreenshot_exceedsLimit_returnsFalse() = runTest {
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(2)
 
-        assertTrue(executor.captureScreenshot(null, null))
-        assertTrue(executor.captureScreenshot(null, null))
-        assertFalse("Third capture within 60s should be rejected", executor.captureScreenshot(null, null))
+        assertTrue(executor.captureScreenshot(null))
+        assertTrue(executor.captureScreenshot(null))
+        assertFalse("Third capture within 60s should be rejected", executor.captureScreenshot(null))
     }
 
     @Test
     fun captureScreenshot_afterReset_allowsNewCaptures() = runTest {
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(2)
 
-        assertTrue(executor.captureScreenshot(null, null))
-        assertTrue(executor.captureScreenshot(null, null))
-        assertFalse(executor.captureScreenshot(null, null))
+        assertTrue(executor.captureScreenshot(null))
+        assertTrue(executor.captureScreenshot(null))
+        assertFalse(executor.captureScreenshot(null))
 
         executor.resetState()
 
-        assertTrue("After reset, fresh run should allow captures again", executor.captureScreenshot(null, null))
+        assertTrue("After reset, fresh run should allow captures again", executor.captureScreenshot(null))
     }
 
     @Test
@@ -77,7 +77,7 @@ class ScreenshotExecutorTests {
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(0)
 
         for (i in 1..25) {
-            assertTrue("Capture $i should succeed when rate limit is disabled (0)", executor.captureScreenshot(null, null))
+            assertTrue("Capture $i should succeed when rate limit is disabled (0)", executor.captureScreenshot(null))
         }
     }
 }
