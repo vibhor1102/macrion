@@ -37,6 +37,7 @@ import androidx.lifecycle.repeatOnLifecycle
 
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.viewModels
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.reorder.DualDragGestureDetector
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
@@ -176,7 +177,7 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
                                         draggedItems?.let(viewModel::updateDumbActionOrder)
                                         draggedItems = null
                                     },
-                                    dragGestureDetector = io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DualDragGestureDetector,
+                                    dragGestureDetector = DualDragGestureDetector,
                                 ).clearAndSetSemantics { },
                                 isBeingDragged = dragging,
                                 onClick = { onDumbActionClicked(item) },
