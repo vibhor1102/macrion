@@ -6,7 +6,7 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 ## Next pass
 
-The next pass is eligible after 2026-11-30 09:50:24.279 UTC. Start with the Smart editor copy path. The previous run verified native ZIP restore and Simple playback.
+The 2026-11-30 09:56 UTC pass starts with Smart editor copy. The next pass is eligible after 2026-11-30 14:56:32.982 UTC.
 
 - In a new disposable Smart event with an unsaved name and condition, copy a Toggle Event action targeting another scenario. Choose a replacement target, confirm the copy, and verify the containing draft still has its unsaved name and condition. Reopen the saved action and verify the repaired target. If time permits, rotate before confirming the target and check that the choice persists.
 - If the source has two disposable events linked by a Toggle Event action, copy both at once and verify the action targets the corresponding event in the destination.
@@ -32,3 +32,4 @@ The next pass is eligible after 2026-11-30 09:50:24.279 UTC. Start with the Smar
 | 2026-11-29 17:09:57 | `5ebe5ea1d` | Verified two strokes in a copied Simple multi-touch action and two Smart detection start/stop cycles with a saved condition bitmap loaded. Android did not expose an end-sharing control in the notification shade. Draft discard and the ZIP round-trip were not exercised. Report and evidence are under `.gradle/emulator-qa/tech-debt-5ebe5ea1d/`. |
 | 2026-11-29 22:10:19 | `f905bf2e5` | Verified a Smart copy with visible thumbnail pixels and a loaded Smart toolbar. The Android save picker remained open, the launcher stayed in portrait, and the Simple test taps landed outside the Play button. The run did not establish ZIP restore, detection across rotation, or Simple playback. Hydrogen closed `emulator-5554`. Report and evidence are under `.gradle/emulator-qa/tech-debt-f905bf2e5/`. |
 | 2026-11-30 04:50:24 | `cff2286fa` | Passed Simple playback and native ZIP export and restore with visible image pixels. Confirmed a Smart match before rotation and actual display rotation with the toolbar active. Editor copying, draft discard, and detection after rotation remain queued. Hydrogen shut down `emulator-5554` and the main thread verified the disconnect. Report and evidence are under `.gradle/emulator-qa/tech-debt-cff2286fa/`. |
+| 2026-11-30 09:56:32 | `3a3834f26` | Running on `emulator-5554`. The pass covers Smart editor copy, native ZIP picker recreation and restore, and Simple playback. Evidence will be under `.gradle/emulator-qa/tech-debt-3a3834f26/`. |
