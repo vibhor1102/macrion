@@ -29,6 +29,30 @@
 
 using namespace smartautoclicker;
 
+namespace {
+
+class ScopedUtfChars {
+public:
+    ScopedUtfChars(JNIEnv* env, jstring string) :
+            env(env), string(string), chars(string ? env->GetStringUTFChars(string, nullptr) : nullptr) {}
+
+    ~ScopedUtfChars() {
+        if (chars) env->ReleaseStringUTFChars(string, chars);
+    }
+
+    ScopedUtfChars(const ScopedUtfChars&) = delete;
+    ScopedUtfChars& operator=(const ScopedUtfChars&) = delete;
+
+    const char* get() const { return chars; }
+
+private:
+    JNIEnv* env;
+    jstring string;
+    const char* chars;
+};
+
+} // namespace
+
 extern "C" {
 
     JNIEXPORT jlong JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_newDetector(
@@ -45,36 +69,40 @@ extern "C" {
             jobjectArray recognitionModelIds,
             jobjectArray recognitionModelPaths
     ) {
-        const char* nativeDetectionPath = env->GetStringUTFChars(detectionModelPath, nullptr);
-
-        // Convert parallel arrays back to std::map<std::string, std::string>
-        std::map<std::string, std::string> recognitionModels;
-        jsize length = env->GetArrayLength(recognitionModelIds);
-
-        for (jsize i = 0; i < length; i++) {
-            auto key = (jstring) env->GetObjectArrayElement(recognitionModelIds, i);
-            auto value = (jstring) env->GetObjectArrayElement(recognitionModelPaths, i);
-
-            const char* nativeKey = env->GetStringUTFChars(key, nullptr);
-            const char* nativeValue = env->GetStringUTFChars(value, nullptr);
-
-            recognitionModels[nativeKey] = std::string(nativeValue);
-
-            env->ReleaseStringUTFChars(key, nativeKey);
-            env->ReleaseStringUTFChars(value, nativeValue);
-            env->DeleteLocalRef(key);
-            env->DeleteLocalRef(value);
-        }
-
         auto detector = getDetectorFromJavaRef(env, self);
-        bool result = false;
-        if (detector) {
-            result = detector->loadModels(nativeDetectionPath, recognitionModels);
+        if (!detector || !recognitionModelIds || !recognitionModelPaths) return JNI_FALSE;
+
+        const jsize count = env->GetArrayLength(recognitionModelIds);
+        if (count != env->GetArrayLength(recognitionModelPaths)) return JNI_FALSE;
+
+        const ScopedUtfChars nativeDetectionPath(env, detectionModelPath);
+        if (!nativeDetectionPath.get()) return JNI_FALSE;
+
+        try {
+            std::map<std::string, std::string> recognitionModels;
+            for (jsize i = 0; i < count; i++) {
+                auto key = static_cast<jstring>(env->GetObjectArrayElement(recognitionModelIds, i));
+                if (!key) return JNI_FALSE;
+                auto value = static_cast<jstring>(env->GetObjectArrayElement(recognitionModelPaths, i));
+                if (!value) return JNI_FALSE;
+
+                {
+                    const ScopedUtfChars nativeKey(env, key);
+                    if (!nativeKey.get()) return JNI_FALSE;
+                    const ScopedUtfChars nativeValue(env, value);
+                    if (!nativeValue.get()) return JNI_FALSE;
+                    recognitionModels[nativeKey.get()] = nativeValue.get();
+                }
+
+                env->DeleteLocalRef(key);
+                env->DeleteLocalRef(value);
+            }
+
+            return detector->loadModels(nativeDetectionPath.get(), recognitionModels) ? JNI_TRUE : JNI_FALSE;
+        } catch (...) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, "Could not load text recognition models");
+            return JNI_FALSE;
         }
-
-        env->ReleaseStringUTFChars(detectionModelPath, nativeDetectionPath);
-
-        return result ? JNI_TRUE : JNI_FALSE;
     }
 
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_setScreenImage(
@@ -181,24 +209,21 @@ extern "C" {
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector) return nullptr;
 
-        const char* nativeConditionText = env->GetStringUTFChars(conditionText, nullptr);
-        const char* nativeRecognitionModelId = env->GetStringUTFChars(recognitionModelId, nullptr);
-        if (nativeConditionText == nullptr || nativeRecognitionModelId == nullptr) return nullptr;
+        const ScopedUtfChars nativeConditionText(env, conditionText);
+        if (!nativeConditionText.get()) return nullptr;
+        const ScopedUtfChars nativeRecognitionModelId(env, recognitionModelId);
+        if (!nativeRecognitionModelId.get()) return nullptr;
 
-        jdoubleArray result = nullptr;
         try {
-            result = toJniResult(env, detector->detectText(
-                    nativeConditionText,
-                    nativeRecognitionModelId,
+            return toJniResult(env, detector->detectText(
+                    nativeConditionText.get(),
+                    nativeRecognitionModelId.get(),
                     cv::Rect(x, y, width, height),
                     threshold));
         } catch (...) {
             throwRuntimeException(env, "Invalid detection arguments for text detection");
+            return nullptr;
         }
-
-        env->ReleaseStringUTFChars(conditionText, nativeConditionText);
-        env->ReleaseStringUTFChars(recognitionModelId, nativeRecognitionModelId);
-        return result;
     }
 
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectNumberNative(

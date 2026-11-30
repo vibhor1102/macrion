@@ -30,6 +30,8 @@ jdoubleArray toJniResult(JNIEnv *env, DetectionResult* result) {
     }
 
     jdoubleArray out = env->NewDoubleArray(7);
+    if (out == nullptr) return nullptr;
+
     jdouble buffer[7] = {
             result->isDetected() ? 1.0 : 0.0,
             (double) result->getResultAreaCenterX(),
