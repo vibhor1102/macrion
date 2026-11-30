@@ -69,6 +69,17 @@ class ScalingManagerTests {
     }
 
     @Test
+    fun `low quality preserves a pixel for a valid small template`() {
+        val condition = createTestCondition(1, 1, Rect(0, 0, 1, 2), EXACT)
+
+        scalingManager.startScaling(400.0, listOf(createTestEvent(1, listOf(condition))))
+
+        val info = scalingManager.getScreenConditionScalingInfo(condition) as ScreenConditionScalingInfo.Image
+        Assert.assertEquals(Rect(0, 0, 1, 1), info.imageArea)
+        Assert.assertEquals(Rect(0, 0, 2, 2), info.detectionArea)
+    }
+
+    @Test
     fun `refresh preserves distinct saved and draft condition areas`() {
         val saved = createTestCondition(1, 1, Rect(10, 20, 30, 40), EXACT)
         val firstDraft = saved.copy(id = Identifier(tempId = 1), area = Rect(50, 60, 70, 80))

@@ -278,6 +278,25 @@ class ScenarioProcessorTests {
     }
 
     @Test
+    fun emptyImageTemplateDoesNotReachTheNativeDetector() = runTest {
+        val emptyArea = Rect()
+        val condition = newCondition(TEST_CONDITION_PATH_1, emptyArea, 4, EXACT)
+        val event = newEvent(conditions = listOf(condition), actions = listOf(newDefaultClickAction()))
+        mockWhen(mockScalingManager.getScreenConditionScalingInfo(condition)).thenReturn(
+            ScreenConditionScalingInfo.Image(
+                screenCondition = condition,
+                detectionArea = Rect(0, 0, 2, 2),
+                imageArea = emptyArea,
+            ),
+        )
+        scenarioProcessor = createNewScenarioProcessor(listOf(event), emptyList())
+
+        scenarioProcessor.process(mockScreenBitmap)
+
+        verifyNoInteractions(mockBitmapSupplier, mockAndroidExecutor)
+    }
+
+    @Test
     fun oneCondition_exact_noMatch_shouldBeDetected() = runTest {
         val condition = createTestCondition(
             TEST_CONDITION_PATH_1,

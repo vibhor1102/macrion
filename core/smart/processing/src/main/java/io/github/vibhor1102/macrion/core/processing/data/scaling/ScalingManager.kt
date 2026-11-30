@@ -102,7 +102,16 @@ class ScalingManager @Inject constructor(
     }
 
     private fun ScreenCondition.Image.toImageScalingInfo(scaledScreenSize: Point): ScreenConditionScalingInfo.Image {
-        val scaledImageArea = area.scaleDown()
+        val scaledArea = area.scaleDown()
+        // A valid template must still have pixels when the user lowers detection quality.
+        val scaledImageArea = if (!area.isEmpty && scaledArea.isEmpty) {
+            Rect(
+                scaledArea.left,
+                scaledArea.top,
+                max(scaledArea.right, scaledArea.left + 1),
+                max(scaledArea.bottom, scaledArea.top + 1),
+            )
+        } else scaledArea
         val bounds = scaledScreenSize.toArea()
 
         return ScreenConditionScalingInfo.Image(

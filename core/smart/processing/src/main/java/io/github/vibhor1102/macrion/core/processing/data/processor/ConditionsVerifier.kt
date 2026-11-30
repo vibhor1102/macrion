@@ -162,6 +162,7 @@ internal class ConditionsVerifier(
             ?: return condition.toInvalidConditionResult()
         val width = scaling.imageArea.width()
         val height = scaling.imageArea.height()
+        if (width <= 0 || height <= 0) return condition.toInvalidConditionResult()
         val bitmap = bitmapSupplier(condition.path, width, height) ?: return condition.toInvalidConditionResult()
 
         return imageDetector.detectImage(
