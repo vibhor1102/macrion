@@ -39,9 +39,11 @@ class LocalePluginLaunchFailureStore @Inject constructor(
         fileName = PREFERENCES_FILE_NAME,
     )
 
-    internal suspend fun markDirectLaunchFailed(requestId: String) {
+    internal suspend fun markProjectionLaunchFailed(requestId: String, isCurrent: () -> Boolean) {
         dataStore.edit { preferences ->
+            if (!isCurrent()) return@edit
             preferences[KEY_PENDING_FAILURE_REQUEST_ID] = requestId
+            preferences[KEY_PENDING_FALLBACK_REQUEST_ID] = requestId
         }
     }
 
@@ -53,23 +55,31 @@ class LocalePluginLaunchFailureStore @Inject constructor(
         }
     }
 
-    internal suspend fun markFallbackPending(requestId: String) {
+    internal suspend fun markLaunchPending(requestId: String, isCurrent: () -> Boolean) {
         dataStore.edit { preferences ->
-            preferences[KEY_PENDING_FALLBACK_REQUEST_ID] = requestId
-        }
-    }
-
-    internal suspend fun markLaunchPending(requestId: String) {
-        dataStore.edit { preferences ->
+            if (!isCurrent()) return@edit
+            preferences.remove(KEY_PENDING_FALLBACK_REQUEST_ID)
             preferences[KEY_PENDING_LAUNCH_REQUEST_ID] = requestId
             preferences[KEY_PENDING_LAUNCH_TIMESTAMP] = System.currentTimeMillis()
         }
     }
 
-    internal suspend fun clearLaunchPending() {
+    internal suspend fun replacePendingLaunchWithFallback(requestId: String, failed: Boolean) {
         dataStore.edit { preferences ->
+            if (preferences[KEY_PENDING_LAUNCH_REQUEST_ID] != requestId) return@edit
             preferences.remove(KEY_PENDING_LAUNCH_REQUEST_ID)
             preferences.remove(KEY_PENDING_LAUNCH_TIMESTAMP)
+            if (failed) preferences[KEY_PENDING_FAILURE_REQUEST_ID] = requestId
+            preferences[KEY_PENDING_FALLBACK_REQUEST_ID] = requestId
+        }
+    }
+
+    internal suspend fun clearPendingLaunches(shouldClear: () -> Boolean) {
+        dataStore.edit { preferences ->
+            if (!shouldClear()) return@edit
+            preferences.remove(KEY_PENDING_LAUNCH_REQUEST_ID)
+            preferences.remove(KEY_PENDING_LAUNCH_TIMESTAMP)
+            preferences.remove(KEY_PENDING_FALLBACK_REQUEST_ID)
         }
     }
 
@@ -78,8 +88,8 @@ class LocalePluginLaunchFailureStore @Inject constructor(
         dataStore.edit { preferences ->
             val requestMatches = preferences[KEY_PENDING_LAUNCH_REQUEST_ID] == requestId
             val timestamp = preferences[KEY_PENDING_LAUNCH_TIMESTAMP]
-            val isRecent = timestamp != null &&
-                System.currentTimeMillis() - timestamp <= PENDING_LAUNCH_MAX_AGE_MS
+            val now = System.currentTimeMillis()
+            val isRecent = timestamp != null && timestamp in (now - PENDING_LAUNCH_MAX_AGE_MS)..now
             if (requestMatches && isRecent) matches = true
             if (requestMatches) {
                 preferences.remove(KEY_PENDING_LAUNCH_REQUEST_ID)
@@ -87,12 +97,6 @@ class LocalePluginLaunchFailureStore @Inject constructor(
             }
         }
         return matches
-    }
-
-    internal suspend fun clearFallbackPending() {
-        dataStore.edit { preferences ->
-            preferences.remove(KEY_PENDING_FALLBACK_REQUEST_ID)
-        }
     }
 
     internal suspend fun consumeFallbackPending(requestId: String): Boolean {

@@ -73,9 +73,10 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
                 notifications.showError(R.string.locale_plugin_error_missing_scenario)
             }
             ResolvedLocalePluginAction.Stop -> {
-                directLaunchTracker.clearAllAutoRun()
+                directLaunchTracker.stopPendingLaunches()
                 notifications.cancelLaunchFallback()
                 executor.executeStop()
+                launchFailureStore.clearPendingLaunches { !directLaunchTracker.hasLatestRequest() }
             }
             ResolvedLocalePluginAction.RunCurrent -> {
                 val awaitingId = directLaunchTracker.getAwaitingProjectionRequestId()
@@ -90,9 +91,11 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
             is ResolvedLocalePluginAction.LaunchDumb -> {
                 val requestId = UUID.randomUUID().toString()
                 directLaunchTracker.markPending(requestId)
-                launchFailureStore.clearLaunchPending()
-                launchFailureStore.clearFallbackPending()
-                launchFailureStore.markLaunchPending(requestId)
+                launchFailureStore.markLaunchPending(requestId) { directLaunchTracker.isLatest(requestId) }
+                if (!directLaunchTracker.isLatest(requestId)) {
+                    directLaunchTracker.abandon(requestId)
+                    return
+                }
 
                 if (deferForOpenScenarioConfiguration(configurationJson, action.scenario.name, requestId)) {
                     return
@@ -105,9 +108,11 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
             is ResolvedLocalePluginAction.LaunchSmart -> {
                 val requestId = UUID.randomUUID().toString()
                 directLaunchTracker.markPending(requestId)
-                launchFailureStore.clearLaunchPending()
-                launchFailureStore.clearFallbackPending()
-                launchFailureStore.markLaunchPending(requestId)
+                launchFailureStore.markLaunchPending(requestId) { directLaunchTracker.isLatest(requestId) }
+                if (!directLaunchTracker.isLatest(requestId)) {
+                    directLaunchTracker.abandon(requestId)
+                    return
+                }
 
                 if (deferForOpenScenarioConfiguration(configurationJson, action.scenario.name, requestId)) {
                     return
@@ -135,8 +140,7 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
 
         Log.i(TAG, "Using notification fallback because the user is editing the current scenario")
         directLaunchTracker.abandon(requestId)
-        launchFailureStore.markFallbackPending(requestId)
-        notifications.showLaunchFallback(configurationJson, scenarioName, requestId)
+        showPendingLaunchFallback(configurationJson, scenarioName, requestId)
         return true
     }
 
@@ -149,16 +153,14 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
         if (directLaunchTracker.hasAnotherInFlightRequest(requestId)) {
             Log.i(TAG, "Using notification fallback because another Locale launch is awaiting completion")
             directLaunchTracker.abandon(requestId)
-            launchFailureStore.markFallbackPending(requestId)
-            notifications.showLaunchFallback(configurationJson, scenarioName, requestId)
+            showPendingLaunchFallback(configurationJson, scenarioName, requestId)
             return
         }
 
         if (!deviceState.canAttemptDirectLaunch()) {
             Log.i(TAG, "Using notification fallback because the device is locked or not interactive")
             directLaunchTracker.abandon(requestId)
-            launchFailureStore.markFallbackPending(requestId)
-            notifications.showLaunchFallback(configurationJson, scenarioName, requestId)
+            showPendingLaunchFallback(configurationJson, scenarioName, requestId)
             return
         }
 
@@ -185,14 +187,23 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
     ) {
         if (!directLaunchTracker.isLatest(requestId)) return
         Log.i(TAG, "Recording failed direct launch and showing notification fallback")
-        launchFailureStore.clearLaunchPending()
-        launchFailureStore.markDirectLaunchFailed(requestId)
-        launchFailureStore.markFallbackPending(requestId)
         // No Activity acknowledgement will arrive for this attempt in the normal fallback case.
         // Remove it from the tracker now so repeated blocked launches cannot grow the pending set.
         // A late Activity can still clear the persisted warning using its request id.
         directLaunchTracker.abandon(requestId)
-        notifications.showLaunchFallback(configurationJson, scenarioName, requestId)
+        showPendingLaunchFallback(configurationJson, scenarioName, requestId, failed = true)
+    }
+
+    private suspend fun showPendingLaunchFallback(
+        configurationJson: String,
+        scenarioName: String,
+        requestId: String,
+        failed: Boolean = false,
+    ) {
+        launchFailureStore.replacePendingLaunchWithFallback(requestId, failed)
+        if (directLaunchTracker.isLatest(requestId)) {
+            notifications.showLaunchFallback(configurationJson, scenarioName, requestId)
+        }
     }
 
     private fun tryStartExecutionActivity(

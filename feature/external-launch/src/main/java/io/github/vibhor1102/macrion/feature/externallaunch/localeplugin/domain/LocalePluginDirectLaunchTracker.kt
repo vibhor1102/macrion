@@ -8,68 +8,85 @@
  */
 package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain
 
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 internal class LocalePluginDirectLaunchTracker @Inject constructor() {
 
-    private val pendingRequests = ConcurrentHashMap.newKeySet<String>()
-    private val openedRequests = ConcurrentHashMap.newKeySet<String>()
-    private val latestRequestId = AtomicReference<String?>(null)
-    private val activeExecutionRequestId = AtomicReference<String?>(null)
-    private val awaitingProjectionDirectRequestId = AtomicReference<String?>(null)
-    private val autoRunRequestIds = ConcurrentHashMap.newKeySet<String>()
+    private val pendingRequests = mutableSetOf<String>()
+    private val openedRequests = mutableSetOf<String>()
+    private var diskRecoveryAllowed = true
+    private var latestRequestId: String? = null
+    private var activeExecutionRequestId: String? = null
+    private var awaitingProjectionDirectRequestId: String? = null
+    private val autoRunRequestIds = mutableSetOf<String>()
 
-    fun markPending(configurationJson: String) {
+    @Synchronized
+    fun markPending(requestId: String) {
         clearAllAutoRun()
-        latestRequestId.set(configurationJson)
-        pendingRequests.add(configurationJson)
-        openedRequests.remove(configurationJson)
+        diskRecoveryAllowed = false
+        latestRequestId = requestId
+        pendingRequests.add(requestId)
+        openedRequests.remove(requestId)
     }
 
     /**
      * Claims a direct background launch. A request which timed out, was replaced, or was stopped
      * must never be allowed to revive when Android delivers its PendingIntent late.
      */
+    @Synchronized
     fun claimDirectLaunch(requestId: String): Boolean {
         if (!isLatest(requestId)) return false
-        if (activeExecutionRequestId.get() == requestId) return true
-        if (!pendingRequests.remove(requestId)) return false
+        if (activeExecutionRequestId == requestId) return true
+        if (activeExecutionRequestId != null || !pendingRequests.remove(requestId)) return false
 
-        activeExecutionRequestId.set(requestId)
-        if (!isLatest(requestId)) {
-            activeExecutionRequestId.compareAndSet(requestId, null)
-            return false
-        }
+        activeExecutionRequestId = requestId
         openedRequests.add(requestId)
         return true
     }
 
     /** Claims the latest notification continuation only when another launch is not already on screen. */
+    @Synchronized
     fun claimFallbackLaunch(requestId: String): Boolean {
         if (!isLatest(requestId)) return false
-        if (activeExecutionRequestId.get()?.let { it != requestId } == true) return false
-        activeExecutionRequestId.set(requestId)
-        if (!isLatest(requestId)) {
-            activeExecutionRequestId.compareAndSet(requestId, null)
-            return false
-        }
+        if (activeExecutionRequestId?.let { it != requestId } == true) return false
+        activeExecutionRequestId = requestId
         return true
     }
 
-    fun claimRecoveredLaunch(requestId: String) {
-        latestRequestId.set(requestId)
-        activeExecutionRequestId.set(requestId)
+    /** Recovery from disk is for process restart. A live request already owns the launch. */
+    @Synchronized
+    fun claimRecoveredLaunch(requestId: String): Boolean {
+        if (!diskRecoveryAllowed) return false
+        diskRecoveryAllowed = false
+        latestRequestId = requestId
+        activeExecutionRequestId = requestId
+        return true
     }
 
-    fun consumeOpened(configurationJson: String): Boolean {
-        pendingRequests.remove(configurationJson)
-        return openedRequests.remove(configurationJson)
+    @Synchronized
+    fun canRecoverLaunch(): Boolean = diskRecoveryAllowed
+
+    @Synchronized
+    fun stopPendingLaunches() {
+        diskRecoveryAllowed = false
+        latestRequestId = null
+        pendingRequests.clear()
+        openedRequests.clear()
+        clearAllAutoRun()
     }
 
+    @Synchronized
+    fun hasLatestRequest(): Boolean = latestRequestId != null
+
+    @Synchronized
+    fun consumeOpened(requestId: String): Boolean {
+        pendingRequests.remove(requestId)
+        return openedRequests.remove(requestId)
+    }
+
+    @Synchronized
     fun abandon(requestId: String) {
         clearAwaitingProjection(requestId)
         autoRunRequestIds.remove(requestId)
@@ -82,53 +99,61 @@ internal class LocalePluginDirectLaunchTracker @Inject constructor() {
      * a first request is awaiting permission or being displayed. The caller should offer the
      * notification continuation instead.
      */
+    @Synchronized
     fun hasAnotherInFlightRequest(requestId: String): Boolean =
-        (activeExecutionRequestId.get()?.let { it != requestId } == true) ||
+        (activeExecutionRequestId?.let { it != requestId } == true) ||
             pendingRequests.any { it != requestId }
 
+    @Synchronized
     fun markExecutionClosed(requestId: String?) {
         if (requestId != null) {
             clearAwaitingProjection(requestId)
             autoRunRequestIds.remove(requestId)
-            activeExecutionRequestId.compareAndSet(requestId, null)
+            if (activeExecutionRequestId == requestId) activeExecutionRequestId = null
         }
     }
 
+    @Synchronized
     fun markAwaitingProjection(requestId: String) {
         if (isCurrentExecution(requestId)) {
-            awaitingProjectionDirectRequestId.set(requestId)
+            awaitingProjectionDirectRequestId = requestId
         }
     }
 
+    @Synchronized
     fun clearAwaitingProjection(requestId: String?) {
-        if (requestId != null) {
-            awaitingProjectionDirectRequestId.compareAndSet(requestId, null)
-        }
+        if (awaitingProjectionDirectRequestId == requestId) awaitingProjectionDirectRequestId = null
     }
 
+    @Synchronized
     fun getAwaitingProjectionRequestId(): String? {
-        val id = awaitingProjectionDirectRequestId.get() ?: return null
+        val id = awaitingProjectionDirectRequestId ?: return null
         return if (isCurrentExecution(id)) id else null
     }
 
+    @Synchronized
     fun markAutoRunPending(requestId: String) {
         if (getAwaitingProjectionRequestId() == requestId) {
             autoRunRequestIds.add(requestId)
         }
     }
 
+    @Synchronized
     fun consumeAutoRun(requestId: String): Boolean {
         clearAwaitingProjection(requestId)
         return autoRunRequestIds.remove(requestId)
     }
 
+    @Synchronized
     fun clearAllAutoRun() {
-        awaitingProjectionDirectRequestId.set(null)
+        awaitingProjectionDirectRequestId = null
         autoRunRequestIds.clear()
     }
 
-    fun isLatest(requestId: String): Boolean = latestRequestId.get() == requestId
+    @Synchronized
+    fun isLatest(requestId: String): Boolean = latestRequestId == requestId
 
+    @Synchronized
     fun isCurrentExecution(requestId: String?): Boolean =
-        requestId != null && isLatest(requestId) && activeExecutionRequestId.get() == requestId
+        requestId != null && isLatest(requestId) && activeExecutionRequestId == requestId
 }

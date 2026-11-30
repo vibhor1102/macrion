@@ -76,10 +76,35 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `recovered fallback claim restores process state`() {
-        tracker.claimRecoveredLaunch("recovered")
+        assertTrue(tracker.claimRecoveredLaunch("recovered"))
 
         assertTrue(tracker.isLatest("recovered"))
         assertTrue(tracker.isCurrentExecution("recovered"))
+    }
+
+    @Test
+    fun `stored recovery cannot replace a newer request or revive an abandoned launch`() {
+        assertTrue(tracker.canRecoverLaunch())
+        tracker.markPending("latest")
+        tracker.abandon("latest")
+
+        assertFalse(tracker.canRecoverLaunch())
+        assertFalse(tracker.claimRecoveredLaunch("old"))
+        assertFalse(tracker.claimRecoveredLaunch("latest"))
+        assertFalse(tracker.claimDirectLaunch("latest"))
+        assertTrue(tracker.claimFallbackLaunch("latest"))
+    }
+
+    @Test
+    fun `stopping invalidates direct and fallback requests even if Android delivers them late`() {
+        tracker.markPending("stopped")
+        tracker.stopPendingLaunches()
+
+        assertFalse(tracker.claimDirectLaunch("stopped"))
+        assertFalse(tracker.claimFallbackLaunch("stopped"))
+        assertFalse(tracker.claimRecoveredLaunch("stopped"))
+        tracker.markPending("new")
+        assertTrue(tracker.claimDirectLaunch("new"))
     }
 
     @Test

@@ -87,21 +87,7 @@ class LocalePluginExecutionActivity : ComponentActivity() {
         launchedFromFallback = launchIntent.getBooleanExtra(EXTRA_FROM_FALLBACK, false)
 
         lifecycleScope.launch {
-            val accepted = requestId?.let { id ->
-                if (!launchedFromFallback) {
-                    directLaunchTracker.claimDirectLaunch(id) ||
-                        launchFailureStore.consumeLaunchPending(id).also { recovered ->
-                            if (recovered) directLaunchTracker.claimRecoveredLaunch(id)
-                        }
-                } else {
-                    directLaunchTracker.claimFallbackLaunch(id) ||
-                        launchFailureStore.consumeFallbackPending(id).also { recovered ->
-                            if (recovered) directLaunchTracker.claimRecoveredLaunch(id)
-                        } || launchFailureStore.consumeLaunchPending(id).also { recovered ->
-                            if (recovered) directLaunchTracker.claimRecoveredLaunch(id)
-                        }
-                }
-            } ?: true
+            val accepted = requestId?.let { claimLaunch(it) } ?: true
             if (!accepted) {
                 finishAndRemoveTask()
                 return@launch
@@ -115,6 +101,19 @@ class LocalePluginExecutionActivity : ComponentActivity() {
             }
             viewModel.resolve(configurationJson, ::handleResolvedAction)
         }
+    }
+
+    private suspend fun claimLaunch(id: String): Boolean {
+        val claimed = if (launchedFromFallback) {
+            directLaunchTracker.claimFallbackLaunch(id)
+        } else {
+            directLaunchTracker.claimDirectLaunch(id)
+        }
+        if (claimed || !directLaunchTracker.canRecoverLaunch()) return claimed
+
+        val stored = (launchedFromFallback && launchFailureStore.consumeFallbackPending(id)) ||
+            launchFailureStore.consumeLaunchPending(id)
+        return stored && directLaunchTracker.claimRecoveredLaunch(id)
     }
 
     private fun handleResolvedAction(action: ResolvedLocalePluginAction?) {
@@ -205,9 +204,10 @@ class LocalePluginExecutionActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
-            launchFailureStore.markDirectLaunchFailed(id)
-            launchFailureStore.markFallbackPending(id)
-            notifications.showLaunchFallback(configuration, action.scenario.name, id)
+            launchFailureStore.markProjectionLaunchFailed(id) { directLaunchTracker.isCurrentExecution(id) }
+            if (directLaunchTracker.isCurrentExecution(id)) {
+                notifications.showLaunchFallback(configuration, action.scenario.name, id)
+            }
             close()
         }
     }
