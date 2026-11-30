@@ -61,8 +61,6 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
         val executions: Int,
     )
 
-    private val legacyEndConditions: MutableList<LegacyEndCondition> =
-        mutableListOf()
     private var legacyEndConditionOperator: Int = 0
 
     /** Key is the event id, Value the aggregator action id. */
@@ -72,7 +70,6 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
     private var currentTemporaryId: Long = -1
 
     override fun deserializeCompleteScenario(jsonCompleteScenario: JsonObject): CompleteScenario {
-        legacyEndConditions.clear()
         legacyEndConditionOperator = 0
         toggleEventAggregation.clear()
         newEventToggles.clear()
@@ -133,8 +130,9 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
         )
     }
 
-    private fun CompleteScenario.migrateToEventToggle(): CompleteScenario =
-        CompleteScenario(
+    private fun CompleteScenario.migrateToEventToggle(): CompleteScenario {
+        val togglesByAction = newEventToggles.groupBy { it.actionId }
+        return CompleteScenario(
             scenario = scenario,
             events = events.map { completeEventEntity ->
                 val eventAggregatorActionId = toggleEventAggregation[completeEventEntity.event.id]
@@ -144,10 +142,7 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
                     eventAggregatorActionId == completeActionEntity.action.id
                 } ?: return@map completeEventEntity
 
-                val toggleEvents = newEventToggles.filter { eventToggleEntity ->
-                    eventToggleEntity.actionId == eventAggregatorActionId
-                }
-                if (toggleEvents.isEmpty()) return@map completeEventEntity
+                val toggleEvents = togglesByAction[eventAggregatorActionId] ?: return@map completeEventEntity
 
                 CompleteEventEntity(
                     event = completeEventEntity.event,
@@ -165,6 +160,7 @@ internal open class CompatV13Deserializer : CompatV20Deserializer() {
             },
             counters = emptyList(),
         )
+    }
 
     private fun CompleteScenario.migrateLegacyEndConditions(jsonCompleteScenario: JsonObject): CompleteScenario {
         val endConditions = jsonCompleteScenario.getJsonArray("endConditions")?.let { jsonEndConditions ->
