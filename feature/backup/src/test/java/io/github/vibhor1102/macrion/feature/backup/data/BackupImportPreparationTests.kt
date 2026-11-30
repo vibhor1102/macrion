@@ -1,5 +1,6 @@
 package io.github.vibhor1102.macrion.feature.backup.data
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Point
 import android.net.Uri
@@ -49,17 +50,17 @@ class BackupImportPreparationTests {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("backup-export-cancel").toFile()
         try {
-            val engine = BackupEngine(directory, context.contentResolver, ConditionImageWrites()) { fail("No Smart images were published") }
-            val destination = File(directory, "cancelled.zip").apply { createNewFile() }
+            val exporter = BackupArchiveWriter(directory, directory, context.contentResolver)
+            val destination = File(directory, "cancelled.zip").apply { writeText("original contents") }
             val cancellation = CancellationException("Export screen closed")
             val progress = BackupProgress(
-                onProgressChanged = { _, _ -> },
-                onCompleted = { _, _, _, _, _ -> throw cancellation },
+                onProgressChanged = { _, _ -> throw cancellation },
+                onCompleted = { _, _, _, _, _ -> fail("Cancelled export completed") },
                 onError = { fail("Cancellation was reported as an archive error: $it") },
             )
 
             val failure = runCatching {
-                engine.createBackup(
+                exporter.write(
                     Uri.fromFile(destination),
                     BackupExportPlan(emptyList(), emptyList(), BackupArchiveFormat.MACRION_NATIVE),
                     Point(1080, 1920),
@@ -69,8 +70,38 @@ class BackupImportPreparationTests {
 
             assertTrue(failure is CancellationException)
             assertEquals(cancellation.message, failure?.message)
+            assertEquals("original contents", destination.readText())
+            assertEquals(listOf(destination), directory.listFiles().orEmpty().toList())
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test fun missingExportImageLeavesTheDestinationUnopenedAndRemovesTheStagedZip() = runTest {
+        val resolver = mockk<ContentResolver>()
+        val cache = Files.createTempDirectory("backup-export-staging").toFile()
+        try {
+            val exporter = BackupArchiveWriter(cache, cache, resolver)
+            val plan = BackupExportPlan(
+                emptyList(), listOf(smartScenario("Condition_1.png")), BackupArchiveFormat.MACRION_NATIVE,
+            )
+            val errors = mutableListOf<BackupError>()
+            exporter.write(
+                Uri.parse("content://backup.test/destination"),
+                plan,
+                Point(1080, 1920),
+                BackupProgress(
+                    onProgressChanged = { _, _ -> },
+                    onCompleted = { _, _, _, _, _ -> fail("Export completed with a missing image") },
+                    onError = { errors += it },
+                ),
+            )
+
+            verify(exactly = 0) { resolver.openOutputStream(any(), any()) }
+            assertEquals(listOf(BackupError.GENERIC), errors)
+            assertTrue(cache.listFiles().orEmpty().isEmpty())
+        } finally {
+            cache.deleteRecursively()
         }
     }
 
@@ -87,7 +118,7 @@ class BackupImportPreparationTests {
             source.writeText("provider changed the original file")
             assertArrayEquals(bytes, plan.source.readBytes())
             val appFiles = directory.resolve("app-files").apply { mkdirs() }
-            val engine = BackupEngine(appFiles, context.contentResolver, ConditionImageWrites()) { fail("No Smart images were published") }
+            val engine = BackupArchiveRestorer(appFiles, ConditionImageWrites()) { fail("No Smart images were published") }
             var restoredCount = 0
             val progress = BackupProgress(
                 onProgressChanged = { _, _ -> },
@@ -99,12 +130,12 @@ class BackupImportPreparationTests {
                 },
             )
             try {
-                engine.loadBackup(plan, Point(1080, 1920), progress)
+                engine.restore(plan, Point(1080, 1920), progress)
                 fail("Unreviewed future formats must not import")
             } catch (_: IllegalArgumentException) { }
             assertEquals(0, restoredCount)
             assertTrue(appFiles.listFiles().orEmpty().isEmpty())
-            engine.loadBackup(plan, Point(1080, 1920), progress, allowPartial = true)
+            engine.restore(plan, Point(1080, 1920), progress, allowPartial = true)
             assertEquals(1, restoredCount)
             assertFalse(plan.directory.listFiles().orEmpty().any(File::isDirectory))
         } finally { plan.close(); directory.deleteRecursively() }
@@ -155,30 +186,10 @@ class BackupImportPreparationTests {
             val backupFiles = directory.resolve("source-images").apply { mkdir() }
             backupFiles.resolve(sharedPath).writeBytes(sharedBytes)
             backupFiles.resolve(newPath).writeBytes(newBytes)
-            val smart = CompleteScenario(
-                scenario = ScenarioEntity(1, "Fixture", 600, 0.0, false),
-                counters = emptyList(),
-                events = listOf(CompleteEventEntity(
-                    event = EventEntity(1, 1, "Event", 1, 0, true, EventType.IMAGE_EVENT),
-                    conditions = listOf(sharedPath, newPath).mapIndexed { index, path ->
-                        ConditionEntity(
-                            id = index + 1L, eventId = 1, name = "Image ${index + 1}",
-                            type = ConditionType.ON_IMAGE_DETECTED, priority = index, path = path,
-                            shouldBeDetected = true, threshold = 4, detectionType = 1,
-                            areaLeft = 0, areaTop = 0, areaRight = 20, areaBottom = 20,
-                        )
-                    },
-                    actions = listOf(CompleteActionEntity(
-                        action = ActionEntity(id = 1, eventId = 1, name = "Wait", type = ActionType.PAUSE, pauseDuration = 200),
-                        intentExtras = emptyList(), eventsToggle = emptyList(),
-                    )),
-                )),
-            )
+            val smart = smartScenario(sharedPath, newPath)
             val source = directory.resolve("source.zip").apply { createNewFile() }
-            val exporter = BackupEngine(backupFiles, context.contentResolver, ConditionImageWrites()) {
-                fail("Export does not publish images")
-            }
-            exporter.createBackup(
+            val exporter = BackupArchiveWriter(backupFiles, directory, context.contentResolver)
+            exporter.write(
                 Uri.fromFile(source),
                 BackupExportPlan(emptyList(), listOf(smart), BackupArchiveFormat.MACRION_NATIVE),
                 screenSize,
@@ -192,7 +203,7 @@ class BackupImportPreparationTests {
             appFiles.resolve(sharedPath).writeBytes(sharedBytes)
             val imageWrites = ConditionImageWrites()
             var cleanedPaths = emptyList<String>()
-            val engine = BackupEngine(appFiles, context.contentResolver, imageWrites) { paths ->
+            val engine = BackupArchiveRestorer(appFiles, imageWrites) { paths ->
                 withTimeout(5_000) {
                     imageWrites.withLock {
                         cleanedPaths = paths
@@ -213,7 +224,7 @@ class BackupImportPreparationTests {
                         currentCoroutineContext().ensureActive()
                     },
                 )
-                val importing = launch { engine.loadBackup(plan, screenSize, progress) }
+                val importing = launch { engine.restore(plan, screenSize, progress) }
                 importing.join()
                 assertTrue(importing.isCancelled)
                 assertEquals(listOf(newPath), cleanedPaths)
@@ -274,6 +285,26 @@ class BackupImportPreparationTests {
             } finally { plan.close() }
         } finally { database.close(); directory.deleteRecursively() }
     }
+
+    private fun smartScenario(vararg imagePaths: String) = CompleteScenario(
+        scenario = ScenarioEntity(1, "Fixture", 600, 0.0, false),
+        counters = emptyList(),
+        events = listOf(CompleteEventEntity(
+            event = EventEntity(1, 1, "Event", 1, 0, true, EventType.IMAGE_EVENT),
+            conditions = imagePaths.mapIndexed { index, path ->
+                ConditionEntity(
+                    id = index + 1L, eventId = 1, name = "Image ${index + 1}",
+                    type = ConditionType.ON_IMAGE_DETECTED, priority = index, path = path,
+                    shouldBeDetected = true, threshold = 4, detectionType = 1,
+                    areaLeft = 0, areaTop = 0, areaRight = 20, areaBottom = 20,
+                )
+            },
+            actions = listOf(CompleteActionEntity(
+                action = ActionEntity(id = 1, eventId = 1, name = "Wait", type = ActionType.PAUSE, pauseDuration = 200),
+                intentExtras = emptyList(), eventsToggle = emptyList(),
+            )),
+        )),
+    )
 
     private fun simple(version: Int) = """{"version":$version,"screenWidth":1080,"screenHeight":1920,"dumbScenario":{"scenario":{"id":42,"name":"Fixture","repeatCount":1,"isRepeatInfinite":false,"maxDurationMin":1,"isDurationInfinite":true,"randomize":false},"dumbActions":[{"id":1,"dumbScenarioId":42,"name":"Pause","type":"PAUSE","pauseDuration":100}],"stats":null}}"""
     private fun zip(file: File, vararg entries: Pair<String, String>) = ZipOutputStream(file.outputStream()).use { zip ->

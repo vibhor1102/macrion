@@ -30,7 +30,8 @@ import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.feature.backup.data.BackupEngine
+import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveWriter
+import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveRestorer
 import io.github.vibhor1102.macrion.feature.backup.data.BackupExportPlan
 import io.github.vibhor1102.macrion.feature.backup.data.BackupProgress
 import io.github.vibhor1102.macrion.feature.backup.data.BackupError
@@ -63,13 +64,13 @@ class BackupRepository @Inject constructor(
     private val conditionImageWrites: ConditionImageWrites,
 ) {
 
-    private val backupEngine: BackupEngine = BackupEngine(
+    private val archiveRestorer: BackupArchiveRestorer = BackupArchiveRestorer(
         appDataDir = context.filesDir,
-        contentResolver = context.contentResolver,
         conditionImageWrites = conditionImageWrites,
         discardUnreferencedImages = smartRepository::discardUnreferencedConditionImages,
     )
 
+    private val archiveWriter = BackupArchiveWriter(context.filesDir, context.cacheDir, context.contentResolver)
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -140,7 +141,7 @@ class BackupRepository @Inject constructor(
         require(
             plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
         ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
-        backupEngine.createBackup(
+        archiveWriter.write(
             zipFileUri = zipFileUri,
             plan = plan,
             screenSize = screenSize,
@@ -161,7 +162,7 @@ class BackupRepository @Inject constructor(
     }
 
     internal fun restorePreparedScenarioBackup(plan: BackupImportPlan, screenSize: Point, allowPartial: Boolean = false) = channelFlow {
-        backupEngine.loadBackup(
+        archiveRestorer.restore(
             plan,
             screenSize,
             BackupProgress(
