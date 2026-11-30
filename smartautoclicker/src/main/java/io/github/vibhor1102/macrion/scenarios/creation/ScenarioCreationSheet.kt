@@ -74,7 +74,6 @@ fun ScenarioCreationSheet(
 @Composable
 private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDismiss: () -> Unit) {
     val draft by viewModel.state.collectAsStateWithLifecycle()
-    val showWarning by viewModel.showPaidLimitationWarning.collectAsStateWithLifecycle(false)
     LaunchedEffect(draft.status) {
         if (draft.status == CreationStatus.Saved) onDismiss()
     }
@@ -118,14 +117,12 @@ private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDism
                     ScenarioTypeCard(
                         item = ScenarioTypeItem.Dumb,
                         selected = draft.type == ScenarioTypeSelection.DUMB,
-                        showWarning = false,
                         onClick = { viewModel.setSelectedType(ScenarioTypeSelection.DUMB) },
                     )
                     Spacer(Modifier.height(12.dp))
                     ScenarioTypeCard(
                         item = ScenarioTypeItem.Smart,
                         selected = draft.type == ScenarioTypeSelection.SMART,
-                        showWarning = showWarning,
                         onClick = { viewModel.setSelectedType(ScenarioTypeSelection.SMART) },
                     )
                 }
@@ -180,7 +177,7 @@ private fun ScenarioCreationTopBar(
 }
 
 @Composable
-private fun ScenarioTypeCard(item: ScenarioTypeItem, selected: Boolean, showWarning: Boolean, onClick: () -> Unit) {
+private fun ScenarioTypeCard(item: ScenarioTypeItem, selected: Boolean, onClick: () -> Unit) {
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
@@ -230,13 +227,6 @@ private fun ScenarioTypeCard(item: ScenarioTypeItem, selected: Boolean, showWarn
                 style = MaterialTheme.typography.bodyMedium,
                 color = contentColor,
             )
-            if (showWarning && item is ScenarioTypeItem.Smart) {
-                Text(
-                    stringResource(R.string.item_desc_smart_scenario_pro_mode),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
         }
     }
 }

@@ -227,7 +227,6 @@ private class TestProcessingRepository(initialScenarioId: Identifier) : SmartPro
     }
     override fun startScreenRecord(resultCode: Int, data: Intent) { startScreenRecordCalls++ }
     override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration?) = true
-    override fun scheduleAutoStop(duration: Duration?) = Unit
     override fun stopDetection() = Unit
     override fun stopScreenRecord() {
         stopScreenRecordCalls++

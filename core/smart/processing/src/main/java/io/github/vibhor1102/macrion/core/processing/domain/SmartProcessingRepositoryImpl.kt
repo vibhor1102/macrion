@@ -302,14 +302,6 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         scheduleAutoStopLocked(autoStopDuration, detectionSessionId)
     }
 
-    override fun scheduleAutoStop(duration: Duration?) {
-        synchronized(detectionSessionLock) {
-            if (detectorEngine.state.value == DetectorState.DETECTING) {
-                scheduleAutoStopLocked(duration, detectionSessionId)
-            }
-        }
-    }
-
     private fun scheduleAutoStopLocked(duration: Duration?, session: Long) {
         if (duration == null) return
         autoStopJob?.cancel()

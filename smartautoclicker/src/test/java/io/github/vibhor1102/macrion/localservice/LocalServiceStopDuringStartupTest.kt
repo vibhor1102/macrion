@@ -62,7 +62,6 @@ class LocalServiceStopDuringStartupTest {
             smartProcessingRepository = smart,
             dumbEngine = dumb,
             tutorialRepository = mockk(),
-            revenueRepository = mockk(),
             debuggingRepository = mockk(),
             onStart = { _, _, _ -> if (rejectStart) throw SecurityException("Start denied") },
             onScenarioChanged = { _, _ -> },

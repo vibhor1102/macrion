@@ -78,7 +78,6 @@
     </plurals>
     <string name="item_desc_dumb_scenario_repeat_infinite">Repetição infinita</string>
     <string name="item_desc_smart_scenario">Use a detecção de imagem para criar casos de uso complexos.</string>
-    <string name="item_desc_smart_scenario_pro_mode">É necessário assistir a um anúncio ou comprar o modo profissional</string>
     <string name="item_title_dumb_scenario">Simples</string>
     <string name="item_title_smart_scenario">Inteligente</string>
 
@@ -143,8 +142,6 @@
     <string name="field_input_block_workaround_title">Desbloquear o toque</string>
     <string name="field_input_block_workaround_desc">Em dispositivos Pixel com Android 15, o uso de um clicker automático pode bloquear a tela de toque.\nPara desbloqueá-la, você precisa tocar a tela com vários dedos ao mesmo tempo. Essa configuração tenta simular isso a cada 10s.</string>
 
-    <string name="field_privacy">Configurações de privacidade</string>
-    <string name="field_remove_ads">Remover anúncios</string>
     <string name="field_troubleshooting">Solução de problemas</string>
     <string name="settings_support_title">Suporte</string>
     <string name="settings_github">Visitar o GitHub</string>
@@ -202,7 +199,6 @@
     <string name="settings_section_overlay">Controles de sobreposição</string>
     <string name="settings_section_compatibility">Compatibilidade</string>
     <string name="settings_section_device_compatibility">Compatibilidade do dispositivo</string>
-    <string name="settings_section_account">Conta e privacidade</string>
     <string name="settings_section_help">Ajuda e diagnóstico</string>
     <string name="version_copied_to_clipboard">Versão copiada para a área de transferência</string>
     <string name="settings_section_about">Sobre</string>

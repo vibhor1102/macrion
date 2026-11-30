@@ -43,8 +43,6 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu.MainMenu
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.DumbMainMenu
 import io.github.vibhor1102.macrion.feature.notifications.ServiceNotificationController
 import io.github.vibhor1102.macrion.feature.notifications.ServiceNotificationListener
-import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
-import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher.ScenarioSwitchDialog
 
@@ -75,7 +73,6 @@ class LocalService(
     private val smartProcessingRepository: SmartProcessingRepository,
     private val dumbEngine: DumbEngine,
     private val tutorialRepository: TutorialRepository,
-    private val revenueRepository: IRevenueRepository,
     private val debuggingRepository: DebuggingRepository,
     private val onStart: (scenarioId: Long, isSmart: Boolean, foregroundNotification: Notification?) -> Unit,
     private val onScenarioChanged: (scenarioId: Long, isSmart: Boolean) -> Unit,
@@ -88,8 +85,6 @@ class LocalService(
     private val serviceScope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     /** Coroutine job for the delayed start of engine & ui. */
     private var startJob: Job? = null
-    /** Coroutine job for the paywall result upon start from notification. */
-    private var paywallResultJob: Job? = null
     /** Prevents repeated notification taps from opening multiple switcher pickers during pause settling. */
     private var scenarioSwitcherOpeningJob: Job? = null
     /** Serializes a scenario switch against starting detection for the same Smart service session. */
@@ -241,8 +236,7 @@ class LocalService(
             smartProcessingRepository.detectionPhase.first { it != DetectionPhase.PROJECTION_TRANSITION } ==
                 DetectionPhase.RECORDING && state.isSmartLoaded
         ) {
-            if (shouldStartPaywall()) startPaywall(onlyIfRootVisible = true)
-            else startSmartScenario(onlyIfRootVisible = true)
+            startSmartScenario(onlyIfRootVisible = true)
         }
     }
 
@@ -395,8 +389,6 @@ class LocalService(
         state = state.copy(isStarted = false, isSmartLoaded = false, sessionId = ++nextServiceSessionId)
         startJob?.cancel()
         startJob = null
-        paywallResultJob?.cancel()
-        paywallResultJob = null
         scenarioSwitcherOpeningJob?.cancel()
         scenarioSwitcherOpeningJob = null
         loadedDumbScenarioId = null
@@ -418,8 +410,7 @@ class LocalService(
     private fun play() {
         serviceScope.launch {
             if (state.isSmartLoaded && !smartProcessingRepository.isDetectionActive()) {
-                if (shouldStartPaywall()) startPaywall()
-                else startSmartScenario()
+                startSmartScenario()
             } else if (!state.isSmartLoaded && !dumbEngine.isRunning.value) {
                 dumbEngine.startDumbScenario()
             }
@@ -442,8 +433,7 @@ class LocalService(
             ) return@launch
 
             if (state.isSmartLoaded) {
-                if (shouldStartPaywall()) startPaywall(onlyIfRootVisible = true)
-                else startSmartScenario(onlyIfRootVisible = true)
+                startSmartScenario(onlyIfRootVisible = true)
             } else {
                 dumbEngine.startDumbScenario()
             }
@@ -457,22 +447,6 @@ class LocalService(
                 smartProcessingRepository.isDetectionActive() -> smartProcessingRepository.stopDetection()
             }
         }
-    }
-
-    private fun shouldStartPaywall(): Boolean =
-        revenueRepository.userBillingState.value == UserBillingState.AD_REQUESTED &&
-                !tutorialRepository.isTutorialStarted()
-
-    private fun startPaywall(onlyIfRootVisible: Boolean = false) {
-        revenueRepository.startPaywallUiFlow(context)
-
-        paywallResultJob = combine(revenueRepository.isBillingFlowInProgress, revenueRepository.userBillingState) { inProgress, state ->
-            if (inProgress) return@combine
-
-            if (state != UserBillingState.AD_REQUESTED) startSmartScenario(onlyIfRootVisible)
-            paywallResultJob?.cancel()
-            paywallResultJob = null
-        }.launchIn(serviceScope)
     }
 
     private fun startSmartScenario(onlyIfRootVisible: Boolean = false) {
@@ -501,7 +475,6 @@ class LocalService(
 
                 smartProcessingRepository.startDetection(
                     context = context,
-                    autoStopDuration = revenueRepository.consumeTrial(),
                     liveDebugging = debuggingRepository.isDebugViewEnabled(),
                     generateReport = debuggingRepository.isDebugReportEnabled(),
                 )

@@ -31,17 +31,13 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.processing.domain.DETECTION_QUALITY_MIN
-import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
-import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlin.math.floor
@@ -50,7 +46,6 @@ import kotlin.math.max
 @HiltViewModel
 class ScenarioCreationViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    revenueRepository: IRevenueRepository,
     private val smartRepository: IRepository,
     private val dumbRepository: IDumbRepository,
     private val displayConfigManager: DisplayConfigManager,
@@ -58,9 +53,6 @@ class ScenarioCreationViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(defaultDraft())
     internal val state = _state.asStateFlow()
-    val showPaidLimitationWarning: Flow<Boolean> = revenueRepository.userBillingState
-        .map { it != UserBillingState.PURCHASED }
-
     fun canDismiss(): Boolean = _state.value.status != CreationStatus.Saving
 
     fun reset() {

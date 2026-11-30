@@ -7,8 +7,6 @@ import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
-import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -16,7 +14,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -41,10 +38,7 @@ class ScenarioCreationViewModelTests {
     private val display = mockk<DisplayConfigManager> {
         every { displayConfig.sizePx } returns Point(1080, 1920)
     }
-    private val revenue = mockk<IRevenueRepository> {
-        every { userBillingState } returns MutableStateFlow(UserBillingState.PURCHASED)
-    }
-    private val model = ScenarioCreationViewModel(context, revenue, smartRepository, dumbRepository, display)
+    private val model = ScenarioCreationViewModel(context, smartRepository, dumbRepository, display)
 
     @Test
     fun simpleSaveKeepsTheSubmittedNameAndTypeUntilItFinishes() = runTest {

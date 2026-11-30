@@ -17,24 +17,18 @@
  */
 package io.github.vibhor1102.macrion.settings
 
-import android.app.Activity
-import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import io.github.vibhor1102.macrion.core.base.workarounds.isImpactedByInputBlock
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
-import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
-import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val revenueRepository: IRevenueRepository,
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
@@ -64,14 +58,6 @@ class SettingsViewModel @Inject constructor(
 
     val shouldShowEntireScreenCapture: Flow<Boolean> =
         flowOf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM)
-
-    val shouldShowPrivacySettings: Flow<Boolean> =
-        revenueRepository.isPrivacySettingRequired
-
-    val shouldShowPurchase: Flow<Boolean> =
-        revenueRepository.userBillingState.map { billingState ->
-            billingState != UserBillingState.PURCHASED
-        }
 
     val shouldShowInputBlockWorkaround: Flow<Boolean> =
         flowOf(isImpactedByInputBlock())
@@ -103,14 +89,6 @@ class SettingsViewModel @Inject constructor(
 
     fun toggleInputBlockWorkaround() {
         settingsRepository.toggleInputBlockWorkaround()
-    }
-
-    fun showPrivacySettings(activity: Activity) {
-        revenueRepository.startPrivacySettingUiFlow(activity)
-    }
-
-    fun showPurchaseActivity(context: Context) {
-        revenueRepository.startPurchaseUiFlow(context)
     }
 
     fun setToolbarScalePercent(percent: Int) {

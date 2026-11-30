@@ -37,7 +37,6 @@ import io.github.vibhor1102.macrion.scenarios.list.copy.ScenarioCopyViewModel
 import io.github.vibhor1102.macrion.scenarios.migration.ConditionsMigrationViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 
 import io.github.vibhor1102.macrion.R
@@ -48,7 +47,6 @@ import io.github.vibhor1102.macrion.core.display.recorder.MediaProjectionRequest
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.ui.errors.createNoMediaProjectionDialog
-import io.github.vibhor1102.macrion.feature.revenue.UserConsentState
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioViewModel
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginLaunchFailureStore
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.notification.LocalePluginNotificationController
@@ -86,13 +84,9 @@ class ScenarioActivity : ComponentActivity() {
     private var startupCheckJob: Job? = null
     private var checkingCrashReport = false
     private var crashPromptOffered = false
-    private val startupConsentFinished = CompletableDeferred<Unit>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val splashScreen = installSplashScreen()
-        splashScreen.setKeepOnScreenCondition {
-            scenarioViewModel.userConsentState.value == UserConsentState.UNKNOWN
-        }
+        installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         CrashDiagnostics.record(CrashDiagnostics.Event.HOME_OPENED)
@@ -118,7 +112,6 @@ class ScenarioActivity : ComponentActivity() {
         if (pendingProjectionScenarioId == null && scenarioViewModel.pendingPermissionItem == null) {
             scenarioViewModel.stopScenario()
         }
-        scenarioViewModel.requestUserConsentIfNeeded(this) { startupConsentFinished.complete(Unit) }
 
         if (scenarioViewModel.projectionGrant.value == null) {
             pendingProjectionScenarioId?.let { requestSmartProjection(it, launchRequest = false) }
@@ -141,11 +134,6 @@ class ScenarioActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    override fun onResume() {
-        super.onResume()
-        scenarioViewModel.refreshPurchaseState()
-    }
-
     override fun onDestroy() {
         scenarioListHost.destroy()
         super.onDestroy()
@@ -156,7 +144,6 @@ class ScenarioActivity : ComponentActivity() {
         if (startupCheckJob?.isActive == true) return
         startupHelpChecked = false
         startupCheckJob = lifecycleScope.launch {
-            startupConsentFinished.await()
             val needsHelp = localePluginLaunchFailureStore.consumePendingDirectLaunchFailure()
             lifecycle.withResumed {
                 if (needsHelp) showLocalePluginBackgroundLaunchHelp()

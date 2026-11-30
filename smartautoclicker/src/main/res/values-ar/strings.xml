@@ -87,7 +87,6 @@
     </plurals>
     <string name="item_desc_dumb_scenario_repeat_infinite">تكرار غير محدود</string>
     <string name="item_desc_smart_scenario">استخدم اكتشاف الصور لإنشاء سيناريوهات معقدة.</string>
-    <string name="item_desc_smart_scenario_pro_mode">يتطلب مشاهدة إعلان أو شراء وضع Pro</string>
     <string name="item_title_dumb_scenario">بسيط</string>
     <string name="item_title_smart_scenario">ذكي</string>
 
@@ -154,8 +153,6 @@
     <string name="field_input_block_workaround_title">إلغاء حظر الشاشة باللمس</string>
     <string name="field_input_block_workaround_desc">في أجهزة Pixel مع Android 15، استخدام النقر التلقائي يمكن أن يحجب الشاشة باللمس.\nلفك الحظر، تحتاج إلى لمس الشاشة بعدة أصابع في نفس الوقت. تحاول هذه الإعدادات محاكاة ذلك كل 10 ثوانٍ.</string>
 
-    <string name="field_privacy">إعدادات الخصوصية</string>
-    <string name="field_remove_ads">إزالة الإعلانات</string>
     <string name="field_troubleshooting">استكشاف الأخطاء وإصلاحها</string>
     <string name="settings_support_title">الدعم</string>
     <string name="settings_github">زيارة GitHub</string>
@@ -216,7 +213,6 @@
     <string name="settings_section_overlay">عناصر التحكم في التراكب</string>
     <string name="settings_section_compatibility">التوافق</string>
     <string name="settings_section_device_compatibility">توافق الجهاز</string>
-    <string name="settings_section_account">الحساب والخصوصية</string>
     <string name="settings_section_help">المساعدة والتشخيص</string>
     <string name="version_copied_to_clipboard">تم نسخ الإصدار إلى الحافظة</string>
     <string name="settings_section_about">حول</string>

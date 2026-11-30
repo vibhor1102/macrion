@@ -17,9 +17,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu
 
-import android.content.Context
 import android.app.Application
-import android.util.Log
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -31,8 +29,6 @@ import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingReposi
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionPhase
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
-import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
-import io.github.vibhor1102.macrion.feature.revenue.UserBillingState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.alphabet.AreRequiredAlphabetModelsInstalledUseCase
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -48,7 +44,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -62,7 +57,6 @@ class MainMenuModel @Inject constructor(
     settingsRepository: SettingsRepository,
     private val editionRepository: EditionRepository,
     private val tutorialRepository: TutorialRepository,
-    private val revenueRepository: IRevenueRepository,
     private val debuggingRepository: DebuggingRepository,
     areRequiredAlphabetModelsInstalledUseCase: AreRequiredAlphabetModelsInstalledUseCase,
 ) : ViewModel() {
@@ -76,14 +70,7 @@ class MainMenuModel @Inject constructor(
         )
 
     private var editionUpdateJob: Job? = null
-    private var paywallResultJob: Job? = null
-    private var paywallRequestId = 0L
-    private var paywallPending = false
     private var startScenarioId: Identifier? = null
-
-    /** Tells if the paywall is currently displayed. */
-    val paywallIsVisible: Flow<Boolean> =
-        revenueRepository.isBillingFlowInProgress
 
     val shouldShowStopWithVolumeDownTip: StateFlow<Boolean> = tutorialRepository
         .shouldShowTip(Tip.STOP_WITH_VOLUME_DOWN)
@@ -127,7 +114,6 @@ class MainMenuModel @Inject constructor(
             )
         },
         stop = smartProcessingRepository::stopDetection,
-        onStarted = { smartProcessingRepository.scheduleAutoStop(revenueRepository.consumeTrial()) },
     )
 
     /** The latest button choice, independent of detector setup and cleanup. */
@@ -189,60 +175,15 @@ class MainMenuModel @Inject constructor(
 
     val screenshotRateLimitError: Flow<Int> = smartProcessingRepository.screenshotRateLimitError
 
-    /** Load an advertisement, if needed. Should be called before showing the paywall to reduce user waiting time. */
-    fun loadAdIfNeeded(context: Context) {
-        revenueRepository.loadAdIfNeeded(context)
-    }
-
-    /** Start/Stop the detection. */
-    fun toggleDetection(context: Context) {
-        if (requestedDetectionRunning.value || paywallPending) {
-            stopDetection()
-        } else if (shouldStartPaywall()) {
-            startPaywall(context)
-        } else {
-            requestStart()
-        }
+    /** Start or stop detection in response to the toolbar button. */
+    fun toggleDetection() {
+        if (!pauseIfRequested()) requestStart()
     }
 
     /** A second button tap may request Play while the previous Pause is still cleaning up. */
-    fun pauseIfRequested(): Boolean {
-        if (!requestedDetectionRunning.value && !paywallPending) return false
-        return stopDetection()
-    }
+    fun pauseIfRequested(): Boolean = requestedDetectionRunning.value && stopDetection()
 
-    /** Stop the detection. Returns true if it was started, false if not. */
-    fun stopDetection(): Boolean {
-        val wasPending = paywallPending
-        paywallRequestId++
-        paywallPending = false
-        paywallResultJob?.cancel()
-        paywallResultJob = null
-        return detectionIntent.requestStop() || wasPending
-    }
-
-    private fun shouldStartPaywall(): Boolean =
-        revenueRepository.userBillingState.value.isAdRequested() &&
-                !tutorialRepository.isTutorialStarted()
-
-    private fun startPaywall(context: Context) {
-        paywallPending = true
-        val requestId = ++paywallRequestId
-        revenueRepository.startPaywallUiFlow(context)
-
-        var sawPaywall = false
-        paywallResultJob = combine(revenueRepository.isBillingFlowInProgress, revenueRepository.userBillingState) { inProgress, state ->
-            if (inProgress) sawPaywall = true
-            if (inProgress || !sawPaywall || requestId != paywallRequestId) return@combine
-
-            Log.d(TAG, "onPaywall finished")
-
-            paywallPending = false
-            if (!state.isAdRequested()) requestStart()
-            paywallResultJob?.cancel()
-            paywallResultJob = null
-        }.launchIn(viewModelScope)
-    }
+    fun stopDetection(): Boolean = detectionIntent.requestStop()
 
     private fun requestStart() {
         startScenarioId = smartProcessingRepository.getScenarioId()
@@ -294,9 +235,6 @@ class MainMenuModel @Inject constructor(
 
     fun shouldShowStopVolumeDownTutorialDialog(): Boolean =
         detectionState.value == UiState.Idle && shouldShowStopWithVolumeDownTip.value
-
-    private fun UserBillingState.isAdRequested(): Boolean =
-        this == UserBillingState.AD_REQUESTED
 }
 
 sealed class UiState {
@@ -310,5 +248,3 @@ internal fun canUsePlayPauseButton(
     isSynchronized: Boolean,
     isProjectionStarted: Boolean,
 ): Boolean = state == UiState.Detecting || (canStartDetection || !isProjectionStarted) && isSynchronized
-
-private const val TAG = "MainMenuViewModel"

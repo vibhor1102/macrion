@@ -46,8 +46,6 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 internal fun SettingsRoute(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit,
-    onShowPrivacySettings: () -> Unit,
-    onShowPurchase: () -> Unit,
     onShowCrashReports: () -> Unit,
     onOpenGithub: () -> Unit,
     onJoinDiscord: () -> Unit,
@@ -62,8 +60,6 @@ internal fun SettingsRoute(
     val isInputWorkaroundEnabled by viewModel.isInputWorkaroundEnabled.collectAsStateWithLifecycle(false)
     val shouldShowEntireScreenCapture by viewModel.shouldShowEntireScreenCapture.collectAsStateWithLifecycle(false)
     val shouldShowInputBlockWorkaround by viewModel.shouldShowInputBlockWorkaround.collectAsStateWithLifecycle(false)
-    val shouldShowPrivacySettings by viewModel.shouldShowPrivacySettings.collectAsStateWithLifecycle(false)
-    val shouldShowPurchase by viewModel.shouldShowPurchase.collectAsStateWithLifecycle(false)
     val toolbarScalePercent by viewModel.toolbarScalePercent.collectAsStateWithLifecycle(100)
     val toolbarAutoHide by viewModel.toolbarAutoHideSettings.collectAsStateWithLifecycle(ToolbarAutoHideSettings())
     val allowPreviewHandleEditing by viewModel.allowPreviewHandleEditing.collectAsStateWithLifecycle(true)
@@ -181,10 +177,6 @@ internal fun SettingsRoute(
                     if (shouldShowEntireScreenCapture) add(SettingsItem.Switch(R.string.field_force_entire_screen_title, R.string.field_force_entire_screen_desc, isEntireScreenCaptureForced, viewModel::toggleForceEntireScreenCapture))
                     if (shouldShowInputBlockWorkaround) add(SettingsItem.Switch(R.string.field_input_block_workaround_title, R.string.field_input_block_workaround_desc, isInputWorkaroundEnabled, viewModel::toggleInputBlockWorkaround))
                 }.takeIf { it.isNotEmpty() }?.let { add(SettingsSection(R.string.settings_section_device_compatibility, it)) }
-                buildList {
-                    if (shouldShowPrivacySettings) add(SettingsItem.Action(R.string.field_privacy, onShowPrivacySettings))
-                    if (shouldShowPurchase) add(SettingsItem.Action(R.string.field_remove_ads, onShowPurchase))
-                }.takeIf { it.isNotEmpty() }?.let { add(SettingsSection(R.string.settings_section_account, it)) }
                 add(
                     SettingsSection(
                         R.string.settings_section_help,

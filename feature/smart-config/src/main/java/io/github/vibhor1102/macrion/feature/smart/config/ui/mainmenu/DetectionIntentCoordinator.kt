@@ -21,7 +21,6 @@ internal class DetectionIntentCoordinator(
     initiallyRunning: Boolean,
     private val start: suspend () -> Boolean,
     private val stop: () -> Unit,
-    private val onStarted: () -> Unit,
 ) {
     private val _requestedRunning = MutableStateFlow(initiallyRunning)
     val requestedRunning: StateFlow<Boolean> = _requestedRunning
@@ -87,8 +86,6 @@ internal class DetectionIntentCoordinator(
                         // Notification and volume-key Play can start detection outside this menu.
                         _requestedRunning.value = true
                     }
-                    if (startedHere && !stopRequested && previous != DetectionPhase.DETECTING &&
-                        _requestedRunning.value) onStarted()
                 }
                 reconcile()
             }

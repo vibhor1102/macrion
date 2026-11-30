@@ -53,7 +53,6 @@
     </plurals>
     <string name="item_desc_dumb_scenario_repeat_infinite">无限重复</string>
     <string name="item_desc_smart_scenario">使用图像识别创建复杂用例。</string>
-    <string name="item_desc_smart_scenario_pro_mode">需观看广告或购买专业版</string>
     <string name="item_title_dumb_scenario">简单</string>
     <string name="item_title_smart_scenario">智能</string>
 
@@ -89,8 +88,6 @@
     <string name="field_input_block_workaround_title">解除触控阻塞</string>
     <string name="field_input_block_workaround_desc">在运行 Android 15 的部分 Pixel 设备上，使用自动点击器可能导致触控暂时无响应。\n可同时以多指触摸屏幕以恢复。本设置将尝试每 10 秒模拟该操作。</string>
 
-    <string name="field_privacy">隐私设置</string>
-    <string name="field_remove_ads">移除广告</string>
     <string name="field_troubleshooting">疑难解答</string>
     <string name="settings_support_title">支持</string>
     <string name="settings_github">访问 GitHub</string>
@@ -144,7 +141,6 @@
     <string name="settings_section_overlay">悬浮窗控制</string>
     <string name="settings_section_compatibility">兼容性</string>
     <string name="settings_section_device_compatibility">设备兼容性</string>
-    <string name="settings_section_account">账户与隐私</string>
     <string name="settings_section_help">帮助与诊断</string>
     <string name="version_copied_to_clipboard">版本已复制到剪贴板</string>
     <string name="settings_section_about">关于</string>

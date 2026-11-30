@@ -18,14 +18,12 @@
 package io.github.vibhor1102.macrion.scenarios.viewmodel
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 
 import androidx.core.content.PermissionChecker
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
@@ -39,20 +37,14 @@ import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAcce
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
-import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
-import io.github.vibhor1102.macrion.feature.revenue.UserConsentState
 
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import javax.inject.Inject
 
 /** AndroidViewModel for create/delete/list click scenarios from an LifecycleOwner. */
 @HiltViewModel
 class ScenarioViewModel @Inject constructor(
-    private val revenueRepository: IRevenueRepository,
     private val qualityRepository: QualityRepository,
     val permissionController: PermissionsController,
     private val settingsRepository: SettingsRepository,
@@ -60,9 +52,6 @@ class ScenarioViewModel @Inject constructor(
     private val serviceConnection: LocalAccessibilityServiceConnection,
     private val scenarioRepository: IRepository,
 ) : ViewModel() {
-
-    val userConsentState: StateFlow<UserConsentState> = revenueRepository.userConsentState
-        .stateIn(viewModelScope, SharingStarted.Eagerly, UserConsentState.UNKNOWN)
 
     internal var pendingPermissionItem: ScenarioListUiState.Item.ScenarioItem? = null
 
@@ -80,15 +69,6 @@ class ScenarioViewModel @Inject constructor(
 
     fun isEntireScreenCaptureForced(): Boolean =
         settingsRepository.isEntireScreenCaptureForced()
-
-    fun requestUserConsentIfNeeded(activity: Activity, onComplete: () -> Unit) {
-        revenueRepository.refreshPurchases()
-        revenueRepository.startUserConsentRequestUiFlowIfNeeded(activity, onComplete)
-    }
-
-    fun refreshPurchaseState() {
-        revenueRepository.refreshPurchases()
-    }
 
     fun startPermissionFlowIfNeeded(
         activity: Context,

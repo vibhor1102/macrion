@@ -22,7 +22,7 @@ class DetectionIntentCoordinatorTest {
         var starts = 0
         var stops = 0
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), false,
-            start = { starts++; loading.await() }, stop = { stops++ }, onStarted = {})
+            start = { starts++; loading.await() }, stop = { stops++ })
         runCurrent()
 
         coordinator.toggle()
@@ -41,7 +41,7 @@ class DetectionIntentCoordinatorTest {
         val phases = MutableStateFlow(DetectionPhase.RECORDING)
         var stops = 0
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), false,
-            start = { true }, stop = { stops++; phases.value = DetectionPhase.STOPPING }, onStarted = {})
+            start = { true }, stop = { stops++; phases.value = DetectionPhase.STOPPING })
         runCurrent()
 
         coordinator.toggle()
@@ -63,7 +63,7 @@ class DetectionIntentCoordinatorTest {
         var stops = 0
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), false,
             start = { starts++; phases.value = DetectionPhase.STARTING; true },
-            stop = { stops++; phases.value = DetectionPhase.STOPPING }, onStarted = {})
+            stop = { stops++; phases.value = DetectionPhase.STOPPING })
         runCurrent()
 
         coordinator.toggle()
@@ -88,7 +88,7 @@ class DetectionIntentCoordinatorTest {
         val phases = MutableStateFlow(DetectionPhase.DETECTING)
         var starts = 0
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), true,
-            start = { starts++; true }, stop = {}, onStarted = {})
+            start = { starts++; true }, stop = {})
         runCurrent()
 
         phases.value = DetectionPhase.STOPPING
@@ -105,7 +105,7 @@ class DetectionIntentCoordinatorTest {
         val phases = MutableStateFlow(DetectionPhase.DETECTING)
         var starts = 0
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), true,
-            start = { starts++; true }, stop = {}, onStarted = {})
+            start = { starts++; true }, stop = {})
         runCurrent()
 
         phases.value = DetectionPhase.RECORDING
@@ -120,7 +120,7 @@ class DetectionIntentCoordinatorTest {
         val phases = MutableStateFlow(DetectionPhase.RECORDING)
         val stops = MutableStateFlow(0L)
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, stops, false,
-            start = { true }, stop = {}, onStarted = {})
+            start = { true }, stop = {})
         runCurrent()
 
         coordinator.toggle()
@@ -132,13 +132,11 @@ class DetectionIntentCoordinatorTest {
     }
 
     @Test
-    fun `external test setup remains running without consuming menu trial`() = runTest {
+    fun `external test setup remains running`() = runTest {
         val phases = MutableStateFlow(DetectionPhase.RECORDING)
         var stops = 0
-        var trialStarts = 0
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), false,
-            start = { true }, stop = { stops++; phases.value = DetectionPhase.STOPPING },
-            onStarted = { trialStarts++ })
+            start = { true }, stop = { stops++; phases.value = DetectionPhase.STOPPING })
         runCurrent()
 
         // Action, event, and condition tests all enter STARTING before DETECTING.
@@ -150,7 +148,6 @@ class DetectionIntentCoordinatorTest {
         phases.value = DetectionPhase.DETECTING
         runCurrent()
         assertTrue(coordinator.requestedRunning.value)
-        assertEquals(0, trialStarts)
 
         coordinator.toggle()
         runCurrent()
@@ -162,7 +159,7 @@ class DetectionIntentCoordinatorTest {
         val phases = MutableStateFlow(DetectionPhase.RECORDING)
         var stops = 0
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), false,
-            start = { true }, stop = { stops++; phases.value = DetectionPhase.STOPPING }, onStarted = {})
+            start = { true }, stop = { stops++; phases.value = DetectionPhase.STOPPING })
         runCurrent()
 
         phases.value = DetectionPhase.STARTING
@@ -181,7 +178,7 @@ class DetectionIntentCoordinatorTest {
         val stops = MutableStateFlow(0L)
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, stops, true,
             start = { true },
-            stop = { stops.value++; phases.value = DetectionPhase.STOPPING }, onStarted = {})
+            stop = { stops.value++; phases.value = DetectionPhase.STOPPING })
         runCurrent()
 
         coordinator.toggle()
@@ -198,7 +195,7 @@ class DetectionIntentCoordinatorTest {
     fun `a failed start clears play intent`() = runTest {
         val phases = MutableStateFlow(DetectionPhase.RECORDING)
         val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), false,
-            start = { false }, stop = {}, onStarted = {})
+            start = { false }, stop = {})
         runCurrent()
 
         coordinator.toggle()
@@ -207,23 +204,4 @@ class DetectionIntentCoordinatorTest {
         assertFalse(coordinator.requestedRunning.value)
     }
 
-    @Test
-    fun `trial starts once when detection actually begins`() = runTest {
-        val phases = MutableStateFlow(DetectionPhase.RECORDING)
-        var consumed = 0
-        val coordinator = DetectionIntentCoordinator(backgroundScope, phases, MutableStateFlow(0L), false,
-            start = { phases.value = DetectionPhase.STARTING; true }, stop = {},
-            onStarted = { consumed++ })
-        runCurrent()
-
-        coordinator.toggle()
-        runCurrent()
-        assertEquals(0, consumed)
-        phases.value = DetectionPhase.DETECTING
-        runCurrent()
-        assertEquals(1, consumed)
-        phases.value = DetectionPhase.DETECTING
-        runCurrent()
-        assertEquals(1, consumed)
-    }
 }

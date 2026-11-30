@@ -100,7 +100,6 @@ class MainMenu(
         context.getTutorialNavigator()
     }
 
-    private var isHiddenForPaywall: Boolean = false
     private var hasReceivedSwitchVisibility = false
 
     private lateinit var viewBinding: MainMenuViews
@@ -172,12 +171,6 @@ class MainMenu(
         setOverlayViewVisibility(false)
 
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.CREATED) {
-                launch { viewModel.paywallIsVisible.collect(::updateVisibilityForPaywall) }
-            }
-        }
-
-        lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.isStartButtonEnabled.collect(::updatePlayPauseButtonEnabledState) }
                 launch { viewModel.requestedDetectionRunning.collect { requested ->
@@ -211,8 +204,6 @@ class MainMenu(
     override fun onStart() {
         super.onStart()
 
-        // Start loading advertisement if needed
-        viewModel.loadAdIfNeeded(context)
         resetAutoHideTimer()
     }
 
@@ -336,7 +327,7 @@ class MainMenu(
             return
         }
 
-        viewModel.toggleDetection(context)
+        viewModel.toggleDetection()
     }
 
     /** Refresh the play menu item according to the scenario state. */
@@ -409,16 +400,6 @@ class MainMenu(
         }
     }
 
-    private fun updateVisibilityForPaywall(isHidden: Boolean) {
-        if (isHidden) {
-            isHiddenForPaywall = true
-            hide()
-        } else if (isHiddenForPaywall) {
-            isHiddenForPaywall = false
-            show()
-        }
-    }
-
     private fun updateProjectionErrorBadge(isProjectionStarted: Boolean) {
         viewBinding.errorBadge.visibility = if (isProjectionStarted) View.GONE else View.VISIBLE
     }
@@ -486,7 +467,7 @@ class MainMenu(
 
     private fun showStopVolumeDownTutorialDialog() {
         tutorialNavigator.showTipDialog(context, Tip.STOP_WITH_VOLUME_DOWN) {
-            viewModel.toggleDetection(context)
+            viewModel.toggleDetection()
         }
     }
 

@@ -38,7 +38,6 @@
     </plurals>
     <string name="item_desc_dumb_scenario_repeat_infinite">Lặp lại vô hạn</string>
     <string name="item_desc_smart_scenario">Sử dụng tính năng phát hiện hình ảnh để tạo các trường hợp sử dụng phức tạp.</string>
-    <string name="item_desc_smart_scenario_pro_mode">Yêu cầu xem quảng cáo hoặc mua chế độ chuyên nghiệp</string>
     <string name="item_title_dumb_scenario">Đơn giản</string>
     <string name="item_title_smart_scenario">Thông minh</string>
     <string name="message_empty_scenario_list">Tạo kịch bản đầu tiên của bạn và bắt đầu tự động hóa các tác vụ trên điện thoại của bạn</string>
@@ -56,8 +55,6 @@
     <string name="field_force_entire_screen_desc">Buộc bộ chọn chụp màn hình thành \"Toàn bộ màn hình\". Có thể không hoạt động tùy thuộc vào thiết bị của bạn</string>
     <string name="field_input_block_workaround_title">Bỏ chặn màn hình cảm ứng</string>
     <string name="field_input_block_workaround_desc">Trên thiết bị Pixel chạy Android 15, việc sử dụng trình nhấp chuột tự động có thể chặn màn hình cảm ứng.\nĐể bỏ chặn, bạn cần chạm vào màn hình bằng nhiều ngón tay cùng lúc. Cài đặt này cố gắng mô phỏng điều này cứ sau 10 giây.</string>
-    <string name="field_privacy">Cài đặt quyền riêng tư</string>
-    <string name="field_remove_ads">Xóa quảng cáo</string>
     <string name="field_troubleshooting">Khắc phục sự cố</string>
     <string name="settings_support_title">Hỗ trợ</string>
     <string name="settings_github">Truy cập GitHub</string>
@@ -123,7 +120,6 @@
     <string name="settings_section_overlay">Điều khiển lớp phủ</string>
     <string name="settings_section_compatibility">Tương thích</string>
     <string name="settings_section_device_compatibility">Tương thích thiết bị</string>
-    <string name="settings_section_account">Tài khoản và quyền riêng tư</string>
     <string name="settings_section_help">Trợ giúp và chẩn đoán</string>
     <string name="version_copied_to_clipboard">Đã sao chép phiên bản vào khay nhớ tạm</string>
     <string name="settings_section_about">Giới thiệu</string>

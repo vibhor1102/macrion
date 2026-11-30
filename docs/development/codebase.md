@@ -1,6 +1,6 @@
 # Finding your way around Macrion
 
-The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inherited Gradle module name. Android entry points and app-level wiring live there. Feature modules own user workflows. Core modules own the models, engines, and infrastructure those workflows share.
+The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inherited Gradle module name. Android entry points and app-level wiring live there. Feature modules own user workflows. Core modules own the models, engines, and infrastructure those workflows share. Macrion builds a single F-Droid flavor. Startup and playback use the Android permission and scenario-session flows directly.
 
 | To change | Start with | Follow it into |
 | --- | --- | --- |

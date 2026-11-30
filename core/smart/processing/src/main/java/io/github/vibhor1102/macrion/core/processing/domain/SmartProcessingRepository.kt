@@ -118,9 +118,6 @@ interface SmartProcessingRepository : Dumpable {
      */
     suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration? = null): Boolean
 
-    /** Begin an auto-stop countdown for the detection session that is currently running. */
-    fun scheduleAutoStop(duration: Duration?)
-
     /**
      * Stop the processing for the current [Scenario].
      * Ignored unless detection is starting or running.

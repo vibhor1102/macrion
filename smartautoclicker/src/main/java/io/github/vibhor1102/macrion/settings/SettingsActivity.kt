@@ -43,8 +43,6 @@ class SettingsActivity : ComponentActivity() {
             SettingsRoute(
                 viewModel = viewModel,
                 onNavigateBack = ::finish,
-                onShowPrivacySettings = { viewModel.showPrivacySettings(this) },
-                onShowPurchase = { viewModel.showPurchaseActivity(this) },
                 onShowCrashReports = { startActivity(Intent(this, CrashReportsActivity::class.java)) },
                 onOpenGithub = { openUrl(GITHUB_URL) },
                 onJoinDiscord = { openUrl(DISCORD_URL) },

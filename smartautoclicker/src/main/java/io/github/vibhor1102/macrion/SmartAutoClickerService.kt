@@ -42,7 +42,6 @@ import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
-import io.github.vibhor1102.macrion.feature.revenue.IRevenueRepository
 import io.github.vibhor1102.macrion.feature.review.ReviewRepository
 import io.github.vibhor1102.macrion.core.base.lifecycle.ActivityLifecycleTracker
 import io.github.vibhor1102.macrion.localservice.LocalService
@@ -83,7 +82,6 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var qualityRepository: QualityRepository
     @Inject lateinit var qualityMetricsMonitor: QualityMetricsMonitor
     @Inject lateinit var settingsRepository: SettingsRepository
-    @Inject lateinit var revenueRepository: IRevenueRepository
     @Inject lateinit var externalLaunchRepository: ExternalLaunchRepository
     @Inject lateinit var reviewRepository: ReviewRepository
     @Inject lateinit var activityLifecycleTracker: ActivityLifecycleTracker
@@ -124,7 +122,6 @@ class SmartAutoClickerService : AccessibilityService() {
                 smartProcessingRepository = smartProcessingRepository,
                 smartRepository = smartRepository,
                 dumbEngine = dumbEngine,
-                revenueRepository = revenueRepository,
                 settingsRepository = settingsRepository,
                 debuggingRepository = debuggingRepository,
                 tutorialRepository = tutorialRepository,
@@ -244,7 +241,6 @@ class SmartAutoClickerService : AccessibilityService() {
         actionExecutor.dump(writer)
         qualityRepository.dump(writer)
 
-        revenueRepository.dump(writer)
         reviewRepository.dump(writer)
     }
 

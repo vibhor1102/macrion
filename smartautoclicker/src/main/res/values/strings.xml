@@ -78,7 +78,6 @@
     </plurals>
     <string name="item_desc_dumb_scenario_repeat_infinite">Infinite repeat</string>
     <string name="item_desc_smart_scenario">Use image detection to create complex use cases.</string>
-    <string name="item_desc_smart_scenario_pro_mode">Requires to watch an ad or buy pro mode</string>
     <string name="item_title_dumb_scenario">Simple</string>
     <string name="item_title_smart_scenario">Smart</string>
 
@@ -130,7 +129,6 @@
     <string name="settings_section_overlay">Overlay controls</string>
     <string name="settings_section_compatibility">Compatibility</string>
     <string name="settings_section_device_compatibility">Device compatibility</string>
-    <string name="settings_section_account">Account and privacy</string>
     <string name="settings_section_help">Help and diagnostics</string>
 
     <string name="field_show_scenario_filters_ui_title">Show Scenarios filters</string>
@@ -155,8 +153,6 @@
     <string name="field_input_block_workaround_title">Unblock touch screen</string>
     <string name="field_input_block_workaround_desc">On Pixel Devices With Android 15, using an auto clicker can block the touch screen.\nTo unblock it, you need to touch the screen with multiple fingers at the same time. This setting tries to simulate this every 10s.</string>
 
-    <string name="field_privacy">Privacy settings</string>
-    <string name="field_remove_ads">Remove ads</string>
     <string name="field_troubleshooting">Troubleshooting</string>
     <string name="settings_support_title">Support</string>
     <string name="settings_github">Visit GitHub</string>
