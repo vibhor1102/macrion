@@ -260,7 +260,7 @@ class DisplayRecorderTests {
         mockWhen(imageReader.surface).thenReturn(mockSurface)
         val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.RED)
-        mockWhen(imageReader.getLastFrame()).thenReturn(bitmap)
+        mockWhen(imageReader.getLastFrameForScreenshot()).thenReturn(bitmap)
         val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), imageReader, mockDisplayConfigManager)
         recorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped)
         recorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)

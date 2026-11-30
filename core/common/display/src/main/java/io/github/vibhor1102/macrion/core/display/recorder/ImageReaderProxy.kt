@@ -66,7 +66,12 @@ internal class ImageReaderProxy @Inject constructor(
         reader?.close()
     }
 
-    fun getLastFrame(): Bitmap? {
+    fun getLastFrame(): Bitmap? = readLastFrame(reuseRecorderBitmap = true)
+
+    /** A screenshot can acquire a frame while the detector is reading the reusable playback bitmap. */
+    fun getLastFrameForScreenshot(): Bitmap? = readLastFrame(reuseRecorderBitmap = false)
+
+    private fun readLastFrame(reuseRecorderBitmap: Boolean): Bitmap? {
         val reader = imageReader ?: run {
             Log.e(TAG, "Can't get last frame, ImageReader is null")
             return null
@@ -74,7 +79,7 @@ internal class ImageReaderProxy @Inject constructor(
 
         try {
             return reader.acquireLatestImage()
-                ?.use { image -> image.toBitmap().also { lastFrame = it } }
+                ?.use { image -> image.toBitmap(reuseRecorderBitmap).also { lastFrame = it } }
                 ?: lastFrame
         } catch (uoEx: UnsupportedOperationException) {
             Log.e(TAG, "Unsupported screen format", uoEx)
@@ -85,7 +90,7 @@ internal class ImageReaderProxy @Inject constructor(
         }
     }
 
-    private fun Image.toBitmap(): Bitmap {
+    private fun Image.toBitmap(reuseRecorderBitmap: Boolean): Bitmap {
         val plane = planes[0]
         val pixels = plane.buffer.slice().order(ByteOrder.BIG_ENDIAN)
         val pixelStride = plane.pixelStride
@@ -96,7 +101,8 @@ internal class ImageReaderProxy @Inject constructor(
             "The RGBA plane is shorter than its image dimensions"
         }
 
-        val bitmap = bitmapRepository.getDisplayRecorderBitmap(width, height)
+        val bitmap = if (reuseRecorderBitmap) bitmapRepository.getDisplayRecorderBitmap(width, height)
+            else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         require(bitmap.width == width && bitmap.height == height)
         if (pixelStride == BYTES_PER_PIXEL && rowStride.toLong() == rowBytes) {
             try {

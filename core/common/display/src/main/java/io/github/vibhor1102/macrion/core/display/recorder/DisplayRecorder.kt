@@ -237,9 +237,10 @@ class DisplayRecorder @Inject internal constructor(
         waitForFrame(SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS, SCREENSHOT_RETRY_DELAY_MS) {
             mutex.withLock {
                 // The next acquisition can overwrite the reader's source bitmap.
-                acquireLatestBitmapLocked()?.let { frame ->
-                    frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false)
-                }
+                if (!isCaptureGeometryReady()) return@withLock null
+                val frame = imageReaderProxy.getLastFrameForScreenshot() ?: return@withLock null
+                if (!isCaptureGeometryReady()) return@withLock null
+                frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false)
             }
         }
 

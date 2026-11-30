@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.core.display.recorder
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Point
 import android.media.Image
 import android.media.ImageReader
@@ -263,6 +264,35 @@ class ImageReaderProxyTests {
             assertEquals(colors, colors.indices.map { index -> output.getPixel(index % 2, index / 2) })
             assertEquals(start, buffer.position())
         }
+    }
+
+    @Test
+    fun screenshotDoesNotOverwriteTheFrameBeingReadByDetection() {
+        fun frame(rgba: Int): Image {
+            val image = mock(Image::class.java)
+            val plane = mock(Image.Plane::class.java)
+            mockWhen(image.width).thenReturn(1)
+            mockWhen(image.height).thenReturn(1)
+            mockWhen(image.planes).thenReturn(arrayOf(plane))
+            mockWhen(plane.pixelStride).thenReturn(4)
+            mockWhen(plane.rowStride).thenReturn(8)
+            mockWhen(plane.buffer).thenReturn(ByteBuffer.allocate(4).apply { putInt(0, rgba) })
+            return image
+        }
+
+        val detectionBitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(1, 1)).thenReturn(detectionBitmap)
+        val redFrame = frame(0xff0000ff.toInt())
+        val blueFrame = frame(0x0000ffff)
+        mockWhen(mockImageReader.acquireLatestImage()).thenReturn(redFrame, blueFrame, null)
+        imageReaderProxy.resize(Point(1, 1))
+
+        assertEquals(detectionBitmap, imageReaderProxy.getLastFrame())
+        val screenshotFrame = requireNotNull(imageReaderProxy.getLastFrameForScreenshot())
+
+        assertEquals(Color.BLUE, screenshotFrame.getPixel(0, 0))
+        assertEquals(Color.RED, detectionBitmap.getPixel(0, 0))
+        assertEquals(screenshotFrame, imageReaderProxy.getLastFrame())
     }
 
     // ---- helpers ----
