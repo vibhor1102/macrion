@@ -28,14 +28,11 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.DebugEngine
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -43,13 +40,11 @@ import javax.inject.Singleton
 @Singleton
 internal class DebuggingRepositoryImpl @Inject constructor(
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
-    debugEngine: DebugEngine,
+    private val debugEngine: DebugEngine,
     private val debugConfigurationDataSource: DebugConfigurationLocalDataSource,
     private val debugReportDataSource: DebugReportLocalDataSource,
 ) : DebuggingRepository {
 
-
-    private val ioScope: CoroutineScope = CoroutineScope(ioDispatcher + SupervisorJob())
 
     override val isLiveDebugging: Flow<Boolean> = debugEngine.isDebuggingSession.map { isDebuggingSession ->
         isDebuggingSession && isDebugViewEnabled()
@@ -68,18 +63,11 @@ internal class DebuggingRepositoryImpl @Inject constructor(
     override fun isDebugReportEnabled(): Boolean =
         debugConfigurationDataSource.isDebugReportEnabled()
 
+    @Synchronized
     override fun setDebuggingConfig(debugView: Boolean, debugReport: Boolean) {
-        ioScope.launch {
-            // Debug report is being disabled, remove report files
-            if (!debugReport) debugReportDataSource.deleteReport()
-
-            debugConfigurationDataSource.setDebuggingConfig(
-                debugView = debugView,
-                debugReport = debugReport,
-            )
-        }
+        debugConfigurationDataSource.setDebuggingConfig(debugView, debugReport)
+        if (!debugReport) debugEngine.discardReport()
     }
-
 
     override fun getLastReportOverview(): Flow<DebugReportOverview?> =
         flow {

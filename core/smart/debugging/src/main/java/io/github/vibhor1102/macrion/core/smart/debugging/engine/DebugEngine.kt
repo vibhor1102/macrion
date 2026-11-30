@@ -32,6 +32,7 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.domain.EventType
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
+import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfigurationLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugReportLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventOccurrence
@@ -72,6 +73,7 @@ import kotlin.time.Duration.Companion.nanoseconds
 internal class DebugEngine @Inject constructor(
     @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
     private val debugReportLocalDataSource: DebugReportLocalDataSource,
+    private val debugConfigurationDataSource: DebugConfigurationLocalDataSource,
     private val overviewRecorder: DebugReportOverviewRecorder,
     private val eventOccurrencesRecorder: EventOccurrencesRecorder,
     private val screenConditionOccurrenceRecorder: ScreenConditionOccurrenceRecorder,
@@ -85,6 +87,8 @@ internal class DebugEngine @Inject constructor(
     private val recordingWork = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private var isReportEnabled: Boolean = false
+    // Accessed only by the recording queue.
+    private var hasOpenReport = false
     private var shouldGenerateLiveEvents: Boolean = false
     private var reportSessionDurationNs: Long = 0L
 
@@ -112,6 +116,13 @@ internal class DebugEngine @Inject constructor(
         recordingWork.trySend(operation)
     }
 
+    fun discardReport() {
+        record {
+            hasOpenReport = false
+            debugReportLocalDataSource.deleteReport()
+        }
+    }
+
     override fun onSessionStarted(
         scenario: Scenario,
         counters: List<Counter>,
@@ -119,8 +130,9 @@ internal class DebugEngine @Inject constructor(
         generateReport: Boolean,
         conditions: List<Condition>,
     ) {
-        isReportEnabled = generateReport
-        if (generateReport) {
+        val recordReport = generateReport && debugConfigurationDataSource.isDebugReportEnabled()
+        isReportEnabled = recordReport
+        if (recordReport) {
             conditionProfileRecorder.start(conditions.map { it.getValidId() }.toLongArray())
         } else {
             conditionProfileRecorder.reset()
@@ -132,11 +144,12 @@ internal class DebugEngine @Inject constructor(
             shouldGenerateLiveEvents = generateLiveEvents
             _isDebuggingSession.value = true
 
-            if (generateReport) {
+            if (recordReport && debugConfigurationDataSource.isDebugReportEnabled()) {
                 overviewRecorder.onSessionStart(scenario)
                 counterValuesRecorder.onSessionStarted(counters)
 
                 debugReportLocalDataSource.startReportWrite()
+                hasOpenReport = true
                 writeCountersInitToReport(counters)
             }
         }
@@ -212,6 +225,7 @@ internal class DebugEngine @Inject constructor(
     ) {
         if (!isReportEnabled) return
         record {
+            if (!hasOpenReport) return@record
             overviewRecorder.onActionsExecuted(event)
 
             @Suppress("UNCHECKED_CAST")
@@ -285,7 +299,7 @@ internal class DebugEngine @Inject constructor(
 
         record {
             try {
-                if (writeReport) {
+                if (writeReport && hasOpenReport) {
                     debugReportLocalDataSource.writeMessageToReport(conditionProfile.toProtobuf())
                     debugReportLocalDataSource.stopReportWrite(
                         overview = DebugReportOverview(
@@ -302,6 +316,7 @@ internal class DebugEngine @Inject constructor(
                     )
                 }
             } finally {
+                hasOpenReport = false
                 overviewRecorder.reset()
                 counterValuesRecorder.reset()
                 eventStateRecorder.reset()
