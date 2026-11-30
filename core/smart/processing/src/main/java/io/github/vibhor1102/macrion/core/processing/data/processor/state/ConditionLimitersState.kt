@@ -16,29 +16,30 @@
  */
 package io.github.vibhor1102.macrion.core.processing.data.processor.state
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 
 private const val ONE_SECOND_IN_NANOS = 1_000_000_000.0
 
 interface IConditionLimitersState {
 
-    fun isConditionEligible(conditionId: Long, computeRate: Double, currentTsNs: Long): Boolean
-    fun recordConditionRun(conditionId: Long, currentTsNs: Long, result: ProcessedConditionResult)
-    fun getCachedConditionResult(conditionId: Long): ProcessedConditionResult?
-    fun invalidateConditionResults(conditionIds: Collection<Long>)
+    fun isConditionEligible(conditionId: Identifier, computeRate: Double, currentTsNs: Long): Boolean
+    fun recordConditionRun(conditionId: Identifier, currentTsNs: Long, result: ProcessedConditionResult)
+    fun getCachedConditionResult(conditionId: Identifier): ProcessedConditionResult?
+    fun invalidateConditionResults(conditionIds: Collection<Identifier>)
     fun clearScreenConditionResults()
     fun clearConditionLimitersState()
 }
 
 internal class ConditionLimitersState : IConditionLimitersState {
 
-    /** Map of condition database id to the monotonic timestamp in nanoseconds of its last run. */
-    private val conditionLastRunNs: MutableMap<Long, Long> = mutableMapOf()
+    /** Map of condition identifier to the monotonic timestamp in nanoseconds of its last run. */
+    private val conditionLastRunNs: MutableMap<Identifier, Long> = mutableMapOf()
 
-    /** Map of condition database id to its latest evaluation result. */
-    private val conditionCachedResults: MutableMap<Long, ProcessedConditionResult> = mutableMapOf()
+    /** Map of condition identifier to its latest evaluation result. */
+    private val conditionCachedResults: MutableMap<Identifier, ProcessedConditionResult> = mutableMapOf()
 
-    override fun isConditionEligible(conditionId: Long, computeRate: Double, currentTsNs: Long): Boolean {
+    override fun isConditionEligible(conditionId: Identifier, computeRate: Double, currentTsNs: Long): Boolean {
         if (computeRate <= 0.0) return true
 
         val minIntervalNs = (ONE_SECOND_IN_NANOS / computeRate).toLong()
@@ -47,15 +48,15 @@ internal class ConditionLimitersState : IConditionLimitersState {
         return (currentTsNs - lastRun) >= minIntervalNs
     }
 
-    override fun recordConditionRun(conditionId: Long, currentTsNs: Long, result: ProcessedConditionResult) {
+    override fun recordConditionRun(conditionId: Identifier, currentTsNs: Long, result: ProcessedConditionResult) {
         conditionLastRunNs[conditionId] = currentTsNs
         conditionCachedResults[conditionId] = result
     }
 
-    override fun getCachedConditionResult(conditionId: Long): ProcessedConditionResult? =
+    override fun getCachedConditionResult(conditionId: Identifier): ProcessedConditionResult? =
         conditionCachedResults[conditionId]
 
-    override fun invalidateConditionResults(conditionIds: Collection<Long>) {
+    override fun invalidateConditionResults(conditionIds: Collection<Identifier>) {
         for (id in conditionIds) {
             val cached = conditionCachedResults[id] ?: continue
             conditionCachedResults[id] = when (cached) {

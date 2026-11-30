@@ -69,7 +69,7 @@ internal class ConditionsVerifier(
 
         var verificationResult: ProcessedConditionResult
         for (condition in conditions) {
-            val conditionId = condition.getValidId()
+            val conditionId = condition.id
             if (!state.isConditionEligible(conditionId, condition.computeRate, currentTsNs)) {
                 verificationResult = state.getCachedConditionResult(conditionId)
                     ?: condition.toUnfulfilledConditionResult()
@@ -78,7 +78,7 @@ internal class ConditionsVerifier(
                     val startTimestampNs = SystemClock.elapsedRealtimeNanos()
                     val result = verifyCondition(condition)
                     timingListener.onConditionChecked(
-                        conditionId = conditionId,
+                        conditionId = condition.getValidId(),
                         durationNs = SystemClock.elapsedRealtimeNanos() - startTimestampNs,
                         fulfilled = result.isFulfilled,
                     )
@@ -144,11 +144,11 @@ internal class ConditionsVerifier(
 
     private fun verifyOnTimerReached(condition: TriggerCondition.OnTimerReached): Boolean {
         val currentTsMs = currentVerificationTsMs ?: return false
-        val timerEndMs = state.getTimerEndMs(condition.getValidId()) ?: return false
+        val timerEndMs = state.getTimerEndMs(condition.id) ?: return false
 
         return if (currentTsMs > timerEndMs) {
             if (condition.restartWhenReached) state.setTimerStartToNow(condition)
-            else state.setTimerToDisabled(condition.getValidId())
+            else state.setTimerToDisabled(condition.id)
             true
         } else false
     }

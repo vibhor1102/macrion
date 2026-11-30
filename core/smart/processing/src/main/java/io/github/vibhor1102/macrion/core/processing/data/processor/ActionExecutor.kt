@@ -186,7 +186,7 @@ internal class ActionExecutor(
 
         val result = when {
             event.conditionOperator == OR -> results?.getFirstScreenConditionDetectedResult()
-            click.clickOnConditionId != null -> results?.getScreenConditionResult(click.clickOnConditionId!!.databaseId)
+            click.clickOnConditionId != null -> results?.getScreenConditionResult(click.clickOnConditionId!!)
             else -> null
         }
 
@@ -350,9 +350,9 @@ internal class ActionExecutor(
 
         toggleEvent.eventToggles.forEach { eventToggle ->
             when (eventToggle.toggleType) {
-                ToggleEvent.ToggleType.ENABLE -> processingState.enableEvent(eventToggle.targetEventId!!.databaseId)
-                ToggleEvent.ToggleType.DISABLE -> processingState.disableEvent(eventToggle.targetEventId!!.databaseId)
-                ToggleEvent.ToggleType.TOGGLE -> processingState.toggleEvent(eventToggle.targetEventId!!.databaseId)
+                ToggleEvent.ToggleType.ENABLE -> processingState.enableEvent(eventToggle.targetEventId!!)
+                ToggleEvent.ToggleType.DISABLE -> processingState.disableEvent(eventToggle.targetEventId!!)
+                ToggleEvent.ToggleType.TOGGLE -> processingState.toggleEvent(eventToggle.targetEventId!!)
             }
         }
     }
@@ -366,7 +366,7 @@ internal class ActionExecutor(
 
         val operandValue = when (val operationValue = changeCounter.operationValue) {
             is CounterOperationValue.ConditionPosition -> results?.getDetectedCoordinate(
-                operationValue.conditionId?.databaseId ?: return, operationValue.coordinate ?: return,
+                operationValue.conditionId ?: return, operationValue.coordinate ?: return,
             ) ?: return
             is CounterOperationValue.Counter -> processingState.getCounterValue(operationValue.value) ?: return
             is CounterOperationValue.Number -> operationValue.value

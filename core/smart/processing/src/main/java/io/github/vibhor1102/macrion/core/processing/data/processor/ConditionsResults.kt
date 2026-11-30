@@ -16,18 +16,19 @@
  */
 package io.github.vibhor1102.macrion.core.processing.data.processor
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinate
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 
 
 internal class ConditionsResults {
 
-    private val _results: MutableMap<Long, ProcessedConditionResult> = mutableMapOf()
+    private val _results: MutableMap<Identifier, ProcessedConditionResult> = mutableMapOf()
 
     var fulfilled: Boolean? = null
         private set
 
-    fun getScreenConditionResult(conditionId: Long): ProcessedConditionResult.Screen? =
+    fun getScreenConditionResult(conditionId: Identifier): ProcessedConditionResult.Screen? =
         _results[conditionId]?.let { result -> result as? ProcessedConditionResult.Screen }
 
     fun getFirstScreenConditionDetectedResult(): ProcessedConditionResult.Screen? =
@@ -40,7 +41,7 @@ internal class ConditionsResults {
     fun getAllScreenConditionsResults(): List<ProcessedConditionResult.Screen> =
         _results.mapNotNull { it.value as? ProcessedConditionResult.Screen }
 
-    fun getDetectedCoordinate(conditionId: Long, coordinate: ConditionCoordinate): Double? {
+    fun getDetectedCoordinate(conditionId: Identifier, coordinate: ConditionCoordinate): Double? {
         val result = getScreenConditionResult(conditionId) ?: return null
         if (!result.haveBeenDetected || !result.isFulfilled || !result.condition.shouldBeDetected) return null
         val center = result.position ?: return null
@@ -60,7 +61,7 @@ internal class ConditionsResults {
         fulfilled = null
     }
 
-    fun addResult(conditionId: Long, result: ProcessedConditionResult) {
+    fun addResult(conditionId: Identifier, result: ProcessedConditionResult) {
         if (fulfilled != null) return
         _results[conditionId] = result
     }

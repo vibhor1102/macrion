@@ -17,22 +17,23 @@
 package io.github.vibhor1102.macrion.core.processing.data.processor.state
 
 import android.os.SystemClock
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 
 interface ITimersState {
 
-    fun getTimerEndMs(conditionId: Long): Long?
+    fun getTimerEndMs(conditionId: Identifier): Long?
     fun setTimerStartToNow(condition: TriggerCondition.OnTimerReached)
 
-    fun setTimerToDisabled(conditionId: Long)
+    fun setTimerToDisabled(conditionId: Identifier)
 }
 
 internal class TimersState(
     private val triggerEvents: List<TriggerEvent>,
 ): ITimersState {
 
-    private val idToTimerEnd: MutableMap<Long, Long> = mutableMapOf()
+    private val idToTimerEnd: MutableMap<Identifier, Long> = mutableMapOf()
 
     fun onProcessingStarted() {
         val startTimeMs = SystemClock.elapsedRealtime()
@@ -42,7 +43,7 @@ internal class TimersState(
 
             triggerEvent.conditions.forEach { triggerCondition ->
                 if (triggerCondition is TriggerCondition.OnTimerReached) {
-                    idToTimerEnd[triggerCondition.getValidId()] = triggerCondition.getEndTimeMs(startTimeMs)
+                    idToTimerEnd[triggerCondition.id] = triggerCondition.getEndTimeMs(startTimeMs)
                 }
             }
         }
@@ -52,14 +53,14 @@ internal class TimersState(
         idToTimerEnd.clear()
     }
 
-    override fun getTimerEndMs(conditionId: Long): Long? =
+    override fun getTimerEndMs(conditionId: Identifier): Long? =
         idToTimerEnd[conditionId]
 
     override fun setTimerStartToNow(condition: TriggerCondition.OnTimerReached) {
-        idToTimerEnd[condition.getValidId()] = condition.getEndTimeMs(SystemClock.elapsedRealtime())
+        idToTimerEnd[condition.id] = condition.getEndTimeMs(SystemClock.elapsedRealtime())
     }
 
-    override fun setTimerToDisabled(conditionId: Long) {
+    override fun setTimerToDisabled(conditionId: Identifier) {
         idToTimerEnd.remove(conditionId)
     }
 

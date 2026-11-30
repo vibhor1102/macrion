@@ -70,18 +70,18 @@ class ConditionLimitersStateTests {
 
     @Test
     fun isConditionEligible_zeroComputeRate_alwaysTrue() {
-        assertTrue(state.isConditionEligible(conditionId = 1L, computeRate = 0.0, currentTsNs = 10_000_000_000L))
+        assertTrue(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 0.0, currentTsNs = 10_000_000_000L))
     }
 
     @Test
     fun isConditionEligible_negativeComputeRate_alwaysTrue() {
-        assertTrue(state.isConditionEligible(conditionId = 1L, computeRate = -1.0, currentTsNs = 10_000_000_000L))
+        assertTrue(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = -1.0, currentTsNs = 10_000_000_000L))
     }
 
     @Test
     fun isConditionEligible_firstRun_returnsTrue() {
         // 2 per second = 500ms (500_000_000 ns) interval
-        assertTrue(state.isConditionEligible(conditionId = 1L, computeRate = 2.0, currentTsNs = 1_000_000_000L))
+        assertTrue(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 2.0, currentTsNs = 1_000_000_000L))
     }
 
     @Test
@@ -90,10 +90,10 @@ class ConditionLimitersStateTests {
         val result = newScreenResult(condition)
         val t0 = 1_000_000_000L // 1.0s
 
-        state.recordConditionRun(conditionId = 1L, currentTsNs = t0, result = result)
+        state.recordConditionRun(conditionId = Identifier(databaseId = 1L), currentTsNs = t0, result = result)
 
         // 2.0 rate -> 500ms interval (500_000_000 ns). At t0 + 200ms, not eligible
-        assertFalse(state.isConditionEligible(conditionId = 1L, computeRate = 2.0, currentTsNs = t0 + 200_000_000L))
+        assertFalse(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 2.0, currentTsNs = t0 + 200_000_000L))
     }
 
     @Test
@@ -102,12 +102,12 @@ class ConditionLimitersStateTests {
         val result = newScreenResult(condition)
         val t0 = 1_000_000_000L
 
-        state.recordConditionRun(conditionId = 1L, currentTsNs = t0, result = result)
+        state.recordConditionRun(conditionId = Identifier(databaseId = 1L), currentTsNs = t0, result = result)
 
         // At t0 + 500ms, exactly eligible
-        assertTrue(state.isConditionEligible(conditionId = 1L, computeRate = 2.0, currentTsNs = t0 + 500_000_000L))
+        assertTrue(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 2.0, currentTsNs = t0 + 500_000_000L))
         // At t0 + 600ms, eligible
-        assertTrue(state.isConditionEligible(conditionId = 1L, computeRate = 2.0, currentTsNs = t0 + 600_000_000L))
+        assertTrue(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 2.0, currentTsNs = t0 + 600_000_000L))
     }
 
     @Test
@@ -116,18 +116,18 @@ class ConditionLimitersStateTests {
         val c2 = newColorCondition(id = 2L, computeRate = 1.0)
         val t0 = 1_000_000_000L
 
-        state.recordConditionRun(conditionId = 1L, currentTsNs = t0, result = newScreenResult(c1))
+        state.recordConditionRun(conditionId = Identifier(databaseId = 1L), currentTsNs = t0, result = newScreenResult(c1))
 
         // c1 is throttled at t0 + 200ms, but c2 has never run so it is eligible
-        assertFalse(state.isConditionEligible(conditionId = 1L, computeRate = 2.0, currentTsNs = t0 + 200_000_000L))
-        assertTrue(state.isConditionEligible(conditionId = 2L, computeRate = 1.0, currentTsNs = t0 + 200_000_000L))
+        assertFalse(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 2.0, currentTsNs = t0 + 200_000_000L))
+        assertTrue(state.isConditionEligible(conditionId = Identifier(databaseId = 2L), computeRate = 1.0, currentTsNs = t0 + 200_000_000L))
     }
 
     // ---- recordConditionRun & getCachedConditionResult ----
 
     @Test
     fun getCachedConditionResult_noRecord_returnsNull() {
-        assertNull(state.getCachedConditionResult(conditionId = 1L))
+        assertNull(state.getCachedConditionResult(conditionId = Identifier(databaseId = 1L)))
     }
 
     @Test
@@ -135,9 +135,9 @@ class ConditionLimitersStateTests {
         val condition = newColorCondition(id = 1L)
         val result = newScreenResult(condition, isFulfilled = true)
 
-        state.recordConditionRun(conditionId = 1L, currentTsNs = 1_000_000L, result = result)
+        state.recordConditionRun(conditionId = Identifier(databaseId = 1L), currentTsNs = 1_000_000L, result = result)
 
-        val cached = state.getCachedConditionResult(conditionId = 1L)
+        val cached = state.getCachedConditionResult(conditionId = Identifier(databaseId = 1L))
         assertNotNull(cached)
         assertTrue(cached!!.isFulfilled)
     }
@@ -151,13 +151,13 @@ class ConditionLimitersStateTests {
         val r1 = newScreenResult(c1, isFulfilled = true)
         val r2 = newScreenResult(c2, isFulfilled = true)
 
-        state.recordConditionRun(conditionId = 1L, currentTsNs = 1_000_000L, result = r1)
-        state.recordConditionRun(conditionId = 2L, currentTsNs = 1_000_000L, result = r2)
+        state.recordConditionRun(conditionId = Identifier(databaseId = 1L), currentTsNs = 1_000_000L, result = r1)
+        state.recordConditionRun(conditionId = Identifier(databaseId = 2L), currentTsNs = 1_000_000L, result = r2)
 
-        state.invalidateConditionResults(listOf(1L))
+        state.invalidateConditionResults(listOf(Identifier(databaseId = 1L)))
 
-        val cached1 = state.getCachedConditionResult(conditionId = 1L) as? ProcessedConditionResult.Screen
-        val cached2 = state.getCachedConditionResult(conditionId = 2L) as? ProcessedConditionResult.Screen
+        val cached1 = state.getCachedConditionResult(conditionId = Identifier(databaseId = 1L)) as? ProcessedConditionResult.Screen
+        val cached2 = state.getCachedConditionResult(conditionId = Identifier(databaseId = 2L)) as? ProcessedConditionResult.Screen
 
         assertNotNull(cached1)
         assertFalse(cached1!!.isFulfilled)
@@ -178,15 +178,15 @@ class ConditionLimitersStateTests {
     fun captureChangeDiscardsScreenMatchesAndPreservesTriggerState() {
         val screen = newScreenResult(newColorCondition(id = 1L))
         val trigger = ProcessedConditionResult.Trigger(isFulfilled = true, condition = mockk<TriggerCondition>())
-        state.recordConditionRun(1L, 100L, screen)
-        state.recordConditionRun(2L, 100L, trigger)
+        state.recordConditionRun(Identifier(databaseId = 1L), 100L, screen)
+        state.recordConditionRun(Identifier(databaseId = 2L), 100L, trigger)
 
         state.clearScreenConditionResults()
 
-        assertNull(state.getCachedConditionResult(1L))
-        assertTrue(state.isConditionEligible(1L, 1.0, 101L))
-        assertEquals(trigger, state.getCachedConditionResult(2L))
-        assertFalse(state.isConditionEligible(2L, 1.0, 101L))
+        assertNull(state.getCachedConditionResult(Identifier(databaseId = 1L)))
+        assertTrue(state.isConditionEligible(Identifier(databaseId = 1L), 1.0, 101L))
+        assertEquals(trigger, state.getCachedConditionResult(Identifier(databaseId = 2L)))
+        assertFalse(state.isConditionEligible(Identifier(databaseId = 2L), 1.0, 101L))
     }
 
     @Test
@@ -194,14 +194,14 @@ class ConditionLimitersStateTests {
         val condition = newColorCondition(id = 1L, computeRate = 1.0)
         val t0 = 1_000_000_000L
 
-        state.recordConditionRun(conditionId = 1L, currentTsNs = t0, result = newScreenResult(condition))
-        assertFalse(state.isConditionEligible(conditionId = 1L, computeRate = 1.0, currentTsNs = t0 + 100_000_000L))
-        assertNotNull(state.getCachedConditionResult(conditionId = 1L))
+        state.recordConditionRun(conditionId = Identifier(databaseId = 1L), currentTsNs = t0, result = newScreenResult(condition))
+        assertFalse(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 1.0, currentTsNs = t0 + 100_000_000L))
+        assertNotNull(state.getCachedConditionResult(conditionId = Identifier(databaseId = 1L)))
 
         state.clearConditionLimitersState()
 
         // After clear, cache is null and condition is eligible as if first run
-        assertNull(state.getCachedConditionResult(conditionId = 1L))
-        assertTrue(state.isConditionEligible(conditionId = 1L, computeRate = 1.0, currentTsNs = t0 + 100_000_000L))
+        assertNull(state.getCachedConditionResult(conditionId = Identifier(databaseId = 1L)))
+        assertTrue(state.isConditionEligible(conditionId = Identifier(databaseId = 1L), computeRate = 1.0, currentTsNs = t0 + 100_000_000L))
     }
 }

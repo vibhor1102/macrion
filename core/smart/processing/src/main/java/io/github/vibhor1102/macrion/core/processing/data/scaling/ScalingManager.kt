@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.processing.data.scaling
 import android.graphics.Point
 import android.graphics.Rect
 import android.util.Log
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.extensions.ensureMinSize
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
@@ -33,7 +34,7 @@ class ScalingManager @Inject constructor(
     private val displayConfigManager: DisplayConfigManager,
 ) {
 
-    private val conditionScalingInfo: MutableMap<Long, ScreenConditionScalingInfo> = mutableMapOf()
+    private val conditionScalingInfo: MutableMap<Identifier, ScreenConditionScalingInfo> = mutableMapOf()
 
     private var detectionQuality: Double = QUALITY_MAX
     private var scalingRatio: Double = 1.0
@@ -43,7 +44,7 @@ class ScalingManager @Inject constructor(
         detectionQuality = quality
 
         val scaledScreenSize = refreshScalingMetrics()
-        refreshScalingData(scaledScreenSize, screenEvents.toConditionsList())
+        refreshScalingData(scaledScreenSize, screenEvents.flatMap { it.conditions })
 
         return scaledScreenSize
     }
@@ -63,7 +64,7 @@ class ScalingManager @Inject constructor(
     }
 
     internal fun getScreenConditionScalingInfo(imageCondition: ScreenCondition): ScreenConditionScalingInfo? =
-        conditionScalingInfo[imageCondition.id.databaseId]
+        conditionScalingInfo[imageCondition.id]
 
     internal fun scaleUpDetectionResult(result: Point): Point =
         result.scaleUp()
@@ -89,7 +90,7 @@ class ScalingManager @Inject constructor(
         conditionScalingInfo.clear()
 
         screenConditions.forEach { screenCondition ->
-            conditionScalingInfo[screenCondition.id.databaseId] = when (screenCondition) {
+            conditionScalingInfo[screenCondition.id] = when (screenCondition) {
                 is ScreenCondition.Color -> screenCondition.toColorScalingInfo(scaledScreenSize)
                 is ScreenCondition.Image -> screenCondition.toImageScalingInfo(scaledScreenSize)
                 is ScreenCondition.Number -> screenCondition.toNumberScalingInfo(scaledScreenSize)
@@ -143,9 +144,6 @@ class ScalingManager @Inject constructor(
                 .coerceIn(bounds = scaledScreenSize.toArea())
                 .ensureMinSize()
         )
-
-    private fun List<ScreenEvent>.toConditionsList(): List<ScreenCondition> =
-        fold(listOf()) { acc, event -> acc + event.conditions }
 
     private fun Point.scaleDown(): Point = scale(scalingRatio)
     private fun Point.scaleUp(): Point = scale(scalingRatio.inverseScalingRatio())

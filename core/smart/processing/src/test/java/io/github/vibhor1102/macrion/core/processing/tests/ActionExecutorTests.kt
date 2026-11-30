@@ -133,10 +133,16 @@ class ActionExecutorTests {
     }
 
     @Test fun captureConditionEdgesAndSkipUnavailableCoordinates() = runTest {
-        val condition = getNewDefaultCondition(42)
-        val results = ConditionsResults().apply { addResult(42, ProcessedConditionResult.Screen(
-            true, true, condition, 100.0, Point(100, 200), Point(20, 40),
-        )) }
+        val condition = getNewDefaultCondition(42).copy(id = Identifier(tempId = 42))
+        val savedCondition = getNewDefaultCondition(42)
+        val results = ConditionsResults().apply {
+            addResult(condition.id, ProcessedConditionResult.Screen(
+                true, true, condition, 100.0, Point(100, 200), Point(20, 40),
+            ))
+            addResult(savedCondition.id, ProcessedConditionResult.Screen(
+                true, true, savedCondition, 100.0, Point(300, 400), Point(50, 60),
+            ))
+        }
         val expected = listOf(100.0, 200.0, 90.0, 180.0, 110.0, 220.0)
         ConditionCoordinate.entries.forEachIndexed { index, coordinate ->
             val change = ChangeCounter(
@@ -151,12 +157,12 @@ class ActionExecutorTests {
             verify(mockProcessingState, times(1)).setCounterValue(eq("Position$index"), any())
         }
         results.reset()
-        results.addResult(42, ProcessedConditionResult.Screen(true, true, condition, 100.0, Point(100, 200), Point(21, 41)))
-        assertEquals(90.0, results.getDetectedCoordinate(42, ConditionCoordinate.LEFT))
-        assertEquals(220.0, results.getDetectedCoordinate(42, ConditionCoordinate.BOTTOM))
+        results.addResult(condition.id, ProcessedConditionResult.Screen(true, true, condition, 100.0, Point(100, 200), Point(21, 41)))
+        assertEquals(90.0, results.getDetectedCoordinate(condition.id, ConditionCoordinate.LEFT))
+        assertEquals(220.0, results.getDetectedCoordinate(condition.id, ConditionCoordinate.BOTTOM))
         results.reset()
-        results.addResult(42, ProcessedConditionResult.Screen(true, false, condition, 0.0, Point(100, 200), Point(20, 40)))
-        assertNull(results.getDetectedCoordinate(42, ConditionCoordinate.CENTER_X))
+        results.addResult(condition.id, ProcessedConditionResult.Screen(true, false, condition, 0.0, Point(100, 200), Point(20, 40)))
+        assertNull(results.getDetectedCoordinate(condition.id, ConditionCoordinate.CENTER_X))
     }
 
     @Test fun unresolvedCounterSkipsTheWholeCombinedGesture() = runTest {
@@ -200,7 +206,7 @@ class ActionExecutorTests {
 
         val results = ConditionsResults()
         results.addResult(
-            conditionId = condition.getDatabaseId(),
+            conditionId = condition.id,
             result = ProcessedConditionResult.Screen(
                 isFulfilled = true,
                 haveBeenDetected = true,
@@ -231,7 +237,7 @@ class ActionExecutorTests {
         )
         val results = ConditionsResults()
         results.addResult(
-            conditionId = conditionValid.getDatabaseId(),
+            conditionId = conditionValid.id,
             result = ProcessedConditionResult.Screen(
                 isFulfilled = true,
                 haveBeenDetected = true,
@@ -242,7 +248,7 @@ class ActionExecutorTests {
             )
         )
         results.addResult(
-            conditionId = conditionOther.getDatabaseId(),
+            conditionId = conditionOther.id,
             result = ProcessedConditionResult.Screen(
                 isFulfilled = true,
                 haveBeenDetected = false,

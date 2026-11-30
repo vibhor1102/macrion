@@ -69,6 +69,22 @@ class ScalingManagerTests {
     }
 
     @Test
+    fun `refresh preserves distinct saved and draft condition areas`() {
+        val saved = createTestCondition(1, 1, Rect(10, 20, 30, 40), EXACT)
+        val firstDraft = saved.copy(id = Identifier(tempId = 1), area = Rect(50, 60, 70, 80))
+        val secondDraft = saved.copy(id = Identifier(tempId = 2), area = Rect(90, 100, 110, 120))
+        val conditions = listOf(saved, firstDraft, secondDraft)
+
+        scalingManager.startScaling(TEST_MAX_QUALITY, listOf(createTestEvent(1, conditions)))
+        scalingManager.refreshScaling()
+
+        conditions.forEach { condition ->
+            val info = scalingManager.getScreenConditionScalingInfo(condition) as ScreenConditionScalingInfo.Image
+            Assert.assertEquals(condition.area, info.imageArea)
+        }
+    }
+
+    @Test
     fun `quality above max should result in scaledScreenSize unchanged`() {
         // Given
         val event1Id = 1L

@@ -146,7 +146,7 @@ internal class ScenarioProcessor(
     private suspend fun processTriggerEvents() {
         for (triggerEvent in processingState.getTriggerEvents()) {
             // Enabled state of the event might have changed during the loop
-            if (!processingState.isEventEnabled(triggerEvent.id.databaseId)) continue
+            if (!processingState.isEventEnabled(triggerEvent.id)) continue
 
             // No conditions ? This should not happen, skip this event
             if (triggerEvent.conditions.isEmpty()) continue
@@ -162,7 +162,7 @@ internal class ScenarioProcessor(
             if (results.fulfilled  == true) {
                 val executed = actionExecutor.executeActions(triggerEvent, results)
                 if (!executed) break
-                processingState.invalidateConditionResults(triggerEvent.conditions.map { it.getValidId() })
+                processingState.invalidateConditionResults(triggerEvent.conditions.map { it.id })
                 progressListener?.onEventActionsExecuted(
                     event = triggerEvent,
                     results = results.getAllTriggerConditionsResults(),
@@ -180,7 +180,7 @@ internal class ScenarioProcessor(
             // Check all events
             for (screenEvent in processingState.getScreenEvents()) {
                 // Enabled state of the event might have changed during the loop
-                if (!processingState.isEventEnabled(screenEvent.id.databaseId)) continue
+                if (!processingState.isEventEnabled(screenEvent.id)) continue
 
                 // No conditions ? This should not happen, skip this event
                 if (screenEvent.conditions.isEmpty()) continue
@@ -200,7 +200,7 @@ internal class ScenarioProcessor(
                     val executed = actionExecutor.executeActions(screenEvent, results)
                     if (!executed) break
                     processingState.startCooldownIfNeeded(screenEvent)
-                    processingState.invalidateConditionResults(screenEvent.conditions.map { it.getValidId() })
+                    processingState.invalidateConditionResults(screenEvent.conditions.map { it.id })
                     progressListener?.onEventActionsExecuted(
                         event = screenEvent,
                         results = results.getAllScreenConditionsResults(),

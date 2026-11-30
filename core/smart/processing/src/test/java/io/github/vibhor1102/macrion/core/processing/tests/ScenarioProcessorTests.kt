@@ -139,8 +139,10 @@ class ScenarioProcessorTests {
         @DetectionType detectionType: Int,
         shouldBeOnScreen: Boolean,
         isDetected: Boolean,
+        id: Identifier? = null,
     ) : ScreenCondition.Image = runBlocking {
-        val condition = newCondition(path, area, threshold, detectionType, shouldBeOnScreen)
+        val defaultCondition = newCondition(path, area, threshold, detectionType, shouldBeOnScreen)
+        val condition = id?.let { defaultCondition.copy(id = it) } ?: defaultCondition
         val conditionBitmap = mock(Bitmap::class.java)
 
         mockWhen(mockBitmapSupplier.getBitmap(condition.path, area.width(), area.height())).thenReturn(conditionBitmap)
@@ -218,6 +220,29 @@ class ScenarioProcessorTests {
 
         verify(mockEndListener).onStopRequested()
         verifyNoInteractions(mockBitmapSupplier, mockAndroidExecutor, mockImageDetector)
+    }
+
+    @Test
+    fun draftEventEvaluatesBothSavedAndDraftConditionsWithTheSameNumericId() = runTest {
+        val saved = createTestCondition(
+            TEST_CONDITION_PATH_1, TEST_CONDITION_AREA_1, TEST_CONDITION_THRESHOLD_1,
+            EXACT, shouldBeOnScreen = true, isDetected = true, id = Identifier(databaseId = 42),
+        )
+        val draft = createTestCondition(
+            TEST_CONDITION_PATH_2, TEST_CONDITION_AREA_2, TEST_CONDITION_THRESHOLD_2,
+            EXACT, shouldBeOnScreen = true, isDetected = true, id = Identifier(tempId = 42),
+        )
+        val event = newEvent(
+            conditions = listOf(saved, draft),
+            actions = listOf(newDefaultClickAction()),
+        ).copy(id = Identifier(tempId = 1))
+
+        scenarioProcessor = createNewScenarioProcessor(listOf(event), emptyList(), timingEnabled = false)
+        scenarioProcessor.process(mockScreenBitmap)
+
+        verify(mockBitmapSupplier).getBitmap(saved.path, saved.area.width(), saved.area.height())
+        verify(mockBitmapSupplier).getBitmap(draft.path, draft.area.width(), draft.area.height())
+        assertActionGesture(expectedDuration = 1)
     }
 
     @Test
