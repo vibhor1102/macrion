@@ -18,19 +18,10 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.imageevents
 
 import android.content.Context
-import android.content.res.Configuration
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,13 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
@@ -143,10 +132,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             var draggedItems by remember { mutableStateOf<List<ScenarioListItem>?>(null) }
             var committedPreview by remember { mutableStateOf<LayoutPreview?>(null) }
 
-            // Dialog states
-            var showNewFolderDialog by remember { mutableStateOf(false) }
-            var folderToRename by remember { mutableStateOf<String?>(null) }
-            var folderToDelete by remember { mutableStateOf<String?>(null) }
+            var folderDialog by remember { mutableStateOf<FolderDialog?>(null) }
 
             val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             val accessibilityManager = remember(context) {
@@ -234,7 +220,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
 
             DisposableEffect(Unit) {
                 dialogController.topBarBinding.extraAction = {
-                    IconButton(onClick = { showNewFolderDialog = true }) {
+                    IconButton(onClick = { folderDialog = FolderDialog.Create }) {
                         Icon(
                             painter = painterResource(UiR.drawable.ic_create_new_folder),
                             contentDescription = stringResource(R.string.folder_action_new),
@@ -298,8 +284,8 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                                                             collapsedFolders - listItem.name
                                                         })
                                                     },
-                                                    onRenameClick = { folderToRename = listItem.name },
-                                                    onDeleteClick = { folderToDelete = listItem.name },
+                                                    onRenameClick = { folderDialog = FolderDialog.Rename(listItem.name) },
+                                                    onDeleteClick = { folderDialog = FolderDialog.Delete(listItem.name) },
                                                     onAddEventClick = {
                                                         showEventConfigDialog(
                                                             viewModel.createNewEventInFolder(context, listItem.name)
@@ -355,148 +341,30 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
                 )
             }
 
-            // New Folder Dialog
-            if (showNewFolderDialog) {
-                var folderNameInput by remember { mutableStateOf("") }
-                val trimmed = folderNameInput.trim()
-                val canCreate = trimmed.isNotEmpty() && trimmed !in allFolderNames
-                InlineModalDialog(
-                    onDismissRequest = { showNewFolderDialog = false },
-                    title = { Text(stringResource(R.string.folder_action_new)) },
-                    text = {
-                        OutlinedTextField(
-                            value = folderNameInput,
-                            onValueChange = { folderNameInput = it },
-                            label = { Text(stringResource(R.string.folder_name_hint)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    if (canCreate) {
-                                        viewModel.createFolder(trimmed)
-                                        showNewFolderDialog = false
-                                    }
-                                },
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                viewModel.createFolder(trimmed)
-                                showNewFolderDialog = false
-                            },
-                            enabled = canCreate,
-                        ) {
-                            Text(stringResource(R.string.generic_create))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showNewFolderDialog = false }) {
-                            Text(stringResource(R.string.generic_cancel))
-                        }
-                    },
-                )
-            }
-
-            // Rename Folder Dialog
-            if (folderToRename != null) {
-                val oldName = folderToRename!!
-                var newNameInput by remember(oldName) { mutableStateOf(oldName) }
-                val trimmed = newNameInput.trim()
-                val canModify = trimmed.isNotEmpty() && (trimmed == oldName || trimmed !in allFolderNames)
-                InlineModalDialog(
-                    onDismissRequest = { folderToRename = null },
-                    title = { Text(stringResource(R.string.folder_action_rename)) },
-                    text = {
-                        OutlinedTextField(
-                            value = newNameInput,
-                            onValueChange = { newNameInput = it },
-                            label = { Text(stringResource(R.string.folder_name_hint)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    if (canModify) {
-                                        if (trimmed != oldName) {
-                                            viewModel.renameFolder(oldName, trimmed)
-                                            if (oldName in collapsedFolders) {
-                                                viewModel.setCollapsedFolders(collapsedFolders - oldName + trimmed)
-                                            }
-                                        }
-                                        folderToRename = null
-                                    }
-                                },
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                if (trimmed != oldName) {
-                                    viewModel.renameFolder(oldName, trimmed)
-                                    if (oldName in collapsedFolders) {
-                                        viewModel.setCollapsedFolders(collapsedFolders - oldName + trimmed)
-                                    }
+            folderDialog?.let { dialog ->
+                DisposableEffect(Unit) {
+                    onDispose { activeModal = null }
+                }
+                SideEffect {
+                    activeModal = {
+                        FolderDialogContent(
+                            dialog = dialog,
+                            existingNames = allFolderNames,
+                            onDismiss = { folderDialog = null },
+                            onCreate = viewModel::createFolder,
+                            onRename = { oldName, newName ->
+                                viewModel.renameFolder(oldName, newName)
+                                if (oldName in collapsedFolders) {
+                                    viewModel.setCollapsedFolders(collapsedFolders - oldName + newName)
                                 }
-                                folderToRename = null
                             },
-                            enabled = canModify,
-                        ) {
-                            Text(stringResource(R.string.generic_modify))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { folderToRename = null }) {
-                            Text(stringResource(R.string.generic_cancel))
-                        }
-                    },
-                )
-            }
-
-            // Delete Folder Dialog
-            if (folderToDelete != null) {
-                val targetFolder = folderToDelete!!
-                InlineModalDialog(
-                    onDismissRequest = { folderToDelete = null },
-                    title = { Text(stringResource(R.string.folder_delete_dialog_title)) },
-                    text = {
-                        Text(stringResource(R.string.folder_delete_dialog_message, targetFolder))
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                viewModel.deleteFolder(targetFolder, deleteEvents = true)
-                                viewModel.setCollapsedFolders(collapsedFolders - targetFolder)
-                                folderToDelete = null
+                            onDelete = { name, deleteEvents ->
+                                viewModel.deleteFolder(name, deleteEvents)
+                                viewModel.setCollapsedFolders(collapsedFolders - name)
                             },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.folder_delete_all_events),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    },
-                    dismissButton = {
-                        Row {
-                            TextButton(onClick = { folderToDelete = null }) {
-                                Text(stringResource(R.string.generic_cancel))
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            TextButton(
-                                onClick = {
-                                    viewModel.deleteFolder(targetFolder, deleteEvents = false)
-                                    viewModel.setCollapsedFolders(collapsedFolders - targetFolder)
-                                    folderToDelete = null
-                                },
-                            ) {
-                                Text(stringResource(R.string.folder_delete_keep_events))
-                            }
-                        }
-                    },
-                )
+                        )
+                    }
+                }
             }
         }
     }
@@ -589,109 +457,6 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
             Spacer(Modifier.height(8.dp))
             Text(context.getString(description), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-
-    @Composable
-    private fun InlineModalDialog(
-        onDismissRequest: () -> Unit,
-        title: @Composable () -> Unit,
-        text: @Composable () -> Unit,
-        confirmButton: @Composable () -> Unit,
-        dismissButton: (@Composable () -> Unit)? = null,
-    ) {
-        DisposableEffect(Unit) {
-            onDispose {
-                dialogController.activeModal = null
-            }
-        }
-
-        SideEffect {
-            dialogController.activeModal = {
-                InlineModalDialogContent(
-                    onDismissRequest = onDismissRequest,
-                    title = title,
-                    text = text,
-                    confirmButton = confirmButton,
-                    dismissButton = dismissButton,
-                )
-            }
-        }
-    }
-
-    @Composable
-    private fun InlineModalDialogContent(
-        onDismissRequest: () -> Unit,
-        title: @Composable () -> Unit,
-        text: @Composable () -> Unit,
-        confirmButton: @Composable () -> Unit,
-        dismissButton: (@Composable () -> Unit)? = null,
-    ) {
-        BackHandler(onBack = onDismissRequest)
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.54f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismissRequest,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val verticalPadding = if (isLandscape) 16.dp else 24.dp
-            val titleSpacer = if (isLandscape) 12.dp else 16.dp
-            val buttonSpacer = if (isLandscape) 16.dp else 24.dp
-
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .widthIn(min = 280.dp, max = 440.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { /* prevent click-through */ },
-                    ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = verticalPadding),
-                ) {
-                    CompositionLocalProvider(
-                        LocalContentColor provides MaterialTheme.colorScheme.onSurface,
-                    ) {
-                        ProvideTextStyle(
-                            if (isLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                        ) {
-                            title()
-                        }
-                        Spacer(Modifier.height(titleSpacer))
-                        ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                            text()
-                        }
-                        Spacer(Modifier.height(buttonSpacer))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            dismissButton?.invoke()
-                            if (dismissButton != null) {
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            confirmButton()
-                        }
-                    }
-                }
-            }
         }
     }
 
