@@ -22,17 +22,17 @@ internal class TuckedMenuGeometry(private val displaySize: Point, private val de
 
     fun dockY(y: Int): Int = y.coerceIn(0, maxTabY)
 
-    fun drag(rawX: Float, rawY: Float, y: Float, canDismiss: Boolean): DragPosition {
+    fun drag(rawX: Float, rawY: Float, y: Float, dismissTargetDensity: Float?): DragPosition {
         val dockOnLeft = rawX < displaySize.x / 2
         val edgeX = dockX(dockOnLeft)
         val dockedY = y.coerceIn(0f, maxTabY.toFloat())
         val docked = DragPosition(edgeX, dockedY.roundToInt(), dockOnLeft, false)
-        if (!canDismiss) return docked
+        if (dismissTargetDensity == null) return docked
 
-        val target = OverlayDismissTargetController.getTargetCenter(displaySize, density)
+        val target = OverlayDismissTargetController.getTargetCenter(displaySize, dismissTargetDensity)
         val distance = hypot(rawX - target.x, rawY - target.y)
-        val attractionRadius = OverlayDismissTargetController.ATTRACTION_RADIUS_DP * density
-        val dismissRadius = OverlayDismissTargetController.DISMISS_RADIUS_DP * density
+        val attractionRadius = OverlayDismissTargetController.ATTRACTION_RADIUS_DP * dismissTargetDensity
+        val dismissRadius = OverlayDismissTargetController.DISMISS_RADIUS_DP * dismissTargetDensity
         if (distance >= attractionRadius) return docked
 
         val ratio = ((attractionRadius - distance) / (attractionRadius - dismissRadius)).coerceIn(0f, 1f)

@@ -20,17 +20,13 @@ import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
-import android.os.Build
 import android.util.Log
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 import androidx.annotation.CallSuper
@@ -140,6 +136,7 @@ abstract class OverlayMenu(
     private lateinit var menuBackground: ViewGroup
     /** Handles the touch events on the move button. */
     private lateinit var moveTouchEventHandler: OverlayMenuMoveTouchEventHandler
+    private lateinit var tuckedMenuTouchHandler: TuckedMenuTouchHandler
 
     /** Handles the save/load of the position of the menus. */
     private val positionDataSource: OverlayMenuPositionDataSource by lazy {
@@ -299,7 +296,16 @@ abstract class OverlayMenu(
             onUserInteraction()
             untuckMenu()
         }
-        host.onTuckedTouch = ::handleTuckedTouchEvent
+        tuckedMenuTouchHandler = TuckedMenuTouchHandler(
+            host = host,
+            layoutParams = menuLayoutParams,
+            windowManager = windowManager,
+            getGeometry = { TuckedMenuGeometry(displayConfigManager.displayConfig.sizePx, scaledDensity) },
+            createDismissTarget = if (isDragToDismissEnabled) ::createDismissTarget else null,
+            onInteraction = ::onUserInteraction,
+            onDismiss = ::onTuckedDismiss,
+        )
+        host.onTuckedTouch = tuckedMenuTouchHandler::onTouchEvent
         host.buttons.forEach { view ->
             @SuppressLint("ClickableViewAccessibility") // View is only drag and drop, no click
             when (view.id) {
@@ -444,17 +450,10 @@ abstract class OverlayMenu(
 
         // Commit temporary stack hides synchronously so a restore cannot race a fade-out.
         // Keep a tucked tab at its saved position.
-        (menuLayout as? ComposeOverlayMenuHost)?.let(::restorePositionBeforeTuckedDrag)
-        clearTuckedDrag()
+        tuckedMenuTouchHandler.reset(restoreDock = true)
         animations.cancel()
         hideMenuViews()
         super.stop()
-    }
-
-    private fun clearTuckedDrag() {
-        dismissTargetController?.destroy()
-        dismissTargetController = null
-        tuckedTouch = null
     }
 
     private fun hideMenuViews() {
@@ -466,7 +465,7 @@ abstract class OverlayMenu(
     final override fun stop() {
         cancelPendingStart()
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
-        clearTuckedDrag()
+        tuckedMenuTouchHandler.reset()
         if (animations.hideAnimationIsRunning) return
         val wasTucked = isMenuTucked
         wasTuckedBeforeStop = wasTucked
@@ -502,7 +501,7 @@ abstract class OverlayMenu(
     final override fun destroy() {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) return
         cancelPendingStart()
-        clearTuckedDrag()
+        tuckedMenuTouchHandler.reset()
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) stop()
 
         if (animations.hideAnimationIsRunning) {
@@ -533,7 +532,7 @@ abstract class OverlayMenu(
      * orientation.
      */
     override fun onOrientationChanged() {
-        clearTuckedDrag()
+        tuckedMenuTouchHandler.reset()
         val wasTucked = isMenuTucked
         val currentOrientation = displayConfigManager.displayConfig.orientation
         val previousOrientation =
@@ -558,7 +557,7 @@ abstract class OverlayMenu(
     }
 
     override fun onDisplaySizeChanged() {
-        clearTuckedDrag()
+        tuckedMenuTouchHandler.reset()
         val host = menuLayout as? ComposeOverlayMenuHost
         if (isMenuTucked && host != null) {
             val size = displayConfigManager.displayConfig.sizePx
@@ -822,116 +821,13 @@ abstract class OverlayMenu(
         onMenuTuckedChanged(true)
     }
 
-    private class TuckedTouch(
-        val startX: Float,
-        val startY: Float,
-        val initialWindowY: Int,
-        val initiallyDockedOnLeft: Boolean,
-        var dragging: Boolean = false,
-        var hoveringDismiss: Boolean = false,
+    private fun createDismissTarget() = OverlayDismissTargetController(
+        context = context,
+        windowManager = windowManager,
+        lifecycleOwner = this,
+        savedStateRegistryOwner = this,
+        viewModelStoreOwner = this,
     )
-
-    private var tuckedTouch: TuckedTouch? = null
-    private var dismissTargetController: OverlayDismissTargetController? = null
-
-    private fun getOrCreateDismissTargetController(): OverlayDismissTargetController {
-        return dismissTargetController ?: OverlayDismissTargetController(
-            context = context,
-            windowManager = windowManager,
-            lifecycleOwner = this,
-            savedStateRegistryOwner = this,
-            viewModelStoreOwner = this,
-        ).also { dismissTargetController = it }
-    }
-
-    private fun handleTuckedTouchEvent(event: MotionEvent): Boolean {
-        val host = menuLayout as? ComposeOverlayMenuHost ?: return false
-        val displaySize = displayConfigManager.displayConfig.sizePx
-        val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
-
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                tuckedTouch = TuckedTouch(event.rawX, event.rawY, menuLayoutParams.y, host.isDockedOnLeft)
-                onUserInteraction()
-                return true
-            }
-
-            MotionEvent.ACTION_MOVE -> {
-                val touch = tuckedTouch ?: return true
-                val dx = event.rawX - touch.startX
-                val dy = event.rawY - touch.startY
-                val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-                if (!touch.dragging && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
-                    touch.dragging = true
-                    menuLayout.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    if (isDragToDismissEnabled) {
-                        getOrCreateDismissTargetController().show()
-                    }
-                }
-
-                if (touch.dragging) {
-                    val position = geometry.drag(event.rawX, event.rawY, touch.initialWindowY + dy, isDragToDismissEnabled)
-                    if (position.hoveringDismiss && !touch.hoveringDismiss) {
-                        menuLayout.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    }
-                    touch.hoveringDismiss = position.hoveringDismiss
-                    dismissTargetController?.updateHoverState(position.hoveringDismiss)
-                    host.isDockedOnLeft = position.dockOnLeft
-                    menuLayoutParams.x = position.x
-                    menuLayoutParams.y = position.y
-
-                    windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
-                    onUserInteraction()
-                }
-                return true
-            }
-
-            MotionEvent.ACTION_UP -> {
-                val touch = tuckedTouch ?: return true
-                tuckedTouch = null
-                if (!touch.dragging) {
-                    host.performClick()
-                } else {
-                    val wasDismissHovered = isDragToDismissEnabled && touch.hoveringDismiss
-                    dismissTargetController?.hide()
-
-                    if (wasDismissHovered) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            menuLayout.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        } else {
-                            menuLayout.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        }
-                        onTuckedDismiss()
-                    } else {
-                        menuLayoutParams.x = geometry.dockX(host.isDockedOnLeft)
-                        windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
-                        onUserInteraction()
-                    }
-                }
-                return true
-            }
-
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
-                // A tucked tab responds to a single finger. A second finger cancels the gesture.
-                restorePositionBeforeTuckedDrag(host)
-                tuckedTouch = null
-                dismissTargetController?.hide()
-                return true
-            }
-
-            MotionEvent.ACTION_POINTER_UP -> return true
-        }
-        return false
-    }
-
-    private fun restorePositionBeforeTuckedDrag(host: ComposeOverlayMenuHost) {
-        val touch = tuckedTouch?.takeIf { it.dragging } ?: return
-        val geometry = TuckedMenuGeometry(displayConfigManager.displayConfig.sizePx, scaledDensity)
-        host.isDockedOnLeft = touch.initiallyDockedOnLeft
-        menuLayoutParams.x = geometry.dockX(touch.initiallyDockedOnLeft)
-        menuLayoutParams.y = geometry.dockY(touch.initialWindowY)
-        windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
-    }
 
     fun untuckMenu() {
         if (!isMenuTucked || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
