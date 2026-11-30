@@ -16,15 +16,8 @@
  */
 package com.buzbuz.gradle.convention.extensions
 
-import com.android.build.api.dsl.AndroidResources
 import com.android.build.api.dsl.ApplicationExtension
-import com.android.build.api.dsl.BuildFeatures
-import com.android.build.api.dsl.BuildType
-import com.android.build.api.dsl.CommonExtension
-import com.android.build.api.dsl.DefaultConfig
-import com.android.build.api.dsl.Installation
 import com.android.build.api.dsl.LibraryExtension
-import com.android.build.api.dsl.ProductFlavor
 import com.buzbuz.gradle.convention.libs.VersionCatalogWrapper
 import com.buzbuz.gradle.convention.model.MacrionBuildType
 import com.buzbuz.gradle.convention.model.MacrionFlavour
@@ -34,10 +27,8 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.plugins.PluginManager
 import org.gradle.kotlin.dsl.configure
-import org.gradle.kotlin.dsl.findByType
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.support.uppercaseFirstChar
-import org.jetbrains.kotlin.tooling.core.closure
 
 /**
  * Check if the current build is for the provided variant.

@@ -109,6 +109,7 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".debug"
             isDebuggable = macrionDebugMode == "debug"
             // Keep local diagnostic UI available even when ART debugging is disabled.
             buildConfigField("boolean", "LOCAL_DIAGNOSTICS", "true")
@@ -123,14 +124,6 @@ android {
 
         versionCode = 22
         versionName = "0.7.5"
-    }
-
-    if (project.isBuildForVariant(MacrionFlavour.F_DROID, MacrionBuildType.DEBUG)) {
-        buildTypes {
-            debug {
-                applicationIdSuffix = ".debug"
-            }
-        }
     }
 
     // Generate per-ABI APKs for fDroid (reduces download size; full APK also produced)

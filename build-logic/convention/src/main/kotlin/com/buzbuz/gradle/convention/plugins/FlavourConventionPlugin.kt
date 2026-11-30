@@ -16,6 +16,7 @@
  */
 package com.buzbuz.gradle.convention.plugins
 
+import com.android.build.api.dsl.CommonExtension
 import com.buzbuz.gradle.convention.extensions.androidApp
 import com.buzbuz.gradle.convention.extensions.androidLib
 import com.buzbuz.gradle.convention.model.MacrionDimension
@@ -25,34 +26,17 @@ import org.gradle.api.Project
 
 class FlavourConventionPlugin : Plugin<Project> {
 
-    // I have tried to generify this for hours, but it doesn't seem to be possible.
-    // So do forget to mirror your changes in both blocks
-    override fun apply(target: Project): Unit = with(target) {
-        androidApp {
-            flavorDimensions.clear()
-            flavorDimensions.addAll(MacrionDimension.entries.map { it.flavourDimensionName })
+    override fun apply(target: Project) = with(target) {
+        androidApp { configureMacrionFlavours() }
+        androidLib { configureMacrionFlavours() }
+    }
 
+    private fun CommonExtension.configureMacrionFlavours() {
+        flavorDimensions.clear()
+        flavorDimensions.addAll(MacrionDimension.entries.map { it.flavourDimensionName })
 
-            productFlavors {
-                MacrionFlavour.entries.forEach { flavour ->
-                    create(flavour.flavourName) {
-                        dimension = flavour.dimension.flavourDimensionName
-                    }
-                }
-            }
-        }
-
-        androidLib {
-            flavorDimensions.clear()
-            flavorDimensions.addAll(MacrionDimension.entries.map { it.flavourDimensionName })
-
-            productFlavors {
-                MacrionFlavour.entries.forEach { flavour ->
-                    create(flavour.flavourName) {
-                        dimension = flavour.dimension.flavourDimensionName
-                    }
-                }
-            }
+        MacrionFlavour.entries.forEach { flavour ->
+            productFlavors.create(flavour.flavourName).dimension = flavour.dimension.flavourDimensionName
         }
     }
 }
