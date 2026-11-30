@@ -16,23 +16,7 @@
  */
 package io.github.vibhor1102.macrion.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import android.widget.Toast
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -42,11 +26,19 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.runtime.key
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,31 +47,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.vibhor1102.macrion.BuildConfig
 import io.github.vibhor1102.macrion.R
-import io.github.vibhor1102.macrion.core.common.quality.ui.AccessibilityTroubleshootingDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionActionField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionSwitchField
-import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 
 private fun groupedListItemShape(index: Int, itemCount: Int): Shape = when {
     itemCount == 1 -> RoundedCornerShape(16.dp)
@@ -89,304 +70,8 @@ private fun groupedListItemShape(index: Int, itemCount: Int): Shape = when {
 }
 
 @Composable
-internal fun SettingsRoute(
-    viewModel: SettingsViewModel,
-    onNavigateBack: () -> Unit,
-    onShowPrivacySettings: () -> Unit,
-    onShowPurchase: () -> Unit,
-    onShowCrashReports: () -> Unit,
-    onOpenGithub: () -> Unit,
-    onJoinDiscord: () -> Unit,
-    onReportBug: () -> Unit,
-) {
-    val isScenarioFiltersEnabled by viewModel.isScenarioFiltersUiEnabled.collectAsStateWithLifecycle(false)
-    val isScenarioSwitcherEnabled by viewModel.isScenarioSwitcherEnabled.collectAsStateWithLifecycle(false)
-    val isHomeButtonEnabled by viewModel.isHomeButtonEnabled.collectAsStateWithLifecycle(false)
-    val isStopConfirmationEnabled by viewModel.isStopConfirmationEnabled.collectAsStateWithLifecycle(false)
-    val isLegacyNotificationUiEnabled by viewModel.isLegacyNotificationUiEnabled.collectAsStateWithLifecycle(false)
-    val isEntireScreenCaptureForced by viewModel.isEntireScreenCaptureForced.collectAsStateWithLifecycle(false)
-    val isInputWorkaroundEnabled by viewModel.isInputWorkaroundEnabled.collectAsStateWithLifecycle(false)
-    val shouldShowEntireScreenCapture by viewModel.shouldShowEntireScreenCapture.collectAsStateWithLifecycle(false)
-    val shouldShowInputBlockWorkaround by viewModel.shouldShowInputBlockWorkaround.collectAsStateWithLifecycle(false)
-    val shouldShowPrivacySettings by viewModel.shouldShowPrivacySettings.collectAsStateWithLifecycle(false)
-    val shouldShowPurchase by viewModel.shouldShowPurchase.collectAsStateWithLifecycle(false)
-    val toolbarScalePercent by viewModel.toolbarScalePercent.collectAsStateWithLifecycle(100)
-    val isToolbarAutoHideEnabled by viewModel.isToolbarAutoHideEnabled.collectAsStateWithLifecycle(false)
-    val allowPreviewHandleEditing by viewModel.allowPreviewHandleEditing.collectAsStateWithLifecycle(true)
-    val toolbarAutoHideDelaySeconds by viewModel.toolbarAutoHideDelaySeconds.collectAsStateWithLifecycle(60)
-    val areAdvancedSettingsEnabled by viewModel.areAdvancedSettingsEnabled.collectAsStateWithLifecycle(false)
-    val showOverlaysOnLockScreen by viewModel.showOverlaysOnLockScreen.collectAsStateWithLifecycle(false)
-    val hasSeenAdvancedWarning by viewModel.hasSeenAdvancedWarning.collectAsStateWithLifecycle(false)
-    val maxToleratedDifference by viewModel.maxToleratedDifference.collectAsStateWithLifecycle(20)
-
-    var displayedMaxDifference by remember { mutableIntStateOf(maxToleratedDifference) }
-    LaunchedEffect(maxToleratedDifference, areAdvancedSettingsEnabled) {
-        if (areAdvancedSettingsEnabled) {
-            displayedMaxDifference = maxToleratedDifference
-        }
-    }
-
-    val screenshotRateLimit by viewModel.screenshotRateLimitPerMinute.collectAsStateWithLifecycle(10)
-    var displayedScreenshotRateLimit by remember { mutableIntStateOf(screenshotRateLimit) }
-    LaunchedEffect(screenshotRateLimit, areAdvancedSettingsEnabled) {
-        if (areAdvancedSettingsEnabled) {
-            displayedScreenshotRateLimit = screenshotRateLimit
-        }
-    }
-
-    var showTroubleshooting by rememberSaveable { mutableStateOf(false) }
-    var showToolbarSizeDialog by rememberSaveable { mutableStateOf(false) }
-    var showToolbarAutoHideDelayDialog by rememberSaveable { mutableStateOf(false) }
-    var showAdvancedNoticeDialog by rememberSaveable { mutableStateOf(false) }
-    var showMaxDifferenceDialog by rememberSaveable { mutableStateOf(false) }
-    var showScreenshotRateLimitDialog by rememberSaveable { mutableStateOf(false) }
-
-    val context = LocalContext.current
-    val onCopyVersion = {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Macrion version", BuildConfig.VERSION_NAME))
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(context, R.string.version_copied_to_clipboard, Toast.LENGTH_SHORT).show()
-        }
-    }
-    val installationSource = remember { detectInstallationSource(context) }
-    val aboutSection = SettingsSection(
-        R.string.settings_section_about,
-        listOf(
-            SettingsItem.Info(
-                title = R.string.settings_version_title,
-                value = BuildConfig.VERSION_NAME,
-                showCopyIcon = true,
-                onClick = onCopyVersion,
-            ),
-            SettingsItem.Info(
-                title = R.string.settings_install_source_title,
-                value = installationSource.getLabel(context),
-            ),
-        ),
-    )
-
-    MacrionTheme {
-        SettingsScreen(
-            sections = buildList {
-                add(
-                    SettingsSection(
-                        R.string.settings_section_scenario_list,
-                        listOf(SettingsItem.Switch(R.string.field_show_scenario_filters_ui_title, R.string.field_show_scenario_filters_ui_desc, isScenarioFiltersEnabled, viewModel::toggleScenarioFiltersUi)),
-                    ),
-                )
-                add(
-                    SettingsSection(
-                        R.string.settings_section_scenario_editing,
-                        listOf(
-                            SettingsItem.Switch(
-                                title = R.string.settings_preview_handle_editing_title,
-                                description = R.string.settings_preview_handle_editing_desc,
-                                checked = allowPreviewHandleEditing,
-                                onClick = viewModel::togglePreviewHandleEditing,
-                            ),
-                        ),
-                    ),
-                )
-                val autoHideDelayLabel = formatAutoHideDelay(toolbarAutoHideDelaySeconds)
-                add(
-                    SettingsSection(
-                        R.string.settings_section_overlay,
-                        listOf(
-                            SettingsItem.Action(
-                                title = R.string.settings_toolbar_size_title,
-                                value = "$toolbarScalePercent%",
-                                onClick = { showToolbarSizeDialog = true },
-                            ),
-                            SettingsItem.Switch(
-                                title = R.string.settings_toolbar_auto_hide_title,
-                                description = R.string.settings_toolbar_auto_hide_desc,
-                                checked = isToolbarAutoHideEnabled,
-                                childItem = SettingsItem.Action(
-                                    title = R.string.settings_toolbar_auto_hide_delay_title,
-                                    value = autoHideDelayLabel,
-                                    onClick = { showToolbarAutoHideDelayDialog = true },
-                                ),
-                                isChildVisible = isToolbarAutoHideEnabled,
-                                onClick = viewModel::toggleToolbarAutoHide,
-                            ),
-                            SettingsItem.Switch(R.string.field_scenario_switcher_title, R.string.field_scenario_switcher_desc, isScenarioSwitcherEnabled, viewModel::toggleScenarioSwitcher),
-                            SettingsItem.Switch(R.string.field_home_button_title, R.string.field_home_button_desc, isHomeButtonEnabled, viewModel::toggleHomeButton),
-                            SettingsItem.Switch(R.string.field_stop_confirmation_title, R.string.field_stop_confirmation_desc, isStopConfirmationEnabled, viewModel::toggleStopConfirmation),
-                        ),
-                    ),
-                )
-                add(
-                    SettingsSection(
-                        R.string.settings_section_compatibility,
-                        listOf(
-                            SettingsItem.Switch(R.string.field_legacy_notification_ui_title, R.string.field_legacy_notification_ui_desc, isLegacyNotificationUiEnabled, viewModel::toggleLegacyNotificationUi),
-                        ),
-                    ),
-                )
-                buildList {
-                    if (shouldShowEntireScreenCapture) add(SettingsItem.Switch(R.string.field_force_entire_screen_title, R.string.field_force_entire_screen_desc, isEntireScreenCaptureForced, viewModel::toggleForceEntireScreenCapture))
-                    if (shouldShowInputBlockWorkaround) add(SettingsItem.Switch(R.string.field_input_block_workaround_title, R.string.field_input_block_workaround_desc, isInputWorkaroundEnabled, viewModel::toggleInputBlockWorkaround))
-                }.takeIf { it.isNotEmpty() }?.let { add(SettingsSection(R.string.settings_section_device_compatibility, it)) }
-                buildList {
-                    if (shouldShowPrivacySettings) add(SettingsItem.Action(R.string.field_privacy, onShowPrivacySettings))
-                    if (shouldShowPurchase) add(SettingsItem.Action(R.string.field_remove_ads, onShowPurchase))
-                }.takeIf { it.isNotEmpty() }?.let { add(SettingsSection(R.string.settings_section_account, it)) }
-                add(
-                    SettingsSection(
-                        R.string.settings_section_help,
-                        listOf(
-                            SettingsItem.Action(R.string.field_troubleshooting) { showTroubleshooting = true },
-                            SettingsItem.Action(R.string.crash_reports_title, onShowCrashReports),
-                        ),
-                    ),
-                )
-                val maxDiffLabel = if (displayedMaxDifference == 20) {
-                    stringResource(R.string.settings_max_difference_item_default, 20)
-                } else {
-                    stringResource(R.string.settings_max_difference_item, displayedMaxDifference)
-                }
-                val screenshotRateLimitLabel = formatScreenshotRateLimit(displayedScreenshotRateLimit)
-                add(
-                    SettingsSection(
-                        R.string.settings_section_advanced,
-                        listOf(
-                            SettingsItem.Switch(
-                                title = R.string.settings_enable_advanced_title,
-                                description = R.string.settings_enable_advanced_desc,
-                                checked = areAdvancedSettingsEnabled,
-                                childItems = listOf(
-                                    SettingsItem.Switch(
-                                        title = R.string.settings_lock_screen_overlays_title,
-                                        description = R.string.settings_lock_screen_overlays_desc,
-                                        checked = showOverlaysOnLockScreen,
-                                        onClick = { viewModel.setShowOverlaysOnLockScreen(!showOverlaysOnLockScreen) },
-                                    ),
-                                    SettingsItem.Action(
-                                        title = R.string.settings_max_difference_title,
-                                        value = maxDiffLabel,
-                                        onClick = { showMaxDifferenceDialog = true },
-                                    ),
-                                    SettingsItem.Action(
-                                        title = R.string.settings_screenshot_rate_limit_title,
-                                        value = screenshotRateLimitLabel,
-                                        onClick = { showScreenshotRateLimitDialog = true },
-                                    ),
-                                ),
-                                isChildVisible = areAdvancedSettingsEnabled,
-                                onClick = {
-                                    if (!areAdvancedSettingsEnabled) {
-                                        if (!hasSeenAdvancedWarning) {
-                                            showAdvancedNoticeDialog = true
-                                        } else {
-                                            viewModel.setAdvancedSettingsEnabled(true)
-                                        }
-                                    } else {
-                                        viewModel.disableAdvancedSettingsAndRestoreDefaults()
-                                        Toast.makeText(context, R.string.toast_advanced_settings_restored_defaults, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                            ),
-                        ),
-                    ),
-                )
-            },
-            aboutSection = aboutSection,
-            onNavigateBack = onNavigateBack,
-            onOpenGithub = onOpenGithub,
-            onJoinDiscord = onJoinDiscord,
-            onReportBug = onReportBug,
-        )
-
-        if (showTroubleshooting) {
-            AccessibilityTroubleshootingDialog(
-                onDismiss = { showTroubleshooting = false },
-            )
-        }
-
-        if (showToolbarSizeDialog) {
-            ToolbarSizeDialog(
-                currentPercent = toolbarScalePercent,
-                onDismiss = { showToolbarSizeDialog = false },
-                onConfirm = { percent ->
-                    viewModel.setToolbarScalePercent(percent)
-                    showToolbarSizeDialog = false
-                },
-            )
-        }
-
-        if (showToolbarAutoHideDelayDialog) {
-            ToolbarAutoHideDelayDialog(
-                currentDelaySeconds = toolbarAutoHideDelaySeconds,
-                isAutoHideEnabled = isToolbarAutoHideEnabled,
-                onDismiss = { showToolbarAutoHideDelayDialog = false },
-                onConfirm = { seconds ->
-                    if (seconds == AUTO_HIDE_DELAY_NEVER) {
-                        viewModel.setToolbarAutoHideEnabled(false)
-                    } else {
-                        viewModel.setToolbarAutoHideDelaySeconds(seconds)
-                        viewModel.setToolbarAutoHideEnabled(true)
-                    }
-                    showToolbarAutoHideDelayDialog = false
-                },
-            )
-        }
-
-        if (showAdvancedNoticeDialog) {
-            AlertDialog(
-                onDismissRequest = { showAdvancedNoticeDialog = false },
-                title = {
-                    Text(stringResource(R.string.settings_advanced_dialog_title))
-                },
-                text = {
-                    Text(stringResource(R.string.settings_advanced_dialog_message))
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            viewModel.setHasSeenAdvancedWarning(true)
-                            viewModel.setAdvancedSettingsEnabled(true)
-                            showAdvancedNoticeDialog = false
-                        },
-                    ) {
-                        Text(stringResource(R.string.settings_advanced_dialog_confirm))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAdvancedNoticeDialog = false }) {
-                        Text(stringResource(android.R.string.cancel))
-                    }
-                },
-            )
-        }
-
-        if (showMaxDifferenceDialog) {
-            MaxDifferenceDialog(
-                currentDifference = maxToleratedDifference,
-                onDismiss = { showMaxDifferenceDialog = false },
-                onConfirm = { diff ->
-                    viewModel.setMaxToleratedDifference(diff)
-                    showMaxDifferenceDialog = false
-                },
-            )
-        }
-
-        if (showScreenshotRateLimitDialog) {
-            ScreenshotRateLimitDialog(
-                currentLimit = screenshotRateLimit,
-                onDismiss = { showScreenshotRateLimitDialog = false },
-                onConfirm = { limit ->
-                    viewModel.setScreenshotRateLimit(limit)
-                    showScreenshotRateLimitDialog = false
-                },
-            )
-        }
-    }
-}
-
-@Composable
 @OptIn(ExperimentalMaterial3Api::class)
-private fun SettingsScreen(
+internal fun SettingsScreen(
     sections: List<SettingsSection>,
     aboutSection: SettingsSection,
     onNavigateBack: () -> Unit,
@@ -415,7 +100,7 @@ private fun SettingsScreen(
         ) {
             sections.forEach { section ->
                 item {
-                    SettingsSection(section)
+                    SettingsSectionContent(section)
                 }
             }
             item {
@@ -426,7 +111,7 @@ private fun SettingsScreen(
                 )
             }
             item {
-                SettingsSection(aboutSection)
+                SettingsSectionContent(aboutSection)
             }
             item {
                 Spacer(Modifier.height(16.dp))
@@ -436,7 +121,7 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSection(section: SettingsSection) {
+private fun SettingsSectionContent(section: SettingsSection) {
     Text(
         text = stringResource(section.title),
         modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp),
@@ -649,7 +334,7 @@ private fun SettingsRow(item: SettingsItem) {
     }
 }
 
-private sealed interface SettingsItem {
+internal sealed interface SettingsItem {
     val title: Int
     val onClick: () -> Unit
 
@@ -697,7 +382,7 @@ private sealed interface SettingsItem {
     ) : SettingsItem
 }
 
-private data class SettingsSection(
+internal data class SettingsSection(
     @param:StringRes val title: Int,
     val items: List<SettingsItem>,
 )

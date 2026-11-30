@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.settings.domain
 
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortSettings
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
+import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSettings
 import kotlinx.coroutines.flow.Flow
 
 interface SettingsRepository {
@@ -60,12 +61,10 @@ interface SettingsRepository {
 
     val areAdvancedSettingsEnabledFlow: Flow<Boolean>
     fun areAdvancedSettingsEnabled(): Boolean
-    fun setAdvancedSettingsEnabled(enabled: Boolean)
+    fun enableAdvancedSettings()
     fun disableAdvancedSettingsAndRestoreDefaults()
 
     val hasSeenAdvancedWarningFlow: Flow<Boolean>
-    fun hasSeenAdvancedWarning(): Boolean
-    fun setHasSeenAdvancedWarning(seen: Boolean)
 
     val maxToleratedDifferenceFlow: Flow<Int>
     fun getMaxToleratedDifference(): Int
@@ -75,18 +74,13 @@ interface SettingsRepository {
     fun getScreenshotRateLimitPerMinute(): Int
     fun setScreenshotRateLimitPerMinute(limit: Int)
 
-    val isToolbarAutoHideEnabledFlow: Flow<Boolean>
-    fun isToolbarAutoHideEnabled(): Boolean
-    fun setToolbarAutoHideEnabled(enabled: Boolean)
+    val toolbarAutoHideSettings: Flow<ToolbarAutoHideSettings>
+    /** A null delay disables auto-hide while preserving the last selected delay. */
+    fun configureToolbarAutoHide(delaySeconds: Int?)
     fun toggleToolbarAutoHide()
 
     val allowPreviewHandleEditingFlow: Flow<Boolean>
     fun togglePreviewHandleEditing()
-
-    val toolbarAutoHideDelaySecondsFlow: Flow<Int>
-    fun getToolbarAutoHideDelaySeconds(): Int
-    fun setToolbarAutoHideDelaySeconds(seconds: Int)
-
 
     val scenarioSortSettings: Flow<ScenarioSortSettings>
     fun setScenarioSortType(type: ScenarioSortType)

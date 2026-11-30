@@ -126,16 +126,12 @@ class SettingsViewModel @Inject constructor(
     val maxToleratedDifference: Flow<Int> =
         settingsRepository.maxToleratedDifferenceFlow
 
-    fun setAdvancedSettingsEnabled(enabled: Boolean) {
-        settingsRepository.setAdvancedSettingsEnabled(enabled)
+    fun enableAdvancedSettings() {
+        settingsRepository.enableAdvancedSettings()
     }
 
     fun disableAdvancedSettingsAndRestoreDefaults() {
         settingsRepository.disableAdvancedSettingsAndRestoreDefaults()
-    }
-
-    fun setHasSeenAdvancedWarning(seen: Boolean) {
-        settingsRepository.setHasSeenAdvancedWarning(seen)
     }
 
     fun setMaxToleratedDifference(difference: Int) {
@@ -149,8 +145,7 @@ class SettingsViewModel @Inject constructor(
         settingsRepository.setScreenshotRateLimitPerMinute(limit)
     }
 
-    val isToolbarAutoHideEnabled: Flow<Boolean> =
-        settingsRepository.isToolbarAutoHideEnabledFlow
+    val toolbarAutoHideSettings = settingsRepository.toolbarAutoHideSettings
 
     val allowPreviewHandleEditing: Flow<Boolean> =
         settingsRepository.allowPreviewHandleEditingFlow
@@ -163,18 +158,11 @@ class SettingsViewModel @Inject constructor(
 
     fun setShowOverlaysOnLockScreen(show: Boolean) = settingsRepository.setShowOverlaysOnLockScreen(show)
 
-    val toolbarAutoHideDelaySeconds: Flow<Int> =
-        settingsRepository.toolbarAutoHideDelaySecondsFlow
-
-    fun setToolbarAutoHideEnabled(enabled: Boolean) {
-        settingsRepository.setToolbarAutoHideEnabled(enabled)
-    }
-
     fun toggleToolbarAutoHide() {
         settingsRepository.toggleToolbarAutoHide()
     }
 
-    fun setToolbarAutoHideDelaySeconds(seconds: Int) {
-        settingsRepository.setToolbarAutoHideDelaySeconds(seconds)
+    fun configureToolbarAutoHide(delaySeconds: Int?) {
+        settingsRepository.configureToolbarAutoHide(delaySeconds)
     }
 }

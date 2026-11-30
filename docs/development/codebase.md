@@ -11,7 +11,7 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 | Floating toolbars, navigation, or shared controls | [`core:common:overlays`](../../core/common/overlays) for overlay windows and lifecycle | [`core:common:ui`](../../core/common/ui) for shared UI components |
 | Action and condition previews | [`ItemBriefCanvas`](../../core/common/ui/src/main/java/io/github/vibhor1102/macrion/core/ui/compose/overlay/ItemBriefCanvas.kt) for animation and draw order | [Action indicators](../../core/common/ui/src/main/java/io/github/vibhor1102/macrion/core/ui/compose/overlay/ActionPreviewIndicators.kt) and [condition indicators](../../core/common/ui/src/main/java/io/github/vibhor1102/macrion/core/ui/compose/overlay/ConditionPreviewIndicators.kt) for the drawing code |
 | Backup export, import, or compatibility review | [`feature:backup`](../../feature/backup) for ZIP I/O, review, and scenario codecs | [Backup tests](../../feature/backup/src/test/java/io/github/vibhor1102/macrion/feature/backup/data) and [Smart scenario deserializers](../../core/smart/database/src/main/java/io/github/vibhor1102/macrion/core/database/serialization) for saved representations |
-| App preferences | [`SettingsViewModel`](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/settings/SettingsViewModel.kt) | [`core:common:settings`](../../core/common/settings) for DataStore keys, defaults, and reads and writes |
+| App preferences | [`SettingsRoute`](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/settings/SettingsRoute.kt) for state and dialogs. [`SettingsScreen`](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/settings/SettingsScreen.kt) renders the provided sections. | [`SettingsViewModel`](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/settings/SettingsViewModel.kt) and [`core:common:settings`](../../core/common/settings) for DataStore keys, defaults, and reads and writes |
 
 ## Follow a scenario through the code
 
@@ -20,6 +20,8 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 3. Editors save through their feature repository and the matching scenario data source. [`ScenarioContentWriter`](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioContentWriter.kt) writes Smart events, conditions, actions, and counters inside one Room transaction. Smart Room entities and migrations live in [`core:smart:database`](../../core/smart/database). Simple Room code lives in [`core:dumb/data/database`](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/database).
 
 Copying a saved Smart scenario reads the source and writes the copy in the same Room transaction. Both scenarios can reference the same condition image. The transaction ensures a concurrent source deletion sees the copy's reference, or the copy sees that the source is already gone. [Scenario data source](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioDataSource.kt)
+
+Toolbar auto-hide reads its enabled flag and delay from one preference snapshot. Choosing a delay writes both values together. Selecting Never disables auto-hide and keeps the previous delay for the toolbar toggle. [Settings data source](../../core/common/settings/src/main/java/io/github/vibhor1102/macrion/core/settings/engine/data/SettingsDataSource.kt)
 
 ## Verify a change
 

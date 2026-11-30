@@ -6,6 +6,7 @@ package io.github.vibhor1102.macrion.core.settings.engine.data
 
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -65,15 +66,43 @@ class SettingsDataSourceTests {
     @Test
     fun toolbarToggleUsesTheSameDefaultAsReadsAndKeepsEveryConcurrentEdit() = runTest {
         val settings = SettingsDataSource(ApplicationProvider.getApplicationContext(), Dispatchers.IO)
-        assertFalse(settings.isToolbarAutoHideEnabled().first())
+        assertFalse(settings.toolbarAutoHideSettings().first().enabled)
 
         settings.toggleToolbarAutoHide()
-        assertTrue(settings.isToolbarAutoHideEnabled().first())
+        assertTrue(settings.toolbarAutoHideSettings().first().enabled)
 
         List(10) { async { settings.toggleToolbarAutoHide() } }.awaitAll()
-        assertTrue(settings.isToolbarAutoHideEnabled().first())
+        assertTrue(settings.toolbarAutoHideSettings().first().enabled)
 
         settings.toggleToolbarAutoHide()
-        assertFalse(settings.isToolbarAutoHideEnabled().first())
+        assertFalse(settings.toolbarAutoHideSettings().first().enabled)
+    }
+
+    @Test
+    fun configuringAutoHideEnablesTheChosenDelayAndDisablingKeepsIt() = runTest {
+        val settings = SettingsDataSource(ApplicationProvider.getApplicationContext(), Dispatchers.IO)
+        assertEquals(ToolbarAutoHideSettings(), settings.toolbarAutoHideSettings().first())
+
+        settings.configureToolbarAutoHide(120)
+        assertEquals(ToolbarAutoHideSettings(enabled = true, delaySeconds = 120), settings.toolbarAutoHideSettings().first())
+
+        settings.configureToolbarAutoHide(null)
+        assertEquals(ToolbarAutoHideSettings(enabled = false, delaySeconds = 120), settings.toolbarAutoHideSettings().first())
+
+        settings.toggleToolbarAutoHide()
+        assertEquals(ToolbarAutoHideSettings(enabled = true, delaySeconds = 120), settings.toolbarAutoHideSettings().first())
+    }
+
+    @Test
+    fun enablingAdvancedSettingsRecordsTheWarningAcknowledgement() = runTest {
+        val settings = SettingsDataSource(ApplicationProvider.getApplicationContext(), Dispatchers.IO)
+        assertFalse(settings.hasSeenAdvancedWarning().first())
+
+        settings.setAdvancedSettingsEnabled(true)
+        assertTrue(settings.areAdvancedSettingsEnabled().first())
+        assertTrue(settings.hasSeenAdvancedWarning().first())
+
+        settings.setAdvancedSettingsEnabled(false, restoreDefaults = true)
+        assertTrue(settings.hasSeenAdvancedWarning().first())
     }
 }

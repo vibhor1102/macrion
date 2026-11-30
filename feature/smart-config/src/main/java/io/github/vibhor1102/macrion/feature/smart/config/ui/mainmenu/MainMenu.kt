@@ -40,6 +40,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
+import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSettings
 import io.github.vibhor1102.macrion.core.ui.compose.createMacrionMessageDialog
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
@@ -53,7 +54,6 @@ import io.github.vibhor1102.macrion.core.ui.compose.AnimatedPlayPauseIcon
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import android.widget.Toast
 
@@ -106,8 +106,7 @@ class MainMenu(
     private lateinit var viewBinding: MainMenuViews
     private var liveDebugUiState by mutableStateOf<LiveDebuggingUiState?>(null)
     private var isDetecting by mutableStateOf(false)
-    private var isToolbarAutoHideEnabled by mutableStateOf(false)
-    private var toolbarAutoHideDelaySeconds by mutableIntStateOf(60)
+    private var toolbarAutoHideSettings = ToolbarAutoHideSettings()
     private var autoHideJob: Job? = null
     /** The coroutine job for the observable used in debug mode. Null when not in debug mode. */
     private var debugObservableJob: Job? = null
@@ -200,14 +199,8 @@ class MainMenu(
                 launch { viewModel.screenshotRateLimitError.collect(::showScreenshotRateLimitErrorDialog) }
                 launch { debuggingViewModel.isDebugging.collect(::updateDebugOverlayViewVisibility) }
                 launch {
-                    viewModel.isToolbarAutoHideEnabled.collect {
-                        isToolbarAutoHideEnabled = it
-                        resetAutoHideTimer()
-                    }
-                }
-                launch {
-                    viewModel.toolbarAutoHideDelaySeconds.collect {
-                        toolbarAutoHideDelaySeconds = it
+                    viewModel.toolbarAutoHideSettings.collect { settings ->
+                        toolbarAutoHideSettings = settings
                         resetAutoHideTimer()
                     }
                 }
@@ -251,9 +244,9 @@ class MainMenu(
 
     private fun resetAutoHideTimer() {
         autoHideJob?.cancel()
-        if (isDetecting || isMenuTucked || !isToolbarAutoHideEnabled) return
+        if (isDetecting || isMenuTucked || !toolbarAutoHideSettings.enabled) return
         autoHideJob = lifecycleScope.launch {
-            delay(toolbarAutoHideDelaySeconds * 1000L)
+            delay(toolbarAutoHideSettings.delaySeconds * 1000L)
             if (!isDetecting && !isMenuTucked && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 tuckMenu()
             }

@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.base.PreferencesDataStore
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.workarounds.isImpactedByInputBlock
+import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSettings
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -44,8 +45,7 @@ internal class SettingsDataSource @Inject constructor(
 
     internal companion object {
         const val PREFERENCES_FILE_NAME = "settings"
-        const val DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED = false
-        const val DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS = 60
+        private val defaultToolbarAutoHideSettings = ToolbarAutoHideSettings()
         const val DEFAULT_MAX_TOLERATED_DIFFERENCE = 20
         const val DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE = 10
 
@@ -66,7 +66,7 @@ internal class SettingsDataSource @Inject constructor(
             booleanPreferencesKey("hasSeenAdvancedWarning")
         val KEY_MAX_TOLERATED_DIFFERENCE: Preferences.Key<Int> =
             intPreferencesKey("maxToleratedDifference")
-        private val TOOLBAR_AUTO_HIDE = TogglePreference("isToolbarAutoHideEnabled", default = DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED)
+        private val TOOLBAR_AUTO_HIDE = TogglePreference("isToolbarAutoHideEnabled", default = defaultToolbarAutoHideSettings.enabled)
         private val PREVIEW_HANDLE_EDITING = TogglePreference("allowPreviewHandleEditing", default = true)
         val KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS: Preferences.Key<Int> =
             intPreferencesKey("toolbarAutoHideDelaySeconds")
@@ -147,7 +147,8 @@ internal class SettingsDataSource @Inject constructor(
     internal suspend fun setAdvancedSettingsEnabled(enabled: Boolean, restoreDefaults: Boolean = false) =
         dataStore.edit { preferences ->
             preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] = enabled
-            if (!enabled) preferences[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] = false
+            if (enabled) preferences[KEY_HAS_SEEN_ADVANCED_WARNING] = true
+            else preferences[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] = false
             if (restoreDefaults) {
                 preferences[KEY_MAX_TOLERATED_DIFFERENCE] = DEFAULT_MAX_TOLERATED_DIFFERENCE
                 preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE] = DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE
@@ -156,11 +157,6 @@ internal class SettingsDataSource @Inject constructor(
 
     internal fun hasSeenAdvancedWarning(): Flow<Boolean> =
         dataStore.data.map { preferences -> preferences[KEY_HAS_SEEN_ADVANCED_WARNING] ?: false }
-
-    internal suspend fun setHasSeenAdvancedWarning(seen: Boolean) =
-        dataStore.edit { preferences ->
-            preferences[KEY_HAS_SEEN_ADVANCED_WARNING] = seen
-        }
 
     internal fun effectiveMaxToleratedDifference(): Flow<Int> = dataStore.data.map { preferences ->
         val configured = preferences[KEY_MAX_TOLERATED_DIFFERENCE]
@@ -173,12 +169,17 @@ internal class SettingsDataSource @Inject constructor(
             preferences[KEY_MAX_TOLERATED_DIFFERENCE] = difference.coerceIn(DEFAULT_MAX_TOLERATED_DIFFERENCE, 50)
         }
 
-    internal fun isToolbarAutoHideEnabled(): Flow<Boolean> =
-        observe(TOOLBAR_AUTO_HIDE)
+    internal fun toolbarAutoHideSettings(): Flow<ToolbarAutoHideSettings> = dataStore.data.map { preferences ->
+        ToolbarAutoHideSettings(
+            enabled = preferences[TOOLBAR_AUTO_HIDE.key] ?: defaultToolbarAutoHideSettings.enabled,
+            delaySeconds = preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] ?: defaultToolbarAutoHideSettings.delaySeconds,
+        )
+    }
 
-    internal suspend fun setToolbarAutoHideEnabled(enabled: Boolean) =
+    internal suspend fun configureToolbarAutoHide(delaySeconds: Int?) =
         dataStore.edit { preferences ->
-            preferences[TOOLBAR_AUTO_HIDE.key] = enabled
+            preferences[TOOLBAR_AUTO_HIDE.key] = delaySeconds != null
+            if (delaySeconds != null) preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] = delaySeconds
         }
 
     internal suspend fun toggleToolbarAutoHide() =
@@ -189,14 +190,6 @@ internal class SettingsDataSource @Inject constructor(
 
     internal suspend fun togglePreviewHandleEditing() =
         toggle(PREVIEW_HANDLE_EDITING)
-
-    internal fun toolbarAutoHideDelaySeconds(): Flow<Int> =
-        dataStore.data.map { preferences -> preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] ?: DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS }
-
-    internal suspend fun setToolbarAutoHideDelaySeconds(seconds: Int) =
-        dataStore.edit { preferences ->
-            preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] = seconds
-        }
 
     internal fun effectiveScreenshotRateLimitPerMinute(): Flow<Int> = dataStore.data.map { preferences ->
         val configured = preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE]

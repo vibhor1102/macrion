@@ -22,12 +22,11 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortSettings
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
+import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSettings
 import io.github.vibhor1102.macrion.core.settings.engine.data.ScenarioSortSettingsDataSource
 import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource
 import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_MAX_TOLERATED_DIFFERENCE
 import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_SCREENSHOT_RATE_LIMIT_PER_MINUTE
-import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS
-import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource.Companion.DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -112,27 +111,16 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
     override fun areAdvancedSettingsEnabled(): Boolean = _areAdvancedSettingsEnabledFlow.value
 
-    override fun setAdvancedSettingsEnabled(enabled: Boolean) {
-        coroutineScope.launch {
-            dataSource.setAdvancedSettingsEnabled(enabled)
-        }
+    override fun enableAdvancedSettings() {
+        coroutineScope.launch { dataSource.setAdvancedSettingsEnabled(true) }
     }
 
     override fun disableAdvancedSettingsAndRestoreDefaults() {
         coroutineScope.launch { dataSource.setAdvancedSettingsEnabled(false, restoreDefaults = true) }
     }
 
-    private val _hasSeenAdvancedWarningFlow: StateFlow<Boolean> = dataSource.hasSeenAdvancedWarning()
+    override val hasSeenAdvancedWarningFlow: Flow<Boolean> = dataSource.hasSeenAdvancedWarning()
         .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    override val hasSeenAdvancedWarningFlow: Flow<Boolean> = _hasSeenAdvancedWarningFlow
-
-    override fun hasSeenAdvancedWarning(): Boolean = _hasSeenAdvancedWarningFlow.value
-
-    override fun setHasSeenAdvancedWarning(seen: Boolean) {
-        coroutineScope.launch {
-            dataSource.setHasSeenAdvancedWarning(seen)
-        }
-    }
 
     private val _maxToleratedDifferenceFlow: StateFlow<Int> = dataSource.effectiveMaxToleratedDifference()
         .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_MAX_TOLERATED_DIFFERENCE)
@@ -158,16 +146,11 @@ internal class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
-    private val _isToolbarAutoHideEnabledFlow: StateFlow<Boolean> = dataSource.isToolbarAutoHideEnabled()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_TOOLBAR_AUTO_HIDE_ENABLED)
-    override val isToolbarAutoHideEnabledFlow: Flow<Boolean> = _isToolbarAutoHideEnabledFlow
+    override val toolbarAutoHideSettings: Flow<ToolbarAutoHideSettings> = dataSource.toolbarAutoHideSettings()
+        .distinctUntilChanged()
 
-    override fun isToolbarAutoHideEnabled(): Boolean = _isToolbarAutoHideEnabledFlow.value
-
-    override fun setToolbarAutoHideEnabled(enabled: Boolean) {
-        coroutineScope.launch {
-            dataSource.setToolbarAutoHideEnabled(enabled)
-        }
+    override fun configureToolbarAutoHide(delaySeconds: Int?) {
+        coroutineScope.launch { dataSource.configureToolbarAutoHide(delaySeconds) }
     }
 
     override fun toggleToolbarAutoHide() {
@@ -179,18 +162,6 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
     override fun togglePreviewHandleEditing() {
         coroutineScope.launch { dataSource.togglePreviewHandleEditing() }
-    }
-
-    private val _toolbarAutoHideDelaySecondsFlow: StateFlow<Int> = dataSource.toolbarAutoHideDelaySeconds()
-        .stateIn(coroutineScope, SharingStarted.Eagerly, DEFAULT_TOOLBAR_AUTO_HIDE_DELAY_SECONDS)
-    override val toolbarAutoHideDelaySecondsFlow: Flow<Int> = _toolbarAutoHideDelaySecondsFlow
-
-    override fun getToolbarAutoHideDelaySeconds(): Int = _toolbarAutoHideDelaySecondsFlow.value
-
-    override fun setToolbarAutoHideDelaySeconds(seconds: Int) {
-        coroutineScope.launch {
-            dataSource.setToolbarAutoHideDelaySeconds(seconds)
-        }
     }
 
     override val scenarioSortSettings: Flow<ScenarioSortSettings> = scenarioSortSettingsDatasource.getSortConfig()

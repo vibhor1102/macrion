@@ -150,8 +150,7 @@ class MainMenuModel @Inject constructor(
         !isTutorial && state == UiState.Idle && isProjectionStarted && isEnabled
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val isToolbarAutoHideEnabled: Flow<Boolean> = settingsRepository.isToolbarAutoHideEnabledFlow
-    val toolbarAutoHideDelaySeconds: Flow<Int> = settingsRepository.toolbarAutoHideDelaySecondsFlow
+    val toolbarAutoHideSettings = settingsRepository.toolbarAutoHideSettings
 
     /** The condition being configured by the user. */
     @OptIn(ExperimentalCoroutinesApi::class)
