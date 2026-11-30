@@ -119,40 +119,43 @@ internal class ConditionBitmapsDataSource @Inject constructor(
         paths.all { path -> File(appDataDir, path).isFile }
     }
 
-    suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int) : Bitmap? {
-        if (!path.endsWith(FILE_EXTENSION_PNG)) return null
+    suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int): Bitmap? {
+        if (!path.endsWith(FILE_EXTENSION_PNG) || targetWidth < 0 || targetHeight < 0) return null
 
         return withContext(ioDispatcher) {
             val file = File(appDataDir, path)
-            if (!file.exists()) {
-                Log.e(TAG, "Invalid path $path, bitmap file can't be found.")
+            if (!file.isFile) {
+                Log.e(TAG, "Condition bitmap is missing: $path")
                 return@withContext null
             }
 
             try {
-                val options = BitmapFactory.Options().apply {
-                    inJustDecodeBounds = true
-                }
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, options)
-
                 val fileWidth = options.outWidth
                 val fileHeight = options.outHeight
+                if (fileWidth <= 0 || fileHeight <= 0) {
+                    Log.w(TAG, "Invalid condition bitmap dimensions: $path")
+                    return@withContext null
+                }
+
                 options.apply {
                     inSampleSize = calculateInSampleSize(fileWidth, fileHeight, targetWidth, targetHeight)
                     inJustDecodeBounds = false
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
 
-                val loadedBitmap = BitmapFactory.decodeFile(file.absolutePath, options)
+                val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
+                if (bitmap == null) {
+                    Log.w(TAG, "Could not decode condition bitmap pixels: $path")
+                    return@withContext null
+                }
 
                 Log.d(TAG, "Bitmap loaded: onDisk=[$fileWidth/$fileHeight], " +
-                        "requested=[$targetWidth/$targetHeight], " +
-                        "actual=[${loadedBitmap.width}/${loadedBitmap.height}]")
-
-                loadedBitmap
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Can't load image, size is invalid")
+                        "requested=[$targetWidth/$targetHeight], actual=[${bitmap.width}/${bitmap.height}]")
+                bitmap
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not read condition bitmap: $path", error)
                 null
             }
         }

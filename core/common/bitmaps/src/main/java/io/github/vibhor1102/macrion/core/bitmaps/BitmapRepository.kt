@@ -35,10 +35,10 @@ interface BitmapRepository : Dumpable {
      * memory.
      *
      * @param path the path of the bitmap.
-     * @param width the width of the bitmap.
-     * @param height the height of the bitmap.
+     * @param width the requested width for sampling. Zero requests the full image.
+     * @param height the requested height for sampling. Zero requests the full image.
      *
-     * @return the loaded bitmap, or null if the path is invalid
+     * @return the loaded bitmap, or null if the file cannot be decoded or a dimension is negative.
      */
     suspend fun getImageConditionBitmap(path: String, width: Int, height: Int) : Bitmap?
 

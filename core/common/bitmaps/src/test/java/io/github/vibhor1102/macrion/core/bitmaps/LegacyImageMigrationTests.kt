@@ -45,6 +45,33 @@ class LegacyImageMigrationTests {
         assertNull(repository.getImageConditionBitmap(deleted, 16, 16))
         assertTrue(directory.root.resolve(kept).isFile)
     }
+
+    @Test
+    fun conditionImageDecodeRejectsInvertedDimensionsButPreservesTheFullSizeRequest() = runTest {
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val path = dataSource.createConditionBitmap(bitmap)
+
+        assertNull(dataSource.loadBitmap(path, -1, 16))
+        assertNull(dataSource.loadBitmap(path, 16, -1))
+        assertEquals(32, dataSource.loadBitmap(path, 0, 16)?.width)
+        assertEquals(16, dataSource.loadBitmap(path, 16, 16)?.width)
+    }
+
+    @Test
+    fun malformedPngRemainsOnDiskAndDoesNotPopulateTheCache() = runTest {
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
+        val file = directory.newFile("Condition_1.png").apply { writeText("Invalid PNG") }
+
+        assertNull(repository.getImageConditionBitmap(file.name, 16, 16))
+        assertEquals("Invalid PNG", file.readText())
+
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        assertEquals(16, repository.getImageConditionBitmap(file.name, 16, 16)?.width)
+    }
+
     @Test
     fun discardingAnIdenticalCaptureKeepsTheSavedImage() = runTest {
         val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
