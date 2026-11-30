@@ -418,6 +418,24 @@ class QuickClickGameEngineTest {
     }
 
     @Test
+    fun aFinishingRoundCannotClearTheRoundStartedByItsCallback() = runTest {
+        engine = createEngine(StandardTestDispatcher(testScheduler))
+        engine.monitorNextCompletion {
+            engine.stop()
+            engine.start()
+            true
+        }
+
+        engine.start()
+        advanceTimeBy(TEST_DURATION_SECONDS * 1_000 + 500)
+        engine.start()
+        advanceTimeBy(1)
+
+        verify(mockRules, times(2)).onStart()
+        assertEquals(TEST_DURATION_SECONDS, engine.state.value.timeLeft)
+    }
+
+    @Test
     fun `monitorNextCompletion callback stays registered when returning false`() = runTest {
         whenever(mockRules.getScore()).thenReturn(TEST_SCORE_TO_REACH - 1)
 

@@ -27,12 +27,14 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.state.Tuto
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
@@ -54,72 +56,80 @@ internal class QuickClickGameEngine (
 
 
     override fun start() {
-        if (gameJob != null) return
+        val round = synchronized(this) {
+            if (gameJob != null) return
+            coroutineScopeIo.launch(start = CoroutineStart.LAZY) {
+                playRound(currentCoroutineContext().job)
+            }.also { gameJob = it }
+        }
+        round.start()
+    }
 
-        gameJob = coroutineScopeIo.launch {
-            Log.d(TAG, "Start game")
-
-            // Init game values
-            val initialTargets = game.rules.onStart()
-            val gameDuration = game.durationSeconds
-            _state.update { old ->
-                old.copy(
-                    isFinished = false,
-                    score = 0,
-                    timeLeft = gameDuration,
-                    targets = initialTargets,
+    private suspend fun playRound(round: Job) {
+        try {
+            synchronized(this) {
+                if (gameJob !== round) return
+                Log.d(TAG, "Start game")
+                _state.value = defaultState().copy(
+                    timeLeft = game.durationSeconds,
+                    targets = game.rules.onStart(),
                 )
             }
 
-            // Loop for the total duration of the game, and update the timer one by one
-            for (i in gameDuration - 1 downTo  0) {
+            for (secondsLeft in game.durationSeconds - 1 downTo 0) {
                 delay(1.seconds)
-
-                Log.d(TAG, "onTimerTick $i")
-
-                _state.update { old ->
-                    val newTargets = game.rules.onTimerTick(old.targets, i)
-                    old.copy(timeLeft = i, targets = newTargets, score = game.rules.getScore())
+                synchronized(this) {
+                    if (gameJob !== round) return
+                    val current = _state.value
+                    val targets = game.rules.onTimerTick(current.targets, secondsLeft)
+                    _state.value = current.copy(
+                        timeLeft = secondsLeft,
+                        targets = targets,
+                        score = game.rules.getScore(),
+                    )
                 }
             }
 
-            // Game is over
-            val isWon = game.rules.getScore() > game.scoreToReach
-            Log.d(TAG, "Game over, victory=${isWon}")
-
-            _state.update { old ->
-                old.copy(
+            val (listener, isWon) = synchronized(this) {
+                if (gameJob !== round) return
+                val won = game.rules.getScore() > game.scoreToReach
+                val completionListener = onGameCompleted.get()
+                Log.d(TAG, "Game over, victory=$won")
+                _state.value = _state.value.copy(
                     isFinished = true,
-                    isWon = isWon,
+                    isWon = won,
                     timeLeft = 0,
-                    targets = emptyMap()
+                    targets = emptyMap(),
                 )
+                completionListener to won
             }
 
-            val listener = onGameCompleted.get()
-            if (listener?.invoke(isWon) == true) onGameCompleted.compareAndSet(listener, null)
-            gameJob = null
+            if (round.isActive && listener?.invoke(isWon) == true) {
+                onGameCompleted.compareAndSet(listener, null)
+            }
+        } finally {
+            synchronized(this) {
+                if (gameJob === round) gameJob = null
+            }
         }
     }
 
+    @Synchronized
     override fun stop() {
         Log.d(TAG, "Stop game")
-
         onGameCompleted.set(null)
-        gameJob?.cancel()
+        val stoppedRound = gameJob
         gameJob = null
-
-        _state.update { defaultState() }
+        stoppedRound?.cancel()
+        _state.value = defaultState()
     }
 
+    @Synchronized
     override fun onGameTargetHit(target: QuickClickGameTargetType) {
-        _state.update { old ->
-            val newTargets = game.rules.onTargetHit(old.targets, target)
-            old.copy(
-                targets = newTargets,
-                score = game.rules.getScore(),
-            )
-        }
+        val current = _state.value
+        if (gameJob == null || current.timeLeft <= 0) return
+        val targets = game.rules.onTargetHit(current.targets, target)
+        _state.value = current.copy(targets = targets, score = game.rules.getScore())
     }
 
     fun monitorNextCompletion(listener: ((isWon: Boolean) -> Boolean)?) {
