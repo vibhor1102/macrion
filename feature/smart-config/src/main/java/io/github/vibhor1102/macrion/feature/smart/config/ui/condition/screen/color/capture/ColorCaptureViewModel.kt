@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.co
 
 import android.graphics.Bitmap
 import android.graphics.PointF
+import android.util.Log
 import androidx.annotation.ColorInt
 import androidx.core.graphics.get
 import androidx.lifecycle.ViewModel
@@ -29,6 +30,7 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.color.extensions.toRgbaHexString
@@ -36,7 +38,9 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.R
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -72,28 +76,33 @@ class ColorCaptureViewModel @Inject constructor(
     }
 
     fun captureScreen(initialPosition: PointF? = null, onCaptureFailed: (() -> Unit)? = null) {
-        _uiState.update { capturingState() }
+        screenshotJob?.cancel()
+        _uiState.value = capturingState()
 
-        screenshotJob = viewModelScope.launch(ioDispatcher) {
-            delay(200L.milliseconds) // Wait a bit to ensure menu is effectively invisible and a new screen frame is available
-
-            val screenshot = displayRecorder.takeScreenshot()
+        screenshotJob = viewModelScope.launch(mainDispatcher) {
+            // Wait for the toolbar to hide before acquiring a frame.
+            delay(200L.milliseconds)
+            val screenshot = try {
+                withContext(ioDispatcher) { displayRecorder.takeScreenshot() }
+            } catch (error: ScreenCaptureException) {
+                Log.w(TAG, "Could not capture a screenshot", error)
+                null
+            }
+            currentCoroutineContext().ensureActive()
             if (screenshot == null) {
-                _uiState.update { screenshotSelectionState() }
-                withContext(mainDispatcher) {
-                    onCaptureFailed?.invoke()
-                }
+                _uiState.value = screenshotSelectionState()
+                onCaptureFailed?.invoke()
             } else {
-                withContext(mainDispatcher) {
-                    monitoredViewsManager.notifyClick(MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE)
-                }
-                _uiState.update { pixelSelectionState(screenshot, initialPosition) }
+                _uiState.value = pixelSelectionState(screenshot, initialPosition)
+                monitoredViewsManager.notifyClick(MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE)
             }
         }
     }
 
     fun cancelCapture() {
-        _uiState.update { screenshotSelectionState() }
+        screenshotJob?.cancel()
+        screenshotJob = null
+        _uiState.value = screenshotSelectionState()
     }
 
     fun updateSelectedPosition(position: PointF?) {
@@ -162,3 +171,5 @@ class ColorCaptureViewModel @Inject constructor(
             position.y.toInt().coerceIn(0, height - 1),
         )
 }
+
+private const val TAG = "ColorCaptureViewModel"

@@ -152,6 +152,8 @@ class CaptureMenu(
         state = SELECTION
     }
 
+    override fun onStop() = viewModel.cancelScreenshot()
+
     override fun onMenuItemClicked(viewId: Int) {
         when (viewId) {
             R.id.btn_confirm -> onConfirm()

@@ -35,6 +35,7 @@ import io.mockk.verify
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -123,6 +124,29 @@ class CaptureViewModelTest {
 
         assertTrue("Callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
         assertNull(capturedBitmap)
+    }
+
+    @Test
+    fun cancellingAnInFlightScreenshotSkipsTheUiAndTutorialCallbacks() {
+        val started = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        coEvery { mockDisplayRecorder.takeScreenshot() } coAnswers {
+            started.countDown()
+            try {
+                awaitCancellation()
+            } finally {
+                stopped.countDown()
+            }
+        }
+        val callback = mockk<(Bitmap?) -> Unit>(relaxed = true)
+        viewModel.takeScreenshot(callback)
+        assertTrue("Screenshot acquisition did not begin", started.await(1, TimeUnit.SECONDS))
+
+        viewModel.cancelScreenshot()
+
+        assertTrue("Screenshot acquisition was not cancelled", stopped.await(1, TimeUnit.SECONDS))
+        verify(exactly = 0) { callback(any()) }
+        verify(exactly = 0) { mockMonitoredViewsManager.notifyClick(any()) }
     }
 
     @Test

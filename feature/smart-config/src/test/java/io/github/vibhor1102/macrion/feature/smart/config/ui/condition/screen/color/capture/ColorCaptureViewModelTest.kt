@@ -27,8 +27,10 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -189,6 +191,18 @@ class ColorCaptureViewModelTest {
     }
 
     @Test
+    fun captureFailureRestoresTheToolbarForAnotherAttempt() = runTest(testDispatcher) {
+        coEvery { mockDisplayRecorder.takeScreenshot() } throws ScreenCaptureException(IllegalStateException())
+        var failures = 0
+
+        viewModel.captureScreen(onCaptureFailed = { failures++ })
+        advanceTimeBy(201)
+
+        assertEquals(ColorCaptureMenuStep.SCREENSHOT_SELECTION, viewModel.uiState.value.captureStep)
+        assertEquals(1, failures)
+    }
+
+    @Test
     fun captureScreen_usesCenterOfDisplay() = runTest(testDispatcher) {
         val displaySize = Point(1080, 1920)
         every { mockDisplayConfigManager.displayConfig } returns displayConfig(displaySize.x, displaySize.y)
@@ -238,12 +252,14 @@ class ColorCaptureViewModelTest {
 
     @Test
     fun cancelCapture_resetsToScreenshotSelectionStep() = runTest(testDispatcher) {
-        coEvery { mockDisplayRecorder.takeScreenshot() } returns null
-        viewModel.captureScreen() // Go to CAPTURING
+        coEvery { mockDisplayRecorder.takeScreenshot() } returns mockBitmap()
+        viewModel.captureScreen()
 
         viewModel.cancelCapture()
+        advanceTimeBy(201)
 
         assertEquals(ColorCaptureMenuStep.SCREENSHOT_SELECTION, viewModel.uiState.value.captureStep)
+        coVerify(exactly = 0) { mockDisplayRecorder.takeScreenshot() }
     }
 
     @Test

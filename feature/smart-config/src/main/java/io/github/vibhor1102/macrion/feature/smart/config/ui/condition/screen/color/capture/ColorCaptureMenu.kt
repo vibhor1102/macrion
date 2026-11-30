@@ -121,6 +121,10 @@ class ColorCaptureMenu (
         }
     }
 
+    override fun onStop() {
+        if (viewModel.uiState.value.captureStep == ColorCaptureMenuStep.CAPTURING) viewModel.cancelCapture()
+    }
+
     override fun onMenuItemClicked(viewId: Int) {
         val captureStep = viewModel.uiState.value.captureStep
 
@@ -150,15 +154,9 @@ class ColorCaptureMenu (
     }
 
     private fun updateUiState(uiState: ColorCaptureUiState) {
-       updateMenu(uiState)
-
-        if (uiState.pixelSelectionUiState == null) {
-            setOverlayViewVisibility(false)
-            return
-        }
-
-        setOverlayViewVisibility(true)
-        updateOverlay(uiState.pixelSelectionUiState)
+        updateMenu(uiState)
+        pixelSelectionState = uiState.pixelSelectionUiState
+        setOverlayViewVisibility(pixelSelectionState != null)
     }
 
     private fun updateMenu(uiState: ColorCaptureUiState) {
@@ -167,10 +165,6 @@ class ColorCaptureMenu (
         confirmButton.setImageResource(uiState.topButtonIcon)
         setMenuItemViewEnabled(confirmButton, uiState.topButtonEnabled)
         setMenuItemViewEnabled(menuView.findOverlayView(R.id.btn_hide_overlay), uiState.showHideButtonEnabled)
-    }
-
-    private fun updateOverlay(uiState: PixelSelectionUiState) {
-        pixelSelectionState = uiState
     }
 
     @Composable

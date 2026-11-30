@@ -34,6 +34,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepositor
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,10 +48,13 @@ class CaptureViewModel @Inject constructor(
     private val monitoredViewsManager: MonitoredViewsManager,
 ) : ViewModel()  {
 
+    private var screenshotJob: Job? = null
+
     fun needsScreenCapture(): Boolean = smartProcessingRepository.isFullyStopped()
 
     fun takeScreenshot(resultCallback: (Bitmap?) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        cancelScreenshot()
+        screenshotJob = viewModelScope.launch(Dispatchers.IO) {
             delay(200L.milliseconds)
             val screenshot = try {
                 displayRecorder.takeScreenshot()
@@ -64,6 +68,11 @@ class CaptureViewModel @Inject constructor(
                 monitoredViewsManager.notifyClick(MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE)
             }
         }
+    }
+
+    fun cancelScreenshot() {
+        screenshotJob?.cancel()
+        screenshotJob = null
     }
 
     /**
