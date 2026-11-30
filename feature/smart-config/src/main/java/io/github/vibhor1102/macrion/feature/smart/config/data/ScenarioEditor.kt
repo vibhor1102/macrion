@@ -101,6 +101,17 @@ internal class ScenarioEditor {
     fun updateEditedEvent(event: Event) =
         currentEventEditor.value?.updateEditedItem(event)
 
+    /** Apply the reviewed child lists without replacing the parent's draft fields. */
+    fun applyReviewedEventChildren(review: Event): Boolean {
+        val editor = currentEventEditor.value ?: return false
+        val draft = editor.editedItem.value ?: return false
+        if (draft.id != review.id) return false
+
+        if (draft.actions != review.actions) editor.actionsEditor.updateList(review.actions)
+        if (draft.conditions != review.conditions) editor.conditionsEditor.updateList(review.conditions)
+        return true
+    }
+
     fun updateActionsOrder(actions: List<Action>) =
         currentEventEditor.value?.actionsEditor?.updateList(actions)
 

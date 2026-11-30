@@ -246,6 +246,9 @@ class EditionRepository @Inject constructor(
         scenarioEditor.startEventEdition(event)
     fun updateEditedEvent(event: Event) =
         scenarioEditor.updateEditedEvent(event)
+    internal fun applyReviewedEventChildren(review: Event): Boolean =
+        scenarioEditor.applyReviewedEventChildren(review)
+
     fun updateActionsOrder(actions: List<Action>) {
         scenarioEditor.updateActionsOrder(
             actions.mapIndexed { index, action -> action.copyBase(priority = index) }

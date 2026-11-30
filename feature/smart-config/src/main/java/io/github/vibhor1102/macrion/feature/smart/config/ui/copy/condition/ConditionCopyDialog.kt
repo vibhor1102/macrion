@@ -174,13 +174,21 @@ class ConditionCopyDialog(
             if (conditions.isEmpty()) return@launch
             if (viewModel.conditionCopyShouldWarnUser(conditions)) {
                 val args = viewModel.getFixEventDialogArgument(conditions) ?: return@launch
-                overlayManager.navigateTo(context, FixEventChildrenCopyDialog(args) { notifySelectionAndDestroy(it.conditions) }, false)
-            } else notifySelectionAndDestroy(conditions)
+                val copiedIds = conditions.mapTo(mutableSetOf()) { it.id }
+                val review = FixEventChildrenCopyDialog(args) { reviewed ->
+                    if (viewModel.applyReviewedEventChildren(reviewed)) {
+                        finishCopy(reviewed.conditions.filter { it.id in copiedIds })
+                    }
+                }
+                overlayManager.navigateTo(context, review, false)
+            } else {
+                viewModel.saveCopyConditions(conditions)
+                finishCopy(conditions)
+            }
         }
     }
 
-    private fun notifySelectionAndDestroy(conditions: List<Condition>) {
-        viewModel.saveCopyConditions(conditions)
+    private fun finishCopy(conditions: List<Condition>) {
         back()
         onConditionsCopied(conditions)
     }

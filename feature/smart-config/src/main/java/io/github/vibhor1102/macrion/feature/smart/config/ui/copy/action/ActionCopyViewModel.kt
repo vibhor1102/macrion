@@ -133,6 +133,9 @@ class ActionCopyViewModel @Inject constructor(
         )
     }
 
+    fun applyReviewedEventChildren(review: Event): Boolean =
+        editionRepository.applyReviewedEventChildren(review)
+
     fun saveCopyActions(actionCopies: List<Action>) {
         actionCopies.forEach { action ->
             editionRepository.startActionEdition(action)

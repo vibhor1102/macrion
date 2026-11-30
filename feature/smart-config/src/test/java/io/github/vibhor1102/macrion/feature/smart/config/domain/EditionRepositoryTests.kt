@@ -9,6 +9,7 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
@@ -59,6 +60,32 @@ class EditionRepositoryTests {
         assertNull(edition.editionState.getScenario())
         assertTrue(edition.startEdition(3))
         assertEquals(scenario, edition.editionState.getScenario())
+    }
+
+    @Test
+    fun applyingAChildCopyReviewUpdatesBothListsAndPreservesTheParentDraft() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+        }
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
+        assertTrue(edition.startEdition(3))
+        val parent = edition.editedItemsBuilder.createNewImageEvent(context)
+        edition.startEventEdition(parent)
+        edition.updateEditedEvent(parent.copy(name = "Unsaved draft name"))
+        val action = Pause(Identifier(tempId = 6), parent.id, "Wait", priority = 0, pauseDuration = 100L)
+        val condition = ScreenCondition.Color(
+            id = Identifier(tempId = 7), eventId = parent.id, name = "Color", threshold = 4,
+            shouldBeDetected = true, priority = 0, color = 0, detectionArea = Rect(0, 0, 1, 1),
+        )
+        val review = parent.copy(actions = listOf(action), conditions = listOf(condition))
+
+        assertFalse(edition.applyReviewedEventChildren(review.copy(id = Identifier(tempId = 99))))
+        assertTrue(edition.applyReviewedEventChildren(review))
+        assertEquals("Unsaved draft name", edition.editionState.getEditedEvent()?.name)
+        assertEquals(listOf(action), edition.editionState.getEditedEventActions<Pause>())
+        assertEquals(listOf(condition), edition.editionState.getEditedEventConditions<ScreenCondition.Color>())
     }
 
     @Test

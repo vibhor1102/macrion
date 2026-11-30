@@ -76,12 +76,20 @@ class ActionCopyDialog(
         if (actions.isEmpty()) return
         if (viewModel.actionCopyShouldWarnUser(actions)) {
             val args = viewModel.getFixEventDialogArgument(actions) ?: return
-            overlayManager.navigateTo(context, FixEventChildrenCopyDialog(args) { notifySelectionAndDestroy(it.actions) }, false)
-        } else notifySelectionAndDestroy(actions)
+            val copiedIds = actions.mapTo(mutableSetOf()) { it.id }
+            val review = FixEventChildrenCopyDialog(args) { reviewed ->
+                if (viewModel.applyReviewedEventChildren(reviewed)) {
+                    finishCopy(reviewed.actions.filter { it.id in copiedIds })
+                }
+            }
+            overlayManager.navigateTo(context, review, false)
+        } else {
+            viewModel.saveCopyActions(actions)
+            finishCopy(actions)
+        }
     }
 
-    private fun notifySelectionAndDestroy(actions: List<Action>) {
-        viewModel.saveCopyActions(actions)
+    private fun finishCopy(actions: List<Action>) {
         back()
         onActionsCopied(actions)
     }

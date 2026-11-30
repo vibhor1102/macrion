@@ -155,6 +155,9 @@ class ConditionCopyViewModel @Inject constructor(
         )
     }
 
+    fun applyReviewedEventChildren(review: Event): Boolean =
+        editionRepository.applyReviewedEventChildren(review)
+
     fun saveCopyConditions(conditionCopies: List<Condition>) {
         conditionCopies.forEach { condition ->
             editionRepository.startConditionEdition(condition)
