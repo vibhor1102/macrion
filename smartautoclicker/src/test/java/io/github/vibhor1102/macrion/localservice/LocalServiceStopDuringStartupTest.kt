@@ -1,14 +1,22 @@
 /* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.localservice
 
+import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
+import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionPhase
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -28,6 +36,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -147,6 +156,68 @@ class LocalServiceStopDuringStartupTest {
             assertEquals(2L, service.getDumbScenarioId())
         } finally {
             service.release()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun notificationPauseCancelsAutoPlayWhileCaptureIsStarting() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val phase = MutableStateFlow(DetectionPhase.PROJECTION_TRANSITION)
+        val scenario = Scenario(Identifier(databaseId = 1L), "Smart", 600)
+        val overlays = mockk<OverlayManager>(relaxed = true) {
+            every { isEmpty() } returns true
+            every { isStackHidden } returns MutableStateFlow(false)
+            every { backStackTopFlow } returns flowOf(null)
+            every { navigateToRoot(any(), any()) } returns true
+        }
+        val smart = mockk<SmartProcessingRepository>(relaxed = true) {
+            every { isFullyStopped() } returns true
+            every { scenarioId } returns MutableStateFlow<Identifier?>(null)
+            every { detectionState } returns flowOf(DetectionState.INACTIVE)
+            every { detectionPhase } returns phase
+        }
+        val dumb = mockk<DumbEngine>(relaxed = true) {
+            every { isRunning } returns MutableStateFlow(false)
+        }
+        val appComponents = mockk<AppComponentsProvider> {
+            every { scenarioActivityComponentName } returns ComponentName(context.packageName, "ScenarioActivity")
+        }
+        val service = LocalService(
+            context = context,
+            overlayManager = overlays,
+            appComponentsProvider = appComponents,
+            settingsRepository = mockk(relaxed = true),
+            smartRepository = mockk(),
+            smartProcessingRepository = smart,
+            dumbEngine = dumb,
+            tutorialRepository = mockk(relaxed = true),
+            debuggingRepository = mockk(relaxed = true),
+            onStart = { _, _, _ -> },
+            onScenarioChanged = { _, _ -> },
+            onScenarioStateChanged = {},
+            onStop = {},
+            onAccessibilityLoss = {},
+        )
+        try {
+            assertTrue(service.launchSmartScenario(Activity.RESULT_OK, Intent(), scenario, autoStart = true))
+            runCurrent()
+            verify { smart.startScreenRecord(Activity.RESULT_OK, any()) }
+
+            context.sendBroadcast(Intent("io.github.vibhor1102.macrion.PAUSE").setPackage(context.packageName))
+            shadowOf(Looper.getMainLooper()).idle()
+            runCurrent()
+            phase.value = DetectionPhase.RECORDING
+            runCurrent()
+            coVerify(exactly = 0) { smart.startDetection(any(), any(), any()) }
+
+            context.sendBroadcast(Intent("io.github.vibhor1102.macrion.PLAY").setPackage(context.packageName))
+            shadowOf(Looper.getMainLooper()).idle()
+            runCurrent()
+            coVerify(exactly = 1) { smart.startDetection(context, false, false) }
+        } finally {
+            service.shutdownForAccessibilityLoss()
             Dispatchers.resetMain()
         }
     }
