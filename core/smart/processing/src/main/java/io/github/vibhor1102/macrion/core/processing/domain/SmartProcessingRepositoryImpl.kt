@@ -55,11 +55,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,7 +76,6 @@ import kotlinx.coroutines.withContext
 import java.io.PrintWriter
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
@@ -102,8 +99,6 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         }
 
 
-    /** Stop the detection automatically after selected delay */
-    private var autoStopJob: Job? = null
     private val detectionSessionLock = Any()
     private var detectionSessionId = 0L
     private var scenarioRevision = 0L
@@ -235,10 +230,10 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         detectorEngine.startScreenRecord(resultCode, data)
     }
 
-    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration?): Boolean {
+    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean): Boolean {
         val request = captureDetectionRequest() ?: return false
         val retained = retainDetectionContent { scenarioRepository.getScenarioContent(request.scenarioId) }
-        return startRetainedDetection(context, request, retained, liveDebugging, generateReport, autoStopDuration)
+        return startRetainedDetection(context, request, retained, liveDebugging, generateReport)
     }
 
     private suspend fun retainDetectionContent(read: suspend () -> ScenarioContent?) =
@@ -254,7 +249,6 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         retained: ConditionImageWrites.Retained<ScenarioContent?>,
         liveDebugging: Boolean,
         generateReport: Boolean,
-        autoStopDuration: Duration?,
     ): Boolean {
         var accepted = false
         try {
@@ -272,7 +266,7 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
                     generateReport = generateReport,
                     onProcessingReleased = { releaseDetectionImages(retained) },
                 )
-                if (accepted) registerDetectionStartLocked(autoStopDuration)
+                if (accepted) detectionSessionId++
                 accepted
             }
         } finally {
@@ -295,42 +289,16 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     private fun isCurrentRequestLocked(request: DetectionRequest): Boolean =
         scenarioRevision == request.scenarioRevision && detectionSessionId == request.detectionSessionId
 
-    private fun registerDetectionStartLocked(autoStopDuration: Duration?) {
-        detectionSessionId++
-        autoStopJob?.cancel()
-        autoStopJob = null
-        scheduleAutoStopLocked(autoStopDuration, detectionSessionId)
-    }
-
-    private fun scheduleAutoStopLocked(duration: Duration?, session: Long) {
-        if (duration == null) return
-        autoStopJob?.cancel()
-        autoStopJob = coroutineScopeIo.launch {
-            delay(duration)
-            synchronized(detectionSessionLock) {
-                if (session == detectionSessionId && isDetectionActive()) {
-                    stopDetectionLocked()
-                }
-            }
-        }
-    }
-
     override fun stopDetection() {
-        synchronized(detectionSessionLock) { stopDetectionLocked() }
-    }
-
-    private fun stopDetectionLocked() {
-        detectionSessionId++
-        detectorEngine.stopDetection()
-        autoStopJob?.cancel()
-        autoStopJob = null
+        synchronized(detectionSessionLock) {
+            detectionSessionId++
+            detectorEngine.stopDetection()
+        }
     }
 
     override fun stopScreenRecord() {
         synchronized(detectionSessionLock) {
             detectionSessionId++
-            autoStopJob?.cancel()
-            autoStopJob = null
             detectorEngine.stopScreenRecord()
             scenarioRevision++
             _scenarioId.value = null
@@ -356,7 +324,7 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
             val elementTry = createTry(scenarioRepository.getCounters(request.scenarioId))
             ScenarioContent(elementTry.scenario, elementTry.screenEvents, elementTry.triggerEvents, elementTry.counters)
         }
-        startRetainedDetection(context, request, retained, liveDebugging = true, generateReport = false, autoStopDuration = null)
+        startRetainedDetection(context, request, retained, liveDebugging = true, generateReport = false)
     }
 
     @SuppressLint("WakelockTimeout")

@@ -104,8 +104,6 @@ class LocalService(
     }
     private val scenarioChangeMutex = Mutex()
     private var isStopping = false
-    /** Updated before the delayed Dumb-engine setup, so external launches always see the active selection. */
-    private var loadedDumbScenarioId: Long? = null
 
     /** Controls the notifications for the foreground service. */
     private val notificationController: ServiceNotificationController by lazy {
@@ -126,7 +124,7 @@ class LocalService(
     }
 
     /** State of this LocalService. */
-    private var state: LocalServiceState = LocalServiceState(isStarted = false, isSmartLoaded = false, sessionId = 0L)
+    private var state: LocalServiceState = LocalServiceState(sessionId = 0L)
     /** True if the overlay is started, false if not. */
     internal val isStarted: Boolean
         get() = state.isStarted
@@ -138,7 +136,7 @@ class LocalService(
         if (state.isSmartLoaded) smartProcessingRepository.getScenarioId()?.databaseId else null
 
     override fun getDumbScenarioId(): Long? =
-        if (state.isStarted && !state.isSmartLoaded) loadedDumbScenarioId else null
+        (state.loadedScenario as? LoadedScenario.Simple)?.scenarioId
 
     override fun isScenarioRunning(): Boolean =
         dumbEngine.isRunning.value || smartProcessingRepository.isDetectionActive()
@@ -249,8 +247,11 @@ class LocalService(
         if (isStopping || !isCleanForFreshLaunch()) return false
 
         val sessionId = ++nextServiceSessionId
-        state = LocalServiceState(isStarted = true, isSmartLoaded = isSmart, sessionId = sessionId)
-        loadedDumbScenarioId = scenarioId.takeUnless { isSmart }
+        // Publish the selection before either engine starts, including during delayed Simple setup.
+        state = LocalServiceState(
+            sessionId = sessionId,
+            loadedScenario = if (isSmart) LoadedScenario.Smart else LoadedScenario.Simple(scenarioId),
+        )
         try {
             onStart(scenarioId, isSmart, notification())
         } catch (cancelled: CancellationException) {
@@ -343,10 +344,9 @@ class LocalService(
         if (isCleanForFreshLaunch()) return true
         isStopping = true
         try {
-            state = state.copy(isStarted = false, isSmartLoaded = false)
+            state = state.copy(loadedScenario = null)
             scenarioSwitcherOpeningJob?.cancel()
             scenarioSwitcherOpeningJob = null
-            loadedDumbScenarioId = null
             onScenarioStateChanged()
 
             startJob?.cancelAndJoin()
@@ -386,12 +386,11 @@ class LocalService(
             smartProcessingRepository.getScenarioId() != null ||
             smartProcessingRepository.isScreenRecordActive() || dumbEngine.isInitialized()
 
-        state = state.copy(isStarted = false, isSmartLoaded = false, sessionId = ++nextServiceSessionId)
+        state = LocalServiceState(sessionId = ++nextServiceSessionId)
         startJob?.cancel()
         startJob = null
         scenarioSwitcherOpeningJob?.cancel()
         scenarioSwitcherOpeningJob = null
-        loadedDumbScenarioId = null
 
         dumbEngine.release()
         overlayManager.closeAll(context)
@@ -612,7 +611,14 @@ internal fun canLaunchFreshScenario(
     !hasSmartScenario && !hasDumbScenario
 
 private data class LocalServiceState(
-    val isStarted: Boolean,
-    val isSmartLoaded: Boolean,
     val sessionId: Long,
-)
+    val loadedScenario: LoadedScenario? = null,
+) {
+    val isStarted: Boolean get() = loadedScenario != null
+    val isSmartLoaded: Boolean get() = loadedScenario == LoadedScenario.Smart
+}
+
+private sealed interface LoadedScenario {
+    data object Smart : LoadedScenario
+    data class Simple(val scenarioId: Long) : LoadedScenario
+}

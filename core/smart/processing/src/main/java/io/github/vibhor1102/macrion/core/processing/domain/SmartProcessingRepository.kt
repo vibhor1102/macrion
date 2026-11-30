@@ -29,7 +29,6 @@ import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionPhase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.time.Duration
 
 /** Handles the smart scenario processing. */
 interface SmartProcessingRepository : Dumpable {
@@ -113,10 +112,9 @@ interface SmartProcessingRepository : Dumpable {
      * @param context the Android context.
      * @param liveDebugging true if the session should generate live debugging events.
      * @param generateReport true if the session should generate a debugging report.
-     * @param autoStopDuration the duration after which the detection will be stopped.
      * @return true if detector setup was accepted; detection begins asynchronously.
      */
-    suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration? = null): Boolean
+    suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean): Boolean
 
     /**
      * Stop the processing for the current [Scenario].

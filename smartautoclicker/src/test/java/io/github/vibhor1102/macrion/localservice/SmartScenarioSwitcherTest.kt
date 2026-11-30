@@ -40,7 +40,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlin.time.Duration
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -226,7 +225,7 @@ private class TestProcessingRepository(initialScenarioId: Identifier) : SmartPro
         return true
     }
     override fun startScreenRecord(resultCode: Int, data: Intent) { startScreenRecordCalls++ }
-    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration?) = true
+    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean) = true
     override fun stopDetection() = Unit
     override fun stopScreenRecord() {
         stopScreenRecordCalls++

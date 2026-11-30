@@ -57,7 +57,7 @@ internal class DetectionIntentCoordinator(
                     !_requestedRunning.value
                 ) _requestedRunning.value = true
 
-                // An event end, auto-stop, or projection failure is authoritative. Do not
+                // An event end or projection failure is authoritative. Do not
                 // restart it merely because the last button tap had requested Play.
                 if (!stopRequested && (next == DetectionPhase.STOPPING ||
                         (next == DetectionPhase.RECORDING &&

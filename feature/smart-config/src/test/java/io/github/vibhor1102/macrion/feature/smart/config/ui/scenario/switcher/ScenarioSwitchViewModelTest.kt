@@ -44,7 +44,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import kotlin.time.Duration
 
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -159,7 +158,7 @@ private class TestProcessingRepository(
     override fun setScenarioId(identifier: Identifier, markAsUsed: Boolean) = Unit
     override suspend fun setScenarioIdAndMarkAsUsed(expectedScenario: Identifier, identifier: Identifier) = true
     override fun startScreenRecord(resultCode: Int, data: Intent) = Unit
-    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, autoStopDuration: Duration?) = true
+    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean) = true
     override fun stopDetection() = Unit
     override fun stopScreenRecord() = Unit
     override suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent) = Unit
