@@ -69,6 +69,32 @@ class ScalingManagerTests {
     }
 
     @Test
+    fun `low quality keeps visible color samples within the scaled display`() {
+        val atOrigin = ScreenCondition.Color(
+            id = Identifier(databaseId = 1), eventId = Identifier(databaseId = 1),
+            name = "Color", threshold = 4, shouldBeDetected = true, priority = 0,
+            color = android.graphics.Color.RED, detectionArea = Rect(0, 0, 1, 1),
+        )
+        val atFarEdge = atOrigin.copy(
+            id = Identifier(databaseId = 2), detectionArea = Rect(1079, 1919, 1080, 1920),
+        )
+        val outside = atOrigin.copy(
+            id = Identifier(databaseId = 3), detectionArea = Rect(1080, 1920, 1081, 1921),
+        )
+
+        val scaledSize = scalingManager.startScaling(
+            400.0, listOf(createTestEvent(1, listOf(atOrigin, atFarEdge, outside))),
+        )
+
+        Assert.assertEquals(Point(225, 400), scaledSize)
+        Assert.assertEquals(Rect(0, 0, 1, 1), scalingManager.getScreenConditionScalingInfo(atOrigin)?.detectionArea)
+        Assert.assertEquals(
+            Rect(224, 399, 225, 400), scalingManager.getScreenConditionScalingInfo(atFarEdge)?.detectionArea,
+        )
+        Assert.assertTrue(checkNotNull(scalingManager.getScreenConditionScalingInfo(outside)).detectionArea.isEmpty)
+    }
+
+    @Test
     fun `low quality preserves a pixel for a valid small template`() {
         val condition = createTestCondition(1, 1, Rect(0, 0, 1, 2), EXACT)
 
@@ -550,7 +576,7 @@ class ScalingManagerTests {
             )
     }
 
-    private fun createTestEvent(id: Long, conditions: List<ScreenCondition.Image>) : ScreenEvent =
+    private fun createTestEvent(id: Long, conditions: List<ScreenCondition>) : ScreenEvent =
         ScreenEvent(
             id = Identifier(databaseId = id),
             conditions = conditions,

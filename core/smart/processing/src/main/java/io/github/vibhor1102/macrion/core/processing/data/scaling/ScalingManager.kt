@@ -20,7 +20,6 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.util.Log
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.base.extensions.ensureMinSize
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
@@ -42,25 +41,15 @@ class ScalingManager @Inject constructor(
 
     internal fun startScaling(quality: Double, screenEvents: List<ScreenEvent>): Point {
         detectionQuality = quality
-
-        val scaledScreenSize = refreshScalingMetrics()
-        refreshScalingData(scaledScreenSize, screenEvents.flatMap { it.conditions })
-
-        return scaledScreenSize
+        return refreshScaling(screenEvents.flatMap { it.conditions })
     }
 
-    internal fun refreshScaling(): Point {
-        val scaledScreenSize = refreshScalingMetrics()
-        refreshScalingData(scaledScreenSize, conditionScalingInfo.values.map { it.screenCondition })
-
-        return scaledScreenSize
-    }
+    internal fun refreshScaling(): Point =
+        refreshScaling(conditionScalingInfo.values.map { it.screenCondition })
 
     internal fun stopScaling() {
         detectionQuality = QUALITY_MAX
-
-        val scaledScreenSize = refreshScalingMetrics()
-        refreshScalingData(scaledScreenSize, emptyList())
+        refreshScaling(emptyList())
     }
 
     internal fun getScreenConditionScalingInfo(imageCondition: ScreenCondition): ScreenConditionScalingInfo? =
@@ -70,38 +59,40 @@ class ScalingManager @Inject constructor(
         result.scaleUp()
 
 
-    private fun refreshScalingMetrics(): Point {
-        val displaySize: Point = displayConfigManager.displayConfig.sizePx
-        val biggestScreenSideSize: Int = max(displaySize.x, displaySize.y)
+    private fun refreshScaling(screenConditions: List<ScreenCondition>): Point {
+        val displaySize = displayConfigManager.displayConfig.sizePx
+        val biggestScreenSideSize = max(displaySize.x, displaySize.y)
 
         scalingRatio =
             if (biggestScreenSideSize <= detectionQuality) 1.0
             else detectionQuality / biggestScreenSideSize
 
         val scaledScreenSize = displaySize.scaleDown()
-
-        Log.i(TAG, "Scaling metrics refreshed: ratio=$scalingRatio, screenSize=$displaySize, " +
-                "scaledScreenSize=$scaledScreenSize")
-
-        return scaledScreenSize
-    }
-
-    private fun refreshScalingData(scaledScreenSize: Point, screenConditions: List<ScreenCondition>) {
+        val displayBounds = displaySize.toArea()
+        val scaledBounds = scaledScreenSize.toArea()
         conditionScalingInfo.clear()
 
-        screenConditions.forEach { screenCondition ->
-            conditionScalingInfo[screenCondition.id] = when (screenCondition) {
-                is ScreenCondition.Color -> screenCondition.toColorScalingInfo(scaledScreenSize)
-                is ScreenCondition.Image -> screenCondition.toImageScalingInfo(scaledScreenSize)
-                is ScreenCondition.Number -> screenCondition.toNumberScalingInfo(scaledScreenSize)
-                is ScreenCondition.Text -> screenCondition.toTextScalingInfo(scaledScreenSize)
+        screenConditions.forEach { condition ->
+            conditionScalingInfo[condition.id] = when (condition) {
+                is ScreenCondition.Color -> ScreenConditionScalingInfo.Color(
+                    condition, condition.detectionArea.scaleDownWithin(displayBounds, scaledBounds),
+                )
+                is ScreenCondition.Image -> condition.toImageScalingInfo(scaledBounds)
+                is ScreenCondition.Number -> ScreenConditionScalingInfo.Number(
+                    condition, condition.detectionArea.scaleDownWithin(displayBounds, scaledBounds),
+                )
+                is ScreenCondition.Text -> ScreenConditionScalingInfo.Text(
+                    condition, condition.detectionArea.scaleDownWithin(displayBounds, scaledBounds),
+                )
             }
         }
 
-        Log.i(TAG, "Scaling data refresh for ${screenConditions.size} conditions")
+        Log.i(TAG, "Scaling refreshed for ${screenConditions.size} conditions: ratio=$scalingRatio, " +
+            "screenSize=$displaySize, scaledScreenSize=$scaledScreenSize")
+        return scaledScreenSize
     }
 
-    private fun ScreenCondition.Image.toImageScalingInfo(scaledScreenSize: Point): ScreenConditionScalingInfo.Image {
+    private fun ScreenCondition.Image.toImageScalingInfo(bounds: Rect): ScreenConditionScalingInfo.Image {
         val scaledArea = area.scaleDown()
         // A valid template must still have pixels when the user lowers detection quality.
         val scaledImageArea = if (!area.isEmpty && scaledArea.isEmpty) {
@@ -112,8 +103,6 @@ class ScalingManager @Inject constructor(
                 max(scaledArea.bottom, scaledArea.top + 1),
             )
         } else scaledArea
-        val bounds = scaledScreenSize.toArea()
-
         return ScreenConditionScalingInfo.Image(
             screenCondition = this,
             imageArea = scaledImageArea,
@@ -127,32 +116,15 @@ class ScalingManager @Inject constructor(
         )
     }
 
-    private fun ScreenCondition.Color.toColorScalingInfo(scaledScreenSize: Point): ScreenConditionScalingInfo.Color =
-        ScreenConditionScalingInfo.Color(
-            screenCondition = this,
-            detectionArea = detectionArea
-                .scaleDown()
-                .coerceIn(bounds = scaledScreenSize.toArea())
-                .ensureMinSize()
-        )
+    private fun Rect.scaleDownWithin(displayBounds: Rect, scaledBounds: Rect): Rect {
+        val scaled = scaleDown().coerceIn(scaledBounds)
+        if (!scaled.isEmpty || isEmpty || scaledBounds.isEmpty || !Rect.intersects(this, displayBounds)) return scaled
 
-    private fun ScreenCondition.Text.toTextScalingInfo(scaledScreenSize: Point): ScreenConditionScalingInfo.Text =
-        ScreenConditionScalingInfo.Text(
-            screenCondition = this,
-            detectionArea = detectionArea
-                .scaleDown()
-                .coerceIn(bounds = scaledScreenSize.toArea())
-                .ensureMinSize()
-        )
-
-    private fun ScreenCondition.Number.toNumberScalingInfo(scaledScreenSize: Point): ScreenConditionScalingInfo.Number =
-        ScreenConditionScalingInfo.Number(
-            screenCondition = this,
-            detectionArea = detectionArea
-                .scaleDown()
-                .coerceIn(bounds = scaledScreenSize.toArea())
-                .ensureMinSize()
-        )
+        // Rounding can erase a small valid region or move its origin to the far screen edge.
+        val left = scaled.left.coerceAtMost(scaledBounds.right - 1)
+        val top = scaled.top.coerceAtMost(scaledBounds.bottom - 1)
+        return Rect(left, top, max(scaled.right, left + 1), max(scaled.bottom, top + 1))
+    }
 
     private fun Point.scaleDown(): Point = scale(scalingRatio)
     private fun Point.scaleUp(): Point = scale(scalingRatio.inverseScalingRatio())
