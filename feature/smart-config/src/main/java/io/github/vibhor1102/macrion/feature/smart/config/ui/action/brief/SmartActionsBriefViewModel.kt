@@ -19,6 +19,8 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 
 import android.content.Context
 import android.graphics.Bitmap
+import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -60,7 +62,6 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepositor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.availability.IsActionCopyAvailableUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.selection.ActionTypeChoice
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.UiAction
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.getIconRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.toUiAction
 
@@ -84,7 +85,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-import java.util.Collections
 import javax.inject.Inject
 
 
@@ -311,30 +311,10 @@ class SmartActionsBriefViewModel @Inject constructor(
         return pending || detecting
     }
 
-    fun swapActions(i: Int, j: Int) {
-        if (i == j) return
-
-        val actions = editionRepository.editionState.getEditedEventActions<Action>()?.toMutableList() ?: return
-        if (actions.size <= 1 || i !in actions.indices || j !in actions.indices) return
-
-        Collections.swap(actions, i, j)
-        editionRepository.updateActionsOrder(actions)
+    fun updateActionOrder(order: List<Identifier>) {
+        val current = editionRepository.editionState.getEditedEventActions<Action>() ?: return
+        current.reorderedByIds(order)?.let(editionRepository::updateActionsOrder)
     }
-
-    fun moveAction(from: Int, to: Int) {
-        if (from == to) return
-
-        val actions = editionRepository.editionState.getEditedEventActions<Action>()?.toMutableList() ?: return
-        if (actions.size <= 1 || from !in actions.indices || to !in actions.indices) return
-
-        val movedAction = actions.removeAt(from)
-        actions.add(to, movedAction)
-
-        editionRepository.updateActionsOrder(actions)
-    }
-
-    fun updateActionOrder(actionsBrief: List<ItemBrief>) =
-        editionRepository.updateActionsOrder(actionsBrief.map { brief -> (brief.data as UiAction).action })
 
     fun deleteAction(index: Int) {
         val actions = editionRepository.editionState.getEditedEventActions<Action>()?.toMutableList() ?: return

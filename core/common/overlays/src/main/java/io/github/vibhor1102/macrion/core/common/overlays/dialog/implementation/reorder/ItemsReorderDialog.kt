@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.core.common.overlays.R
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayMessageDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -61,7 +62,7 @@ class ItemsReorderDialog(
     @StringRes private val titleRes: Int,
     private val itemsFlow: Flow<List<ItemBrief>>,
     private val itemDescriptor: (ItemBrief) -> ReorderItemDescriptor,
-    private val onSaveOrder: (List<ItemBrief>) -> Unit,
+    private val onSaveOrder: (List<Identifier>) -> Unit,
 ) : OverlayDialog(theme) {
 
     // The overlay controller survives rotation; its composition does not.
@@ -81,6 +82,7 @@ class ItemsReorderDialog(
     }
 
     internal fun moveItem(from: Int, to: Int) {
+        if (from == to || from !in displayedItems.indices || to !in displayedItems.indices) return
         displayedItems = displayedItems.toMutableList().apply { add(to, removeAt(from)) }
     }
 
@@ -113,7 +115,7 @@ class ItemsReorderDialog(
         }
 
         val onSave = {
-            onSaveOrder(displayedItems)
+            onSaveOrder(displayedItems.map { it.id })
             back()
         }
 

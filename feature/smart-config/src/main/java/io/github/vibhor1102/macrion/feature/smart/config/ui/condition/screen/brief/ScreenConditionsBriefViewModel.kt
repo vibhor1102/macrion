@@ -25,6 +25,8 @@ import androidx.annotation.ColorInt
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
@@ -48,7 +50,6 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepositor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiScreenCondition
 
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -66,7 +67,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-import java.util.Collections
 import javax.inject.Inject
 
 
@@ -155,26 +155,10 @@ class ScreenConditionsBriefViewModel @Inject constructor(
         }
     }
 
-    fun swapConditions(i: Int, j: Int) {
-        if (i == j) return
-
-        val imageConditions = editionRepository.editionState.getEditedEventConditions<ScreenCondition>()?.toMutableList() ?: return
-        if (imageConditions.isEmpty() || i !in imageConditions.indices || j !in imageConditions.indices) return
-
-        Collections.swap(imageConditions, i, j)
-        editionRepository.updateScreenConditionsOrder(imageConditions)
+    fun updateConditionsOrder(order: List<Identifier>) {
+        val current = editionRepository.editionState.getEditedEventConditions<ScreenCondition>() ?: return
+        current.reorderedByIds(order)?.let(editionRepository::updateScreenConditionsOrder)
     }
-
-    fun moveConditions(from: Int, to: Int) {
-        val imageConditions = editionRepository.editionState.getEditedEventConditions<ScreenCondition>()?.toMutableList() ?: return
-        val movedAction = imageConditions.removeAt(from)
-        imageConditions.add(to, movedAction)
-
-        editionRepository.updateScreenConditionsOrder(imageConditions)
-    }
-
-    fun updateConditionsOrder(conditionsBrief: List<ItemBrief>) =
-        editionRepository.updateScreenConditionsOrder(conditionsBrief.map { brief -> (brief.data as UiScreenCondition).condition })
 
     fun createColorCondition(context: Context, position: PointF, @ColorInt color: Int, completed: (ScreenCondition.Color) -> Unit) {
          viewModelScope.launch(Dispatchers.IO) {

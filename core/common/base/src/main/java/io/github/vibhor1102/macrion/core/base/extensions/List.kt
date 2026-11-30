@@ -16,8 +16,17 @@
  */
 package io.github.vibhor1102.macrion.core.base.extensions
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.base.interfaces.Identifiable
 import kotlin.math.min
 
 /** Returns a new list stripped from all element with index equals or over [toIndex]. */
 fun <T> List<T>.trim(toIndex: Int): List<T> =
     subList(0, min(size, toIndex))
+
+/** Reorder current values only if the requested order contains every current ID exactly once. */
+fun <T : Identifiable> List<T>.reorderedByIds(order: List<Identifier>): List<T>? {
+    if (order.size != size) return null
+    val remaining = associateByTo(mutableMapOf()) { it.id }
+    return order.map { id -> remaining.remove(id) ?: return null }
+}

@@ -18,6 +18,8 @@ package io.github.vibhor1102.macrion.feature.dumb.config.ui.brief
 
 import android.content.Context
 import android.graphics.Point
+import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 import androidx.core.graphics.toPoint
 
@@ -57,7 +59,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-import java.util.Collections
 import javax.inject.Inject
 
 
@@ -202,7 +203,7 @@ class DumbScenarioBriefViewModel @Inject constructor(
         return dumbEditionRepository.combineActionWithNew(action, newSwipe)
     }
 
-    fun saveCombination(split: DumbAction.DumbSplitAction, sourceIds: Set<io.github.vibhor1102.macrion.core.base.identifier.Identifier>) =
+    fun saveCombination(split: DumbAction.DumbSplitAction, sourceIds: Set<Identifier>) =
         dumbEditionRepository.saveCombination(split, sourceIds)
 
     fun combineWithNewClick(action: DumbAction): DumbAction.DumbSplitAction? =
@@ -285,26 +286,10 @@ class DumbScenarioBriefViewModel @Inject constructor(
         } else if (move.handle.sourceChildIndex == null) moveTouch(this) else null
     }
 
-    fun swapDumbActions(i: Int, j: Int) {
-        if (i == j) return
-
-        val actions = dumbEditionRepository.editedDumbScenario.value?.dumbActions?.toMutableList() ?: return
-        if (actions.isEmpty() || i !in actions.indices || j !in actions.indices) return
-
-        Collections.swap(actions, i, j)
-        dumbEditionRepository.updateDumbActions(actions)
+    fun updateDumbActionsOrder(order: List<Identifier>) {
+        val current = dumbEditionRepository.editedDumbScenario.value?.dumbActions ?: return
+        current.reorderedByIds(order)?.let(dumbEditionRepository::updateDumbActions)
     }
-
-    fun moveDumbAction(from: Int, to: Int) {
-        val actions = dumbEditionRepository.editedDumbScenario.value?.dumbActions?.toMutableList() ?: return
-        val movedAction = actions.removeAt(from)
-        actions.add(to, movedAction)
-
-        dumbEditionRepository.updateDumbActions(actions)
-    }
-
-    fun updateDumbActionsOrder(actionsBrief: List<ItemBrief>) =
-        dumbEditionRepository.updateDumbActions(actionsBrief.map { brief -> (brief.data as DumbActionDetails).action })
 
     fun deleteDumbAction(index: Int) {
         val actions = dumbEditionRepository.editedDumbScenario.value?.dumbActions ?: return

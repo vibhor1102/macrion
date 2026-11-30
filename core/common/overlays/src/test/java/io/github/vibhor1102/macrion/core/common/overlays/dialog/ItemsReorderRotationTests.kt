@@ -32,7 +32,7 @@ class ItemsReorderRotationTests {
         val original = listOf("first", "second", "third").mapIndexed { index, label ->
             ItemBrief(Identifier(databaseId = index + 1L), label)
         }
-        val saved = mutableListOf<List<ItemBrief>>()
+        val saved = mutableListOf<List<Identifier>>()
         val dialog = ItemsReorderDialog(
             theme = io.github.vibhor1102.macrion.core.ui.R.style.AppTheme,
             titleRes = io.github.vibhor1102.macrion.core.common.overlays.R.string.dialog_reorder_empty,
@@ -49,6 +49,7 @@ class ItemsReorderRotationTests {
             // The rule advances Compose's clock and drains layout/recomposition work.
             // A wall-clock deadline with manual Choreographer pumping races this work in CI.
             compose.runOnIdle {
+                dialog.moveItem(0, original.size)
                 assertEquals(original, dialog.displayedItems)
                 assertFalse(dialog.hasUnsavedChanges)
                 dialog.moveItem(0, 2)
