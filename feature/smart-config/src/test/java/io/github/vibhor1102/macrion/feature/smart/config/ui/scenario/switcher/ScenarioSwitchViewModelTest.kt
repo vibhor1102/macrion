@@ -149,7 +149,6 @@ private class TestProcessingRepository(
     override val detectionStopSequence = MutableStateFlow(0L)
     override val needsEntireScreenCapture = MutableStateFlow(false)
     override val screenshotRateLimitError: Flow<Int> = emptyFlow()
-    override fun getScenarioId() = scenarioId.value
     override fun isRunning() = false
     override fun isDetectionActive() = false
     override fun isScreenRecordActive() = false

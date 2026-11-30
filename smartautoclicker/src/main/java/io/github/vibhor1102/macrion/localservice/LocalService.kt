@@ -124,7 +124,7 @@ class LocalService(
     }
 
     /** State of this LocalService. */
-    private var state: LocalServiceState = LocalServiceState(sessionId = 0L)
+    @Volatile private var state: LocalServiceState = LocalServiceState(sessionId = 0L)
     /** True if the overlay is started, false if not. */
     internal val isStarted: Boolean
         get() = state.isStarted
@@ -133,7 +133,7 @@ class LocalService(
         state.isStarted && state.isSmartLoaded && smartProcessingRepository.isScreenRecordActive()
 
     override fun getSmartScenarioId(): Long? =
-        if (state.isSmartLoaded) smartProcessingRepository.getScenarioId()?.databaseId else null
+        if (state.isSmartLoaded) smartProcessingRepository.scenarioId.value?.databaseId else null
 
     override fun getDumbScenarioId(): Long? =
         (state.loadedScenario as? LoadedScenario.Simple)?.scenarioId
@@ -281,13 +281,18 @@ class LocalService(
             isServiceStarted = state.isStarted,
             isOverlayStackEmpty = overlayManager.isEmpty(),
             isScreenRecordActive = !smartProcessingRepository.isFullyStopped(),
-            hasSmartScenario = smartProcessingRepository.getScenarioId() != null,
+            hasSmartScenario = smartProcessingRepository.scenarioId.value != null,
             hasDumbScenario = dumbEngine.isInitialized(),
         )
 
     override fun stopScenario() {
         CrashDiagnostics.record(CrashDiagnostics.Event.SCENARIO_STOP_REQUESTED)
-        serviceScope.launch { scenarioChangeMutex.withLock { stopAndWait() } }
+        val sessionId = state.sessionId
+        serviceScope.launch {
+            scenarioChangeMutex.withLock {
+                if (state.sessionId == sessionId) stopAndWait()
+            }
+        }
     }
 
     private fun stopFailedStartup(sessionId: Long) {
@@ -299,8 +304,10 @@ class LocalService(
     }
 
     private fun stopScenarioAndOpenHome() {
+        val sessionId = state.sessionId
         serviceScope.launch {
             scenarioChangeMutex.withLock {
+                if (state.sessionId != sessionId) return@withLock
                 stopAndWait()
                 context.startActivity(Intent().apply {
                     component = appComponentsProvider.scenarioActivityComponentName
@@ -383,7 +390,7 @@ class LocalService(
      */
     override fun shutdownForAccessibilityLoss() {
         val hadSession = state.isStarted || !overlayManager.isEmpty() ||
-            smartProcessingRepository.getScenarioId() != null ||
+            smartProcessingRepository.scenarioId.value != null ||
             smartProcessingRepository.isScreenRecordActive() || dumbEngine.isInitialized()
 
         state = LocalServiceState(sessionId = ++nextServiceSessionId)
@@ -526,7 +533,7 @@ class LocalService(
                 }
             }
             if (pausedState != DetectionState.RECORDING) return@launch
-            if (!state.isStarted || !state.isSmartLoaded || smartProcessingRepository.getScenarioId() == null) return@launch
+            if (!state.isStarted || !state.isSmartLoaded || smartProcessingRepository.scenarioId.value == null) return@launch
 
             openScenarioSwitcher()
         }.also { openingJob ->
@@ -540,7 +547,7 @@ class LocalService(
 
     private fun openScenarioSwitcher() {
         if (!state.isStarted || !state.isSmartLoaded) return
-        if (smartProcessingRepository.getScenarioId() == null) return
+        if (smartProcessingRepository.scenarioId.value == null) return
         if (overlayManager.isRequestingNotificationPermission() ||
             overlayManager.getBackStackTop() is ScenarioSwitchDialog
         ) return

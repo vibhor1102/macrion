@@ -43,7 +43,7 @@ class LocalServiceStopDuringStartupTest {
         every { overlays.backStackTopFlow } returns flowOf(null)
         val smart = mockk<SmartProcessingRepository>(relaxed = true)
         every { smart.isFullyStopped() } returns true
-        every { smart.getScenarioId() } returns null
+        every { smart.scenarioId } returns MutableStateFlow<Identifier?>(null)
         every { smart.detectionState } returns flowOf(DetectionState.INACTIVE)
         val dumb = mockk<DumbEngine>(relaxed = true)
         every { dumb.isRunning } returns MutableStateFlow(false)
@@ -102,4 +102,53 @@ class LocalServiceStopDuringStartupTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun aQueuedStopCannotCloseTheScenarioThatReplacesItsTarget() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val overlays = mockk<OverlayManager>(relaxed = true)
+        every { overlays.isEmpty() } returns true
+        every { overlays.isStackHidden } returns MutableStateFlow(false)
+        every { overlays.backStackTopFlow } returns flowOf(null)
+        val smart = mockk<SmartProcessingRepository>(relaxed = true)
+        every { smart.isFullyStopped() } returns true
+        every { smart.scenarioId } returns MutableStateFlow<Identifier?>(null)
+        every { smart.detectionState } returns flowOf(DetectionState.INACTIVE)
+        val dumb = mockk<DumbEngine>(relaxed = true)
+        every { dumb.isRunning } returns MutableStateFlow(false)
+        val first = mockk<DumbScenario>()
+        val replacement = mockk<DumbScenario>()
+        every { first.id } returns Identifier(databaseId = 1L)
+        every { replacement.id } returns Identifier(databaseId = 2L)
+        var stopped = 0
+        val service = LocalService(
+            context = ApplicationProvider.getApplicationContext<Application>(),
+            overlayManager = overlays,
+            appComponentsProvider = mockk(),
+            settingsRepository = mockk(),
+            smartRepository = mockk(),
+            smartProcessingRepository = smart,
+            dumbEngine = dumb,
+            tutorialRepository = mockk(),
+            debuggingRepository = mockk(),
+            onStart = { _, _, _ -> },
+            onScenarioChanged = { _, _ -> },
+            onScenarioStateChanged = {},
+            onStop = { stopped++ },
+            onAccessibilityLoss = {},
+        )
+        try {
+            assertTrue(service.launchDumbScenario(first))
+            service.replaceDumbScenario(replacement)
+            service.stopScenario()
+            runCurrent()
+
+            assertEquals(1, stopped)
+            assertEquals(2L, service.getDumbScenarioId())
+        } finally {
+            service.release()
+            Dispatchers.resetMain()
+        }
+    }
+
 }

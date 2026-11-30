@@ -204,7 +204,6 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         true
     }
 
-    override fun getScenarioId(): Identifier? = _scenarioId.value
 
     override fun isRunning(): Boolean =
         detectorEngine.state.value == DetectorState.DETECTING

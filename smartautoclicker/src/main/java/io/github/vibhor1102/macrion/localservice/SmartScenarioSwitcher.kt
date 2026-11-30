@@ -43,7 +43,7 @@ internal class SmartScenarioSwitcher(
             }
             validatePausedRecordingState()?.let { return@transitionLock it }
 
-            val currentScenarioId = smartProcessingRepository.getScenarioId()
+            val currentScenarioId = smartProcessingRepository.scenarioId.value
                 ?: return@transitionLock ScenarioSwitchResult.InvalidProcessingState
 
             if (currentScenarioId == scenario.id) {

@@ -56,9 +56,6 @@ interface SmartProcessingRepository : Dumpable {
     val screenshotRateLimitError: Flow<Int>
 
 
-    /** @return the unique identifier of the scenario that will be/is processed. */
-    fun getScenarioId(): Identifier?
-
     /** @return true if the processing is currently running ([DetectionState.DETECTING]), false if not. */
     fun isRunning(): Boolean
 

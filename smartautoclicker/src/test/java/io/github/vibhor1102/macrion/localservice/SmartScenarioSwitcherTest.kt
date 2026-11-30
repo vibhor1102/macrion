@@ -139,7 +139,7 @@ class SmartScenarioSwitcherTest {
 
         assertEquals(ScenarioSwitchResult.ProjectionUnavailable, switcher.switchTo(targetScenario))
         assertEquals(emptyList<Identifier>(), processingRepository.markedAsUsed)
-        assertEquals(currentScenarioId, processingRepository.getScenarioId())
+        assertEquals(currentScenarioId, processingRepository.scenarioId.value)
     }
 
     @Test
@@ -147,7 +147,7 @@ class SmartScenarioSwitcherTest {
         processingRepository.onMarkAsUsed = { throw IllegalStateException("database") }
 
         assertEquals(ScenarioSwitchResult.PersistenceFailure, switcher.switchTo(targetScenario))
-        assertEquals(currentScenarioId, processingRepository.getScenarioId())
+        assertEquals(currentScenarioId, processingRepository.scenarioId.value)
         assertEquals(emptyList<Scenario>(), changedScenarios)
     }
 
@@ -159,7 +159,7 @@ class SmartScenarioSwitcherTest {
         }
 
         assertEquals(ScenarioSwitchResult.Success, switcher.switchTo(targetScenario))
-        assertEquals(null, processingRepository.getScenarioId())
+        assertEquals(null, processingRepository.scenarioId.value)
         assertEquals(emptyList<Scenario>(), changedScenarios)
     }
 
@@ -172,7 +172,7 @@ class SmartScenarioSwitcherTest {
 
         assertEquals(ScenarioSwitchResult.ServiceUnavailable, switcher.switchTo(targetScenario))
         assertEquals(emptyList<Identifier>(), processingRepository.markedAsUsed)
-        assertEquals(currentScenarioId, processingRepository.getScenarioId())
+        assertEquals(currentScenarioId, processingRepository.scenarioId.value)
     }
 
     @Test
@@ -180,7 +180,7 @@ class SmartScenarioSwitcherTest {
         onScenarioChanged = { throw IllegalStateException("notification") }
 
         assertEquals(ScenarioSwitchResult.Success, switcher.switchTo(targetScenario))
-        assertEquals(targetScenario.id, processingRepository.getScenarioId())
+        assertEquals(targetScenario.id, processingRepository.scenarioId.value)
     }
 
     private fun scenario(id: Long, name: String) = Scenario(
@@ -206,7 +206,6 @@ private class TestProcessingRepository(initialScenarioId: Identifier) : SmartPro
     override val needsEntireScreenCapture = MutableStateFlow(false)
     override val screenshotRateLimitError: Flow<Int> = emptyFlow()
 
-    override fun getScenarioId() = scenarioIdValue.value
     override fun isRunning() = detectionStateValue.value == DetectionState.DETECTING
     override fun isDetectionActive() = isRunning()
     override fun isScreenRecordActive() = true

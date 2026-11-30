@@ -92,7 +92,7 @@ class SmartAutoClickerService : AccessibilityService() {
         // A previous accessibility-service instance can disappear while the application process (and therefore its
         // singleton engines) survives. Never publish a fresh LocalService on top of that stale session.
         if (localServiceConnection.getLocalService() == null &&
-            (!overlayManager.isEmpty() || smartProcessingRepository.getScenarioId() != null ||
+            (!overlayManager.isEmpty() || smartProcessingRepository.scenarioId.value != null ||
                 !smartProcessingRepository.isFullyStopped() || dumbEngine.isInitialized())
         ) {
             Log.w(TAG, "Resetting stale scenario state after accessibility service reconnect")

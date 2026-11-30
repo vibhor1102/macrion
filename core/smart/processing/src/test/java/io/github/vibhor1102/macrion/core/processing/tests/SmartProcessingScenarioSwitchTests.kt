@@ -120,9 +120,9 @@ class SmartProcessingScenarioSwitchTests {
 
         val pending = async { repository.setScenarioIdAndMarkAsUsed(old, target) }
         started.await()
-        assertEquals(target, repository.getScenarioId())
+        assertEquals(target, repository.scenarioId.value)
         repository.stopScreenRecord()
-        assertNull(repository.getScenarioId())
+        assertNull(repository.scenarioId.value)
 
         // A new recording can select the same original ID before the old write returns.
         repository.setScenarioId(old)
@@ -130,7 +130,7 @@ class SmartProcessingScenarioSwitchTests {
         releaseWrite.complete(Unit)
 
         assertTrue(pending.await())
-        assertEquals(old, repository.getScenarioId())
+        assertEquals(old, repository.scenarioId.value)
         coVerify(exactly = 1) { writes.markAsUsed(target) }
     }
 
@@ -147,7 +147,7 @@ class SmartProcessingScenarioSwitchTests {
         repository.setScenarioId(old)
 
         assertFalse(repository.setScenarioIdAndMarkAsUsed(old, target))
-        assertEquals(old, repository.getScenarioId())
+        assertEquals(old, repository.scenarioId.value)
         coVerify(exactly = 0) { scenarios.markAsUsed(any()) }
     }
 
@@ -165,7 +165,7 @@ class SmartProcessingScenarioSwitchTests {
         testScheduler.runCurrent()
 
         coVerify(exactly = 1) { scenarios.markAsUsed(selected) }
-        assertEquals(selected, repository.getScenarioId())
+        assertEquals(selected, repository.scenarioId.value)
     }
 
     @Test
@@ -216,6 +216,6 @@ class SmartProcessingScenarioSwitchTests {
         val error = runCatching { repository.setScenarioIdAndMarkAsUsed(old, target) }.exceptionOrNull()
         assertTrue(error is IllegalStateException)
         assertEquals(failure.message, error?.message)
-        assertEquals(old, repository.getScenarioId())
+        assertEquals(old, repository.scenarioId.value)
     }
 }
