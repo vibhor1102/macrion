@@ -113,7 +113,7 @@ class LocalServiceStopDuringStartupTest {
     }
 
     @Test
-    fun aQueuedStopCannotCloseTheScenarioThatReplacesItsTarget() = runTest {
+    fun queuedPlaybackAndStopCannotAffectAReplacementSession() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val overlays = mockk<OverlayManager>(relaxed = true)
         every { overlays.isEmpty() } returns true
@@ -149,11 +149,13 @@ class LocalServiceStopDuringStartupTest {
         try {
             assertTrue(service.launchDumbScenario(first))
             service.replaceDumbScenario(replacement)
+            service.runCurrentScenario()
             service.stopScenario()
             runCurrent()
 
             assertEquals(1, stopped)
             assertEquals(2L, service.getDumbScenarioId())
+            verify(exactly = 0) { dumb.startDumbScenario() }
         } finally {
             service.release()
             Dispatchers.resetMain()

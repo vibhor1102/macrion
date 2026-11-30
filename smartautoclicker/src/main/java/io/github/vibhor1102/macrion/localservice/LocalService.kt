@@ -413,7 +413,9 @@ class LocalService(
     }
 
     private fun play() {
+        val sessionId = state.sessionId
         serviceScope.launch {
+            if (state.sessionId != sessionId || !state.isStarted) return@launch
             if (state.isSmartLoaded && !smartProcessingRepository.isDetectionActive()) {
                 startSmartScenario()
             } else if (!state.isSmartLoaded && !dumbEngine.isRunning.value) {
@@ -428,7 +430,9 @@ class LocalService(
      * a running session or UI containing unsaved user changes.
      */
     override fun runCurrentScenario() {
+        val sessionId = state.sessionId
         serviceScope.launch {
+            if (state.sessionId != sessionId) return@launch
             if (!canRunCurrentScenario(
                     isLoaded = state.isStarted,
                     isRunning = isScenarioRunning(),
