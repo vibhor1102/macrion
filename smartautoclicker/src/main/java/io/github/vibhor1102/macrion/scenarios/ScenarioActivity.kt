@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.scenarios
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -44,6 +45,7 @@ import io.github.vibhor1102.macrion.scenarios.list.ScenarioListHost
 import io.github.vibhor1102.macrion.scenarios.list.ScenarioListViewModel
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.core.display.recorder.MediaProjectionRequest
+import io.github.vibhor1102.macrion.core.display.recorder.ProjectionTargetResolution
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.ui.errors.createNoMediaProjectionDialog
@@ -132,10 +134,20 @@ class ScenarioActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 scenarioViewModel.projectionGrant.filterNotNull().collect { grant ->
-                    val scenario = scenarioViewModel.getSmartScenario(grant.target)
-                    if (!scenarioViewModel.consumeProjectionGrant(grant)) return@collect
+                    val result = scenarioViewModel.resolveProjectionGrant(grant)
+                    if (result == ProjectionTargetResolution.Superseded) return@collect
+
                     clearProjectionRequest()
-                    if (scenario != null) launchSmartScenario(grant.resultCode, grant.data, scenario)
+                    when (result) {
+                        is ProjectionTargetResolution.Resolved ->
+                            launchSmartScenario(grant.resultCode, grant.data, result.target)
+                        is ProjectionTargetResolution.Failed -> {
+                            Log.w("ScenarioActivity", "Could not load the selected scenario", result.error)
+                            showScreenSharingNotStartedToast()
+                        }
+                        ProjectionTargetResolution.Missing -> showScreenSharingNotStartedToast()
+                        ProjectionTargetResolution.Superseded -> Unit
+                    }
                 }
             }
         }

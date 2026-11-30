@@ -19,9 +19,11 @@ package io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.lifecycle.ViewModel
 
 import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
+import io.github.vibhor1102.macrion.core.display.recorder.ProjectionTargetResolution
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
@@ -76,9 +78,17 @@ class QSTileLauncherViewModel @Inject constructor(
     }
 
     internal suspend fun launchGrantedScenario(grant: PendingProjectionGrant.Grant<Long>): Boolean {
-        val scenario = withContext(ioDispatcher) { smartRepository.getScenario(grant.target) }
-        if (!pendingProjection.consume(grant)) return false
-        if (scenario != null) qsTileRepository.launchSmartScenario(grant.resultCode, grant.data, scenario)
+        val result = pendingProjection.resolveAndConsume(grant) { id ->
+            withContext(ioDispatcher) { smartRepository.getScenario(id) }
+        }
+        when (result) {
+            is ProjectionTargetResolution.Resolved ->
+                qsTileRepository.launchSmartScenario(grant.resultCode, grant.data, result.target)
+            is ProjectionTargetResolution.Failed ->
+                Log.w("QSTileLauncherViewModel", "Could not load the selected scenario", result.error)
+            ProjectionTargetResolution.Missing -> Unit
+            ProjectionTargetResolution.Superseded -> return false
+        }
         return true
     }
 

@@ -114,10 +114,8 @@ class ScenarioViewModel @Inject constructor(
         pendingProjection.record(scenarioId, resultCode, data)
     }
 
-    internal fun consumeProjectionGrant(grant: PendingProjectionGrant.Grant<Long>): Boolean =
-        pendingProjection.consume(grant)
-
-    suspend fun getSmartScenario(id: Long): Scenario? = scenarioRepository.getScenario(id)
+    internal suspend fun resolveProjectionGrant(grant: PendingProjectionGrant.Grant<Long>) =
+        pendingProjection.resolveAndConsume(grant, scenarioRepository::getScenario)
 
     fun isEntireScreenCaptureForced(): Boolean =
         settingsRepository.isEntireScreenCaptureForced()

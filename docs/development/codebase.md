@@ -21,6 +21,8 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 
 The scenario list retains the selected scenario while Android permissions and accessibility troubleshooting are pending. The recreated Activity reads the current step from the ViewModel. A completed launch is consumed once, and permission callbacks can only advance the request that registered them. [Scenario launch state](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/scenarios/viewmodel/ScenarioViewModel.kt)
 
+Home and the Quick Settings launcher resolve the selected scenario while the capture grant is pending. Activity cancellation leaves the grant for the recreated screen. A missing scenario or lookup error clears the current grant so the user can retry. [Screen capture grant](../../core/common/display/src/main/java/io/github/vibhor1102/macrion/core/display/recorder/PendingProjectionGrant.kt)
+
 Copying a saved Smart scenario reads the source and writes the copy in the same Room transaction. Both scenarios can reference the same condition image. The transaction ensures a concurrent source deletion sees the copy's reference, or the copy sees that the source is already gone. [Scenario data source](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioDataSource.kt)
 
 Toolbar auto-hide reads its enabled flag and delay from one preference snapshot. Choosing a delay writes both values together. Selecting Never disables auto-hide and keeps the previous delay for the toolbar toggle. [Settings data source](../../core/common/settings/src/main/java/io/github/vibhor1102/macrion/core/settings/engine/data/SettingsDataSource.kt)
