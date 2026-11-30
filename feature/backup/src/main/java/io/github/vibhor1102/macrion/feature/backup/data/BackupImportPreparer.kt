@@ -17,7 +17,7 @@ import java.util.UUID
 @OptIn(ExperimentalSerializationApi::class)
 internal class BackupImportPreparer(private val cacheDir: File, private val resolver: ContentResolver) {
     suspend fun prepare(uri: Uri): BackupImportPlan {
-        val directory = File(cacheDir, "backup-review-${UUID.randomUUID()}")
+        val directory = File(cacheDir, "$BACKUP_REVIEW_PREFIX${UUID.randomUUID()}")
         try {
             return withContext(Dispatchers.IO) {
                 check(directory.mkdirs())

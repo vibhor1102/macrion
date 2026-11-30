@@ -22,31 +22,34 @@ import android.net.Uri
 import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
-import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
-import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPreparer
+import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveRestorer
+import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveWriter
 
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveWriter
-import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveRestorer
-import io.github.vibhor1102.macrion.feature.backup.data.BackupExportPlan
-import io.github.vibhor1102.macrion.feature.backup.data.BackupProgress
 import io.github.vibhor1102.macrion.feature.backup.data.BackupError
+import io.github.vibhor1102.macrion.feature.backup.data.BackupExportPlan
+import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
+import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPreparer
+import io.github.vibhor1102.macrion.feature.backup.data.BackupProgress
 import io.github.vibhor1102.macrion.feature.backup.data.KlickrCompatibilityProjector
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
+import io.github.vibhor1102.macrion.feature.backup.data.clearAbandonedBackupCache
 import io.github.vibhor1102.macrion.feature.backup.data.smart.exportedConditionImagePaths
 import dagger.hilt.android.qualifiers.ApplicationContext
 
-import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -74,7 +77,15 @@ class BackupRepository @Inject constructor(
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    internal suspend fun prepareScenarioImport(uri: Uri): BackupImportPlan = importPreparer.prepare(uri)
+    // One cleanup per process, before any operation can create a new cache file.
+    private val abandonedCacheCleanup = cleanupScope.async(start = CoroutineStart.LAZY) {
+        clearAbandonedBackupCache(context.cacheDir)
+    }
+
+    internal suspend fun prepareScenarioImport(uri: Uri): BackupImportPlan {
+        abandonedCacheCleanup.await()
+        return importPreparer.prepare(uri)
+    }
 
     internal fun releasePreparedImport(plan: BackupImportPlan): Job = cleanupScope.launch {
         plan.close()
@@ -141,6 +152,7 @@ class BackupRepository @Inject constructor(
         require(
             plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
         ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
+        abandonedCacheCleanup.await()
         archiveWriter.write(
             zipFileUri = zipFileUri,
             plan = plan,

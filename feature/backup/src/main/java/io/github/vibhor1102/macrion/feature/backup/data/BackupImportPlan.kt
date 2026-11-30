@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.feature.backup.data
 
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import kotlinx.serialization.json.JsonObject
+import java.io.Closeable
 import java.io.File
 
 enum class ImportIssueKind { VERSION, FIELD, ACTION, EVENT, SCENARIO, REFERENCE }
@@ -16,9 +17,9 @@ internal data class BackupImportPlan(
     val format: BackupArchiveFormat,
     val scenarios: Map<String, File?>,
     val issues: List<ImportIssue>,
-) {
+) : Closeable {
     val recoverableCount: Int get() = scenarios.values.count { it != null }
     val excludedCount: Int get() = scenarios.values.count { it == null }
     val requiresReview: Boolean get() = issues.isNotEmpty()
-    fun close() { directory.deleteRecursively() }
+    override fun close() { directory.deleteRecursively() }
 }

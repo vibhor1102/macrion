@@ -34,7 +34,7 @@ internal class BackupArchiveWriter(
     ) = withContext(Dispatchers.IO) {
         var stagedArchive: File? = null
         try {
-            val archive = File.createTempFile("backup-export-", ".zip", cacheDir)
+            val archive = File.createTempFile(BACKUP_EXPORT_PREFIX, ".zip", cacheDir)
             stagedArchive = archive
             ZipOutputStream(archive.outputStream().buffered()).use { zip ->
                 writeEntries(zip, plan, screenSize, progress)

@@ -2,6 +2,7 @@ package io.github.vibhor1102.macrion.feature.backup.data
 
 import android.content.ContentResolver
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Point
 import android.net.Uri
 import android.os.Build
@@ -254,6 +255,38 @@ class BackupImportPreparationTests {
                 assertTrue(source.isFile)
             } finally {
                 plan.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun firstBackupUseReclaimsOnlyAbandonedBackupCacheFiles() = runTest {
+        val directory = Files.createTempDirectory("backup-cache-restart").toFile()
+        try {
+            val cache = directory.resolve("cache").apply { mkdir() }
+            val appContext = ApplicationProvider.getApplicationContext<Context>()
+            val context = object : ContextWrapper(appContext) {
+                override fun getCacheDir(): File = cache
+            }
+            val abandonedReview = cache.resolve("backup-review-cc3e9cbb-8f50-48cb-812a-6f34eb128a62").apply { mkdir() }
+            abandonedReview.resolve("source.zip").writeText("interrupted import")
+            val abandonedExport = cache.resolve("backup-export-7641729384.zip").apply { writeText("interrupted export") }
+            val unrelated = cache.resolve("backup-export-not-a-staged-archive.zip").apply { writeText("other cache contents") }
+            val source = directory.resolve("source.zip")
+            zip(source, "dumb-42/42.json" to simple(1))
+
+            val repository = BackupRepository(context, mockk(), mockk(), mockk(), mockk(), ConditionImageWrites())
+            repository.prepareScenarioImport(Uri.fromFile(source)).use { first ->
+                assertFalse(abandonedReview.exists())
+                assertFalse(abandonedExport.exists())
+                assertEquals("other cache contents", unrelated.readText())
+
+                repository.prepareScenarioImport(Uri.fromFile(source)).use { second ->
+                    assertTrue(first.source.isFile)
+                    assertTrue(second.source.isFile)
+                }
             }
         } finally {
             directory.deleteRecursively()
