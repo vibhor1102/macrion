@@ -34,7 +34,9 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.Repeatable
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,6 +65,7 @@ class DumbActionExecutor @Inject constructor(
     }
 
     suspend fun executeDumbAction(action: DumbAction, randomize: Boolean) {
+        currentCoroutineContext().ensureActive()
         val random = Random.Default.takeIf { randomize }
         when (action) {
             is DumbAction.DumbClick -> executeDumbClick(action, random)

@@ -18,24 +18,21 @@ package io.github.vibhor1102.macrion.core.dumb.engine
 
 import io.github.vibhor1102.macrion.core.dumb.domain.model.Repeatable
 import io.github.vibhor1102.macrion.core.dumb.domain.model.RepeatableWithDelay
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
-internal suspend fun Repeatable.repeat(action: suspend () -> Unit): Unit =
-    when {
-        isRepeatInfinite -> while (true) {
-            action()
-            delayNextActionIfNeeded()
-        }
-        repeatCount > 0 -> repeat(repeatCount) {
-            action()
-            delayNextActionIfNeeded()
-        }
-        else -> Unit
+internal suspend fun Repeatable.repeat(action: suspend () -> Unit) {
+    val context = currentCoroutineContext()
+    val infinite = isRepeatInfinite
+    val delayMs = (this as? RepeatableWithDelay)?.repeatDelayMs ?: 0L
+    val count = repeatCount
+    var completed = 0
+    while (infinite || completed < count) {
+        // An action such as a legacy zero-duration wait may never suspend.
+        context.ensureActive()
+        action()
+        if (delayMs > 0) delay(delayMs)
+        if (!infinite) completed++
     }
-
-private suspend fun Repeatable.delayNextActionIfNeeded() {
-    if (this !is RepeatableWithDelay) return
-    if (repeatDelayMs == 0L) return
-
-    delay(repeatDelayMs)
 }
