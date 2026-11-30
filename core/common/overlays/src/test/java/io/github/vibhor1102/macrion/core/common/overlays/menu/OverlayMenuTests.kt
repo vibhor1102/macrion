@@ -47,6 +47,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import io.mockk.every
 import io.mockk.mockkStatic
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -428,6 +429,37 @@ class OverlayMenuTests {
 
         touch(down)
         touch(up)
+        verify(menuView).performClick()
+    }
+
+    @Test
+    fun secondFingerCancelsATuckedTabGestureUntilTheNextTouch() {
+        mockWhen(mockResources.displayMetrics).thenReturn(DisplayMetrics().apply { density = 1f })
+        val menuView = mock(ComposeOverlayMenuHost::class.java)
+        mockViewsFromImpl(menuView)
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        menu.create(mockContext)
+        menu.start()
+        menu.tuckMenu()
+
+        val touchCaptor = argumentCaptor<(MotionEvent) -> Boolean>()
+        verify(menuView).onTuckedTouch = touchCaptor.capture()
+        val handleTouch = touchCaptor.firstValue
+        fun touch(action: Int) {
+            val event = mock(MotionEvent::class.java)
+            mockWhen(event.actionMasked).thenReturn(action)
+            assertTrue(handleTouch(event))
+        }
+
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_POINTER_DOWN)
+        touch(MotionEvent.ACTION_MOVE)
+        touch(MotionEvent.ACTION_POINTER_UP)
+        touch(MotionEvent.ACTION_UP)
+        verify(menuView, never()).performClick()
+
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_UP)
         verify(menuView).performClick()
     }
 

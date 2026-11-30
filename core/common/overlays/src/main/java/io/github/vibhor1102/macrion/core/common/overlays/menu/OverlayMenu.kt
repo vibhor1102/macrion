@@ -911,12 +911,15 @@ abstract class OverlayMenu(
                 return true
             }
 
-            MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                // A tucked tab responds to a single finger. A second finger cancels the gesture.
                 restorePositionBeforeTuckedDrag(host)
                 tuckedTouch = null
                 dismissTargetController?.hide()
                 return true
             }
+
+            MotionEvent.ACTION_POINTER_UP -> return true
         }
         return false
     }
