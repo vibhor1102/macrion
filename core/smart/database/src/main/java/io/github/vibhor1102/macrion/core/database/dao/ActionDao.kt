@@ -54,13 +54,12 @@ abstract class ActionDao {
     abstract fun getActionsCount(): Flow<Int>
 
     /**
-     * Get the list of complete actions for an event, ordered by priority.
+     * Get the action rows for an event, ordered by priority.
      *
      * @param eventId the identifier of the event to get the actions from.
      */
-    @Transaction
     @Query("SELECT * FROM $ACTION_TABLE WHERE eventId=:eventId ORDER BY priority")
-    abstract suspend fun getCompleteActions(eventId: Long): List<CompleteActionEntity>
+    abstract suspend fun getActions(eventId: Long): List<ActionEntity>
 
     /**
      * Get the list of intent extras for a given action.

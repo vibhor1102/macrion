@@ -14,6 +14,10 @@ import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.Repository
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
+import io.github.vibhor1102.macrion.core.domain.model.action.Intent
+import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
+import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
+import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.condition.ConditionTestsData
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -235,6 +239,90 @@ class ScenarioContentWriterTests {
             assertEquals(listOf("original.png"), cleanupCandidates)
             val condition = requireNotNull(dataSource.getScenarioContent(id)).screenEvents.single().conditions.single()
             assertEquals(savedImage.copy(path = "replacement.png"), condition)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun replacingATargetEventPreservesTheRetargetedToggle() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "Retarget", 600)
+            val oldTarget = event(scenario.id, Identifier(tempId = 2), "old.png").copy(name = "Old target")
+            val ownerId = Identifier(tempId = 5)
+            val actionId = Identifier(tempId = 6)
+            val action = ToggleEvent(
+                id = actionId, eventId = ownerId, name = "Disable target", priority = 0,
+                eventToggles = listOf(EventToggle(
+                    id = Identifier(tempId = 7), actionId = actionId, targetEventId = oldTarget.id,
+                    toggleType = ToggleEvent.ToggleType.DISABLE,
+                )),
+            )
+            val ownerImage = (oldTarget.conditions.single() as ScreenCondition.Image).copy(
+                id = Identifier(tempId = 9), eventId = ownerId, path = "owner.png",
+            )
+            val owner = oldTarget.copy(
+                id = ownerId, name = "Owner", priority = 1, conditions = listOf(ownerImage), actions = listOf(action),
+            )
+            val scenarioId = requireNotNull(dataSource.addCompleteScenario(scenario, listOf(oldTarget, owner), emptyList()))
+            val draft = requireNotNull(dataSource.getScenarioContent(scenarioId))
+            val savedOwner = draft.screenEvents.single { it.name == "Owner" }
+            val savedAction = savedOwner.actions.single() as ToggleEvent
+            val savedToggle = savedAction.eventToggles.single()
+            val newTarget = event(draft.scenario.id, Identifier(tempId = 8), "new.png").copy(name = "New target")
+            val updatedOwner = savedOwner.copy(actions = listOf(
+                savedAction.copy(eventToggles = listOf(savedToggle.copy(targetEventId = newTarget.id))),
+            ))
+
+            val didSave = dataSource.updateScenario(draft.scenario, listOf(newTarget, updatedOwner), emptyList()) { paths ->
+                assertEquals(listOf("old.png"), paths)
+            }
+
+            assertTrue(didSave)
+            val savedEvents = requireNotNull(dataSource.getScenarioContent(scenarioId)).screenEvents
+            assertEquals(setOf("New target", "Owner"), savedEvents.map { it.name }.toSet())
+            val target = savedEvents.single { it.name == "New target" }
+            val updatedAction = savedEvents.single { it.name == "Owner" }.actions.single() as ToggleEvent
+            assertEquals(savedToggle.copy(targetEventId = target.id), updatedAction.eventToggles.single())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun savingAnIntentWithoutExtrasRemovesItsPreviousExtras() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "Intent extras", 600)
+            val event = event(scenario.id, Identifier(tempId = 2), "condition.png")
+            val actionId = Identifier(tempId = 4)
+            val action = Intent(
+                id = actionId, eventId = event.id, name = "Send intent", priority = 0,
+                isAdvanced = true, isBroadcast = true, flags = 0,
+                intentAction = "io.github.vibhor1102.macrion.TEST",
+                extras = listOf(IntentExtra(Identifier(tempId = 5), actionId, "key", "value")),
+            )
+            val scenarioId = requireNotNull(dataSource.addCompleteScenario(
+                scenario, listOf(event.copy(actions = listOf(action))), emptyList(),
+            ))
+            val draft = requireNotNull(dataSource.getScenarioContent(scenarioId))
+            val savedEvent = draft.screenEvents.single()
+            val savedAction = savedEvent.actions.single() as Intent
+            assertEquals("value", savedAction.extras?.single()?.value)
+
+            val updatedEvent = savedEvent.copy(actions = listOf(savedAction.copy(extras = null)))
+            assertTrue(dataSource.updateScenario(draft.scenario, listOf(updatedEvent), emptyList()) {})
+
+            val persisted = requireNotNull(dataSource.getScenarioContent(scenarioId))
+            val updatedAction = persisted.screenEvents.single().actions.single() as Intent
+            assertEquals(emptyList<IntentExtra<*>>(), updatedAction.extras)
         } finally {
             database.close()
         }

@@ -73,19 +73,20 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
             update.execute(
                 addList = eventDao::addEvents,
                 updateList = eventDao::updateEvent,
-                removeList = { removed ->
-                    // Read the paths before Room cascades the event deletion to its conditions.
-                    if (removed.isNotEmpty()) {
-                        removedConditionPaths += database.conditionDao().getEventImagePaths(removed.map { it.id })
-                    }
-                    eventDao.deleteEvents(removed)
-                },
-                onSuccess = { addedMapping, added, updated, _ ->
+                removeList = {},
+                onSuccess = { addedMapping, added, updated, removed ->
                     addedMapping.forEach { (domainId, dbId) ->
                         scenarioUpdateState.addEventIdMapping(domainId, dbId)
                     }
 
                     updateEventsChildren(added + updated)
+
+                    // Repoint surviving toggles before deleting their old targets. Room cascades
+                    // target deletion to all toggle rows that still reference the removed event.
+                    if (removed.isNotEmpty()) {
+                        removedConditionPaths += database.conditionDao().getEventImagePaths(removed.map { it.id })
+                        eventDao.deleteEvents(removed)
+                    }
                 }
             )
         }
@@ -155,11 +156,9 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
     }
 
     private suspend fun updateActions(eventDbId: Long, newActions: List<Action>) {
-        val currentCompleteActions = database.actionDao().getCompleteActions(eventDbId)
-        val currentActionsEntities = currentCompleteActions.map { it.action }
         Log.d(TAG, "Updating actions in the database for event $eventDbId")
         val update = prepareDatabaseListUpdate(
-            currentEntities = currentActionsEntities,
+            currentEntities = database.actionDao().getActions(eventDbId),
             newItems = newActions,
             mappingClosure = { actionInEvent ->
                 actionInEvent.toEntity().apply {
@@ -193,12 +192,10 @@ internal class ScenarioContentWriter(private val database: ClickDatabase) {
         actions.forEach { action ->
             when (action) {
                 is Intent -> {
-                    action.extras?.let { extras ->
-                        updateIntentExtras(
-                            actionDbId = scenarioUpdateState.getActionDbId(action.id),
-                            newExtras = extras,
-                        )
-                    }
+                    updateIntentExtras(
+                        actionDbId = scenarioUpdateState.getActionDbId(action.id),
+                        newExtras = action.extras.orEmpty(),
+                    )
                 }
 
                 is ToggleEvent -> {
