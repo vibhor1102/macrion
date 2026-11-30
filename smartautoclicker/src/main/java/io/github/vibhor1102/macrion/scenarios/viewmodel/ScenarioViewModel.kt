@@ -21,9 +21,11 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 
 import androidx.core.content.PermissionChecker
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
@@ -40,9 +42,20 @@ import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** AndroidViewModel for create/delete/list click scenarios from an LifecycleOwner. */
+internal data class ScenarioLaunchRequest(
+    val item: ScenarioListUiState.Item.ScenarioItem,
+    val step: Step,
+) {
+    enum class Step { Permissions, CheckingTroubleshooting, Troubleshooting, Ready }
+}
+
+/** Holds the scenario selection while the activity obtains permission to launch it. */
 @HiltViewModel
 class ScenarioViewModel @Inject constructor(
     private val qualityRepository: QualityRepository,
@@ -53,7 +66,46 @@ class ScenarioViewModel @Inject constructor(
     private val scenarioRepository: IRepository,
 ) : ViewModel() {
 
-    internal var pendingPermissionItem: ScenarioListUiState.Item.ScenarioItem? = null
+    private val pendingLaunch = MutableStateFlow<ScenarioLaunchRequest?>(null)
+    internal val launchRequest = pendingLaunch.asStateFlow()
+
+    internal fun beginLaunch(item: ScenarioListUiState.Item.ScenarioItem): Boolean =
+        pendingLaunch.compareAndSet(null, ScenarioLaunchRequest(item, ScenarioLaunchRequest.Step.Permissions))
+
+    internal fun onPermissionsDenied(request: ScenarioLaunchRequest) {
+        if (pendingLaunch.value === request) pendingLaunch.value = null
+    }
+
+    internal fun onPermissionsGranted(request: ScenarioLaunchRequest) {
+        if (pendingLaunch.value !== request || request.step != ScenarioLaunchRequest.Step.Permissions) return
+        val checking = request.copy(step = ScenarioLaunchRequest.Step.CheckingTroubleshooting)
+        pendingLaunch.value = checking
+        viewModelScope.launch {
+            val showTroubleshooting = try {
+                qualityRepository.shouldShowTroubleshooting()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ScenarioViewModel", "Could not check accessibility troubleshooting", error)
+                false
+            }
+            if (pendingLaunch.value !== checking) return@launch
+            pendingLaunch.value = checking.copy(
+                step = if (showTroubleshooting) ScenarioLaunchRequest.Step.Troubleshooting else ScenarioLaunchRequest.Step.Ready,
+            )
+        }
+    }
+
+    internal fun onTroubleshootingDismissed(request: ScenarioLaunchRequest) {
+        if (pendingLaunch.value !== request || request.step != ScenarioLaunchRequest.Step.Troubleshooting) return
+        pendingLaunch.value = request.copy(step = ScenarioLaunchRequest.Step.Ready)
+    }
+
+    internal fun consumeLaunch(request: ScenarioLaunchRequest): Boolean {
+        if (pendingLaunch.value !== request || request.step != ScenarioLaunchRequest.Step.Ready) return false
+        pendingLaunch.value = null
+        return true
+    }
 
     private val pendingProjection = PendingProjectionGrant<Long>()
     internal val projectionGrant = pendingProjection.grant
@@ -90,13 +142,6 @@ class ScenarioViewModel @Inject constructor(
             onMandatoryDenied = onMandatoryDenied,
             resumeExisting = resumeExisting,
         )
-    }
-
-    fun startTroubleshootingFlowIfNeeded(
-        showTroubleshooting: (onDismissed: () -> Unit) -> Unit,
-        onCompleted: () -> Unit,
-    ) {
-        qualityRepository.startTroubleshootingUiFlowIfNeeded(showTroubleshooting, onCompleted)
     }
 
     /**

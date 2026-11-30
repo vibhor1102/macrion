@@ -108,9 +108,9 @@ class ScenarioListHost(
     }
 
     private fun dismissActiveDialog() {
-        val wasBackup = isShowingBackupDialog()
+        val migrationWasDeferred = isShowingBackupDialog() || activeDialog is ActiveScenarioDialog.AccessibilityTroubleshooting
         activeDialog = null
-        if (wasBackup && needsConditionMigration) onConditionMigrationRequired(true)
+        if (migrationWasDeferred && needsConditionMigration) onConditionMigrationRequired(true)
         onDialogDismissed()
     }
 
@@ -255,7 +255,7 @@ class ScenarioListHost(
 
     private fun onConditionMigrationRequired(isRequired: Boolean) {
         needsConditionMigration = isRequired
-        if (!isRequired || isShowingBackupDialog()) return
+        if (!isRequired || isShowingBackupDialog() || activeDialog is ActiveScenarioDialog.AccessibilityTroubleshooting) return
         if (activeDialog == ActiveScenarioDialog.ConditionsMigration) return
         activeDialog = ActiveScenarioDialog.ConditionsMigration
     }

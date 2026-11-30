@@ -47,6 +47,7 @@ import io.github.vibhor1102.macrion.core.display.recorder.MediaProjectionRequest
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.ui.errors.createNoMediaProjectionDialog
+import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioLaunchRequest
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioViewModel
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginLaunchFailureStore
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.notification.LocalePluginNotificationController
@@ -113,14 +114,21 @@ class ScenarioActivity : ComponentActivity() {
 
         pendingProjectionScenarioId = savedInstanceState?.takeIf { it.containsKey(STATE_PROJECTION_SCENARIO_ID) }
             ?.getLong(STATE_PROJECTION_SCENARIO_ID) ?: scenarioViewModel.projectionGrant.value?.target
-        if (pendingProjectionScenarioId == null && scenarioViewModel.pendingPermissionItem == null) {
+        if (pendingProjectionScenarioId == null && scenarioViewModel.launchRequest.value == null) {
             scenarioViewModel.stopScenario()
         }
 
         if (scenarioViewModel.projectionGrant.value == null) {
             pendingProjectionScenarioId?.let { requestSmartProjection(it, launchRequest = false) }
         }
-        if (scenarioViewModel.pendingPermissionItem != null) startLaunchPermissions(resumeExisting = true)
+        scenarioViewModel.launchRequest.value
+            ?.takeIf { it.step == ScenarioLaunchRequest.Step.Permissions }
+            ?.let { startLaunchPermissions(it, resumeExisting = true) }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                scenarioViewModel.launchRequest.filterNotNull().collect(::continueScenarioLaunch)
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 scenarioViewModel.projectionGrant.filterNotNull().collect { grant ->
@@ -168,7 +176,7 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun canOfferCrashReport() = startupHelpChecked && !crashPromptOffered &&
-        !isFinishing && scenarioViewModel.pendingPermissionItem == null && pendingProjectionScenarioId == null && hasWindowFocus() &&
+        !isFinishing && scenarioViewModel.launchRequest.value == null && pendingProjectionScenarioId == null && hasWindowFocus() &&
         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         !scenarioListHost.hasActiveDialog()
 
@@ -194,29 +202,33 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun launchScenario(item: ScenarioListUiState.Item.ScenarioItem) {
-        if (pendingProjectionScenarioId != null) return
-        scenarioViewModel.pendingPermissionItem = item
-        startLaunchPermissions()
+        if (pendingProjectionScenarioId != null || !scenarioViewModel.beginLaunch(item)) return
+        scenarioViewModel.launchRequest.value?.let { startLaunchPermissions(it) }
     }
 
-    private fun startLaunchPermissions(resumeExisting: Boolean = false) {
+    private fun startLaunchPermissions(request: ScenarioLaunchRequest, resumeExisting: Boolean = false) {
         scenarioViewModel.startPermissionFlowIfNeeded(
             activity = this,
-            onAllGranted = ::onMandatoryPermissionsGranted,
-            onMandatoryDenied = { scenarioViewModel.pendingPermissionItem = null },
+            onAllGranted = { scenarioViewModel.onPermissionsGranted(request) },
+            onMandatoryDenied = { scenarioViewModel.onPermissionsDenied(request) },
             resumeExisting = resumeExisting,
         )
     }
 
-    private fun onMandatoryPermissionsGranted() {
-        val scenario = scenarioViewModel.pendingPermissionItem?.scenario ?: return
-        scenarioViewModel.pendingPermissionItem = null
-        scenarioViewModel.startTroubleshootingFlowIfNeeded(
-            showTroubleshooting = scenarioListHost::showAccessibilityTroubleshootingDialog,
-        ) {
-            when (scenario) {
-                is DumbScenario -> launchDumbScenario(scenario)
-                is Scenario -> requestSmartProjection(scenario.id.databaseId)
+    private fun continueScenarioLaunch(request: ScenarioLaunchRequest) {
+        when (request.step) {
+            ScenarioLaunchRequest.Step.Permissions,
+            ScenarioLaunchRequest.Step.CheckingTroubleshooting -> Unit
+            ScenarioLaunchRequest.Step.Troubleshooting ->
+                scenarioListHost.showAccessibilityTroubleshootingDialog {
+                    scenarioViewModel.onTroubleshootingDismissed(request)
+                }
+            ScenarioLaunchRequest.Step.Ready -> {
+                if (!scenarioViewModel.consumeLaunch(request)) return
+                when (val scenario = request.item.scenario) {
+                    is DumbScenario -> launchDumbScenario(scenario)
+                    is Scenario -> requestSmartProjection(scenario.id.databaseId)
+                }
             }
         }
     }

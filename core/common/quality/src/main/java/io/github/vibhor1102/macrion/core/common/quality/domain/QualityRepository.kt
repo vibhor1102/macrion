@@ -26,7 +26,6 @@ import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
-import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.core.base.dumpWithTimeout
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -43,6 +42,8 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 import java.io.PrintWriter
@@ -53,8 +54,7 @@ import javax.inject.Singleton
 class QualityRepository @Inject constructor(
     @ApplicationContext context: Context,
     private val qualityMetricsMonitor: QualityMetricsMonitor,
-    @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
-    @param:Dispatcher(Main) private val mainDispatcher: CoroutineDispatcher,
+    @Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
 ) : Dumpable {
 
     private companion object {
@@ -66,6 +66,7 @@ class QualityRepository @Inject constructor(
         CoroutineScope(SupervisorJob() + ioDispatcher)
 
     /** Tells if the troubleshooting dialog has already been displayed for this user session. */
+    private val troubleshootingMutex = Mutex()
     private var isTroubleshootingDialogDisplayed: Boolean = false
 
     /** The quality at the start of the application session. */
@@ -92,49 +93,20 @@ class QualityRepository @Inject constructor(
         }
     }
 
-    /**
-     * Starts the ui flow for the troubleshooting, if the user needs it.
-     * Once the user has dismissed the ui, [onCompleted] will be called. If the ui doesn't need to be shown,
-     * [onCompleted] will be called immediately.
-     */
-    fun startTroubleshootingUiFlowIfNeeded(
-        showTroubleshooting: (onDismissed: () -> Unit) -> Unit,
-        onCompleted: () -> Unit,
-    ) {
-        // If the permission has not been removed, or if the dialog has already been displayed, complete.
-        if (quality.value != Quality.ExternalIssue || isTroubleshootingDialogDisplayed) {
-            onCompleted()
-            return
-        }
+    /** Reserve a troubleshooting prompt once per app session when its loss threshold is met. */
+    suspend fun shouldShowTroubleshooting(): Boolean = troubleshootingMutex.withLock {
+        if (quality.value != Quality.ExternalIssue || isTroubleshootingDialogDisplayed) return@withLock false
 
-        coroutineScopeIo.launch {
+        withContext(ioDispatcher) {
             val metrics = qualityMetricsMonitor.currentQualityMetrics.first()
+            val lossThreshold = TS_DIALOG_DISPLAY_AT_LOSS_COUNT.getOrNull(metrics.troubleshootingDisplayCount.coerceAtLeast(0))
+            if (lossThreshold == null || metrics.accessibilityLossCount < lossThreshold) return@withContext false
 
-            TS_DIALOG_DISPLAY_AT_LOSS_COUNT.forEachIndexed { index, triggerLossCount ->
-                // Permission has been lost less times than the current threshold, no need for the dialog
-                if (metrics.accessibilityLossCount < triggerLossCount) {
-                    withContext(mainDispatcher) { onCompleted() }
-                    return@launch
-                }
-
-                // The dialog has already been displayed for this iteration
-                if (metrics.troubleshootingDisplayCount > index) return@forEachIndexed
-
-                Log.i(TAG, "Starting troubleshooting dialog, " +
-                        "lossCount=${metrics.accessibilityLossCount}; displayCount=${metrics.troubleshootingDisplayCount}")
-
-                isTroubleshootingDialogDisplayed = true
-                qualityMetricsMonitor.onTroubleshootingDisplayed()
-                withContext(mainDispatcher) {
-                    showTroubleshooting {
-                        onCompleted()
-                    }
-                }
-
-                return@launch
-            }
-
-            withContext(mainDispatcher) { onCompleted() }
+            Log.i(TAG, "Starting troubleshooting dialog, " +
+                    "lossCount=${metrics.accessibilityLossCount}; displayCount=${metrics.troubleshootingDisplayCount}")
+            isTroubleshootingDialogDisplayed = true
+            qualityMetricsMonitor.onTroubleshootingDisplayed()
+            true
         }
     }
 
