@@ -84,7 +84,7 @@ internal class BackupArchiveRestorer(
                         when (entry.kind) {
                             BackupEntryKind.MANIFEST -> Unit
                             BackupEntryKind.CONDITION_IMAGE -> {
-                                importSmartDataSource.stageConditionImage(zipStream, name, entry.format)
+                                importSmartDataSource.stageConditionImage(zipStream, name, entry.format, coroutineContext)
                             }
                             BackupEntryKind.SIMPLE_SCENARIO, BackupEntryKind.SMART_SCENARIO -> {
                                 val normalized = prepared.scenarios[name] ?: continue

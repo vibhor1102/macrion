@@ -52,8 +52,13 @@ internal class SmartBackupDataSource(
 
     override val serializer: ScenarioBackupSerializer<ScenarioBackup> = ScenarioSerializer()
 
-    fun stageConditionImage(zip: ZipInputStream, archiveName: String, format: BackupArchiveFormat) {
-        stagedImages.extract(zip, archiveName, format)
+    fun stageConditionImage(
+        zip: ZipInputStream,
+        archiveName: String,
+        format: BackupArchiveFormat,
+        context: CoroutineContext = EmptyCoroutineContext,
+    ) {
+        stagedImages.extract(zip, archiveName, format, context)
     }
 
     override fun getBackupAdditionalFilesPaths(

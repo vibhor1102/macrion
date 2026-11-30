@@ -44,6 +44,8 @@ import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
@@ -135,6 +137,37 @@ class SmartBackupDataSourceTests {
         paths.forEach { (id, path) ->
             assertArrayEquals(assetByScenario.getValue(id), destination.resolve(path).readBytes())
         }
+    }
+
+    @Test
+    fun cancellingDuringImageExtractionRemovesThePartialCopy() {
+        val staging = temporaryFolder.newFolder("staging")
+        val original = staging.resolve("Condition_1.png").apply { writeBytes(byteArrayOf(1)) }
+        val archive = ByteArrayOutputStream()
+        ZipOutputStream(archive).use { zip ->
+            zip.putNextEntry(ZipEntry("1/Condition_1.macrion.png"))
+            zip.write(ByteArray(DEFAULT_BUFFER_SIZE * 2) { 5 })
+        }
+        val extracting = Job()
+        val zip = object : ZipInputStream(archive.toByteArray().inputStream()) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val read = super.read(buffer, offset, length)
+                if (read > 0) extracting.cancel()
+                return read
+            }
+        }
+
+        zip.use {
+            val entry = zip.nextEntry
+            assertThrows(CancellationException::class.java) {
+                SmartBackupDataSource(staging).stageConditionImage(
+                    zip, entry.name, BackupArchiveFormat.MACRION_NATIVE, extracting,
+                )
+            }
+        }
+
+        assertEquals(listOf(original), staging.listFiles().orEmpty().toList())
+        assertArrayEquals(byteArrayOf(1), original.readBytes())
     }
 
     @Test
