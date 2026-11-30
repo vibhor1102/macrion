@@ -159,11 +159,21 @@ class DisplayRecorder @Inject internal constructor(
         val content = captureSession?.content ?: return@withLock false
         val geometry = ReaderGeometry(displaySize, displayConfigManager.displayConfig.rotation, content.revision)
         imageReaderProxy.resize(displaySize)
-        virtualDisplay = mediaProjectionProxy.createVirtualDisplay(
-            displaySize = displaySize,
-            densityDpi = context.resources.configuration.densityDpi,
-            surface = imageReaderProxy.surface,
-        ) ?: return@withLock false
+        try {
+            virtualDisplay = mediaProjectionProxy.createVirtualDisplay(
+                displaySize = displaySize,
+                densityDpi = context.resources.configuration.densityDpi,
+                surface = imageReaderProxy.surface,
+            ) ?: return@withLock false
+        } finally {
+            if (virtualDisplay == null) {
+                try {
+                    imageReaderProxy.close()
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Failed to close the reader after virtual display setup failed", error)
+                }
+            }
+        }
         readerGeometry = geometry
         true
     }

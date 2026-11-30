@@ -211,6 +211,7 @@ class DisplayRecorderTests {
             mockStoppedListener::onStopped)
 
         assertFalse(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
+        verify(mockImageReader).close()
     }
 
     @Test

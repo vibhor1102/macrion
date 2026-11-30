@@ -25,6 +25,8 @@ import android.media.ImageReader
 import android.util.Log
 import android.view.Surface
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import javax.inject.Inject
 
 
@@ -47,10 +49,13 @@ internal class ImageReaderProxy @Inject constructor(
         get() = imageReader!!.surface
 
     fun resize(size: Point) {
+        val row = IntArray(size.x)
+        val replacement = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 2)
+        val previous = imageReader
+        imageReader = replacement
+        copyImageRow = row
         lastFrame = null
-        copyImageRow = IntArray(size.x)
-        imageReader?.close()
-        imageReader = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 2)
+        previous?.close()
     }
 
     fun close() {
@@ -81,49 +86,53 @@ internal class ImageReaderProxy @Inject constructor(
     }
 
     private fun Image.toBitmap(): Bitmap {
-        val bitmap = bitmapRepository.getDisplayRecorderBitmap(width, height)
-
-        // If the image provided by the device doesn't have padding, use direct pixels copy
-        if (!haveRowPadding() && haveSameSize(bitmap)) {
-            if (directPixelsCopyTo(bitmap)) return bitmap
+        val plane = planes[0]
+        val pixels = plane.buffer.slice().order(ByteOrder.BIG_ENDIAN)
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowBytes = (width - 1L) * pixelStride + BYTES_PER_PIXEL
+        require(pixelStride >= BYTES_PER_PIXEL && rowStride >= rowBytes)
+        require((height - 1L) * rowStride + rowBytes <= pixels.remaining()) {
+            "The RGBA plane is shorter than its image dimensions"
         }
 
-        // Copy manually
-        pixelsCopyTo(bitmap)
+        val bitmap = bitmapRepository.getDisplayRecorderBitmap(width, height)
+        require(bitmap.width == width && bitmap.height == height)
+        if (pixelStride == BYTES_PER_PIXEL && rowStride.toLong() == rowBytes) {
+            try {
+                bitmap.copyPixelsFromBuffer(pixels.duplicate())
+                return bitmap
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Failed to copy a packed screen frame. Using row copies.", error)
+            }
+        }
 
+        val row = copyImageRow?.takeIf { it.size == width }
+            ?: IntArray(width).also { copyImageRow = it }
+        copyRgbaRows(pixels, rowStride, pixelStride, row, bitmap)
         return bitmap
     }
 
-    private fun Image.haveRowPadding(): Boolean =
-        planes[0].rowStride != (width * planes[0].pixelStride)
+    private fun copyRgbaRows(pixels: ByteBuffer, rowStride: Int, pixelStride: Int, row: IntArray, bitmap: Bitmap) {
+        val packed = if (pixelStride == BYTES_PER_PIXEL && rowStride % BYTES_PER_PIXEL == 0) {
+            pixels.asIntBuffer()
+        } else null
 
-    private fun Image.haveSameSize(bitmap: Bitmap): Boolean =
-        bitmap.width == width && bitmap.height == height
-
-    private fun Image.directPixelsCopyTo(bitmap: Bitmap): Boolean =
-        try {
-            bitmap.copyPixelsFromBuffer(planes[0].buffer.asReadOnlyBuffer().rewind())
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to direct copy pixels from buffer", e)
-            false
-        }
-
-    private fun Image.pixelsCopyTo(bitmap: Bitmap) {
-        val imageRow = copyImageRow ?: return
-        val srcByteBuffer = planes[0].buffer.asIntBuffer()
-
-        for (y in 0 until height) {
-            srcByteBuffer.position((y * planes[0].rowStride) / 4)
-            srcByteBuffer.get(imageRow)
-
-            // ABGR -> ARGB (swap R & B)
-            for (i in imageRow.indices) {
-                imageRow[i] = (imageRow[i] and 0xFF00FF00.toInt()) or
-                        ((imageRow[i] and 0x00FF0000) ushr 16) or
-                        ((imageRow[i] and 0x000000FF) shl 16)
+        for (y in 0 until bitmap.height) {
+            val rowStart = y * rowStride
+            if (packed != null) {
+                packed.position(rowStart / BYTES_PER_PIXEL)
+                packed.get(row)
+            } else {
+                for (x in row.indices) row[x] = pixels.getInt(rowStart + x * pixelStride)
             }
-            bitmap.setPixels(imageRow, 0, width, 0, y, width, 1)
+
+            // ImageReader supplies RGBA bytes. Bitmap.setPixels takes ARGB integers.
+            for (x in row.indices) {
+                val rgba = row[x]
+                row[x] = (rgba ushr 8) or (rgba shl 24)
+            }
+            bitmap.setPixels(row, 0, row.size, 0, y, row.size, 1)
         }
     }
 }
@@ -131,4 +140,5 @@ internal class ImageReaderProxy @Inject constructor(
 /** Thrown when the device's gralloc driver can't lock the screen capture buffer for CPU access. */
 class ScreenCaptureException(cause: Throwable) : Exception(cause)
 
+private const val BYTES_PER_PIXEL = 4
 private const val TAG = "ImageReaderProxy"

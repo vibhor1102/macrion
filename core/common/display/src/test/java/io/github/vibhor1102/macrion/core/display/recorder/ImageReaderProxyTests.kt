@@ -46,6 +46,7 @@ import org.mockito.MockitoAnnotations
 import org.robolectric.annotation.Config
 
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Test the [ImageReaderProxy] class. */
 @RunWith(AndroidJUnit4::class)
@@ -115,6 +116,19 @@ class ImageReaderProxyTests {
         imageReaderProxy.resize(SIZE_2)
 
         assertEquals(2, ShadowImageReader.getInstanceCreationCount())
+    }
+
+    @Test
+    fun failedResizeKeepsThePreviousReaderOpenForCleanup() {
+        imageReaderProxy.resize(SIZE)
+        ShadowImageReader.reset()
+
+        assertThrows(IllegalStateException::class.java) { imageReaderProxy.resize(SIZE_2) }
+
+        assertEquals(mockSurface, imageReaderProxy.surface)
+        verify(mockImageReader, never()).close()
+        imageReaderProxy.close()
+        verify(mockImageReader).close()
     }
 
     // ---- close ----
@@ -215,6 +229,40 @@ class ImageReaderProxyTests {
         imageReaderProxy.resize(SIZE)
 
         assertNull(imageReaderProxy.getLastFrame())
+    }
+
+    @Test
+    fun paddedRowsReadRgbaBytesAtThePlanePositionAndStride() {
+        val colors = listOf(0xff1234ab.toInt(), 0xff78de09.toInt(), 0xffa610cd.toInt(), 0xff35bcfe.toInt())
+        for (pixelStride in listOf(4, 8)) {
+            val rowStride = 2 * pixelStride + 4
+            val start = 3
+            val finalPixel = start + rowStride + pixelStride
+            val buffer = ByteBuffer.allocate(finalPixel + 4).order(ByteOrder.LITTLE_ENDIAN)
+            colors.forEachIndexed { index, argb ->
+                val offset = start + (index / 2) * rowStride + (index % 2) * pixelStride
+                buffer.put(offset, (argb ushr 16).toByte())
+                buffer.put(offset + 1, (argb ushr 8).toByte())
+                buffer.put(offset + 2, argb.toByte())
+                buffer.put(offset + 3, (argb ushr 24).toByte())
+            }
+            buffer.position(start)
+            val plane = mock(Image.Plane::class.java)
+            mockWhen(plane.pixelStride).thenReturn(pixelStride)
+            mockWhen(plane.rowStride).thenReturn(rowStride)
+            mockWhen(plane.buffer).thenReturn(buffer)
+            mockWhen(mockImage.width).thenReturn(2)
+            mockWhen(mockImage.height).thenReturn(2)
+            mockWhen(mockImage.planes).thenReturn(arrayOf(plane))
+            mockWhen(mockImageReader.acquireLatestImage()).thenReturn(mockImage)
+            val output = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+            mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(2, 2)).thenReturn(output)
+
+            imageReaderProxy.resize(Point(2, 2))
+            assertEquals(output, imageReaderProxy.getLastFrame())
+            assertEquals(colors, colors.indices.map { index -> output.getPixel(index % 2, index / 2) })
+            assertEquals(start, buffer.position())
+        }
     }
 
     // ---- helpers ----
