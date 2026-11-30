@@ -58,7 +58,7 @@ class EventCopyViewModel @Inject constructor(
     private val requestTriggerEvents: MutableStateFlow<Boolean?> = MutableStateFlow(null)
 
     private val searchQuery = MutableStateFlow<String?>(null)
-    private val checkedForCopy: MutableStateFlow<Map<Identifier, Event>> = MutableStateFlow(emptyMap())
+    private val checkedForCopy: MutableStateFlow<Set<Identifier>> = MutableStateFlow(emptySet())
 
     private val eventsToCopy: Flow<EventsForCopy<out Event>> = requestTriggerEvents
         .flatMapLatest { isRequestingTriggerEvents ->
@@ -94,10 +94,9 @@ class EventCopyViewModel @Inject constructor(
         requestTriggerEvents.update { triggerEvents }
     }
 
-    fun toggleCheckedForCopy(event: Event) {
-        checkedForCopy.update { old ->
-            if (old.contains(event.id)) old - event.id
-            else old + (event.id to event)
+    fun toggleCheckedForCopy(id: Identifier) {
+        checkedForCopy.update { selected ->
+            if (id in selected) selected - id else selected + id
         }
     }
 
@@ -129,7 +128,7 @@ class EventCopyViewModel @Inject constructor(
         }
     }
 
-    private fun List<Event>.toCopyItems(checked: Map<Identifier, Event>): List<EventCopyItem.EventItem> = map { event ->
+    private fun List<Event>.toCopyItems(checked: Set<Identifier>): List<EventCopyItem.EventItem> = map { event ->
         when (event) {
             is ScreenEvent -> EventCopyItem.EventItem.Image(
                 name = event.name,

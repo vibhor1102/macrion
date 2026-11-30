@@ -60,8 +60,7 @@ class ActionCopyViewModel @Inject constructor(
     /** The currently searched action name. Null if none is. */
     private val searchQuery: MutableStateFlow<String?> = MutableStateFlow(null)
 
-    /** Contains map of action id to the list index checked for copy. */
-    private val checkedForCopy: MutableStateFlow<Map<Identifier, ActionWithIndex>> = MutableStateFlow(emptyMap())
+    private val checkedForCopy: MutableStateFlow<Set<Identifier>> = MutableStateFlow(emptySet())
 
     private val actionsToCopy: Flow<ActionsForCopy> = getActionsForCopyUseCase()
 
@@ -109,10 +108,9 @@ class ActionCopyViewModel @Inject constructor(
         searchQuery.value = query
     }
 
-    fun toggleCheckedForCopy(action: Action, index: Int) {
-        checkedForCopy.update { old ->
-            if (old.contains(action.id)) old - action.id
-            else old + (action.id to ActionWithIndex(action, index))
+    fun toggleCheckedForCopy(id: Identifier) {
+        checkedForCopy.update { selected ->
+            if (id in selected) selected - id else selected + id
         }
     }
 
@@ -159,15 +157,10 @@ class ActionCopyViewModel @Inject constructor(
     }
 
     /** Creates copy items from a list of edited actions from this scenario. */
-    private fun List<Action>.toCopyItems(context: Context, checked: Map<Identifier, ActionWithIndex>) = map { action ->
+    private fun List<Action>.toCopyItems(context: Context, checked: Set<Identifier>) = map { action ->
         ActionCopyItem.ActionItem(
             uiAction = action.toUiAction(context),
             checked = checked.contains(action.id),
         )
     }
-
-    private data class ActionWithIndex(
-        val action: Action,
-        val index: Int,
-    )
 }

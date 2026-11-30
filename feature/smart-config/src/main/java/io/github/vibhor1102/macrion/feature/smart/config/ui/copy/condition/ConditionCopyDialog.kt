@@ -67,7 +67,7 @@ class ConditionCopyDialog(
             context.getString(R.string.search_view_hint_condition_copy),
             context.getString(R.string.message_empty_copy), query,
             loading = state == null, empty = state != null && list.isEmpty(),
-            copyEnabled = list.any { it is ConditionCopyItem.ConditionItem },
+            copyEnabled = list.any { it is ConditionCopyItem.ConditionItem && it.isChecked },
             onQueryChanged = { query = it; viewModel.updateSearchQuery(it) },
             onDismiss = ::back, onCopy = ::onCopyClicked,
         ) {
@@ -77,26 +77,24 @@ class ConditionCopyDialog(
                     is ConditionCopyItem.HeaderItem -> item(key = "header:${entry.title}:$index") {
                         CopySectionHeader(context.getString(entry.title))
                     }
-                    is ConditionCopyItem.ConditionItem.Trigger -> {
-                        val triggerIndex = index
-                        item(key = entry.uiCondition.condition.id.toString()) {
-                        CopyListItem(entry.uiCondition.iconRes, entry.uiCondition.name, entry.uiCondition.description,
-                            entry.isChecked, entry.uiCondition.haveError) {
-                            viewModel.toggleCheckedForCopy(entry.uiCondition.condition, triggerIndex)
+                    is ConditionCopyItem.ConditionItem.Trigger -> item(key = entry.uiCondition.condition.id.toString()) {
+                        CopyListItem(
+                            entry.uiCondition.iconRes, entry.uiCondition.name, entry.uiCondition.description,
+                            entry.isChecked, entry.uiCondition.haveError,
+                        ) {
+                            viewModel.toggleCheckedForCopy(entry.uiCondition.condition.id)
                         }
                     }
-                    }
                     is ConditionCopyItem.ConditionItem.Screen -> {
-                        val firstIndex = index
                         val secondIndex = index + 1
                         val second = list.getOrNull(secondIndex) as? ConditionCopyItem.ConditionItem.Screen
                         item(key = "screen-row:${entry.uiCondition.condition.id}") {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
                                 ScreenConditionCard(entry.uiCondition, entry.isChecked, Modifier.weight(1f)) {
-                                    viewModel.toggleCheckedForCopy(entry.uiCondition.condition, firstIndex)
+                                    viewModel.toggleCheckedForCopy(entry.uiCondition.condition.id)
                                 }
                                 if (second != null) ScreenConditionCard(second.uiCondition, second.isChecked, Modifier.weight(1f)) {
-                                    viewModel.toggleCheckedForCopy(second.uiCondition.condition, secondIndex)
+                                    viewModel.toggleCheckedForCopy(second.uiCondition.condition.id)
                                 } else Spacer(Modifier.weight(1f))
                             }
                         }
@@ -173,6 +171,7 @@ class ConditionCopyDialog(
                 context.showCopyImageUnavailable()
                 return@launch
             }
+            if (conditions.isEmpty()) return@launch
             if (viewModel.conditionCopyShouldWarnUser(conditions)) {
                 val args = viewModel.getFixEventDialogArgument(conditions) ?: return@launch
                 overlayManager.navigateTo(context, FixEventChildrenCopyDialog(args) { notifySelectionAndDestroy(it.conditions) }, false)
@@ -181,6 +180,8 @@ class ConditionCopyDialog(
     }
 
     private fun notifySelectionAndDestroy(conditions: List<Condition>) {
-        viewModel.saveCopyConditions(conditions); back(); onConditionsCopied(conditions)
+        viewModel.saveCopyConditions(conditions)
+        back()
+        onConditionsCopied(conditions)
     }
 }

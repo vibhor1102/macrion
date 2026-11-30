@@ -8,7 +8,7 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 The next pass is eligible after 2026-11-30 09:50:24.279 UTC. Start with the Smart editor copy path. The previous run verified native ZIP restore and Simple playback.
 
-- Copy an image-based event or condition from one disposable Smart scenario into another. Reopen the destination and verify its thumbnail has pixels. Delete the copied event, save, and confirm the source scenario still displays and matches its image.
+- Copy an image-based event or condition from one disposable Smart scenario into another. Confirm Copy is enabled after selecting an item. Reopen the destination and verify its thumbnail has pixels. Delete the copied event, save, and confirm the source scenario still displays and matches its image.
 - Start and stop `Final QA Simple` or another disposable Simple scenario through the floating toolbar. Expand its scenario card, verify the saved action, and locate the Play button on that expanded card before tapping it.
 - Start Smart detection and stop playback. Rotate on a screen that supports landscape, confirm the display changes orientation, and verify detection still runs after returning to portrait. Stop Smart playback and open the completed debug report to confirm it shows the detected event. If Android exposes an end-sharing control, use it, then grant capture again from the toolbar and confirm the same Smart scenario detects the saved image.
 - Capture the same static area in a disposable draft and discard it. Reopen and run the saved Smart scenario to confirm its original image still matches. Capture the result on the same screen used for the saved condition.

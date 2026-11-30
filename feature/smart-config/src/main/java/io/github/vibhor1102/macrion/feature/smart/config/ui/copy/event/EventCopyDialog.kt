@@ -60,7 +60,7 @@ class EventCopyDialog(
             query = query,
             loading = state == null,
             empty = state != null && list.isEmpty(),
-            copyEnabled = list.any { it is EventCopyItem.EventItem },
+            copyEnabled = list.any { it is EventCopyItem.EventItem && it.checked },
             onQueryChanged = { query = it; viewModel.updateSearchQuery(it) },
             onDismiss = ::back,
             onCopy = ::onCopyClicked,
@@ -92,7 +92,7 @@ class EventCopyDialog(
             )
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable { viewModel.toggleCheckedForCopy(item.uiEvent.event) }
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable { viewModel.toggleCheckedForCopy(item.uiEvent.event.id) }
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest).padding(start = 16.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -105,7 +105,7 @@ class EventCopyDialog(
                     EventDetail(if (item is EventCopyItem.EventItem.Image) R.drawable.ic_condition else R.drawable.ic_trigger_condition, ui.conditions)
                 }
             }
-            Checkbox(item.checked, onCheckedChange = { viewModel.toggleCheckedForCopy(item.uiEvent.event) })
+            Checkbox(item.checked, onCheckedChange = { viewModel.toggleCheckedForCopy(item.uiEvent.event.id) })
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
     }
@@ -134,6 +134,7 @@ class EventCopyDialog(
                 context.showCopyImageUnavailable()
                 return@launch
             }
+            if (events.isEmpty()) return@launch
             if (viewModel.eventsCopyShouldWarnUser(events)) {
                 overlayManager.navigateTo(context, FixEventsCopyDialog(events, ::notifySelectionAndDestroy), false)
             } else notifySelectionAndDestroy(events)

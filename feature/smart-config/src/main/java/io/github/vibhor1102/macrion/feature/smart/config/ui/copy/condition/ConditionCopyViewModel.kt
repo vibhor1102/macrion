@@ -68,7 +68,7 @@ class ConditionCopyViewModel @Inject constructor(
 
     /** The currently searched action name. Null if none is. */
     private val searchQuery = MutableStateFlow<String?>(null)
-    private val checkedForCopy: MutableStateFlow<Map<Identifier, ConditionWithIndex>> = MutableStateFlow(emptyMap())
+    private val checkedForCopy: MutableStateFlow<Set<Identifier>> = MutableStateFlow(emptySet())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val conditionsToCopy: Flow<ConditionsForCopy<out Condition>> = requestTriggerConditions
@@ -116,10 +116,9 @@ class ConditionCopyViewModel @Inject constructor(
         requestTriggerConditions.update { triggerConditions }
     }
 
-    fun toggleCheckedForCopy(condition: Condition, index: Int) {
-        checkedForCopy.update { old ->
-            if (old.contains(condition.id)) old - condition.id
-            else old + (condition.id to ConditionWithIndex(condition, index))
+    fun toggleCheckedForCopy(id: Identifier) {
+        checkedForCopy.update { selected ->
+            if (id in selected) selected - id else selected + id
         }
     }
 
@@ -175,7 +174,7 @@ class ConditionCopyViewModel @Inject constructor(
         }
     }
 
-    private fun List<Condition>.toCopyItems(context: Context, checked: Map<Identifier, ConditionWithIndex>) = map { condition ->
+    private fun List<Condition>.toCopyItems(context: Context, checked: Set<Identifier>) = map { condition ->
         when (condition) {
             is ScreenCondition -> ConditionCopyItem.ConditionItem.Screen(
                 uiCondition = condition.toUiScreenCondition(context, shortThreshold = true, inError = !condition.isComplete()),
@@ -187,9 +186,4 @@ class ConditionCopyViewModel @Inject constructor(
             )
         }
     }
-
-    private data class ConditionWithIndex(
-        val condition: Condition,
-        val index: Int,
-    )
 }

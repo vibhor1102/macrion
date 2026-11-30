@@ -45,7 +45,7 @@ class ActionCopyDialog(
             query = query,
             loading = state == null,
             empty = state != null && list.isEmpty(),
-            copyEnabled = list.any { it is ActionCopyItem.ActionItem },
+            copyEnabled = list.any { it is ActionCopyItem.ActionItem && it.checked },
             onQueryChanged = { query = it; viewModel.updateSearchQuery(it) },
             onDismiss = ::back,
             onCopy = ::onCopyClicked,
@@ -55,7 +55,7 @@ class ActionCopyDialog(
                     is ActionCopyItem.HeaderItem -> "header:${item.title}:$index"
                     is ActionCopyItem.ActionItem -> item.uiAction.action.id.let { "action:${it.databaseId}:${it.tempId ?: ""}" }
                 }
-            }) { index, item ->
+            }) { _, item ->
                 when (item) {
                     is ActionCopyItem.HeaderItem -> CopySectionHeader(context.getString(item.title))
                     is ActionCopyItem.ActionItem -> CopyListItem(
@@ -64,7 +64,7 @@ class ActionCopyDialog(
                         description = item.uiAction.description,
                         checked = item.checked,
                         error = item.uiAction.haveError,
-                        onClick = { viewModel.toggleCheckedForCopy(item.uiAction.action, index) },
+                        onClick = { viewModel.toggleCheckedForCopy(item.uiAction.action.id) },
                     )
                 }
             }
@@ -73,6 +73,7 @@ class ActionCopyDialog(
 
     private fun onCopyClicked() {
         val actions = viewModel.getActionsCopy()
+        if (actions.isEmpty()) return
         if (viewModel.actionCopyShouldWarnUser(actions)) {
             val args = viewModel.getFixEventDialogArgument(actions) ?: return
             overlayManager.navigateTo(context, FixEventChildrenCopyDialog(args) { notifySelectionAndDestroy(it.actions) }, false)
