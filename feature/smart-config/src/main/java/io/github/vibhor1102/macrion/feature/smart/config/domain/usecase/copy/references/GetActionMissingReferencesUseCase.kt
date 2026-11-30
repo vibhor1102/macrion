@@ -66,12 +66,12 @@ class GetActionMissingReferencesUseCase @Inject constructor(
 
         val missingReferences = when (action) {
             is ChangeCounter -> action.getMissingReferences()
-            is Click -> action.getMissingReferences(copyResultEvents)
             is Notification -> action.getMissingReferences()
             is SetText -> action.getMissingReferences()
             is ToggleEvent -> action.getMissingReferences(copyResultEvents)
 
             // Nothing is referenced in those actions
+            is Click,
             is ExternalAction,
             is Intent,
             is Pause,
@@ -85,9 +85,12 @@ class GetActionMissingReferencesUseCase @Inject constructor(
         val positionReferences = action.positionCounterNames()
             .filter { editionRepository.editionState.getCounter(it) == null }
             .map { MissingCopyReference.CounterReference(it) }
-        val conditionReferences = action.referencedPositionConditions().mapNotNull { id ->
-            if (copyResultEvents[action.eventId]?.conditions?.any { it.id == id } == true) null
-            else smartRepository.getConditionName(id)?.let { name -> MissingCopyReference.ScreenConditionReference(name, id) }
+        val currentConditions = copyResultEvents[action.eventId]?.conditions.orEmpty()
+        val conditionReferences = action.referencedPositionConditions().distinct().mapNotNull { id ->
+            if (currentConditions.any { it.id == id }) return@mapNotNull null
+
+            val name = smartRepository.getConditionName(id) ?: "Unknown"
+            MissingCopyReference.ScreenConditionReference(name, id)
         }
         return ItemWithMissingReferences.ActionItem(
             item = action,
@@ -108,18 +111,6 @@ class GetActionMissingReferencesUseCase @Inject constructor(
                 }
             }
         }
-
-    private suspend fun Click.getMissingReferences(copyResultEvents: Map<Identifier, Event>): List<MissingCopyReference> {
-        if (positionType != Click.PositionType.ON_DETECTED_CONDITION) return emptyList()
-
-        val conditionId = clickOnConditionId ?: return emptyList()
-        val isFound = copyResultEvents[eventId]?.conditions
-            ?.find { condition -> condition.id == conditionId } != null
-        if (isFound) return emptyList()
-
-        val name = smartRepository.getConditionName(conditionId) ?: return emptyList()
-        return listOf(MissingCopyReference.ScreenConditionReference(name = name, conditionId = conditionId))
-    }
 
     private fun Notification.getMissingReferences(): List<MissingCopyReference> =
         messageText.findCounterReferences()

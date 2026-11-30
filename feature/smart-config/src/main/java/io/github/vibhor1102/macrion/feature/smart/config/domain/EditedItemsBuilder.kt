@@ -368,8 +368,8 @@ class EditedItemsBuilder internal constructor(
             priority = 0,
         )
 
-    internal fun copyEvent(event: Event): Event =
-        copier.copyEvent(event, getEditedScenarioIdOrThrow())
+    internal fun copyEvents(events: List<Event>): List<Event> =
+        copier.copyEvents(events, getEditedScenarioIdOrThrow())
 
     internal fun copyCondition(condition: Condition): Condition =
         copier.copyCondition(condition, getEditedEventIdOrThrow())

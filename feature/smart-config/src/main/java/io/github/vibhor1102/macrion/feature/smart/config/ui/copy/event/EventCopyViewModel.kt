@@ -109,7 +109,11 @@ class EventCopyViewModel @Inject constructor(
             if (item !is EventCopyItem.EventItem || !item.checked) return@mapNotNull null
             item.uiEvent.event
         }.orEmpty()
-        return editionRepository.prepareCopy(selected.flatMap { it.conditions }) { selected.map(editionRepository.editedItemsBuilder::copyEvent) }
+        if (selected.isEmpty()) return emptyList()
+
+        return editionRepository.prepareCopy(selected.flatMap { it.conditions }) {
+            editionRepository.editedItemsBuilder.copyEvents(selected)
+        }
     }
 
 

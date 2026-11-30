@@ -13,7 +13,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 
-/** Assigns fresh draft IDs and repairs references between children copied as part of one event. */
+/** Assigns fresh draft IDs and repairs references between items in the same copy. */
 internal class DraftItemCopier(
     private val eventIds: IdentifierCreator,
     private val conditionIds: IdentifierCreator,
@@ -21,8 +21,17 @@ internal class DraftItemCopier(
     private val intentExtraIds: IdentifierCreator,
     private val eventToggleIds: IdentifierCreator,
 ) {
-    fun copyEvent(source: Event, scenarioId: Identifier): Event {
-        val eventId = eventIds.generateNewIdentifier()
+    fun copyEvents(sources: List<Event>, scenarioId: Identifier): List<Event> {
+        val copiedEventIds = sources.associate { event -> event.id to eventIds.generateNewIdentifier() }
+        return sources.map { source -> copyEvent(source, scenarioId, copiedEventIds) }
+    }
+
+    private fun copyEvent(
+        source: Event,
+        scenarioId: Identifier,
+        copiedEventIds: Map<Identifier, Identifier>,
+    ): Event {
+        val eventId = copiedEventIds.getValue(source.id)
         val copiedConditionIds = mutableMapOf<Identifier, Identifier>()
         val conditions = source.conditions.map { condition ->
             copyCondition(condition, eventId).also { copiedConditionIds[condition.id] = it.id }
@@ -31,17 +40,21 @@ internal class DraftItemCopier(
             id = eventId,
             scenarioId = scenarioId,
             conditions = conditions,
-            actions = source.actions.map { copyAction(it, eventId, copiedConditionIds) },
+            actions = source.actions.map { copyAction(it, eventId, copiedConditionIds, copiedEventIds) },
         )
     }
 
     fun copyCondition(source: Condition, eventId: Identifier): Condition =
         source.copyForEvent(eventId = eventId, id = conditionIds.generateNewIdentifier())
 
-    fun copyAction(
+    fun copyAction(source: Action, eventId: Identifier): Action =
+        copyAction(source, eventId, emptyMap(), emptyMap())
+
+    private fun copyAction(
         source: Action,
         eventId: Identifier,
-        copiedConditionIds: Map<Identifier, Identifier> = emptyMap(),
+        copiedConditionIds: Map<Identifier, Identifier>,
+        copiedEventIds: Map<Identifier, Identifier>,
     ): Action {
         val actionId = actionIds.generateNewIdentifier()
         fun remapCondition(id: Identifier?): Identifier? = id?.let { copiedConditionIds[it] ?: it }
@@ -64,7 +77,7 @@ internal class DraftItemCopier(
             is SplitAction -> source.copy(
                 id = actionId,
                 eventId = eventId,
-                subActions = source.subActions.map { copyAction(it, eventId, copiedConditionIds) },
+                subActions = source.subActions.map { copyAction(it, eventId, copiedConditionIds, copiedEventIds) },
             )
             is Intent -> source.copy(
                 id = actionId,
@@ -77,7 +90,11 @@ internal class DraftItemCopier(
                 id = actionId,
                 eventId = eventId,
                 eventToggles = source.eventToggles.map { toggle ->
-                    toggle.copy(id = eventToggleIds.generateNewIdentifier(), actionId = actionId)
+                    toggle.copy(
+                        id = eventToggleIds.generateNewIdentifier(),
+                        actionId = actionId,
+                        targetEventId = copiedEventIds[toggle.targetEventId] ?: toggle.targetEventId,
+                    )
                 },
             )
             else -> source.copyBase(id = actionId, eventId = eventId)

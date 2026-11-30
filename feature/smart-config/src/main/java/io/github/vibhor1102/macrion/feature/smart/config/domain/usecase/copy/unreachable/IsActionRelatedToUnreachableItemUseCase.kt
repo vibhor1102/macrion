@@ -56,12 +56,12 @@ class IsActionRelatedToUnreachableItemUseCase @Inject constructor(
         if (action.referencedPositionConditions().any { id -> copyResultEvents[action.eventId]?.conditions?.none { it.id == id } != false }) return true
         return when (action) {
             is ChangeCounter -> action.isRelatedToUnreachableItem()
-            is Click -> action.isRelatedToUnreachableItem(copyResultEvents)
             is Notification -> action.isRelatedToUnreachableItem()
             is SetText -> action.isRelatedToUnreachableItem()
             is ToggleEvent -> action.isRelatedToUnreachableItem(copyResultEvents)
 
             // Nothing is referenced in those actions
+            is Click,
             is Pause,
             is PlaySound,
             is CaptureScreenshot,
@@ -81,17 +81,6 @@ class IsActionRelatedToUnreachableItemUseCase @Inject constructor(
             is CounterOperationValue.ConditionPosition -> false
             is CounterOperationValue.Number -> false
         }
-    }
-
-    private fun Click.isRelatedToUnreachableItem(copyResultEvents: Map<Identifier, Event>): Boolean {
-        if (positionType == Click.PositionType.ON_DETECTED_CONDITION) {
-            clickOnConditionId?.let { conditionId ->
-                return copyResultEvents[eventId]?.conditions
-                    ?.find { condition -> condition.id == conditionId } == null
-            }
-        }
-
-        return false
     }
 
     private fun Notification.isRelatedToUnreachableItem(): Boolean {

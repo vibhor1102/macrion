@@ -233,7 +233,7 @@ class GetActionMissingReferencesUseCaseTest {
     }
 
     @Test
-    fun `click on detected condition with conditionId not found in repository has no missing references`() = runTest {
+    fun `click on detected condition with conditionId not found in repository reports a reference with unknown name`() = runTest {
         val conditionId = Identifier(databaseId = 100L)
         every { mockEditionState.getAllEditedEvents() } returns emptyList()
         coEvery { mockSmartRepository.getConditionName(conditionId) } returns null
@@ -243,7 +243,11 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns conditionId
         }
-        assertActionItem(useCase(click), expectedMissingCount = 0)
+        val result = useCase(click)
+        assertEquals(
+            listOf(MissingCopyReference.ScreenConditionReference("Unknown", conditionId)),
+            result.missingReferences,
+        )
     }
 
     @Test

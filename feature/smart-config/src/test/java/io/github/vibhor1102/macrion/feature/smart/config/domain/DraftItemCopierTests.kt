@@ -9,6 +9,8 @@ import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
+import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
+import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinate
@@ -78,8 +80,8 @@ class DraftItemCopierTests {
         )
         val destination = Identifier(databaseId = 3)
 
-        val first = copier.copyEvent(source, destination) as ScreenEvent
-        val second = copier.copyEvent(source, destination) as ScreenEvent
+        val first = copier.copyEvents(listOf(source), destination).single() as ScreenEvent
+        val second = copier.copyEvents(listOf(source), destination).single() as ScreenEvent
 
         assertNotEquals(first.id, second.id)
         assertNotEquals(first.conditions.single().id, second.conditions.single().id)
@@ -103,4 +105,48 @@ class DraftItemCopierTests {
         val standalone = copier.copyAction(click, second.id) as Click
         assertEquals(condition.id, standalone.clickOnConditionId)
     }
+
+    @Test
+    fun eventCopiesRetargetTogglesWithinTheBatchAndKeepExternalTargets() {
+        val sourceScenario = Identifier(databaseId = 1)
+        val destinationScenario = Identifier(databaseId = 2)
+        val sourceId = Identifier(databaseId = 3)
+        val linkedId = Identifier(databaseId = 4)
+        val externalId = Identifier(databaseId = 5)
+        val actionId = Identifier(databaseId = 6)
+        val action = ToggleEvent(
+            id = actionId,
+            eventId = sourceId,
+            name = "Toggle events",
+            priority = 0,
+            eventToggles = listOf(sourceId, linkedId, externalId).mapIndexed { index, target ->
+                EventToggle(
+                    id = Identifier(databaseId = 10L + index),
+                    actionId = actionId,
+                    targetEventId = target,
+                    toggleType = ToggleEvent.ToggleType.ENABLE,
+                )
+            },
+        )
+        val source = ScreenEvent(
+            id = sourceId,
+            scenarioId = sourceScenario,
+            name = "First event",
+            conditionOperator = AND,
+            conditions = emptyList(),
+            actions = listOf(action),
+            priority = 0,
+            keepDetecting = false,
+            cooldownMs = 0,
+        )
+        val linked = source.copy(id = linkedId, name = "Linked event", actions = emptyList())
+
+        val (copiedSource, copiedLinked) = copier.copyEvents(listOf(source, linked), destinationScenario)
+
+        val copiedAction = copiedSource.actions.single() as ToggleEvent
+        assertEquals(copiedSource.id, copiedAction.eventId)
+        assertEquals(listOf(copiedSource.id, copiedLinked.id, externalId), copiedAction.eventToggles.map { it.targetEventId })
+        assertEquals(List(3) { copiedAction.id }, copiedAction.eventToggles.map { it.actionId })
+    }
+
 }

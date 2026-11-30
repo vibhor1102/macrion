@@ -44,7 +44,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
-import kotlin.collections.forEach
 import kotlin.collections.mapNotNull
 
 /**
@@ -121,11 +120,8 @@ class ActionCopyViewModel @Inject constructor(
         } ?: emptyList()
 
     fun actionCopyShouldWarnUser(copyActions: List<Action>): Boolean {
-        copyActions.forEach { action ->
-            if (isActionRelatedToUnreachableItemUseCase(action)) return true
-        }
-
-        return false
+        val currentDraft = listOfNotNull(editionRepository.editionState.getEditedEvent())
+        return copyActions.any { action -> isActionRelatedToUnreachableItemUseCase(action, currentDraft) }
     }
 
     fun getFixEventDialogArgument(actionsToCopy: List<Action>): FixEventChildrenCopyDialog.Arguments? {
