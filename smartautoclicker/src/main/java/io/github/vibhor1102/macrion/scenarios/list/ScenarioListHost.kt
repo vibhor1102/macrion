@@ -20,30 +20,12 @@ package io.github.vibhor1102.macrion.scenarios.list
 import android.content.Intent
 import androidx.activity.ComponentActivity
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
@@ -54,7 +36,6 @@ import io.github.vibhor1102.macrion.core.common.permissions.PermissionsControlle
 import io.github.vibhor1102.macrion.core.common.permissions.ui.PermissionsHost
 import io.github.vibhor1102.macrion.core.common.quality.ui.AccessibilityTroubleshootingDialog
 import io.github.vibhor1102.macrion.core.common.quality.ui.BackgroundLaunchTroubleshootingDialog
-import io.github.vibhor1102.macrion.core.ui.compose.MacrionDialogSurface
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.crash.CrashReportFlow
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupDialog
@@ -71,7 +52,7 @@ import io.github.vibhor1102.macrion.settings.SettingsActivity
 
 import kotlinx.coroutines.launch
 
-sealed interface ActiveScenarioDialog {
+private sealed interface ActiveScenarioDialog {
     data object Create : ActiveScenarioDialog
     data class Copy(val item: ScenarioListUiState.Item.ScenarioItem.Valid) : ActiveScenarioDialog
     data class Delete(val item: ScenarioListUiState.Item.ScenarioItem) : ActiveScenarioDialog
@@ -103,8 +84,6 @@ class ScenarioListHost(
         activity.getTutorialNavigator()
     }
 
-    private var uiState by mutableStateOf<ScenarioListUiState?>(null)
-    private var searchQuery by mutableStateOf("")
     private var activeDialog by mutableStateOf<ActiveScenarioDialog?>(
         ActiveScenarioDialog.Backup.takeIf { backupViewModel.activeRequest != null },
     )
@@ -137,157 +116,123 @@ class ScenarioListHost(
 
     @Composable
     fun Content() {
+        val uiState by scenarioListViewModel.uiState.collectAsStateWithLifecycle()
+        val searchQuery by scenarioListViewModel.searchQuery.collectAsStateWithLifecycle()
+
         MacrionTheme {
             ComposeScenarioList(
                 uiState = uiState,
-                        searchQuery = searchQuery,
-                        bitmapProvider = scenarioListViewModel::loadConditionBitmap,
-                        onSearchQueryChanged = { query ->
-                            searchQuery = query
-                            scenarioListViewModel.updateSearchQuery(query)
-                        },
-                        onSearchRequested = {
-                            searchQuery = ""
-                            scenarioListViewModel.setUiState(ScenarioListUiState.Type.SEARCH)
-                            scenarioListViewModel.updateSearchQuery("")
-                        },
-                        onCancel = {
-                            searchQuery = ""
-                            scenarioListViewModel.updateSearchQuery(null)
-                            scenarioListViewModel.setUiState(ScenarioListUiState.Type.SELECTION)
-                        },
-                        onSelectAll = scenarioListViewModel::toggleAllScenarioSelectionForBackup,
-                        onImportExport = ::onImportExportClicked,
-                        onTutorials = { tutorialNavigator.startTutorialActivity(activity) },
-                        onSettings = ::startSettingsActivity,
-                        onCreate = ::onCreateClicked,
-                        onLaunch = ::onStartClicked,
-                        onExpand = scenarioListViewModel::expandCollapseItem,
-                        onExport = ::onExportClicked,
-                        onCopy = ::showCopyScenarioDialog,
-                        onDelete = ::onDeleteClicked,
-                        onSortTypeClicked = scenarioListViewModel::updateSortType,
-                        onSmartChipClicked = scenarioListViewModel::updateSmartVisible,
-                        onDumbChipClicked = scenarioListViewModel::updateDumbVisible,
-                        onSortOrderClicked = scenarioListViewModel::updateSortOrder,
-                    )
+                searchQuery = searchQuery.orEmpty(),
+                bitmapProvider = scenarioListViewModel::loadConditionBitmap,
+                onSearchQueryChanged = scenarioListViewModel::updateSearchQuery,
+                onSearchRequested = {
+                    scenarioListViewModel.setUiState(ScenarioListUiState.Type.SEARCH)
+                    scenarioListViewModel.updateSearchQuery("")
+                },
+                onCancel = {
+                    scenarioListViewModel.updateSearchQuery(null)
+                    scenarioListViewModel.setUiState(ScenarioListUiState.Type.SELECTION)
+                },
+                onSelectAll = scenarioListViewModel::toggleAllScenarioSelectionForBackup,
+                onImportExport = ::onImportExportClicked,
+                onTutorials = { tutorialNavigator.startTutorialActivity(activity) },
+                onSettings = ::startSettingsActivity,
+                onCreate = ::onCreateClicked,
+                onLaunch = ::onStartClicked,
+                onExpand = scenarioListViewModel::expandCollapseItem,
+                onExport = ::onExportClicked,
+                onCopy = ::showCopyScenarioDialog,
+                onDelete = ::onDeleteClicked,
+                onSortTypeClicked = scenarioListViewModel::updateSortType,
+                onSmartChipClicked = scenarioListViewModel::updateSmartVisible,
+                onDumbChipClicked = scenarioListViewModel::updateDumbVisible,
+                onSortOrderClicked = scenarioListViewModel::updateSortOrder,
+            )
+            ShowActiveDialog()
+            PermissionsHost(permissionsController = permissionsController)
+        }
+    }
 
-                    when (val currentDialog = activeDialog) {
-                        ActiveScenarioDialog.Create -> {
-                            ScenarioCreationSheet(
-                                viewModel = scenarioCreationViewModel,
-                                onDismiss = ::dismissActiveDialog,
-                            )
-                        }
-                        is ActiveScenarioDialog.Copy -> {
-                            ScenarioCopyDialog(
-                                scenarioId = currentDialog.item.getScenarioId(),
-                                isSmart = currentDialog.item is ScenarioListUiState.Item.ScenarioItem.Valid.Smart,
-                                viewModel = scenarioCopyViewModel,
-                                onDismiss = ::dismissActiveDialog,
-                            )
-                        }
-                        is ActiveScenarioDialog.Delete -> {
-                            AlertDialog(
-                                onDismissRequest = ::dismissActiveDialog,
-                                title = {
-                                    Text(
-                                        stringResource(R.string.dialog_title_delete_scenario),
-                                        style = MaterialTheme.typography.headlineSmall,
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        stringResource(R.string.message_delete_scenario, currentDialog.item.displayName),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                                confirmButton = {
-                                    TextButton(
-                                        onClick = {
-                                            scenarioListViewModel.deleteScenario(currentDialog.item)
-                                            dismissActiveDialog()
-                                        },
-                                    ) {
-                                        Text(stringResource(android.R.string.ok))
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = ::dismissActiveDialog) {
-                                        Text(stringResource(android.R.string.cancel))
-                                    }
-                                },
-                            )
-                        }
-                        ActiveScenarioDialog.ImportExport -> {
-                            Dialog(onDismissRequest = ::dismissActiveDialog) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.extraLarge,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    tonalElevation = 6.dp,
-                                ) {
-                                    MacrionDialogSurface {
-                                        ImportExportContent(
-                                            onImport = {
-                                                showBackupDialog(isImport = true)
-                                            },
-                                            onExport = {
-                                                dismissActiveDialog()
-                                                scenarioListViewModel.setUiState(ScenarioListUiState.Type.EXPORT)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        ActiveScenarioDialog.Backup -> {
-                            BackupDialog(
-                                viewModel = backupViewModel,
-                                onDismiss = ::dismissActiveDialog,
-                            )
-                        }
-                        ActiveScenarioDialog.ConditionsMigration -> {
-                            ConditionsMigrationDialog(
-                                viewModel = conditionsMigrationViewModel,
-                                onDismiss = ::dismissActiveDialog,
-                            )
-                        }
-                        is ActiveScenarioDialog.CrashReport -> {
-                            CrashReportFlow(
-                                reportId = currentDialog.reportId,
-                                onDismiss = ::dismissActiveDialog,
-                            )
-                        }
-                        ActiveScenarioDialog.BackgroundLaunchHelp -> {
-                            BackgroundLaunchTroubleshootingDialog(
-                                title = activity.getString(R.string.dialog_title_locale_plugin_background_launch),
-                                message = activity.getString(R.string.message_locale_plugin_background_launch),
-                                helpUrl = DONT_KILL_MY_APP_URL,
-                                onDismiss = ::dismissActiveDialog,
-                            )
-                        }
-                        is ActiveScenarioDialog.AccessibilityTroubleshooting -> {
-                            AccessibilityTroubleshootingDialog(
-                                onDismiss = {
-                                    val onDismissed = currentDialog.onDismissed
-                                    dismissActiveDialog()
-                                    onDismissed()
-                                },
-                            )
-                        }
-                        null -> Unit
-                    }
-
-                    PermissionsHost(permissionsController = permissionsController)
+    @Composable
+    private fun ShowActiveDialog() {
+        when (val currentDialog = activeDialog) {
+            ActiveScenarioDialog.Create -> {
+                ScenarioCreationSheet(
+                    viewModel = scenarioCreationViewModel,
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            is ActiveScenarioDialog.Copy -> {
+                ScenarioCopyDialog(
+                    scenarioId = currentDialog.item.getScenarioId(),
+                    isSmart = currentDialog.item is ScenarioListUiState.Item.ScenarioItem.Valid.Smart,
+                    viewModel = scenarioCopyViewModel,
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            is ActiveScenarioDialog.Delete -> {
+                ScenarioDeleteDialog(
+                    name = currentDialog.item.displayName,
+                    onDelete = {
+                        scenarioListViewModel.deleteScenario(currentDialog.item)
+                        dismissActiveDialog()
+                    },
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            ActiveScenarioDialog.ImportExport -> {
+                ScenarioBackupActionsDialog(
+                    onImport = { showBackupDialog(isImport = true) },
+                    onExport = {
+                        dismissActiveDialog()
+                        scenarioListViewModel.setUiState(ScenarioListUiState.Type.EXPORT)
+                    },
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            ActiveScenarioDialog.Backup -> {
+                BackupDialog(
+                    viewModel = backupViewModel,
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            ActiveScenarioDialog.ConditionsMigration -> {
+                ConditionsMigrationDialog(
+                    viewModel = conditionsMigrationViewModel,
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            is ActiveScenarioDialog.CrashReport -> {
+                CrashReportFlow(
+                    reportId = currentDialog.reportId,
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            ActiveScenarioDialog.BackgroundLaunchHelp -> {
+                BackgroundLaunchTroubleshootingDialog(
+                    title = activity.getString(R.string.dialog_title_locale_plugin_background_launch),
+                    message = activity.getString(R.string.message_locale_plugin_background_launch),
+                    helpUrl = DONT_KILL_MY_APP_URL,
+                    onDismiss = ::dismissActiveDialog,
+                )
+            }
+            is ActiveScenarioDialog.AccessibilityTroubleshooting -> {
+                AccessibilityTroubleshootingDialog(
+                    onDismiss = {
+                        val onDismissed = currentDialog.onDismissed
+                        dismissActiveDialog()
+                        onDismissed()
+                    },
+                )
+            }
+            null -> Unit
         }
     }
 
     fun start() {
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { scenarioListViewModel.uiState.collect(::updateUiState) }
-                launch { scenarioListViewModel.needsConditionMigration.collect(::onConditionMigrationRequired) }
+                scenarioListViewModel.needsConditionMigration.collect(::onConditionMigrationRequired)
             }
         }
     }
@@ -307,12 +252,6 @@ class ScenarioListHost(
         }
         else if (scenarioListViewModel.getScenarioValidForBackupCount() == 0) showBackupDialog(isImport = true)
         else showImportExportDialog()
-    }
-
-    private fun updateUiState(uiState: ScenarioListUiState?) {
-        uiState ?: return
-
-        this.uiState = uiState
     }
 
     private fun onConditionMigrationRequired(isRequired: Boolean) {
@@ -357,27 +296,6 @@ class ScenarioListHost(
 
     private fun showImportExportDialog() {
         activeDialog = ActiveScenarioDialog.ImportExport
-    }
-
-    @Composable
-    private fun ImportExportContent(onImport: () -> Unit, onExport: () -> Unit) {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 20.dp, horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(stringResource(R.string.dialog_title_backup), style = MaterialTheme.typography.titleLarge)
-            HorizontalDivider()
-            Text(stringResource(R.string.message_backup), textAlign = TextAlign.Center)
-            OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                Icon(painterResource(R.drawable.ic_backup_load), contentDescription = null)
-                Text(stringResource(R.string.button_import), modifier = Modifier.padding(start = 8.dp))
-            }
-            OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
-                Icon(painterResource(R.drawable.ic_menu_save), contentDescription = null)
-                Text(stringResource(R.string.button_export), modifier = Modifier.padding(start = 8.dp))
-            }
-        }
     }
 
     /**

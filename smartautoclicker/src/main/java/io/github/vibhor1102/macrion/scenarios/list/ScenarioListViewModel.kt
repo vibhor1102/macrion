@@ -40,12 +40,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 import javax.inject.Inject
@@ -67,8 +67,9 @@ class ScenarioListViewModel @Inject constructor(
     /** Set of scenario identifier selected for a backup. */
     private val selectedForBackup = MutableStateFlow(ScenarioBackupSelection())
 
-    /** The currently searched action name. Null if no is. */
-    private val searchQuery = MutableStateFlow<String?>(null)
+    /** The active scenario search. Null when the search controls are closed. */
+    private val _searchQuery = MutableStateFlow<String?>(null)
+    val searchQuery = _searchQuery.asStateFlow()
 
     val uiState: StateFlow<ScenarioListUiState?> = combine(
         uiStateType,
@@ -109,7 +110,7 @@ class ScenarioListViewModel @Inject constructor(
      * @param query the new query.
      */
     fun updateSearchQuery(query: String?) {
-        searchQuery.update { query }
+        _searchQuery.value = query
     }
 
     fun updateSortType(type: ScenarioSortType) {
