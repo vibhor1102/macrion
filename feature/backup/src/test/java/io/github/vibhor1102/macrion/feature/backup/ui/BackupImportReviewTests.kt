@@ -30,7 +30,7 @@ class BackupImportReviewTests {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val plan = plan(warning = true)
         try {
-            val repository = mockk<BackupRepository>()
+            val repository = repositoryWithCleanup()
             val display = mockk<DisplayConfigManager>()
             every { display.displayConfig.sizePx } returns Point(1080, 1920)
             coEvery { repository.prepareScenarioImport(any()) } returns plan
@@ -57,7 +57,7 @@ class BackupImportReviewTests {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val plan = plan(warning = true)
         try {
-            val repository = mockk<BackupRepository>()
+            val repository = repositoryWithCleanup()
             coEvery { repository.prepareScenarioImport(any()) } returns plan
             val context = ApplicationProvider.getApplicationContext<Context>()
             val model = BackupViewModel(repository, mockk())
@@ -74,7 +74,7 @@ class BackupImportReviewTests {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val plan = plan(warning = false)
         try {
-            val repository = mockk<BackupRepository>()
+            val repository = repositoryWithCleanup()
             val display = mockk<DisplayConfigManager>()
             every { display.displayConfig.sizePx } returns Point(1080, 1920)
             coEvery { repository.prepareScenarioImport(any()) } returns plan
@@ -96,7 +96,7 @@ class BackupImportReviewTests {
         val nextReview = plan(warning = true)
         val finishReader = CompletableDeferred<Unit>()
         try {
-            val repository = mockk<BackupRepository>()
+            val repository = repositoryWithCleanup()
             val display = mockk<DisplayConfigManager>()
             every { display.displayConfig.sizePx } returns Point(1080, 1920)
             coEvery { repository.prepareScenarioImport(any()) } returnsMany listOf(activePlan, nextReview)
@@ -135,6 +135,13 @@ class BackupImportReviewTests {
             activePlan.close()
             nextReview.close()
             Dispatchers.resetMain()
+        }
+    }
+
+    private fun repositoryWithCleanup(): BackupRepository = mockk {
+        every { releasePreparedImport(any()) } answers {
+            firstArg<BackupImportPlan>().close()
+            Job().apply { complete() }
         }
     }
 

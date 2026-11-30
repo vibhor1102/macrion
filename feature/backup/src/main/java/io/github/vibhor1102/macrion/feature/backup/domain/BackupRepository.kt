@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,9 +71,13 @@ class BackupRepository @Inject constructor(
     )
 
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)
-    private val imageCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     internal suspend fun prepareScenarioImport(uri: Uri): BackupImportPlan = importPreparer.prepare(uri)
+
+    internal fun releasePreparedImport(plan: BackupImportPlan): Job = cleanupScope.launch {
+        plan.close()
+    }
 
     /**
      * Create a backup of the provided scenario into the provided file.
@@ -121,7 +126,7 @@ class BackupRepository @Inject constructor(
 
     internal fun releasePreparedExport(plan: PreparedBackupExport) {
         val candidates = plan.release()
-        if (candidates.isNotEmpty()) imageCleanupScope.launch {
+        if (candidates.isNotEmpty()) cleanupScope.launch {
             smartRepository.discardUnreferencedConditionImages(candidates)
         }
     }

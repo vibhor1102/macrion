@@ -121,21 +121,24 @@ class BackupViewModelTests {
     }
 
     @Test
-    fun aPickerResultAfterClosingTheRequestDoesNotStartAnotherBackup() = runTest {
+    fun aPickerResultFromAClosedRequestDoesNotStartAnExportForItsReplacement() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repository = mockk<BackupRepository>()
         val model = BackupViewModel(repository, mockk())
         try {
-            model.openRequest(context, BackupRequest.Export(listOf(3), listOf(7)))
+            model.openRequest(context, BackupRequest.Import)
+            assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, model.beginDocumentSelection()?.action)
+            assertNull(model.beginDocumentSelection())
             model.reset()
+            val next = BackupRequest.Export(listOf(3), listOf(7))
+            model.openRequest(context, next)
 
-            model.startBackup(context, Uri.parse("content://backup/late"))
+            model.completeDocumentSelection(context, Uri.parse("content://backup/late"))
             runCurrent()
 
             verify(exactly = 0) { repository.createNativeScenarioBackup(any(), any(), any(), any()) }
-            assertNull(model.activeRequest)
-            assertNull(model.backupState.value)
+            assertEquals(next, model.activeRequest)
         } finally {
             Dispatchers.resetMain()
         }

@@ -29,7 +29,7 @@ Host-side tests live beside the code they exercise in `src/test`. Start with the
 
 The Room schemas, preference keys, and ZIP entry names and versions describe data users already have. Treat changes to any of them as compatibility work. The backup tests generate Macrion and Klick’r archives and check them against independent readers. [Historical fixture coverage](maintenance-notes.md) lists the released-app archives still needed.
 
-The backup view model owns the open request, selected IDs, and any reviewed export plan while Android's file picker is open. A recreated scenario screen reopens that dialog from the same view model. [Backup view model](../../feature/backup/src/main/java/io/github/vibhor1102/macrion/feature/backup/ui/BackupViewModel.kt)
+The backup view model owns the open request, selected IDs, and any reviewed export plan while Android's file picker is open. A recreated scenario screen reopens that dialog from the same view model. Late picker results for a closed request are ignored. Import snapshot cleanup runs off the UI thread after its reader finishes. [Backup view model](../../feature/backup/src/main/java/io/github/vibhor1102/macrion/feature/backup/ui/BackupViewModel.kt)
 
 Backup import first copies the selected document into an app-private cache directory. Archive inspection validates the format and checks whether the user needs to review compatibility warnings. Restore reads from the same snapshot and extracts its working files into that directory. Only verified condition images are copied into permanent storage. [Archive inspection](../../feature/backup/src/main/java/io/github/vibhor1102/macrion/feature/backup/data/BackupArchiveReader.kt)
 

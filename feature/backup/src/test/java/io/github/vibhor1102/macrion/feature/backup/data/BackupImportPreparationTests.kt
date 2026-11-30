@@ -227,6 +227,28 @@ class BackupImportPreparationTests {
         }
     }
 
+    @Test
+    fun releasingAReviewRemovesOnlyItsCacheSnapshot() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("backup-review-cleanup").toFile()
+        try {
+            val source = directory.resolve("source.zip")
+            zip(source, "dumb-42/42.json" to simple(1))
+            val repository = BackupRepository(context, mockk(), mockk(), mockk(), mockk(), ConditionImageWrites())
+            val plan = repository.prepareScenarioImport(Uri.fromFile(source))
+            try {
+                assertTrue(plan.source.isFile)
+                repository.releasePreparedImport(plan).join()
+                assertFalse(plan.directory.exists())
+                assertTrue(source.isFile)
+            } finally {
+                plan.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun failedScenarioCopyRollsBackEvenIfRepositoryAlreadyInsertedItsParent() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("backup-rollback").toFile()

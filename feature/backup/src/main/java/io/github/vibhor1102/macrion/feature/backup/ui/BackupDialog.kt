@@ -48,25 +48,17 @@ fun BackupDialog(
     val backupActivityResult = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.data?.let { uri -> viewModel.startBackup(context, uri) }
-        }
+        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+        viewModel.completeDocumentSelection(context, uri)
     }
 
-    fun launchDocumentPicker(): Boolean =
-        try {
-            backupActivityResult.launch(
-                if (isImport) viewModel.createBackupRestorationFileSelectionIntent()
-                else viewModel.createBackupFileCreationIntent()
-            )
-            true
-        } catch (anfex: ActivityNotFoundException) {
-            Log.e(TAG, "No application found to load/save a zip file.", anfex)
-            false
-        }
-
     fun launchDocumentPickerOrShowError() {
-        if (!launchDocumentPicker()) {
+        val intent = viewModel.beginDocumentSelection() ?: return
+        try {
+            backupActivityResult.launch(intent)
+        } catch (error: ActivityNotFoundException) {
+            viewModel.completeDocumentSelection(context, uri = null)
+            Log.e(TAG, "No application found to load/save a zip file.", error)
             Toast.makeText(context, R.string.message_backup_error_no_zip_app, Toast.LENGTH_LONG).show()
         }
     }

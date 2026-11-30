@@ -61,6 +61,7 @@ class BackupViewModel @Inject constructor(
     private var preparedKlickrExport: PreparedBackupExport? = null
     private var preparedImport: BackupImportPlan? = null
     private var backupJob: Job? = null
+    private var documentSelection: BackupRequest? = null
 
     /** The state of the backup. Null if not started yet. */
     private val _backupState = MutableStateFlow<BackupDialogUiState?>(null)
@@ -79,12 +80,13 @@ class BackupViewModel @Inject constructor(
         discardReviewedImport()
         _backupState.value = null
         activeRequest = null
+        documentSelection = null
         discardReviewedExport()
         klickrCompatibleExport = false
     }
 
     fun setKlickrCompatibleExport(context: Context, enabled: Boolean) {
-        if (activeRequest !is BackupRequest.Export || backupJob?.isActive == true) return
+        if (activeRequest !is BackupRequest.Export || documentSelection != null || backupJob?.isActive == true) return
         klickrCompatibleExport = enabled
         discardReviewedExport()
         _backupState.value = getInitialState(context, isImport = false)
@@ -94,7 +96,7 @@ class BackupViewModel @Inject constructor(
         val request = activeRequest as? BackupRequest.Export ?: return
         if (!klickrCompatibleExport) return
 
-        if (backupJob?.isActive == true) return
+        if (documentSelection != null || backupJob?.isActive == true) return
         discardReviewedExport()
         _backupState.value = getCompatibilityAnalysisState(context)
         backupJob = viewModelScope.launch {
@@ -113,26 +115,35 @@ class BackupViewModel @Inject constructor(
         }
     }
 
-    /** @return the intent for selecting the file for the new exported backup. */
-    fun createBackupFileCreationIntent() =
-        Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = MIME_TYPE_ZIP
-            putExtra(
-                Intent.EXTRA_TITLE,
-                if (klickrCompatibleExport) "Klickr-Compatible-Backup.zip" else "Macrion-Backup.macrion.zip",
-            )
-        }
+    /** One document picker can own this request at a time, including across activity recreation. */
+    internal fun beginDocumentSelection(): Intent? {
+        val request = activeRequest ?: return null
+        if (documentSelection != null || backupJob?.isActive == true) return null
+        if (request is BackupRequest.Export && klickrCompatibleExport && preparedKlickrExport == null) return null
 
-    /** @return the intent for selecting the file containing the imported backup. */
-    fun createBackupRestorationFileSelectionIntent() =
-        Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        documentSelection = request
+        return Intent(
+            if (request == BackupRequest.Import) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT,
+        ).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = MIME_TYPE_ZIP
+            if (request is BackupRequest.Export) {
+                putExtra(
+                    Intent.EXTRA_TITLE,
+                    if (klickrCompatibleExport) "Klickr-Compatible-Backup.zip" else "Macrion-Backup.macrion.zip",
+                )
+            }
         }
+    }
+
+    internal fun completeDocumentSelection(context: Context, uri: Uri?) {
+        val request = documentSelection
+        documentSelection = null
+        if (uri != null && request != null && request === activeRequest) startBackup(context, uri)
+    }
 
     /** Start the backup associated with the open dialog using the selected document. */
-    fun startBackup(context: Context, uri: Uri) {
+    internal fun startBackup(context: Context, uri: Uri) {
         val request = activeRequest ?: return
         if (backupJob?.isActive == true) return
         val isImport = request == BackupRequest.Import
@@ -208,7 +219,7 @@ class BackupViewModel @Inject constructor(
         } catch (error: Exception) {
             reportBackupError(context, isImport = true, error)
         } finally {
-            plan.close()
+            repository.releasePreparedImport(plan)
         }
     }
 
@@ -259,7 +270,7 @@ class BackupViewModel @Inject constructor(
     } + if (issues.size > limit) "\n" + context.getString(R.string.message_backup_more_issues, issues.size - limit) else ""
 
     private fun discardReviewedImport() {
-        preparedImport?.close()
+        preparedImport?.let(repository::releasePreparedImport)
         preparedImport = null
     }
 
