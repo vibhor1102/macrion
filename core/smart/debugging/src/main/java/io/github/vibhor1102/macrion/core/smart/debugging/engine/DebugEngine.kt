@@ -18,6 +18,7 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.engine
 
 import android.graphics.Rect
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 
@@ -139,13 +140,14 @@ internal class DebugEngine @Inject constructor(
         }
         processingTimingRecorder.reset()
         reportSessionDurationNs = 0L
+        val startedAtMs = SystemClock.elapsedRealtime()
 
         record {
             shouldGenerateLiveEvents = generateLiveEvents
             _isDebuggingSession.value = true
 
             if (recordReport && debugConfigurationDataSource.isDebugReportEnabled()) {
-                overviewRecorder.onSessionStart(scenario)
+                overviewRecorder.onSessionStart(scenario, startedAtMs)
                 counterValuesRecorder.onSessionStarted(counters)
 
                 debugReportLocalDataSource.startReportWrite()
@@ -176,16 +178,18 @@ internal class DebugEngine @Inject constructor(
     // Processing started on current frame
     override fun onEventsListProcessingStarted(eventType: EventType) {
         if (!isReportEnabled) return
+        val startedAtMs = SystemClock.elapsedRealtime()
         record {
-            overviewRecorder.onFrameProcessingStarted()
+            overviewRecorder.onFrameProcessingStarted(startedAtMs)
         }
     }
 
     // Processing started for current Event
     override fun onEventProcessingStarted(event: Event) {
         val writeReport = isReportEnabled
+        val startedAtMs = SystemClock.elapsedRealtime()
         record {
-            eventOccurrencesRecorder.onEventProcessingStarted()
+            eventOccurrencesRecorder.onEventProcessingStarted(startedAtMs)
             screenConditionOccurrenceRecorder.onEventProcessingStarted()
 
             if (!writeReport) return@record
@@ -195,21 +199,28 @@ internal class DebugEngine @Inject constructor(
     }
 
     override fun onEventProcessingCompleted(event: Event, fulfilled: Boolean, results: List<ProcessedConditionResult>) {
+        val completedAtMs = SystemClock.elapsedRealtime()
+        val timestamp = System.currentTimeMillis()
         record {
-            if (fulfilled) eventOccurrencesRecorder.onEventFulfilled(event)
+            if (fulfilled) eventOccurrencesRecorder.onEventFulfilled(event.id)
             if (!shouldGenerateLiveEvents) return@record
 
+            val processingDurationMs = eventOccurrencesRecorder.getEventDurationMs(completedAtMs)
             _lastEventProcessed.update {
                 @Suppress("UNCHECKED_CAST")
                 when (event) {
                     is ScreenEvent -> getLiveScreenEventOccurrence(
                         event = event,
                         fulfilled = fulfilled,
+                        processingDurationMs = processingDurationMs,
+                        timestamp = timestamp,
                         results = results as List<ProcessedConditionResult.Screen>,
                     )
                     is TriggerEvent -> getLiveTriggerEventOccurrence(
                         event = event,
                         fulfilled = fulfilled,
+                        processingDurationMs = processingDurationMs,
+                        timestamp = timestamp,
                         results = results as List<ProcessedConditionResult.Trigger>,
                     )
                 }
@@ -224,19 +235,24 @@ internal class DebugEngine @Inject constructor(
         timing: EventOccurrenceTiming?,
     ) {
         if (!isReportEnabled) return
+        val completedAtMs = SystemClock.elapsedRealtime()
         record {
             if (!hasOpenReport) return@record
             overviewRecorder.onActionsExecuted(event)
+            val relativeTimestampMs = timing?.detectedAtNs?.div(NANOSECONDS_PER_MILLISECOND)
+                ?: overviewRecorder.sessionDurationMs(completedAtMs)
 
             @Suppress("UNCHECKED_CAST")
             when (event) {
                 is ScreenEvent -> {
-                    writeImageEventToReport(event, timing)
+                    writeImageEventToReport(event, timing, relativeTimestampMs)
                     screenConditionOccurrenceRecorder.reset()
                 }
 
                 is TriggerEvent ->
-                    writeTriggerEventToReport(event, results as List<ProcessedConditionResult.Trigger>, timing)
+                    writeTriggerEventToReport(
+                        event, results as List<ProcessedConditionResult.Trigger>, timing, relativeTimestampMs,
+                    )
             }
         }
     }
@@ -244,15 +260,17 @@ internal class DebugEngine @Inject constructor(
     // Processing ended on current frame
     override fun onEventsProcessingCompleted(eventType: EventType) {
         if (!isReportEnabled) return
+        val completedAtMs = SystemClock.elapsedRealtime()
         record {
-            overviewRecorder.onFrameProcessingStopped()
+            overviewRecorder.onFrameProcessingStopped(completedAtMs)
         }
     }
 
     override fun onEventsProcessingCancelled() {
         if (!isReportEnabled) return
+        val completedAtMs = SystemClock.elapsedRealtime()
         record {
-            overviewRecorder.onFrameProcessingStopped()
+            overviewRecorder.onFrameProcessingStopped(completedAtMs)
             screenConditionOccurrenceRecorder.reset()
             eventOccurrencesRecorder.reset()
         }
@@ -261,16 +279,18 @@ internal class DebugEngine @Inject constructor(
     // Image Condition is processed
     override fun onScreenConditionProcessingStarted() {
         if (!isReportEnabled) return
+        val startedAtMs = SystemClock.elapsedRealtime()
         record {
-            screenConditionOccurrenceRecorder.onImageConditionProcessingStarted()
+            screenConditionOccurrenceRecorder.onImageConditionProcessingStarted(startedAtMs)
         }
     }
 
     // Called anyway,even if not matched
     override fun onScreenConditionProcessingCompleted(result: ProcessedConditionResult.Screen) {
         if (!isReportEnabled) return
+        val completedAtMs = SystemClock.elapsedRealtime()
         record {
-            screenConditionOccurrenceRecorder.onImageConditionProcessingCompleted(result)
+            screenConditionOccurrenceRecorder.onImageConditionProcessingCompleted(result, completedAtMs)
         }
     }
 
@@ -331,13 +351,19 @@ internal class DebugEngine @Inject constructor(
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun getLiveScreenEventOccurrence(event: Event, fulfilled: Boolean, results: List<ProcessedConditionResult.Screen>): DebugLiveEventOccurrence.Screen =
+    private fun getLiveScreenEventOccurrence(
+        event: Event,
+        fulfilled: Boolean,
+        processingDurationMs: Long,
+        timestamp: Long,
+        results: List<ProcessedConditionResult.Screen>,
+    ): DebugLiveEventOccurrence.Screen =
         DebugLiveEventOccurrence.Screen(
             event = event as ScreenEvent,
             fulfilled = fulfilled,
-            fulfilledCount = eventOccurrencesRecorder.getEventOccurrences(event.id.databaseId),
-            processingDurationMs = eventOccurrencesRecorder.getLastEventDurationMs(),
-            timestamp = System.currentTimeMillis(),
+            fulfilledCount = eventOccurrencesRecorder.getEventOccurrences(event.id),
+            processingDurationMs = processingDurationMs,
+            timestamp = timestamp,
             conditionsResults = results.map { result ->
                 DebugLiveEventConditionResult.Screen(
                     condition = result.condition,
@@ -350,13 +376,19 @@ internal class DebugEngine @Inject constructor(
         )
 
     @Suppress("UNCHECKED_CAST")
-    private fun getLiveTriggerEventOccurrence(event: Event, fulfilled: Boolean, results: List<ProcessedConditionResult.Trigger>): DebugLiveEventOccurrence.Trigger =
+    private fun getLiveTriggerEventOccurrence(
+        event: Event,
+        fulfilled: Boolean,
+        processingDurationMs: Long,
+        timestamp: Long,
+        results: List<ProcessedConditionResult.Trigger>,
+    ): DebugLiveEventOccurrence.Trigger =
         DebugLiveEventOccurrence.Trigger(
             event = event as TriggerEvent,
             fulfilled = fulfilled,
-            fulfilledCount = eventOccurrencesRecorder.getEventOccurrences(event.id.databaseId),
-            processingDurationMs = eventOccurrencesRecorder.getLastEventDurationMs(),
-            timestamp = System.currentTimeMillis(),
+            fulfilledCount = eventOccurrencesRecorder.getEventOccurrences(event.id),
+            processingDurationMs = processingDurationMs,
+            timestamp = timestamp,
             conditionsResults = results.map { result ->
                 DebugLiveEventConditionResult.Trigger(
                     condition = result.condition,
@@ -369,13 +401,16 @@ internal class DebugEngine @Inject constructor(
         debugReportLocalDataSource.writeMessageToReport(counters.toCountersInitProtobuf())
     }
 
-    private suspend fun writeImageEventToReport(event: ScreenEvent, timing: EventOccurrenceTiming?) {
+    private suspend fun writeImageEventToReport(
+        event: ScreenEvent,
+        timing: EventOccurrenceTiming?,
+        relativeTimestampMs: Long,
+    ) {
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.ScreenEvent(
                 eventId = event.id.databaseId,
                 frameNumber = overviewRecorder.frameCount,
-                relativeTimestampMs = timing?.detectedAtNs?.div(NANOSECONDS_PER_MILLISECOND)
-                    ?: overviewRecorder.sessionDurationMs,
+                relativeTimestampMs = relativeTimestampMs,
                 detectedAtNs = timing?.detectedAtNs,
                 actionsCompletedAtNs = timing?.actionsCompletedAtNs,
                 conditionsResults = screenConditionOccurrenceRecorder.screenConditionResults.toList(),
@@ -389,12 +424,12 @@ internal class DebugEngine @Inject constructor(
         event: TriggerEvent,
         results: List<ProcessedConditionResult.Trigger>,
         timing: EventOccurrenceTiming?,
+        relativeTimestampMs: Long,
     ) {
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.TriggerEvent(
                 eventId = event.id.databaseId,
-                relativeTimestampMs = timing?.detectedAtNs?.div(NANOSECONDS_PER_MILLISECOND)
-                    ?: overviewRecorder.sessionDurationMs,
+                relativeTimestampMs = relativeTimestampMs,
                 detectedAtNs = timing?.detectedAtNs,
                 actionsCompletedAtNs = timing?.actionsCompletedAtNs,
                 counterChanges = counterValuesRecorder.eventCounterChanges.toList(),

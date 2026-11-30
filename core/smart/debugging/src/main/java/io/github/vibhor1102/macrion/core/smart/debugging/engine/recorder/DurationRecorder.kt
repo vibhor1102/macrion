@@ -16,18 +16,16 @@
  */
 package io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder
 
-import android.os.SystemClock
-
 internal class DurationRecorder {
 
     private var startedAtMs: Long? = null
 
-    fun start() {
-        startedAtMs = SystemClock.elapsedRealtime()
+    fun start(timestampMs: Long) {
+        startedAtMs = timestampMs
     }
 
-    /** Duration in milliseconds since [start] was called, or zero after [reset]. */
-    fun durationMs(): Long = startedAtMs?.let { SystemClock.elapsedRealtime() - it } ?: 0L
+    /** Elapsed time between the supplied processing timestamps, or zero after [reset]. */
+    fun durationMs(timestampMs: Long): Long = startedAtMs?.let { timestampMs - it } ?: 0L
 
     fun reset() {
         startedAtMs = null

@@ -1,12 +1,21 @@
 /* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.core.smart.debugging.engine
 
+import android.graphics.Rect
+import android.os.Build
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.model.AND
+import io.github.vibhor1102.macrion.core.domain.model.EXACT
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.domain.EventType
+import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfigurationLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugReportLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepositoryImpl
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionResult
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.ConditionProfileRecorder
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.CounterValuesRecorder
@@ -29,8 +38,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.Q])
 class DebugEngineTests {
     @Test
     fun aDelayedReportWriteCannotResetTheNextSessionsRecorders() = runTest {
@@ -121,6 +137,64 @@ class DebugEngineTests {
 
         coVerify(exactly = 0) { dataSource.startReportWrite() }
         coVerify(exactly = 0) { dataSource.stopReportWrite(any()) }
+    }
+
+    @Test
+    fun recordsProcessingTimeEvenWhenTheWriterHandlesTheWholeFrameLater() = runTest {
+        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val occurrences = mutableListOf<DebugReportEventOccurrence>()
+        coEvery { dataSource.writeEventOccurrenceToReport(any()) } coAnswers {
+            occurrences += firstArg<DebugReportEventOccurrence>()
+        }
+        val reports = mutableListOf<DebugReportOverview>()
+        coEvery { dataSource.stopReportWrite(any()) } coAnswers {
+            reports += firstArg<DebugReportOverview>()
+        }
+        val config = mockk<DebugConfigurationLocalDataSource> {
+            every { isDebugReportEnabled() } returns true
+        }
+        val engine = engine(StandardTestDispatcher(testScheduler), dataSource, config)
+        val scenario = Scenario(Identifier(databaseId = 1), "Timed", 600)
+        val eventId = Identifier(databaseId = 2)
+        val condition = ScreenCondition.Image(
+            id = Identifier(databaseId = 3), eventId = eventId, name = "Image", threshold = 4,
+            shouldBeDetected = true, priority = 0, path = "image", area = Rect(0, 0, 20, 20),
+            detectionType = EXACT,
+        )
+        val event = ScreenEvent(
+            id = eventId, scenarioId = scenario.id, name = "Match", conditionOperator = AND,
+            conditions = listOf(condition), priority = 0, keepDetecting = false, cooldownMs = 0,
+        )
+        val result = ProcessedConditionResult.Screen(true, true, condition, 100.0, null, null)
+
+        engine.onSessionStarted(scenario, emptyList(), true, true, listOf(condition))
+        engine.onEventsListProcessingStarted(EventType.Screen)
+        engine.onEventProcessingStarted(event)
+        engine.onScreenConditionProcessingStarted()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(23))
+        engine.onScreenConditionProcessingCompleted(result)
+        engine.onEventProcessingCompleted(event, fulfilled = true, listOf(result))
+        engine.onEventActionsExecuted(event, listOf(result))
+
+        engine.onEventProcessingStarted(event)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(31))
+        engine.onEventProcessingCompleted(event, fulfilled = false, emptyList())
+        engine.onEventsProcessingCompleted(EventType.Screen)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        runCurrent()
+
+        val liveResult = checkNotNull(engine.lastEventProcessed.value)
+        assertFalse(liveResult.fulfilled)
+        assertEquals(31L, liveResult.processingDurationMs)
+        assertEquals(1, liveResult.fulfilledCount)
+        val occurrence = occurrences.single() as DebugReportEventOccurrence.ScreenEvent
+        val conditionResult = occurrence.conditionsResults.single() as DebugReportConditionResult.ScreenCondition
+        assertEquals(23L, occurrence.relativeTimestampMs)
+        assertEquals(23L, conditionResult.detectionDurationMs)
+
+        engine.onSessionEnded()
+        runCurrent()
+        assertEquals(54L, reports.single().averageFrameProcessingDuration.inWholeMilliseconds)
     }
 
     private fun engine(

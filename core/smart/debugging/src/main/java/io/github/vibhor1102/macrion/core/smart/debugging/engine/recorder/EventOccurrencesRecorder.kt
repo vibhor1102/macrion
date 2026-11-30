@@ -16,30 +16,27 @@
  */
 package io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder
 
-import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import javax.inject.Inject
 
 internal class EventOccurrencesRecorder @Inject constructor() {
 
     private val eventDurationRecorder: DurationRecorder = DurationRecorder()
-    private val eventOccurrences: MutableMap<Long, Int> = mutableMapOf()
-    private var lastEventDurationMs: Long = 0
+    private val eventOccurrences: MutableMap<Identifier, Int> = mutableMapOf()
 
-    fun onEventProcessingStarted() {
-        eventDurationRecorder.start()
+    fun onEventProcessingStarted(timestampMs: Long) {
+        eventDurationRecorder.start(timestampMs)
     }
 
-    fun onEventFulfilled(event: Event) {
-        eventOccurrences[event.id.databaseId] = (eventOccurrences[event.id.databaseId] ?: 0) + 1
-        lastEventDurationMs = eventDurationRecorder.durationMs()
+    fun onEventFulfilled(eventId: Identifier) {
+        eventOccurrences[eventId] = getEventOccurrences(eventId) + 1
     }
 
     fun reset() {
-        lastEventDurationMs = 0L
         eventOccurrences.clear()
         eventDurationRecorder.reset()
     }
 
-    fun getEventOccurrences(id: Long): Int = eventOccurrences[id] ?: 0
-    fun getLastEventDurationMs(): Long = lastEventDurationMs
+    fun getEventOccurrences(id: Identifier): Int = eventOccurrences[id] ?: 0
+    fun getEventDurationMs(timestampMs: Long): Long = eventDurationRecorder.durationMs(timestampMs)
 }

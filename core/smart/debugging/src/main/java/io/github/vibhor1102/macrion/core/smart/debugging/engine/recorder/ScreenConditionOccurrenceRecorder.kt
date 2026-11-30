@@ -33,16 +33,16 @@ internal class ScreenConditionOccurrenceRecorder @Inject constructor() {
         reset()
     }
 
-    fun onImageConditionProcessingStarted() {
-        conditionDurationRecorder.start()
+    fun onImageConditionProcessingStarted(timestampMs: Long) {
+        conditionDurationRecorder.start(timestampMs)
     }
 
-    fun onImageConditionProcessingCompleted(result: ProcessedConditionResult.Screen) {
+    fun onImageConditionProcessingCompleted(result: ProcessedConditionResult.Screen, timestampMs: Long) {
         _screenConditionResults.add(
             DebugReportConditionResult.ScreenCondition(
                 conditionId = result.condition.id.databaseId,
                 isFulFilled = result.isFulfilled,
-                detectionDurationMs = conditionDurationRecorder.durationMs(),
+                detectionDurationMs = conditionDurationRecorder.durationMs(timestampMs),
                 confidenceRate = result.confidenceRate,
             )
         )

@@ -28,8 +28,8 @@ internal class DebugReportOverviewRecorder @Inject constructor() {
     private val frameProcessingDurationRecorder = DurationRecorder()
     private var totalFrameProcessingDurationMs: Long = 0
 
-    val sessionDurationMs: Long
-        get() = sessionDurationRecorder.durationMs()
+    fun sessionDurationMs(timestampMs: Long): Long = sessionDurationRecorder.durationMs(timestampMs)
+
     val averageFrameProcessingDurationMs: Long
         get() =
             if (frameCount > 0) totalFrameProcessingDurationMs / frameCount
@@ -45,14 +45,14 @@ internal class DebugReportOverviewRecorder @Inject constructor() {
         private set
 
 
-    fun onSessionStart(scenario: Scenario) {
+    fun onSessionStart(scenario: Scenario, timestampMs: Long) {
         scenarioId = scenario.id.databaseId
-        sessionDurationRecorder.start()
+        sessionDurationRecorder.start(timestampMs)
     }
 
-    fun onFrameProcessingStarted() {
+    fun onFrameProcessingStarted(timestampMs: Long) {
         frameCount += 1
-        frameProcessingDurationRecorder.start()
+        frameProcessingDurationRecorder.start(timestampMs)
     }
 
     fun onActionsExecuted(event: Event) {
@@ -62,13 +62,14 @@ internal class DebugReportOverviewRecorder @Inject constructor() {
         }
     }
 
-    fun onFrameProcessingStopped() {
-        totalFrameProcessingDurationMs += frameProcessingDurationRecorder.durationMs()
+    fun onFrameProcessingStopped(timestampMs: Long) {
+        totalFrameProcessingDurationMs += frameProcessingDurationRecorder.durationMs(timestampMs)
         frameProcessingDurationRecorder.reset()
     }
 
     fun reset() {
         sessionDurationRecorder.reset()
+        frameProcessingDurationRecorder.reset()
         scenarioId = 0
         frameCount = 0
         totalFrameProcessingDurationMs = 0
