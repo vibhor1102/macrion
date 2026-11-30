@@ -30,6 +30,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -41,7 +42,8 @@ class DumbActionCopyModel @Inject constructor(
 ) : ViewModel() {
 
     /** The currently searched action name. Null if no is. */
-    private val searchQuery = MutableStateFlow<String?>(null)
+    private val _searchQuery = MutableStateFlow<String?>(null)
+    val searchQuery = _searchQuery.asStateFlow()
 
     /** List of all actions available for copy */
     private val allCopyItems: Flow<List<DumbActionCopyItem>> = dumbEditionRepository.actionsToCopy
@@ -89,7 +91,7 @@ class DumbActionCopyModel @Inject constructor(
      * @param query the new query.
      */
     fun updateSearchQuery(query: String?) {
-        searchQuery.value = query
+        _searchQuery.value = query
     }
 
 }

@@ -41,8 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
-import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.CopyDialog
-import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.CopySearchTopBar
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DumbActionListItem
@@ -50,13 +49,13 @@ import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
 
 /**
- * [CopyDialog] implementation for displaying the whole list of actions for a copy.
+ * Pick one Simple action to copy into the current scenario.
  *
  * @param onActionSelected the listener called when the user select an Action.
  */
 class DumbActionCopyDialog(
     private val onActionSelected: (DumbAction) -> Unit,
-) : CopyDialog(R.style.AppTheme) {
+) : OverlayDialog(R.style.AppTheme) {
 
     /** View model for this content. */
     private val viewModel: DumbActionCopyModel by viewModels(
@@ -64,36 +63,31 @@ class DumbActionCopyDialog(
         creator = { dumbActionCopyModel() },
     )
 
-    override val titleRes: Int = R.string.dialog_overlay_title_copy_from
-    override val searchHintRes: Int = R.string.search_view_hint_dumb_action_copy
-    override val emptyRes: Int = R.string.message_empty_copy
+    private val titleRes = R.string.dialog_overlay_title_copy_from
+    private val searchHintRes = R.string.search_view_hint_dumb_action_copy
+    private val emptyRes = R.string.message_empty_copy
 
     override fun onCreateView(): ViewGroup = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent { MacrionTheme { CopyContent() } }
     }
 
-override fun onSearchQueryChanged(newText: String?) {
-        viewModel.updateSearchQuery(newText)
-    }
-
-    override fun onCopyClicked() = Unit
-
     @Composable
     private fun CopyContent() {
         val items = viewModel.dumbActionList.collectAsStateWithLifecycle(null).value
+        val query = viewModel.searchQuery.collectAsStateWithLifecycle().value
         Column(
             Modifier.fillMaxSize()
                 .heightIn(min = dimensionResource(io.github.vibhor1102.macrion.core.common.overlays.R.dimen.bottom_sheet_min_height))
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         ) {
-            CopySearchTopBar(
+            DumbActionCopySearchBar(
                 titleRes = titleRes,
                 searchHintRes = searchHintRes,
                 modifier = Modifier.fillMaxWidth().height(dimensionResource(UiR.dimen.dialog_top_bar_height)),
                 onDismiss = { debounceUserInteraction { back() } },
                 onQueryChanged = viewModel::updateSearchQuery,
-                onCopy = ::onCopyClicked,
+                query = query,
             )
             when {
                 items == null -> androidx.compose.material3.CircularProgressIndicator(Modifier.weight(1f).padding(24.dp))
