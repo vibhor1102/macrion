@@ -71,8 +71,8 @@ class DumbScenarioDialog(
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.navItemsValidity.collect(::updateContentsValidity)
-                viewModel.canBeSaved.collect(::updateSaveButtonState)
+                launch { viewModel.navItemsValidity.collect(::updateContentsValidity) }
+                launch { viewModel.canBeSaved.collect(::updateSaveButtonState) }
             }
         }
     }

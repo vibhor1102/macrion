@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionReposi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,10 +58,14 @@ class DumbMainMenuModel @Inject constructor(
         .shouldShowTip(Tip.STOP_WITH_VOLUME_DOWN)
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
-    fun startEdition(dumbScenarioId: Identifier, onStarted: () -> Unit) {
+    fun startEdition(
+        dumbScenarioId: Identifier,
+        isToolbarCurrent: () -> Boolean = { true },
+        onStarted: () -> Unit,
+    ) {
         if (editionJob?.isActive == true) return
         editionJob = viewModelScope.launch(Dispatchers.Main) {
-            if (dumbEditionRepository.startEdition(dumbScenarioId.databaseId)) {
+            if (dumbEditionRepository.startEdition(dumbScenarioId.databaseId, isToolbarCurrent)) {
                 onStarted()
             }
         }
@@ -74,6 +79,7 @@ class DumbMainMenuModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                ensureActive()
                 Log.e(TAG, "Unable to save Simple scenario", error)
                 onFailed()
             }
@@ -81,8 +87,13 @@ class DumbMainMenuModel @Inject constructor(
     }
 
     fun stopEdition() {
+        if (editionJob?.isActive == true) return
+        editionJob = viewModelScope.launch { dumbEditionRepository.stopEdition() }
+    }
+
+    fun onToolbarDestroyed() {
         editionJob?.cancel()
-        dumbEditionRepository.stopEdition()
+        dumbEditionRepository.closeOnToolbarDestroyed()
     }
 
     fun toggleScenarioPlay() {

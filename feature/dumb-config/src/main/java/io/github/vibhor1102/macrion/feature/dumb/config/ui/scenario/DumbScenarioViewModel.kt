@@ -41,12 +41,12 @@ class DumbScenarioViewModel @Inject constructor(
     val navItemsValidity: Flow<Map<Int, Boolean>> = userModifications.map { dumbScenario ->
         buildMap {
             put(R.id.page_actions, dumbScenario?.dumbActions?.isNotEmpty() ?: false)
-            put(R.id.page_config, dumbScenario?.name?.isNotEmpty() ?: false)
+            put(R.id.page_config, dumbScenario?.name?.isNotBlank() ?: false)
         }
     }
 
-    /** Tells if the configured event is valid and can be saved. */
-    val canBeSaved: Flow<Boolean> = userModifications.map { dumbScenario ->
-        dumbScenario?.isValid() == true
+    /** Empty scenarios can be saved while they are still being configured. */
+    val canBeSaved: Flow<Boolean> = userModifications.map { scenario ->
+        scenario != null && scenario.name.isNotBlank() && scenario.dumbActions.all { it.isValid() }
     }
 }

@@ -133,8 +133,8 @@ class DumbMainMenu(
 
 
     override fun onDestroy() {
+        viewModel.onToolbarDestroyed()
         super.onDestroy()
-        viewModel.stopEdition()
     }
 
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
@@ -229,17 +229,19 @@ class DumbMainMenu(
     }
 
     private fun onShowBriefClicked() {
-        viewModel.startEdition(dumbScenarioId) {
-            if (overlayManager.isCurrentOverlay(this)) showBriefEditor()
-            else viewModel.stopEdition()
-        }
+        viewModel.startEdition(
+            dumbScenarioId,
+            isToolbarCurrent = { overlayManager.isCurrentOverlay(this) },
+            onStarted = ::showBriefEditor,
+        )
     }
 
     private fun onDumbScenarioConfigClicked() {
-        viewModel.startEdition(dumbScenarioId) {
-            if (overlayManager.isCurrentOverlay(this)) showConfigEditor()
-            else viewModel.stopEdition()
-        }
+        viewModel.startEdition(
+            dumbScenarioId,
+            isToolbarCurrent = { overlayManager.isCurrentOverlay(this) },
+            onStarted = ::showConfigEditor,
+        )
     }
 
     private fun showBriefEditor() {

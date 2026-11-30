@@ -11,9 +11,11 @@ import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
+import io.github.vibhor1102.macrion.feature.dumb.config.ui.scenario.DumbScenarioViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -36,6 +38,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class DumbMainMenuModelTest {
+    @Test
+    fun aNamedScenarioCanBeSavedBeforeItHasActions() = runTest {
+        val scenario = DumbScenario(Identifier(databaseId = 1), "Original", emptyList(), 1, false, 1, true, false)
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(scenario)
+        val edition = DumbEditionRepository(repository)
+        edition.startEdition(1)
+        val model = DumbScenarioViewModel(edition)
+
+        assertEquals(true, model.canBeSaved.first())
+        edition.updateDumbScenario(scenario.copy(name = " "))
+        assertEquals(false, model.canBeSaved.first())
+    }
+
     @Test
     fun duplicateOpenIsIgnoredAndFailedSaveKeepsDraftForRetry() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

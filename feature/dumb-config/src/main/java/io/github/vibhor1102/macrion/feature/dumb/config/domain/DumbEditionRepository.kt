@@ -23,7 +23,14 @@ import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +39,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -41,6 +52,9 @@ import javax.inject.Singleton
 class DumbEditionRepository @Inject constructor(
     private val dumbRepository: IDumbRepository,
 ) {
+
+    private val draftOperationMutex = Mutex()
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _editedDumbScenario: MutableStateFlow<DumbScenario?> = MutableStateFlow(null)
     val editedDumbScenario: StateFlow<DumbScenario?> = _editedDumbScenario
@@ -60,35 +74,47 @@ class DumbEditionRepository @Inject constructor(
 
     val dumbActionBuilder: EditedDumbActionsBuilder = EditedDumbActionsBuilder()
 
-    /** Set the scenario to be configured. */
-    suspend fun startEdition(scenarioId: Long): Boolean {
-        if (_editedDumbScenario.value?.id?.databaseId == scenarioId) return true
+    /** Load a draft only while its toolbar still owns the request. */
+    suspend fun startEdition(
+        scenarioId: Long,
+        isStillRequested: () -> Boolean = { true },
+    ): Boolean = draftOperationMutex.withLock {
+        if (!isStillRequested()) return@withLock false
+        if (_editedDumbScenario.value?.id?.databaseId == scenarioId) return@withLock true
 
         val scenario = dumbRepository.getDumbScenario(scenarioId) ?: run {
             Log.e(TAG, "Can't start edition, dumb scenario $scenarioId not found")
-            return false
+            return@withLock false
         }
+        currentCoroutineContext().ensureActive()
+        if (!isStillRequested()) return@withLock false
 
         Log.d(TAG, "Start edition of dumb scenario $scenarioId")
-
         dumbActionBuilder.startEdition(scenario.id)
         _editedDumbScenario.value = scenario
-
-        return true
+        true
     }
 
-    /** Save editions changes in the database. */
-    suspend fun saveEditions() {
-        val scenarioToSave = _editedDumbScenario.value ?: return
-        Log.d(TAG, "Save editions")
+    suspend fun saveEditions() = draftOperationMutex.withLock {
+        val scenarioToSave = _editedDumbScenario.value ?: return@withLock
 
-        dumbRepository.updateDumbScenario(scenarioToSave)
-        stopEdition()
+        // Finish an accepted save even when the toolbar closes during the Room write.
+        withContext(NonCancellable) {
+            Log.d(TAG, "Save editions")
+            dumbRepository.updateDumbScenario(scenarioToSave)
+            closeDraft()
+        }
     }
 
-    fun stopEdition() {
+    suspend fun stopEdition() = draftOperationMutex.withLock { closeDraft() }
+
+    /** Queue discard before another toolbar opens an editor, even during a save. */
+    internal fun closeOnToolbarDestroyed() {
+        cleanupScope.launch(start = CoroutineStart.UNDISPATCHED) { stopEdition() }
+    }
+
+    private fun closeDraft() {
         Log.d(TAG, "Stop editions")
-
         _editedDumbScenario.value = null
         dumbActionBuilder.clearState()
     }

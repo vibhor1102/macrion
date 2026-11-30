@@ -43,6 +43,8 @@ The action and condition brief overlay keeps preview state and input handling in
 
 The floating toolbar keeps window attachment and lifecycle in `OverlayMenu`. `TuckedMenuTouchHandler` takes care of taps, docking, dragging, and the dismiss target. Its geometry uses the toolbar scale for the tab and Android display density for the dismiss target. [Tucked tab touch handler](../../core/common/overlays/src/main/java/io/github/vibhor1102/macrion/core/common/overlays/menu/TuckedMenuTouchHandler.kt)
 
+Simple editor reads, writes, and discards share a repository lock. A confirmed write that has reached the repository finishes even if its toolbar closes. The next toolbar opens its draft after the write and teardown finish. [Simple edition repository](../../feature/dumb-config/src/main/java/io/github/vibhor1102/macrion/feature/dumb/config/domain/DumbEditionRepository.kt)
+
 Simple playback checks cancellation at both repeat and action boundaries. Even imported waits with zero duration can stop without depending on an Android gesture or timer to suspend. [Repeat handling](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/engine/Repeat.kt)
 
 Smart playback holds the condition images from its scenario snapshot until the detector stops using them. Rejected starts release immediately, while accepted starts transfer the hold to the engine. A display change can restart frame processing within the same detection session, so it keeps the existing hold. DetectorEngine waits for the current frame to finish and lets only the latest geometry request resume processing or stop capture. [Smart processing repository](../../core/smart/processing/src/main/java/io/github/vibhor1102/macrion/core/processing/domain/SmartProcessingRepositoryImpl.kt)
