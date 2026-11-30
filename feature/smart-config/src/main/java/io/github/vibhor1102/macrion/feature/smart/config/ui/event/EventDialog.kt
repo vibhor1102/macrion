@@ -68,6 +68,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.bri
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.trigger.TriggerConditionListDialog
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.eventtry.TryEventOverlayMenu
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
 
 class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete: () -> Unit,
     private val onDismiss: () -> Unit) : OverlayDialog(R.style.ScenarioConfigTheme) {
@@ -172,7 +173,7 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
         if (items.isEmpty()) { EmptySelector(true, ::showConditions); return }
         Row(Modifier.fillMaxWidth().height(116.dp), verticalAlignment = Alignment.CenterVertically) {
             LazyRow(Modifier.weight(1f).fillMaxHeight()) {
-                itemsIndexed(items, key = { _, item -> item.condition.id.databaseId.takeIf { it != 0L } ?: -requireNotNull(item.condition.id.tempId) }) { index, item ->
+                itemsIndexed(items, key = { _, item -> item.condition.id.toLazyListKey() }) { index, item ->
                     EventImageConditionCard(item, viewModel::loadConditionBitmap) { showImageConditionsBriefMenu(index) }
                 }
             }

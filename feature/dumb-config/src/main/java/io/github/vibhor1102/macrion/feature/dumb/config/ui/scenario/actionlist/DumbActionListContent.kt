@@ -48,6 +48,7 @@ import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.copy.DumbActi
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.onCopyDumbActionSelected
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.startDumbActionCreationUiFlow
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.startDumbActionEditionUiFlow
+import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
 
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -191,5 +192,4 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
     }
 }
 
-private fun DumbActionDetails.listKey(): Long =
-    action.id.databaseId.takeIf { it != 0L } ?: -requireNotNull(action.id.tempId)
+private fun DumbActionDetails.listKey(): String = action.id.toLazyListKey()

@@ -66,6 +66,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.U
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.EventListRow
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.FolderEndBoundaryRow
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.FolderHeaderRow
+import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
 
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -493,14 +494,6 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
         )
     }
 }
-
-/**
- * Lazy layouts persist item state in a Bundle, so keys must be Bundle-saveable.
- * Database ids are positive and temporary ids are positive but have a database id of zero;
- * making temporary ids negative yields a stable, allocation-free key for both cases.
- */
-private fun io.github.vibhor1102.macrion.core.base.identifier.Identifier.toLazyListKey(): Long =
-    if (databaseId != 0L) databaseId else -requireNotNull(tempId)
 
 private data class LayoutPreview(
     val source: ImageEventListState?,

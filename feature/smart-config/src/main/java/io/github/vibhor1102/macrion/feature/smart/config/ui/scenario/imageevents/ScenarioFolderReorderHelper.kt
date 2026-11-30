@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.event.UiImageEvent
+import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
 
 /**
  * Items displayed in the scenario events list.
@@ -38,9 +39,7 @@ sealed class ScenarioListItem {
         val item: UiImageEvent,
         val folderName: String?,
     ) : ScenarioListItem() {
-        override val key: Any get() = item.event.id.let {
-            if (it.databaseId != 0L) it.databaseId else -requireNotNull(it.tempId)
-        }
+        override val key: Any get() = item.event.id.toLazyListKey()
     }
 }
 

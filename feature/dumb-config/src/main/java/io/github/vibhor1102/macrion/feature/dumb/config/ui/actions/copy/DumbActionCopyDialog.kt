@@ -47,6 +47,7 @@ import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.DumbActionListItem
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
+import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
 
 /**
  * Pick one Simple action to copy into the current scenario.
@@ -98,7 +99,7 @@ class DumbActionCopyDialog(
                     items(items, key = { item ->
                         when (item) {
                             is DumbActionCopyItem.HeaderItem -> "header-${item.title}"
-                            is DumbActionCopyItem.DumbActionItem -> item.dumbActionDetails.action.id.databaseId.takeIf { it != 0L } ?: -requireNotNull(item.dumbActionDetails.action.id.tempId)
+                            is DumbActionCopyItem.DumbActionItem -> item.dumbActionDetails.action.id.toLazyListKey()
                         }
                     }) { item ->
                         when (item) {

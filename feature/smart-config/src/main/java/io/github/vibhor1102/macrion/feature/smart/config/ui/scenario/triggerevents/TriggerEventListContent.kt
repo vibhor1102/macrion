@@ -44,6 +44,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 import io.github.vibhor1102.macrion.feature.smart.config.ui.event.EventDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.event.EventCopyDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common.EventListRow
+import io.github.vibhor1102.macrion.core.ui.compose.toLazyListKey
 
 import kotlinx.coroutines.launch
 
@@ -126,9 +127,6 @@ class TriggerEventListContent(appContext: Context) : NavBarDialogContent(appCont
             }
         }
     }
-
-    private fun io.github.vibhor1102.macrion.core.base.identifier.Identifier.toLazyListKey(): Long =
-        if (databaseId != 0L) databaseId else -requireNotNull(tempId)
 
     private fun updateCopyButtonVisibility(isVisible: Boolean) {
         dialogController.floatingActionButtons.setSecondaryVisible(isVisible)
