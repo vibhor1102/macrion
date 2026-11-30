@@ -165,7 +165,11 @@ class ToggleEventDialog(private val listener: OnActionConfigCompleteListener) : 
     private fun delete() { listener.onDeleteClicked(); super.back() }
     private fun showEventTogglesDialog() {
         val action = viewModel.getEditedAction() ?: return
-        overlayManager.navigateTo(context, EventTogglesDialog(action, viewModel.getScenarioEvents(), viewModel::setNewEventToggles))
+        val parent = viewModel.getEditedEvent() ?: return
+        overlayManager.navigateTo(
+            context,
+            EventTogglesDialog(action, parent, viewModel.getScenarioEvents(), viewModel::setNewEventToggles),
+        )
     }
 }
 private const val TAG = "ToggleEventDialog"

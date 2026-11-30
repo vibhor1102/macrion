@@ -118,6 +118,9 @@ class ToggleEventViewModel @Inject constructor(
     fun getScenarioEvents(): List<Event> =
         editionRepository.editionState.getAllEditedEvents()
 
+    fun getEditedEvent(): Event? =
+        editionRepository.editionState.getEditedEvent()
+
     fun getEditedAction(): ToggleEvent? =
         editionRepository.editionState.getEditedAction()
 

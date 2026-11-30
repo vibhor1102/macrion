@@ -53,7 +53,7 @@ class FixEventsCopyViewModel @Inject constructor(
 
 
     fun setEventsToCopy(events: List<Event>) {
-        eventsToCopy.update { events }
+        eventsToCopy.compareAndSet(null, events)
     }
 
     fun updateEvent(newEvent: Event) {

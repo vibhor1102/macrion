@@ -38,7 +38,17 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.counter.selection.Co
 class FixEventChildrenCopyDialog(
     private val dialogArguments: Arguments, private val onFixConfirmed: (Event) -> Unit,
 ) : OverlayDialog(R.style.ScenarioConfigTheme) {
-    data class Arguments(val resultingEventList: List<Event>, val parent: Event, val showHelpMessage: Boolean)
+    data class Arguments(val resultingEventList: List<Event>, val parent: Event, val showHelpMessage: Boolean) {
+        companion object {
+            fun forChildCopy(scenarioEvents: List<Event>, parent: Event): Arguments {
+                val events = scenarioEvents.toMutableList()
+                val parentIndex = events.indexOfFirst { it.id == parent.id }
+                if (parentIndex == -1) events.add(parent) else events[parentIndex] = parent
+
+                return Arguments(events, parent, showHelpMessage = true)
+            }
+        }
+    }
     private val viewModel: FixEventChildrenCopyViewModel by viewModels(
         entryPoint = ScenarioConfigViewModelsEntryPoint::class.java, creator = { fixEventChildrenCopyViewModel() })
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.FIX_EVENT_CHILDREN_COPY.name
@@ -124,9 +134,11 @@ class FixEventChildrenCopyDialog(
     private fun showReplaceScreenConditionDialog(selected: (ScreenCondition) -> Unit) = overlayManager.navigateTo(
         context, ScreenConditionSelectionDialog(viewModel.getScreenConditionReplacementCandidates(context), selected), true)
     private fun showReplaceEventToggleDialog(action: ToggleEvent, selected: (List<EventToggle>) -> Unit) {
-        viewModel.startActionEdition(action)
-        overlayManager.navigateTo(context, EventTogglesDialog(action, dialogArguments.resultingEventList,
-            { viewModel.stopActionEdition(); selected(it) }, { viewModel.stopActionEdition() }), true)
+        overlayManager.navigateTo(
+            context,
+            EventTogglesDialog(action, dialogArguments.parent, dialogArguments.resultingEventList, selected),
+            true,
+        )
     }
     private fun showReplaceCounterDialog(selected: (String) -> Unit) =
         overlayManager.navigateTo(context, CounterSelectionDialog(selected), true)

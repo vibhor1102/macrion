@@ -40,103 +40,79 @@ class EventTogglesViewModel @Inject constructor(
     private val editionRepository: EditionRepository,
 ) : ViewModel() {
 
-    private val userModifications: MutableStateFlow<Map<Event, Pair<Identifier?, ToggleEvent.ToggleType?>>> =
-        MutableStateFlow(emptyMap())
+    private data class Selection(
+        val originalToggleId: Identifier?,
+        val type: ToggleEvent.ToggleType?,
+    )
 
-    /** Final items list, with all events and the user modifications applied. */
-    val currentItems: Flow<List<EventTogglesListItem>> =
-        userModifications.map { modifications ->
-            buildList {
-                val imageEvents = mutableListOf<EventTogglesListItem>().apply {
-                    add(EventTogglesListItem.Header(context.getString(R.string.list_header_image_events)))
-                }
-                val triggerEvents = mutableListOf<EventTogglesListItem>().apply {
-                    add(EventTogglesListItem.Header(context.getString(R.string.list_header_trigger_events)))
-                }
+    private data class PickerState(
+        val actionId: Identifier,
+        val parentIsTrigger: Boolean,
+        val events: List<Event>,
+        val selections: Map<Identifier, Selection>,
+    )
 
-                modifications.keys
-                    .sortedBy { event ->
-                        when (event) {
-                            is ScreenEvent -> event.priority
-                            is TriggerEvent -> -1
-                        }
-                    }
-                    .forEach { event ->
-                        val item = event.toEventTogglesListItems(
-                            toggleState = modifications[event]?.second,
-                        )
+    private val pickerState = MutableStateFlow<PickerState?>(null)
 
-                        when (event) {
-                            is ScreenEvent -> imageEvents.add(item)
-                            is TriggerEvent -> triggerEvents.add(item)
-                        }
-                    }
+    val currentItems: Flow<List<EventTogglesListItem>?> = pickerState.map { state ->
+        state ?: return@map null
+        val imageEvents = state.events.filterIsInstance<ScreenEvent>().sortedBy { it.priority }
+        val triggerEvents = state.events.filterIsInstance<TriggerEvent>()
 
-                when (editionRepository.editionState.getEditedEvent()) {
-                    is TriggerEvent -> {
-                        if (triggerEvents.size > 1) addAll(triggerEvents)
-                        if (imageEvents.size > 1) addAll(imageEvents)
-                    }
+        buildList {
+            fun addSection(title: Int, events: List<Event>) {
+                if (events.isEmpty()) return
 
-                    else -> {
-                        if (imageEvents.size > 1) addAll(imageEvents)
-                        if (triggerEvents.size > 1) addAll(triggerEvents)
-                    }
-                }
-            }
-        }
-
-    fun setDialogArgs(toggleEventAction: ToggleEvent, events: List<Event>) {
-        userModifications.update {
-            buildMap {
+                add(EventTogglesListItem.Header(context.getString(title)))
                 events.forEach { event ->
-                    findAndPutToggleState(event, toggleEventAction.eventToggles)
+                    add(EventTogglesListItem.Item(
+                        event = event,
+                        actionsCount = event.actions.size,
+                        conditionsCount = event.conditions.size,
+                        toggleState = state.selections.getValue(event.id).type,
+                    ))
                 }
             }
-        }
-    }
 
-    fun changeEventToggleState(event: Event, newState: ToggleEvent.ToggleType?) {
-        userModifications.value = userModifications.value.toMutableMap().apply {
-            get(event)?.let { (toggleId, _) ->
-                put(event, toggleId to newState)
-            }
-        }
-    }
-
-    fun getEditedEventToggleList(): List<EventToggle> =
-        userModifications.value.mapNotNull { (event, eventToggleIdToNewType) ->
-            val (editedToggleId, newType) = eventToggleIdToNewType
-            if (newType == null) return@mapNotNull null
-
-            if (editedToggleId != null) {
-                editionRepository.editedItemsBuilder.createNewEventToggle(
-                    id = editedToggleId,
-                    targetEventId = event.id,
-                    toggleType = newType,
-                )
+            if (state.parentIsTrigger) {
+                addSection(R.string.list_header_trigger_events, triggerEvents)
+                addSection(R.string.list_header_image_events, imageEvents)
             } else {
-                editionRepository.editedItemsBuilder.createNewEventToggle(
-                    targetEventId = event.id,
-                    toggleType = newType,
-                )
+                addSection(R.string.list_header_image_events, imageEvents)
+                addSection(R.string.list_header_trigger_events, triggerEvents)
             }
         }
+    }
 
-    private fun Event.toEventTogglesListItems(toggleState: ToggleEvent.ToggleType?) =
-        EventTogglesListItem.Item(
-            event = this,
-            actionsCount = actions.size,
-            conditionsCount = conditions.size,
-            toggleState = toggleState,
-        )
+    fun setDialogArgs(toggleEventAction: ToggleEvent, parentEvent: Event, events: List<Event>) {
+        if (pickerState.value != null) return
 
-    private fun MutableMap<Event, Pair<Identifier?, ToggleEvent.ToggleType?>>.findAndPutToggleState(
-        event: Event,
-        toggles: List<EventToggle>,
-    ) {
-        val eventToggle = toggles.find { eventToggle -> eventToggle.targetEventId == event.id }
-        put(event, eventToggle?.id to eventToggle?.toggleType)
+        val originalToggles = toggleEventAction.eventToggles
+        val selections = events.associate { event ->
+            val toggle = originalToggles.find { it.targetEventId == event.id }
+            event.id to Selection(toggle?.id, toggle?.toggleType)
+        }
+        pickerState.value = PickerState(toggleEventAction.id, parentEvent is TriggerEvent, events, selections)
+    }
+
+    fun changeEventToggleState(eventId: Identifier, newState: ToggleEvent.ToggleType?) {
+        pickerState.update { state ->
+            val selection = state?.selections?.get(eventId) ?: return@update state
+            state.copy(selections = state.selections + (eventId to selection.copy(type = newState)))
+        }
+    }
+
+    fun getEditedEventToggleList(): List<EventToggle> {
+        val state = pickerState.value ?: return emptyList()
+        return state.selections.mapNotNull { (eventId, selection) ->
+            val type = selection.type ?: return@mapNotNull null
+            editionRepository.editedItemsBuilder.createNewEventToggle(
+                actionId = state.actionId,
+                targetEventId = eventId,
+                toggleType = type,
+                id = selection.originalToggleId,
+            )
+        }
     }
 }
 

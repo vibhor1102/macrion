@@ -31,9 +31,9 @@ import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewMo
 
 class EventTogglesDialog(
     private val toggleEventAction: ToggleEvent,
+    private val parentEvent: Event,
     private val scenarioEvents: List<Event>,
     private val onConfirmClicked: (List<EventToggle>) -> Unit,
-    private val onDismissed: (() -> Unit)? = null,
 ) : OverlayDialog(R.style.ScenarioConfigTheme) {
     override fun tutorialMonitoringTag(): String = MonitoredOverlayType.EVENT_TOGGLES.name
     private val viewModel: EventTogglesViewModel by viewModels(
@@ -42,13 +42,12 @@ class EventTogglesDialog(
     )
 
     override fun onCreateView(): ViewGroup {
-        viewModel.setDialogArgs(toggleEventAction, scenarioEvents)
+        viewModel.setDialogArgs(toggleEventAction, parentEvent, scenarioEvents)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@EventTogglesDialog.Content() } }
         }
     }
-override fun onDestroy() { onDismissed?.invoke(); super.onDestroy() }
 
     @Composable private fun Content() {
         val listItems by viewModel.currentItems.collectAsStateWithLifecycle(initialValue = null)
@@ -121,7 +120,7 @@ override fun onDestroy() { onDismissed?.invoke(); super.onDestroy() }
                 ToggleEvent.ToggleType.TOGGLE -> BUTTON_TOGGLE_EVENT
                 ToggleEvent.ToggleType.DISABLE -> BUTTON_DISABLE_EVENT
                 null -> null
-            }) { checked -> viewModel.changeEventToggleState(item.event, when (checked) {
+            }) { checked -> viewModel.changeEventToggleState(item.event.id, when (checked) {
                 BUTTON_ENABLE_EVENT -> ToggleEvent.ToggleType.ENABLE
                 BUTTON_TOGGLE_EVENT -> ToggleEvent.ToggleType.TOGGLE
                 BUTTON_DISABLE_EVENT -> ToggleEvent.ToggleType.DISABLE

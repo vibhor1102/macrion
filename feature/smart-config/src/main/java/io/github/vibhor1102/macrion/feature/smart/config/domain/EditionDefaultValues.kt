@@ -23,7 +23,6 @@ import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.ConditionOperator
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.utils.getClickPressDurationConfig
@@ -72,8 +71,6 @@ internal class EditionDefaultValues {
 
     fun toggleEventName(context: Context): String =
         context.getString(R.string.default_toggle_event_name)
-    fun eventToggleType(): ToggleEvent.ToggleType =
-        ToggleEvent.ToggleType.ENABLE
 
     fun changeCounterName(context: Context): String =
         context.getString(R.string.default_change_counter_name)

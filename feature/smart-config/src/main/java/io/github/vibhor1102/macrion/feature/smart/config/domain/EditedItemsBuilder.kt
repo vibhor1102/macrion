@@ -288,15 +288,16 @@ class EditedItemsBuilder internal constructor(
         )
 
     fun createNewEventToggle(
-        id: Identifier = eventTogglesIdCreator.generateNewIdentifier(),
-        targetEventId: Identifier? = null,
-        toggleType: ToggleEvent.ToggleType = defaultValues.eventToggleType(),
+        actionId: Identifier,
+        targetEventId: Identifier,
+        toggleType: ToggleEvent.ToggleType,
+        id: Identifier? = null,
     ) = EventToggle(
-            id = id,
-            actionId = getEditedActionIdOrThrow(),
-            targetEventId = targetEventId,
-            toggleType = toggleType,
-        )
+        id = id ?: eventTogglesIdCreator.generateNewIdentifier(),
+        actionId = actionId,
+        targetEventId = targetEventId,
+        toggleType = toggleType,
+    )
 
     fun createNewChangeCounter(context: Context): ChangeCounter =
         ChangeCounter(

@@ -131,27 +131,16 @@ class ActionCopyViewModel @Inject constructor(
     fun getFixEventDialogArgument(actionsToCopy: List<Action>): FixEventChildrenCopyDialog.Arguments? {
         val editedEvent = editionRepository.editionState.getEditedEvent() ?: return null
 
-        val allEvents = editionRepository.editionState.getAllEditedEvents()
-        val editedEventIndex = allEvents.indexOfFirst { event -> editedEvent.id == event.id }
-        if (editedEventIndex !in allEvents.indices) return null
-
-        val newEvent = editedEvent.copyBase(
-            actions = editedEvent.actions + actionsToCopy
-        )
-        val resultingEventList = allEvents.toMutableList().apply {
-            set(editedEventIndex, newEvent)
-        }
-
-        return FixEventChildrenCopyDialog.Arguments(
-            resultingEventList = resultingEventList,
-            parent = newEvent,
-            showHelpMessage = true,
+        return FixEventChildrenCopyDialog.Arguments.forChildCopy(
+            scenarioEvents = editionRepository.editionState.getAllEditedEvents(),
+            parent = editedEvent.copyBase(actions = editedEvent.actions + actionsToCopy),
         )
     }
 
     fun saveCopyActions(actionCopies: List<Action>) {
         actionCopies.forEach { action ->
             editionRepository.startActionEdition(action)
+            editionRepository.updateEditedAction(action)
             editionRepository.upsertEditedAction()
         }
     }

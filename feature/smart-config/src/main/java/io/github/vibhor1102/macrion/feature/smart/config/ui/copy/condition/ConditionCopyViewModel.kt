@@ -149,27 +149,16 @@ class ConditionCopyViewModel @Inject constructor(
     fun getFixEventDialogArgument(conditionsToCopy: List<Condition>): FixEventChildrenCopyDialog.Arguments? {
         val editedEvent = editionRepository.editionState.getEditedEvent() ?: return null
 
-        val allEvents = editionRepository.editionState.getAllEditedEvents()
-        val editedEventIndex = allEvents.indexOfFirst { event -> editedEvent.id == event.id }
-        if (editedEventIndex !in allEvents.indices) return null
-
-        val newEvent = editedEvent.copyBase(
-            conditions = editedEvent.conditions + conditionsToCopy
-        )
-        val resultingEventList = allEvents.toMutableList().apply {
-            set(editedEventIndex, newEvent)
-        }
-
-        return FixEventChildrenCopyDialog.Arguments(
-            resultingEventList = resultingEventList,
-            parent = newEvent,
-            showHelpMessage = true,
+        return FixEventChildrenCopyDialog.Arguments.forChildCopy(
+            scenarioEvents = editionRepository.editionState.getAllEditedEvents(),
+            parent = editedEvent.copyBase(conditions = editedEvent.conditions + conditionsToCopy),
         )
     }
 
     fun saveCopyConditions(conditionCopies: List<Condition>) {
         conditionCopies.forEach { condition ->
             editionRepository.startConditionEdition(condition)
+            editionRepository.updateEditedCondition(condition)
             editionRepository.upsertEditedCondition()
         }
     }
