@@ -18,6 +18,7 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.engine
 
 import android.graphics.Rect
+import android.util.Log
 import android.util.Size
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
@@ -50,10 +51,10 @@ import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.Conditi
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.ProcessingTimingRecorder
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toProtobuf
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -80,16 +81,12 @@ internal class DebugEngine @Inject constructor(
     private val processingTimingRecorder: ProcessingTimingRecorder,
 ) : SmartProcessingListener, DebugReportTimingListener {
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val coroutineScopeIo: CoroutineScope =
-        CoroutineScope(SupervisorJob() + ioDispatcher.limitedParallelism(1))
+    // A report operation may suspend on file access. Complete it before running the next callback.
+    private val recordingWork = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private var isReportEnabled: Boolean = false
     private var shouldGenerateLiveEvents: Boolean = false
     private var reportSessionDurationNs: Long = 0L
-
-    private val shouldWriteReport: Boolean
-        get() = isReportEnabled
 
     private val _isDebuggingSession: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isDebuggingSession: StateFlow<Boolean> = _isDebuggingSession
@@ -97,6 +94,23 @@ internal class DebugEngine @Inject constructor(
     private val _lastEventProcessed: MutableStateFlow<DebugLiveEventOccurrence?> = MutableStateFlow(null)
     val lastEventProcessed: StateFlow<DebugLiveEventOccurrence?> = _lastEventProcessed
 
+    init {
+        CoroutineScope(ioDispatcher).launch {
+            for (operation in recordingWork) {
+                try {
+                    operation()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e(TAG, "Cannot record Smart debugging data", error)
+                }
+            }
+        }
+    }
+
+    private fun record(operation: suspend () -> Unit) {
+        recordingWork.trySend(operation)
+    }
 
     override fun onSessionStarted(
         scenario: Scenario,
@@ -114,7 +128,7 @@ internal class DebugEngine @Inject constructor(
         processingTimingRecorder.reset()
         reportSessionDurationNs = 0L
 
-        coroutineScopeIo.launch {
+        record {
             shouldGenerateLiveEvents = generateLiveEvents
             _isDebuggingSession.value = true
 
@@ -148,29 +162,29 @@ internal class DebugEngine @Inject constructor(
 
     // Processing started on current frame
     override fun onEventsListProcessingStarted(eventType: EventType) {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             overviewRecorder.onFrameProcessingStarted()
         }
     }
 
     // Processing started for current Event
     override fun onEventProcessingStarted(event: Event) {
-        val writeReport = shouldWriteReport
-        coroutineScopeIo.launch {
+        val writeReport = isReportEnabled
+        record {
             eventOccurrencesRecorder.onEventProcessingStarted()
             screenConditionOccurrenceRecorder.onEventProcessingStarted()
 
-            if (!writeReport) return@launch
+            if (!writeReport) return@record
             counterValuesRecorder.onEventProcessingStarted()
             eventStateRecorder.onEventProcessingStarted()
         }
     }
 
     override fun onEventProcessingCompleted(event: Event, fulfilled: Boolean, results: List<ProcessedConditionResult>) {
-        coroutineScopeIo.launch {
+        record {
             if (fulfilled) eventOccurrencesRecorder.onEventFulfilled(event)
-            if (!shouldGenerateLiveEvents) return@launch
+            if (!shouldGenerateLiveEvents) return@record
 
             _lastEventProcessed.update {
                 @Suppress("UNCHECKED_CAST")
@@ -196,8 +210,8 @@ internal class DebugEngine @Inject constructor(
         results: List<ProcessedConditionResult>,
         timing: EventOccurrenceTiming?,
     ) {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             overviewRecorder.onActionsExecuted(event)
 
             @Suppress("UNCHECKED_CAST")
@@ -215,15 +229,15 @@ internal class DebugEngine @Inject constructor(
 
     // Processing ended on current frame
     override fun onEventsProcessingCompleted(eventType: EventType) {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             overviewRecorder.onFrameProcessingStopped()
         }
     }
 
     override fun onEventsProcessingCancelled() {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             overviewRecorder.onFrameProcessingStopped()
             screenConditionOccurrenceRecorder.reset()
             eventOccurrencesRecorder.reset()
@@ -232,30 +246,30 @@ internal class DebugEngine @Inject constructor(
 
     // Image Condition is processed
     override fun onScreenConditionProcessingStarted() {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             screenConditionOccurrenceRecorder.onImageConditionProcessingStarted()
         }
     }
 
     // Called anyway,even if not matched
     override fun onScreenConditionProcessingCompleted(result: ProcessedConditionResult.Screen) {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             screenConditionOccurrenceRecorder.onImageConditionProcessingCompleted(result)
         }
     }
 
     override fun onCounterValueChanged(counterName: String, previousValue: Double, newValue: Double) {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             counterValuesRecorder.onCounterValueChanged(counterName, previousValue, newValue)
         }
     }
 
     override fun onEventStateChanged(event: Event, newValue: Boolean) {
-        if (!shouldWriteReport) return
-        coroutineScopeIo.launch {
+        if (!isReportEnabled) return
+        record {
             eventStateRecorder.onEventStateChanged(event, newValue)
         }
     }
@@ -269,33 +283,34 @@ internal class DebugEngine @Inject constructor(
         conditionProfileRecorder.reset()
         processingTimingRecorder.reset()
 
-        coroutineScopeIo.launch {
-            if (writeReport) {
-                debugReportLocalDataSource.writeMessageToReport(conditionProfile.toProtobuf())
-                debugReportLocalDataSource.stopReportWrite(
-                    overview = DebugReportOverview(
-                        scenarioId = overviewRecorder.scenarioId,
-                        duration = sessionDurationNs.nanoseconds,
-                        frameCount = overviewRecorder.frameCount,
-                        averageFrameProcessingDuration = overviewRecorder.averageFrameProcessingDurationMs.milliseconds,
-                        imageEventFulfilledCount = overviewRecorder.imageEventFulfilledCount,
-                        triggerEventFulfilledCount = overviewRecorder.triggerEventFulfilledCount,
-                        counterNames = counterValuesRecorder.counterNames,
-                        activeDetectionDuration = activeDetectionDurationNs.nanoseconds,
-                        executionLimiterWaitDuration = executionLimiterWaitDurationNs.nanoseconds,
+        record {
+            try {
+                if (writeReport) {
+                    debugReportLocalDataSource.writeMessageToReport(conditionProfile.toProtobuf())
+                    debugReportLocalDataSource.stopReportWrite(
+                        overview = DebugReportOverview(
+                            scenarioId = overviewRecorder.scenarioId,
+                            duration = sessionDurationNs.nanoseconds,
+                            frameCount = overviewRecorder.frameCount,
+                            averageFrameProcessingDuration = overviewRecorder.averageFrameProcessingDurationMs.milliseconds,
+                            imageEventFulfilledCount = overviewRecorder.imageEventFulfilledCount,
+                            triggerEventFulfilledCount = overviewRecorder.triggerEventFulfilledCount,
+                            counterNames = counterValuesRecorder.counterNames,
+                            activeDetectionDuration = activeDetectionDurationNs.nanoseconds,
+                            executionLimiterWaitDuration = executionLimiterWaitDurationNs.nanoseconds,
+                        )
                     )
-                )
-
+                }
+            } finally {
                 overviewRecorder.reset()
                 counterValuesRecorder.reset()
                 eventStateRecorder.reset()
+                eventOccurrencesRecorder.reset()
+                screenConditionOccurrenceRecorder.reset()
+                _lastEventProcessed.value = null
+                _isDebuggingSession.value = false
+                shouldGenerateLiveEvents = false
             }
-
-            eventOccurrencesRecorder.reset()
-            screenConditionOccurrenceRecorder.reset()
-            _lastEventProcessed.value = null
-            _isDebuggingSession.value = false
-            shouldGenerateLiveEvents = false
         }
         isReportEnabled = false
     }
@@ -405,3 +420,5 @@ private fun ProcessedConditionResult.Screen.getDetectionArea(): Rect? {
         pos.y + halfSize.height,
     )
 }
+
+private const val TAG = "DebugEngine"
