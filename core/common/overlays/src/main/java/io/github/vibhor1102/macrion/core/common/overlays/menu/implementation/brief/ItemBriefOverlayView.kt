@@ -48,8 +48,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -57,7 +55,6 @@ import androidx.compose.material3.SnackbarDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,12 +81,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.vibhor1102.macrion.core.common.overlays.R
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.ui.R as UiR
@@ -534,7 +529,12 @@ class ItemBriefOverlayView private constructor(
                     )
                 },
             ) {
-                if (isPortrait) PortraitBriefPanel() else LandscapeBriefPanel()
+                ItemBriefPanel(
+                    isPortrait = isPortrait,
+                    backgroundInput = { PanelTimerResetSurface() },
+                    carousel = { modifier, padding -> BriefCarousel(modifier, padding) },
+                    controls = { Controls() },
+                )
             }
 
             // The legacy root consumed a tap while its auto-hidden panel was away and used it to
@@ -628,112 +628,27 @@ class ItemBriefOverlayView private constructor(
     }
 
     @Composable
-    private fun PortraitBriefPanel() {
-        Box(Modifier.fillMaxSize()) {
-            PanelTimerResetSurface()
-            // The old ConstraintLayout began this surface at the controls minus 112dp. Its
-            // effective height is the 68dp controls row plus that offset, not the full screen.
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(PORTRAIT_FADE_HEIGHT)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.3f to Color.Black.copy(alpha = 0.53f),
-                            1f to Color.Black,
-                        ),
-                    ),
+    private fun BriefCarousel(modifier: Modifier, emptyPadding: PaddingValues) {
+        val itemContent = briefItemContent
+        if (itemContent != null) {
+            BriefItemsCarousel(
+                modifier = modifier,
+                items = briefItems.value,
+                orientation = orientation,
+                navigationRequest = navigationRequest.value,
+                emptyTextRes = emptyText.intValue,
+                itemContent = itemContent,
+                onItemClicked = onItemClicked,
+                onFocusedItemChanged = ::handleFocusedItemChanged,
+                firstItemModifier = firstItemModifier(),
+                onScrollInProgressChanged = ::onCarouselScrollChanged,
+                onDeleteAnimationChanged = { isDeleteAnimating.value = it },
             )
-            Column(Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(112.dp))
-            Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 24.dp)) {
-                val itemContent = briefItemContent
-                if (itemContent != null) {
-                    BriefItemsCarousel(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(80.dp),
-                        items = briefItems.value,
-                        orientation = orientation,
-                        navigationRequest = navigationRequest.value,
-                        emptyTextRes = emptyText.intValue,
-                        itemContent = itemContent,
-                        onItemClicked = onItemClicked,
-                        onFocusedItemChanged = ::handleFocusedItemChanged,
-                        firstItemModifier = firstItemModifier(),
-                        onScrollInProgressChanged = ::onCarouselScrollChanged,
-                        onDeleteAnimationChanged = { isDeleteAnimating.value = it },
-                    )
-                } else if (briefItems.value.isEmpty()) {
-                    EmptyBriefCard(
-                        emptyTextRes = emptyText.intValue,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(80.dp)
-                            .padding(horizontal = 32.dp),
-                    )
-                }
-            }
-            Controls()
-            }
-        }
-    }
-
-    @Composable
-    private fun LandscapeBriefPanel() {
-        Box(Modifier.fillMaxSize()) {
-            PanelTimerResetSurface()
-            // Legacy used a fade whose right edge ended 156dp beyond the controls.
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .width(LANDSCAPE_FADE_WIDTH)
-                    .background(
-                        Brush.horizontalGradient(
-                            0f to Color.Black,
-                            0.7f to Color.Black.copy(alpha = 0.53f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
+        } else if (briefItems.value.isEmpty()) {
+            EmptyBriefCard(
+                emptyTextRes = emptyText.intValue,
+                modifier = modifier.padding(emptyPadding),
             )
-            Row(Modifier.fillMaxSize()) {
-            Controls()
-            Box(Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp, end = 156.dp)) {
-                val itemContent = briefItemContent
-                if (itemContent != null) {
-                    BriefItemsCarousel(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxHeight()
-                            .width(124.dp),
-                        items = briefItems.value,
-                        orientation = orientation,
-                        navigationRequest = navigationRequest.value,
-                        emptyTextRes = emptyText.intValue,
-                        itemContent = itemContent,
-                        onItemClicked = onItemClicked,
-                        onFocusedItemChanged = ::handleFocusedItemChanged,
-                        firstItemModifier = firstItemModifier(),
-                        onScrollInProgressChanged = ::onCarouselScrollChanged,
-                        onDeleteAnimationChanged = { isDeleteAnimating.value = it },
-                    )
-                } else if (briefItems.value.isEmpty()) {
-                    EmptyBriefCard(
-                        emptyTextRes = emptyText.intValue,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxHeight()
-                            .width(124.dp)
-                            .padding(vertical = 64.dp),
-                    )
-                }
-            }
-            }
         }
     }
 
@@ -761,7 +676,7 @@ class ItemBriefOverlayView private constructor(
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(hitRadiusPx, isHandleEditingEnabled.value, isPanelVisible.value) {
+                .pointerInput(hitRadiusPx, displayConfig.sizePx, orientation, isHandleEditingEnabled.value, isPanelVisible.value) {
                     if (!isHandleEditingEnabled.value || !isPanelVisible.value || onHandleMoved == null
                     ) {
                         return@pointerInput
@@ -777,17 +692,20 @@ class ItemBriefOverlayView private constructor(
                             ?: return@awaitEachGesture
                         val pointerId = down.id
                         var dragging = false
-                        var cancelled = false
+                        var released = false
                         var newPosition = handle.position
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
                                 if (event.changes.any { it.id != pointerId && it.pressed }) {
-                                    cancelled = true
                                     break
                                 }
                                 val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                if (!change.pressed) break
+                                if (change.isConsumed) break
+                                if (!change.pressed) {
+                                    released = true
+                                    break
+                                }
                                 val delta = change.position - down.position
                                 if (!dragging && delta.getDistance() >= viewConfiguration.touchSlop) {
                                     dragging = true
@@ -804,8 +722,11 @@ class ItemBriefOverlayView private constructor(
                             }
                         } finally {
                             isHandleDragging.value = false
+                            if (dragging && !released) {
+                                dragDescription.value = originalDescription.takeIf { pendingMove != null }
+                            }
                         }
-                        if (dragging && !cancelled && newPosition != handle.position) {
+                        if (dragging && released && newPosition != handle.position) {
                             val move = BriefHandleMove(actionId, handle, newPosition)
                             val undo = onHandleMoved?.invoke(move)
                             if (undo != null) {
@@ -825,8 +746,8 @@ class ItemBriefOverlayView private constructor(
                             } else {
                                 dragDescription.value = if (pendingMove != null) originalDescription else null
                             }
-                        } else if (dragging) {
-                            dragDescription.value = if (pendingMove != null) originalDescription else null
+                        } else if (dragging && released) {
+                            dragDescription.value = originalDescription.takeIf { pendingMove != null }
                         }
                     }
                 }
@@ -839,100 +760,6 @@ class ItemBriefOverlayView private constructor(
     }
 
 }
-
-@Immutable
-data class ItemBriefControlsState(
-    val indexText: String = "",
-    val canDelete: Boolean = false,
-    val canReorder: Boolean = false,
-    val canSelectPosition: Boolean = false,
-    val canPlay: Boolean = false,
-)
-
-@androidx.compose.runtime.Composable
-private fun ItemBriefControls(
-    state: ItemBriefControlsState,
-    isDeleteAnimating: Boolean,
-    isPortrait: Boolean,
-    onDelete: () -> Unit,
-    onReorder: () -> Unit,
-    onPosition: () -> Unit,
-    onPlay: () -> Unit,
-) {
-    val canDelete = state.canDelete && !isDeleteAnimating
-    val canReorder = state.canReorder && !isDeleteAnimating
-    val canSelectPosition = state.canSelectPosition && !isDeleteAnimating
-    val canPlay = state.canPlay && !isDeleteAnimating
-    if (isPortrait) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BriefIconButton(UiR.drawable.ic_delete, canDelete, onDelete)
-            Spacer(Modifier.width(16.dp))
-            BriefIconButton(UiR.drawable.ic_swap_vert, canReorder, onReorder)
-            Spacer(Modifier.width(20.dp))
-            PositionCard(state, enabled = canSelectPosition, onClick = onPosition, modifier = Modifier.weight(1f).height(48.dp))
-            Spacer(Modifier.width(20.dp))
-            BriefIconButton(UiR.drawable.ic_play_arrow, canPlay, onPlay)
-        }
-    } else {
-        Column(
-            modifier = Modifier.fillMaxHeight().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            BriefIconButton(UiR.drawable.ic_delete, canDelete, onDelete)
-            Spacer(Modifier.height(16.dp))
-            BriefIconButton(UiR.drawable.ic_swap_vert, canReorder, onReorder)
-            Spacer(Modifier.height(20.dp))
-            PositionCard(state, enabled = canSelectPosition, onClick = onPosition, modifier = Modifier.width(48.dp))
-            Spacer(Modifier.height(20.dp))
-            BriefIconButton(UiR.drawable.ic_play_arrow, canPlay, onPlay)
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun BriefIconButton(icon: Int, enabled: Boolean, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, enabled = enabled) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(24.dp))
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun PositionCard(
-    state: ItemBriefControlsState,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier,
-) {
-    ElevatedCard(onClick = onClick, enabled = enabled, modifier = modifier) {
-        val isMultiline = state.indexText.contains('\n')
-        Box(
-            modifier = if (isMultiline) {
-                Modifier.fillMaxWidth().padding(vertical = 8.dp)
-            } else {
-                Modifier.fillMaxSize()
-            },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = state.indexText,
-                color = MaterialTheme.colorScheme.onSurface.copy(
-                    alpha = if (enabled) 1f else 0.38f,
-                ),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = if (isMultiline) 3 else 1,
-            )
-        }
-    }
-}
-
-private val PORTRAIT_FADE_HEIGHT = 180.dp
-private val LANDSCAPE_FADE_WIDTH = 252.dp
 
 private const val AUTO_HIDE_DELAY_MS = 3_000L
 

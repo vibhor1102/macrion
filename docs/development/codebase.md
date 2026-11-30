@@ -39,6 +39,8 @@ Restore holds the shared condition image write lock from file publication throug
 
 An export holds the condition images from its scenario snapshot through review and ZIP writing. JSON and image writes check for cancellation between chunks of the ZIP payload. When the last reader releases an image whose deletion was deferred, cleanup checks saved references and live readers again. A backup can finish with the image bytes it selected even if the source scenario is deleted during review. [Backup repository](../../feature/backup/src/main/java/io/github/vibhor1102/macrion/feature/backup/domain/BackupRepository.kt)
 
+The action and condition brief overlay keeps preview state and input handling in `ItemBriefOverlayView`. Both orientations use the same carousel and controls. The panel file handles their arrangement and the background fade. [Brief panel](../../core/common/overlays/src/main/java/io/github/vibhor1102/macrion/core/common/overlays/menu/implementation/brief/ItemBriefPanel.kt)
+
 The floating toolbar keeps window attachment and lifecycle in `OverlayMenu`. `TuckedMenuTouchHandler` takes care of taps, docking, dragging, and the dismiss target. Its geometry uses the toolbar scale for the tab and Android display density for the dismiss target. [Tucked tab touch handler](../../core/common/overlays/src/main/java/io/github/vibhor1102/macrion/core/common/overlays/menu/TuckedMenuTouchHandler.kt)
 
 Simple playback checks cancellation at both repeat and action boundaries. Even imported waits with zero duration can stop without depending on an Android gesture or timer to suspend. [Repeat handling](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/engine/Repeat.kt)
