@@ -26,12 +26,14 @@ void ConditionImage::processNewData(std::unique_ptr<cv::Mat> newData, int target
     if (newData->cols == targetWidth && newData->rows == targetHeight) {
         this->colorMat = std::move(*newData);
     } else {
+        // colorMat may still reference a previously unlocked Android bitmap.
         cv::resize(
                 *newData,
-                this->colorMat,
+                resizedColorMat,
                 cv::Size(targetWidth, targetHeight),
                 0, 0,
                 cv::INTER_AREA);
+        colorMat = resizedColorMat;
     }
 
     grayValid = false;

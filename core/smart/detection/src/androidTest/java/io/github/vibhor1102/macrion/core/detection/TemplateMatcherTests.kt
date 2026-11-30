@@ -17,6 +17,8 @@
 package io.github.vibhor1102.macrion.core.detection
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Point
 import android.graphics.Rect
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,6 +36,7 @@ import io.github.vibhor1102.macrion.core.detection.utils.TEST_DETECTION_THRESHOL
 import io.github.vibhor1102.macrion.core.detection.utils.TEST_DETECTION_THRESHOLD_STANDARD
 import io.github.vibhor1102.macrion.core.detection.utils.loadTestBitmap
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -60,6 +63,23 @@ class TemplateMatcherTests {
     @After
     fun tearDown() {
         testedDetector.close()
+    }
+
+    @Test
+    fun resizingAConditionDoesNotOverwriteThePreviousBitmap() {
+        val screen = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val first = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val second = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val area = Rect(0, 0, screen.width, screen.height)
+
+        testedDetector.setScreenBitmap(screen, "")
+        try {
+            testedDetector.detectImage(first, 16, 16, area, TEST_DETECTION_THRESHOLD_STANDARD)
+            testedDetector.detectImage(second, 16, 16, area, TEST_DETECTION_THRESHOLD_STANDARD)
+            assertEquals(Color.RED, first.getPixel(0, 0))
+        } finally {
+            testedDetector.releaseScreenBitmap(screen)
+        }
     }
 
     @Test

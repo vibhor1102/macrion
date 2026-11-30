@@ -83,16 +83,27 @@ extern "C" {
             jobject screenBitmap,
             jstring metricsTag
     ) {
-        const char* nativeMetricsTag = env->GetStringUTFChars(metricsTag, nullptr);
-        if (nativeMetricsTag == nullptr) return;
-
         auto detector = getDetectorFromJavaRef(env, self);
         if (!detector) return;
 
-        std::unique_ptr<cv::Mat> screenMat = loadMatFromRGBA8888Bitmap(env, screenBitmap);
-        if (!screenMat) return;
+        const char* nativeMetricsTag = env->GetStringUTFChars(metricsTag, nullptr);
+        if (nativeMetricsTag == nullptr) return;
 
-        detector->setScreenImage(std::move(screenMat), nativeMetricsTag);
+        std::unique_ptr<cv::Mat> screenMat = loadMatFromRGBA8888Bitmap(env, screenBitmap);
+        if (!screenMat) {
+            env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
+            return;
+        }
+
+        try {
+            detector->setScreenImage(std::move(screenMat), nativeMetricsTag);
+        } catch (...) {
+            releaseBitmapLock(env, screenBitmap);
+            env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
+            throwRuntimeException(env, "Could not set the detection screen image");
+            return;
+        }
+
         env->ReleaseStringUTFChars(metricsTag, nativeMetricsTag);
     }
 
@@ -125,6 +136,7 @@ extern "C" {
         } catch (...) {
             releaseBitmapLock(env, conditionBitmap);
             throwRuntimeException(env, "Invalid detection arguments for image detection");
+            return nullptr;
         }
 
         releaseBitmapLock(env, conditionBitmap);
