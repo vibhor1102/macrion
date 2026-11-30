@@ -25,13 +25,13 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArch
 import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.mergeDetectedFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.validateBackupSchema
+import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromStream
-import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.CoroutineContext
@@ -122,17 +122,3 @@ private fun InputStream.readBackupJson(): JsonObject = try {
 } catch (error: RuntimeException) {
     throw MalformedBackupArchiveException()
 }
-
-/** Stop copying or decompressing at the next read after a backup operation is cancelled. */
-internal fun InputStream.checkingCancellation(context: CoroutineContext): InputStream =
-    object : FilterInputStream(this) {
-        override fun read(): Int {
-            context.ensureActive()
-            return super.read()
-        }
-
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            context.ensureActive()
-            return super.read(buffer, offset, length)
-        }
-    }

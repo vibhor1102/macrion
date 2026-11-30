@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import io.github.vibhor1102.macrion.core.database.DATABASE_VERSION
 import io.github.vibhor1102.macrion.feature.backup.data.base.*
+import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext

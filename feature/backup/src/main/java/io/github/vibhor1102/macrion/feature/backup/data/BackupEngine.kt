@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFo
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
+import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -116,6 +117,7 @@ internal class BackupEngine(
                     }
                 }
 
+                coroutineContext.ensureActive()
                 progress.onCompleted(
                     plan.dumbScenarios,
                     plan.smartScenarios,

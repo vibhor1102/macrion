@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActi
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.smart.SmartBackupDataSource
 import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbBackupDataSource
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -30,7 +31,7 @@ class CrashReportBackupExclusionTests {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun `export keeps scenario entry names and leaves app files alone`() {
+    fun `export keeps scenario entry names and leaves app files alone`() = runTest {
         val files = temporary.newFolder("files")
         val screenSize = Point(1080, 2400)
         val smart = CompleteScenario(ScenarioEntity(1, "Smart", 600, 0.0, false), emptyList(), emptyList())
@@ -62,7 +63,7 @@ class CrashReportBackupExclusionTests {
         }
     }
 
-    @Test fun `both scenario exporters and both formats exclude unrelated crash report files`() {
+    @Test fun `both scenario exporters and both formats exclude unrelated crash report files`() = runTest {
         val files = temporary.newFolder("files")
         val noBackup = temporary.newFolder("no_backup")
         // Also protect against future placement under files: exporters must not recursively archive it.

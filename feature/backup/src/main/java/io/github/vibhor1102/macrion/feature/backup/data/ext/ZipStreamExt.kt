@@ -18,17 +18,6 @@ package io.github.vibhor1102.macrion.feature.backup.data.ext
 
 import java.io.File
 import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
-
-/**
- * Write a file into the zip stream.
- * @param entry the file to be zipped.
- */
-internal fun ZipOutputStream.writeEntryFile(entry: File) {
-    entry.inputStream().use { input ->
-        input.copyTo(this)
-    }
-}
 
 /**
  * Read a file into from this zip stream.

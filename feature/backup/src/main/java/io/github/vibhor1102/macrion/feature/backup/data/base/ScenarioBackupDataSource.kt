@@ -19,7 +19,9 @@ package io.github.vibhor1102.macrion.feature.backup.data.base
 import android.graphics.Point
 import android.util.Log
 
-import io.github.vibhor1102.macrion.feature.backup.data.ext.writeEntryFile
+import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 import java.io.File
 import java.util.zip.ZipEntry
@@ -58,25 +60,31 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
         format: BackupArchiveFormat,
     ): Set<BackupAdditionalFile>
 
-    fun addScenarioToZipFile(
+    suspend fun addScenarioToZipFile(
         zipStream: ZipOutputStream,
         scenario: BackupScenario,
         screenSize: Point,
         format: BackupArchiveFormat,
         portableDatabaseVersion: Int? = null,
     ) {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val entryOutput = zipStream.checkingCancellation(context)
         val backup = createBackupFromScenario(scenario, screenSize, format, portableDatabaseVersion)
         val entryPrefix = "${getBackupZipFolderName(scenario)}/"
         val scenarioJsonName = getBackupFileName(scenario, format)
 
         zipStream.putNextEntry(ZipEntry(entryPrefix))
         zipStream.putNextEntry(ZipEntry("$entryPrefix$scenarioJsonName"))
-        serializer.serialize(backup, zipStream)
+        serializer.serialize(backup, entryOutput)
 
         getBackupAdditionalFilesPaths(scenario, format).forEach { additionalFile ->
+            context.ensureActive()
             Log.d(TAG, "Add backup additional file to archive ${additionalFile.archivePath}")
             zipStream.putNextEntry(ZipEntry("$entryPrefix${additionalFile.archivePath}"))
-            zipStream.writeEntryFile(File(appDataDir, additionalFile.sourcePath))
+            File(appDataDir, additionalFile.sourcePath).inputStream().use { input ->
+                input.copyTo(entryOutput)
+            }
         }
     }
 
