@@ -33,13 +33,13 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                     snapshot.inputStream(),
                     validateSchemas = false,
                     context = coroutineContext,
-                ) { name, entryFormat, json ->
+                ) { name, entry, json ->
                     when {
-                        entryFormat == null -> issues += ImportIssue("", "", ImportIssueKind.FIELD, name)
+                        entry == null -> issues += ImportIssue("", "", ImportIssueKind.FIELD, name)
                         json == null -> Unit
-                        name == MACRION_MANIFEST_FILE_NAME -> issues += manifestIssues(json)
+                        entry.kind == BackupEntryKind.MANIFEST -> issues += manifestIssues(json)
                         else -> {
-                            val result = analyzer.analyze(json, entryFormat, name.startsWith("dumb-"))
+                            val result = analyzer.analyze(json, entry.format, entry.kind == BackupEntryKind.SIMPLE_SCENARIO)
                             issues += result.issues
                             scenarios[name] = result.json?.let { normalized ->
                                 File(directory, "scenario-${scenarios.size}.json").apply {

@@ -24,12 +24,7 @@ import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ConditionType
 import io.github.vibhor1102.macrion.core.database.entity.EventType
-import io.github.vibhor1102.macrion.feature.backup.data.base.CONDITION_BACKUP_MATCH_REGEX
-import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_CONDITION_BACKUP_MATCH_REGEX
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_FORMAT_NAME
-import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_SMART_SCENARIO_BACKUP_MATCH_REGEX
-import io.github.vibhor1102.macrion.feature.backup.data.base.LEGACY_CONDITION_BACKUP_MATCH_REGEX
-import io.github.vibhor1102.macrion.feature.backup.data.base.SMART_SCENARIO_BACKUP_MATCH_REGEX
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupAdditionalFile
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.ScenarioBackupDataSource
@@ -50,14 +45,6 @@ internal class SmartBackupDataSource(
     private val appDataDir: File,
 ): ScenarioBackupDataSource<ScenarioBackup, CompleteScenario>(appDataDir) {
 
-    /** Regex matching a scenario json file into its folder in a backup archive. */
-    private val scenarioUnzipMatchRegex = SMART_SCENARIO_BACKUP_MATCH_REGEX.toRegex()
-    private val nativeScenarioUnzipMatchRegex = MACRION_SMART_SCENARIO_BACKUP_MATCH_REGEX.toRegex()
-    /** Regex matching a condition file (png) into its folder in a backup archive. */
-    private val conditionUnzipMatchRegex = CONDITION_BACKUP_MATCH_REGEX.toRegex()
-    private val nativeConditionUnzipMatchRegex = MACRION_CONDITION_BACKUP_MATCH_REGEX.toRegex()
-    /** Regex matching a legacy condition file (raw pixels) into its folder in a backup archive. */
-    private val legacyConditionUnzipMatchRegex = LEGACY_CONDITION_BACKUP_MATCH_REGEX.toRegex()
     private val stagedImages = StagedConditionImages(appDataDir)
 
     var screenCompatWarning = false
@@ -65,22 +52,8 @@ internal class SmartBackupDataSource(
 
     override val serializer: ScenarioBackupSerializer<ScenarioBackup> = ScenarioSerializer()
 
-    override fun isScenarioBackupFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean =
-        fileName.matches(if (format == BackupArchiveFormat.MACRION_NATIVE) nativeScenarioUnzipMatchRegex else scenarioUnzipMatchRegex)
-
-    override fun extractAdditionalFileFromZip(
-        zipStream: ZipInputStream,
-        fileName: String,
-        format: BackupArchiveFormat,
-    ): Boolean {
-        val isConditionImage = if (format == BackupArchiveFormat.MACRION_NATIVE) {
-            fileName.matches(nativeConditionUnzipMatchRegex)
-        } else {
-            fileName.matches(conditionUnzipMatchRegex) || fileName.matches(legacyConditionUnzipMatchRegex)
-        }
-        if (!isConditionImage) return false
-        stagedImages.extract(zipStream, fileName, format)
-        return true
+    fun stageConditionImage(zip: ZipInputStream, archiveName: String, format: BackupArchiveFormat) {
+        stagedImages.extract(zip, archiveName, format)
     }
 
     override fun getBackupAdditionalFilesPaths(

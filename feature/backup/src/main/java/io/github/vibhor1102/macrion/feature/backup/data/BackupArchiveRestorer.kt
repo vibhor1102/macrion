@@ -21,8 +21,8 @@ import android.util.Log
 
 import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbBackupDataSource
 import io.github.vibhor1102.macrion.feature.backup.data.smart.SmartBackupDataSource
-import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FILE_NAME
-import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
+import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveEntry
+import io.github.vibhor1102.macrion.feature.backup.data.base.BackupEntryKind
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
@@ -73,39 +73,32 @@ internal class BackupArchiveRestorer(
                 val archiveFormat = prepared.format
                 val input = prepared.source.inputStream()
                 ZipInputStream(input.checkingCancellation(coroutineContext)).use { zipStream ->
-                    generateSequence { zipStream.nextEntry }
-                        .forEach { zipEntry ->
-                            coroutineContext.ensureActive()
-                            if (zipEntry.isDirectory) return@forEach
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val zipEntry = zipStream.nextEntry ?: break
+                        if (zipEntry.isDirectory) continue
 
-                            val entryFormat = detectBackupEntryFormat(zipEntry.name)
-                            if (zipEntry.name == MACRION_MANIFEST_FILE_NAME) return@forEach
-                            if (entryFormat != archiveFormat) return@forEach
-
-                            val normalized = prepared.scenarios[zipEntry.name]
-                            val scenarioEntry = zipEntry.name.endsWith(".json")
-                            if (scenarioEntry && normalized == null) return@forEach
-                            Log.d(TAG, "Extracting file ${zipEntry.name}")
-                            when {
-                                importDumbDataSource.extractFromZip(zipStream, zipEntry.name, archiveFormat, normalized) -> {
-                                    Log.d(TAG, "Dumb scenario file ${zipEntry.name} extracted.")
-
-                                    currentProgress++
-                                    progress.onProgressChanged(currentProgress, null)
+                        val name = zipEntry.name
+                        val entry = BackupArchiveEntry.recognize(name) ?: continue
+                        if (entry.format != archiveFormat) continue
+                        when (entry.kind) {
+                            BackupEntryKind.MANIFEST -> Unit
+                            BackupEntryKind.CONDITION_IMAGE -> {
+                                importSmartDataSource.stageConditionImage(zipStream, name, entry.format)
+                            }
+                            BackupEntryKind.SIMPLE_SCENARIO, BackupEntryKind.SMART_SCENARIO -> {
+                                val normalized = prepared.scenarios[name] ?: continue
+                                val source = if (entry.kind == BackupEntryKind.SIMPLE_SCENARIO) {
+                                    importDumbDataSource
+                                } else {
+                                    importSmartDataSource
                                 }
-
-                                importSmartDataSource.extractFromZip(zipStream, zipEntry.name, archiveFormat, normalized) -> {
-                                    if (scenarioEntry) {
-                                        Log.d(TAG, "Smart scenario file ${zipEntry.name} extracted")
-
-                                        currentProgress++
-                                        progress.onProgressChanged(currentProgress, null)
-                                    }
+                                if (source.loadNormalizedScenario(normalized, name)) {
+                                    progress.onProgressChanged(++currentProgress, null)
                                 }
-
-                                else -> Log.w(TAG, "Nothing found to handle zip entry ${zipEntry.name}")
                             }
                         }
+                    }
                 }
 
                 progress.onVerification?.invoke()

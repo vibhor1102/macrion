@@ -115,8 +115,11 @@ class SmartBackupDataSourceTests {
         ZipInputStream(archive.toByteArray().inputStream()).use { zip ->
             generateSequence { zip.nextEntry }.forEach { entry ->
                 val id = entry.name.substringBefore('/').toLong()
-                val scenarioJson = stagedScenarios[id].takeIf { entry.name.endsWith(".json") }
-                assertTrue(dataSource.extractFromZip(zip, entry.name, format, scenarioJson))
+                if (entry.name.endsWith(".json")) {
+                    assertTrue(dataSource.loadNormalizedScenario(stagedScenarios.getValue(id), entry.name))
+                } else {
+                    dataSource.stageConditionImage(zip, entry.name, format)
+                }
             }
         }
         dataSource.verifyExtractedScenarios(Point(1080, 1920))
@@ -150,7 +153,7 @@ class SmartBackupDataSourceTests {
         ZipInputStream(archive.toByteArray().inputStream()).use { zip ->
             val entry = zip.nextEntry
             assertThrows(IOException::class.java) {
-                SmartBackupDataSource(staging).extractFromZip(zip, entry.name, BackupArchiveFormat.MACRION_NATIVE)
+                SmartBackupDataSource(staging).stageConditionImage(zip, entry.name, BackupArchiveFormat.MACRION_NATIVE)
             }
         }
     }

@@ -8,35 +8,23 @@ class BackupArchiveFormatTests {
 
     @Test
     fun nativeEntriesAreDetected() {
-        assertEquals(
-            BackupArchiveFormat.MACRION_NATIVE,
-            detectBackupEntryFormat("12/12.macrion.json"),
-        )
-        assertEquals(
-            BackupArchiveFormat.MACRION_NATIVE,
-            detectBackupEntryFormat("12/Condition_-34.macrion.png"),
-        )
-        assertEquals(
-            BackupArchiveFormat.MACRION_NATIVE,
-            detectBackupEntryFormat("dumb-56/56.macrion.json"),
-        )
+        assertEquals(BackupArchiveEntry.MANIFEST, BackupArchiveEntry.recognize(MACRION_MANIFEST_FILE_NAME))
+        assertEquals(BackupArchiveEntry.NATIVE_SMART, BackupArchiveEntry.recognize("12/12.macrion.json"))
+        assertEquals(BackupArchiveEntry.NATIVE_IMAGE, BackupArchiveEntry.recognize("12/Condition_-34.macrion.png"))
+        assertEquals(BackupArchiveEntry.NATIVE_SIMPLE, BackupArchiveEntry.recognize("dumb-56/56.macrion.json"))
     }
 
     @Test
     fun klickrEntriesAreDetected() {
-        assertEquals(
-            BackupArchiveFormat.KLICKR_COMPATIBLE,
-            detectBackupEntryFormat("12/12.json"),
-        )
-        assertEquals(
-            BackupArchiveFormat.KLICKR_COMPATIBLE,
-            detectBackupEntryFormat("12/Condition_-34.png"),
-        )
+        assertEquals(BackupArchiveEntry.KLICKR_SMART, BackupArchiveEntry.recognize("12/12.json"))
+        assertEquals(BackupArchiveEntry.KLICKR_IMAGE, BackupArchiveEntry.recognize("12/Condition_-34.png"))
+        assertEquals(BackupArchiveEntry.KLICKR_RAW_IMAGE, BackupArchiveEntry.recognize("12/Condition_-34"))
+        assertEquals(BackupArchiveEntry.KLICKR_SIMPLE, BackupArchiveEntry.recognize("dumb-56/56.json"))
     }
 
     @Test
     fun unrelatedEntriesAreIgnored() {
-        assertNull(detectBackupEntryFormat("notes.txt"))
+        assertNull(BackupArchiveEntry.recognize("notes.txt"))
     }
 
     @Test(expected = MalformedBackupArchiveException::class)

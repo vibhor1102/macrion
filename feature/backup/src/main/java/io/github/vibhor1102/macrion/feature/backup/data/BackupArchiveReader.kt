@@ -19,10 +19,10 @@ package io.github.vibhor1102.macrion.feature.backup.data
 import io.github.vibhor1102.macrion.core.base.extensions.getInt
 import io.github.vibhor1102.macrion.core.base.extensions.getString
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
-import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FILE_NAME
+import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveEntry
+import io.github.vibhor1102.macrion.feature.backup.data.base.BackupEntryKind
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_FORMAT_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
-import io.github.vibhor1102.macrion.feature.backup.data.base.detectBackupEntryFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.mergeDetectedFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.validateBackupSchema
 import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
@@ -42,7 +42,7 @@ internal fun detectArchiveFormat(
     inputStream: InputStream,
     validateSchemas: Boolean = true,
     context: CoroutineContext = EmptyCoroutineContext,
-    onEntry: (name: String, entryFormat: BackupArchiveFormat?, json: JsonObject?) -> Unit = { _, _, _ -> },
+    onEntry: (name: String, entry: BackupArchiveEntry?, json: JsonObject?) -> Unit = { _, _, _ -> },
 ): BackupArchiveFormat {
     var archiveFormat: BackupArchiveFormat? = null
     var nativeManifestFound = false
@@ -59,23 +59,28 @@ internal fun detectArchiveFormat(
                 if (!seen.add(name)) throw MalformedBackupArchiveException()
                 if (zipEntry.isDirectory) return@forEach
 
-                val entryFormat = detectBackupEntryFormat(name)
-                archiveFormat = mergeDetectedFormat(archiveFormat, entryFormat)
-                val json = if (entryFormat != null && name.endsWith(".json")) {
+                val entry = BackupArchiveEntry.recognize(name)
+                archiveFormat = mergeDetectedFormat(archiveFormat, entry?.format)
+                val json = if (entry != null && name.endsWith(".json")) {
                     zipStream.checkingCancellation(context).readBackupJson()
                 } else null
 
-                if (json != null && entryFormat != null) {
-                    if (name == MACRION_MANIFEST_FILE_NAME) {
+                if (json != null && entry != null) {
+                    if (entry.kind == BackupEntryKind.MANIFEST) {
                         validateNativeManifest(json, allowFuture = !validateSchemas)
                         nativeManifestFound = true
                     } else {
-                        validateScenarioEntryFormat(json, entryFormat, isDumb = name.startsWith("dumb-"), validateSchema = validateSchemas)
+                        validateScenarioEntryFormat(
+                            json,
+                            entry.format,
+                            isDumb = entry.kind == BackupEntryKind.SIMPLE_SCENARIO,
+                            validateSchema = validateSchemas,
+                        )
                         scenarioEntryFound = true
                     }
                 }
                 context.ensureActive()
-                onEntry(name, entryFormat, json)
+                onEntry(name, entry, json)
             }
     }
 

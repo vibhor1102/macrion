@@ -21,8 +21,6 @@ import android.util.Log
 
 import io.github.vibhor1102.macrion.core.dumb.data.database.DUMB_DATABASE_VERSION
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActions
-import io.github.vibhor1102.macrion.feature.backup.data.base.DUMB_SCENARIO_BACKUP_MATCH_REGEX
-import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_DUMB_SCENARIO_BACKUP_MATCH_REGEX
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_FORMAT_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupAdditionalFile
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
@@ -37,14 +35,7 @@ internal class DumbBackupDataSource(
     appDataDir: File,
 ): ScenarioBackupDataSource<DumbScenarioBackup, DumbScenarioWithActions>(appDataDir) {
 
-    /** Regex matching a condition file into its folder in a backup archive. */
-    private val scenarioUnzipMatchRegex = DUMB_SCENARIO_BACKUP_MATCH_REGEX.toRegex()
-    private val nativeScenarioUnzipMatchRegex = MACRION_DUMB_SCENARIO_BACKUP_MATCH_REGEX.toRegex()
-
     override val serializer: ScenarioBackupSerializer<DumbScenarioBackup> = DumbScenarioSerializer()
-
-    override fun isScenarioBackupFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean =
-        fileName.matches(if (format == BackupArchiveFormat.MACRION_NATIVE) nativeScenarioUnzipMatchRegex else scenarioUnzipMatchRegex)
 
     override fun getBackupZipFolderName(scenario: DumbScenarioWithActions): String =
         scenario.backupFolderName()

@@ -25,7 +25,6 @@ import kotlinx.coroutines.ensureActive
 
 import java.io.File
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 internal data class BackupAdditionalFile(val sourcePath: String, val archivePath: String)
@@ -42,8 +41,6 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
 
 
     protected abstract val serializer: ScenarioBackupSerializer<Backup>
-
-    abstract fun isScenarioBackupFileZipEntry(fileName: String, format: BackupArchiveFormat): Boolean
 
     protected abstract fun createBackupFromScenario(
         scenario: BackupScenario,
@@ -88,42 +85,19 @@ internal abstract class ScenarioBackupDataSource<Backup, BackupScenario>(private
         }
     }
 
-    fun extractFromZip(
-        zipStream: ZipInputStream,
-        fileName: String,
-        format: BackupArchiveFormat,
-        normalizedScenario: File? = null,
-    ): Boolean {
-        if (isScenarioBackupFileZipEntry(fileName, format)) {
-            val backup = checkNotNull(normalizedScenario).inputStream().use {
-                serializer.deserialize(it, BackupArchiveFormat.MACRION_NATIVE)
-            }
-
-            if (backup == null) {
-                Log.w(TAG, "Can't deserialize $fileName")
-                failureCount++
-                return false
-            }
-
-            loadedBackups.add(fileName.substringBeforeLast('/') to backup)
-
-            return true
+    fun loadNormalizedScenario(file: File, archiveName: String): Boolean {
+        val backup = file.inputStream().use {
+            serializer.deserialize(it, BackupArchiveFormat.MACRION_NATIVE)
+        }
+        if (backup == null) {
+            Log.w(TAG, "Can't deserialize $archiveName")
+            failureCount++
+            return false
         }
 
-        return extractAdditionalFileFromZip(zipStream, fileName, format)
+        loadedBackups.add(archiveName.substringBeforeLast('/') to backup)
+        return true
     }
-
-    /**
-     * Extract a backup additional file from a zip file.
-     *
-     * @param zipStream the input stream the get the file from.
-     * @param fileName the additional file name.
-     */
-    protected open fun extractAdditionalFileFromZip(
-        zipStream: ZipInputStream,
-        fileName: String,
-        format: BackupArchiveFormat,
-    ): Boolean = false
 
     /**
      * Verifies if all smart scenario extracted are correctly formed.
