@@ -10,4 +10,4 @@
 
 ## Device verification
 
-The `3a3834f26` smoke pass confirmed that a copied Smart image event retained its thumbnail. It also exported the selected scenario after Android picker rotation and restored the archive with visible image pixels. The next pass needs to verify toggle repair in a new event, detection across rotation and report completion, and playback on the current build. The rolling five-hour window limits when that pass can start. [Smoke queue and run history](smoke-tests.md)
+The `24219dc6e` smoke pass verified Android picker export and restore and confirmed that Smart playback stayed active through an actual display rotation. A post-rotation match and completed report still need verification. The Toggle Event copy picker had no source action, so the next pass can import the new test fixture first. Simple edit and playback also remain queued. The rolling five-hour window limits when those checks can run. [Smoke queue and run history](smoke-tests.md)

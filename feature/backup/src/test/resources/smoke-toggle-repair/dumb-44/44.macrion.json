@@ -1,0 +1,27 @@
+{
+  "format": "macrion",
+  "version": 6,
+  "screenWidth": 1080,
+  "screenHeight": 1920,
+  "dumbScenario": {
+    "scenario": {
+      "id": 44,
+      "name": "Smoke Simple Wait",
+      "repeatCount": 1,
+      "isRepeatInfinite": false,
+      "maxDurationMin": 1,
+      "isDurationInfinite": true,
+      "randomize": false
+    },
+    "dumbActions": [
+      {
+        "id": 1,
+        "dumbScenarioId": 44,
+        "name": "Wait",
+        "type": "PAUSE",
+        "pauseDuration": 2000
+      }
+    ],
+    "stats": null
+  }
+}

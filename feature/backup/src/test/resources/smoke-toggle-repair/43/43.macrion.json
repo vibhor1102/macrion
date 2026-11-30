@@ -1,0 +1,49 @@
+{
+  "format": "macrion",
+  "version": 35,
+  "screenWidth": 1080,
+  "screenHeight": 1920,
+  "scenario": {
+    "scenario": {
+      "id": 43,
+      "name": "Smoke Toggle Destination",
+      "detectionQuality": 1200
+    },
+    "events": [
+      {
+        "event": {
+          "id": 20,
+          "scenarioId": 43,
+          "name": "Destination target",
+          "conditionOperator": 1,
+          "priority": 0,
+          "enabledOnStart": false,
+          "type": "TRIGGER_EVENT"
+        },
+        "actions": [
+          {
+            "action": {
+              "id": 20,
+              "eventId": 20,
+              "name": "Wait",
+              "type": "PAUSE",
+              "pauseDuration": 200
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": 20,
+            "eventId": 20,
+            "name": "Timer",
+            "type": "ON_TIMER_REACHED",
+            "priority": 0,
+            "timerValueMs": 1000,
+            "restartWhenReached": false
+          }
+        ]
+      }
+    ],
+    "counters": []
+  }
+}

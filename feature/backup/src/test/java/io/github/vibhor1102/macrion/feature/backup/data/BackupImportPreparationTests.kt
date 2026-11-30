@@ -293,6 +293,53 @@ class BackupImportPreparationTests {
         }
     }
 
+    @Test
+    fun androidSmokeFixtureRestoresTheSourceToggleAndItsReplacementTarget() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("backup-android-smoke").toFile()
+        try {
+            val archive = directory.resolve("smoke-toggle-repair.macrion.zip")
+            val paths = listOf(
+                "macrion-manifest.macrion.json", "42/42.macrion.json", "43/43.macrion.json", "dumb-44/44.macrion.json",
+            )
+            val entries = paths.map { path ->
+                path to checkNotNull(javaClass.getResource("/smoke-toggle-repair/$path")).readText()
+            }
+            zip(archive, *entries.toTypedArray())
+
+            BackupImportPreparer(directory, context.contentResolver).prepare(Uri.fromFile(archive)).use { plan ->
+                assertFalse(plan.issues.toString(), plan.requiresReview)
+                assertEquals(3, plan.recoverableCount)
+
+                val files = directory.resolve("files").apply { mkdir() }
+                val restorer = BackupArchiveRestorer(files, ConditionImageWrites()) { fail("The fixture has no images") }
+                var verified = false
+                restorer.restore(
+                    plan, Point(1080, 1920), BackupProgress(
+                        onProgressChanged = { _, _ -> },
+                        onError = { fail("Could not restore the smoke fixture: $it") },
+                        onCompleted = { simple, smart, failures, _, _ ->
+                            assertEquals(0, failures)
+                            assertEquals("Smoke Simple Wait", simple.single().scenario.name)
+                            assertEquals(2000L, simple.single().dumbActions.single().pauseDuration)
+                            val source = smart.single { it.scenario.name == "Smoke Toggle Source" }
+                            val targets = source.events.associate { it.event.id to it.event.name }
+                            val toggle = source.events.single { it.event.name == "Source toggles" }.actions.single()
+                            assertEquals(ActionType.TOGGLE_EVENT, toggle.action.type)
+                            assertEquals("Source target", targets[toggle.eventsToggle.single().toggleEventId])
+                            val destination = smart.single { it.scenario.name == "Smoke Toggle Destination" }
+                            assertEquals("Destination target", destination.events.single().event.name)
+                            verified = true
+                        },
+                    ),
+                )
+                assertTrue(verified)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun failedScenarioCopyRollsBackEvenIfRepositoryAlreadyInsertedItsParent() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("backup-rollback").toFile()

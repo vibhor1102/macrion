@@ -1,0 +1,90 @@
+{
+  "format": "macrion",
+  "version": 35,
+  "screenWidth": 1080,
+  "screenHeight": 1920,
+  "scenario": {
+    "scenario": {
+      "id": 42,
+      "name": "Smoke Toggle Source",
+      "detectionQuality": 1200
+    },
+    "events": [
+      {
+        "event": {
+          "id": 10,
+          "scenarioId": 42,
+          "name": "Source toggles",
+          "conditionOperator": 1,
+          "priority": 0,
+          "enabledOnStart": false,
+          "type": "TRIGGER_EVENT"
+        },
+        "actions": [
+          {
+            "action": {
+              "id": 10,
+              "eventId": 10,
+              "name": "Enable source target",
+              "type": "TOGGLE_EVENT",
+              "toggleAll": false
+            },
+            "eventsToggle": [
+              {
+                "id": 1,
+                "actionId": 10,
+                "toggleEventId": 11,
+                "type": "ENABLE"
+              }
+            ]
+          }
+        ],
+        "conditions": [
+          {
+            "id": 10,
+            "eventId": 10,
+            "name": "Timer",
+            "type": "ON_TIMER_REACHED",
+            "priority": 0,
+            "timerValueMs": 1000,
+            "restartWhenReached": false
+          }
+        ]
+      },
+      {
+        "event": {
+          "id": 11,
+          "scenarioId": 42,
+          "name": "Source target",
+          "conditionOperator": 1,
+          "priority": 1,
+          "enabledOnStart": false,
+          "type": "TRIGGER_EVENT"
+        },
+        "actions": [
+          {
+            "action": {
+              "id": 11,
+              "eventId": 11,
+              "name": "Wait",
+              "type": "PAUSE",
+              "pauseDuration": 200
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": 11,
+            "eventId": 11,
+            "name": "Timer",
+            "type": "ON_TIMER_REACHED",
+            "priority": 0,
+            "timerValueMs": 1000,
+            "restartWhenReached": false
+          }
+        ]
+      }
+    ],
+    "counters": []
+  }
+}
