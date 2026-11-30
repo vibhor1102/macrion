@@ -17,14 +17,12 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase
 
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
@@ -35,21 +33,15 @@ import javax.inject.Inject
 @OptIn(ExperimentalCoroutinesApi::class)
 class GetDebugOccurrenceAllScreenEventStateUseCase @Inject constructor(
     private val smartRepository: IRepository,
-    debuggingRepository: DebuggingRepository,
+    private val debuggingRepository: DebuggingRepository,
 ) {
 
-    private val events: Flow<List<ScreenEvent>?> = debuggingRepository.getLastReportOverview()
-        .map { overview ->
-            overview ?: return@map null
-            smartRepository.getScreenEvents(overview.scenarioId)
-        }
-
-    private val eventOccurrences: Flow<List<DebugReportEventOccurrence>?> =
-        debuggingRepository.getLastReportEventsOccurrences()
-
     operator fun invoke(eventOccurrence: DebugReportEventOccurrence): Flow<List<DebugEventOccurrenceEventState.Screen>> =
-        combine(events, eventOccurrences) { events, occurrences ->
-            if (events == null || occurrences == null) return@combine emptyList()
+        debuggingRepository.getLastReportActivity().map { report ->
+            if (report == null) return@map emptyList()
+            val occurrenceIndex = report.occurrences.indexOf(eventOccurrence)
+            if (occurrenceIndex < 0) return@map emptyList()
+            val events = smartRepository.getScreenEvents(report.overview.scenarioId)
 
             // Initialize all events state
             val eventsStateMap: MutableMap<Long, DebugEventOccurrenceEventState.Screen> = mutableMapOf()
@@ -63,9 +55,9 @@ class GetDebugOccurrenceAllScreenEventStateUseCase @Inject constructor(
             }
 
             // Update events state up to requested event occurrence
-            var isRequestedOccurrence: Boolean
-            for (occurrence in occurrences) {
-                isRequestedOccurrence = occurrence == eventOccurrence
+            for (index in 0..occurrenceIndex) {
+                val occurrence = report.occurrences[index]
+                val isRequestedOccurrence = index == occurrenceIndex
 
                 occurrence.eventStateChanges.forEach { stateChange ->
                     val previousState = eventsStateMap[stateChange.eventId] ?: return@forEach
@@ -74,8 +66,6 @@ class GetDebugOccurrenceAllScreenEventStateUseCase @Inject constructor(
                         previousValue = if (isRequestedOccurrence) !stateChange.newValue else null,
                     )
                 }
-
-                if (isRequestedOccurrence) break
             }
 
             // Convert to list and ordered it by priority

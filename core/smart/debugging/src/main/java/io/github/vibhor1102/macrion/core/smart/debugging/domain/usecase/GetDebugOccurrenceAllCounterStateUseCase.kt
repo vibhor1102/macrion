@@ -18,13 +18,11 @@ package io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceCounterState
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
 /**
@@ -32,23 +30,18 @@ import javax.inject.Inject
  * The output will be ordered by name.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(debuggingRepository: DebuggingRepository) {
-
-    private val overview: Flow<DebugReportOverview?> = debuggingRepository.getLastReportOverview()
-    private val countersInitialValues: Flow<List<DebugReportCounterInitialValue>?> =
-        debuggingRepository.getLastReportCountersInitialValues()
-    private val eventOccurrences: Flow<List<DebugReportEventOccurrence>?> =
-        debuggingRepository.getLastReportEventsOccurrences()
+class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(private val debuggingRepository: DebuggingRepository) {
 
     operator fun invoke(eventOccurrence: DebugReportEventOccurrence): Flow<List<DebugEventOccurrenceCounterState>> =
-        combine(overview, countersInitialValues, eventOccurrences) { overview, initialValues, occurrences ->
-            if (overview == null || occurrences == null) return@combine emptyList()
-
-            val initialValuesByName = initialValues?.associateBy { it.counterName } ?: emptyMap()
+        debuggingRepository.getLastReportActivity().map { report ->
+            if (report == null) return@map emptyList()
+            val occurrenceIndex = report.occurrences.indexOf(eventOccurrence)
+            if (occurrenceIndex < 0) return@map emptyList()
+            val initialValuesByName = report.initialCounters.associateBy { it.counterName }
 
             // Initialize all counters state using their actual initial values
             val countersStateMap = mutableMapOf<String, DebugEventOccurrenceCounterState>()
-            overview.counterNames.forEach { counterName ->
+            report.overview.counterNames.forEach { counterName ->
                 countersStateMap[counterName] = DebugEventOccurrenceCounterState(
                     counterName = counterName,
                     currentValue = initialValuesByName[counterName]?.initialValue ?: 0.0,
@@ -56,9 +49,9 @@ class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(debuggingRepo
             }
 
             // Update counters state up to requested event occurrence
-            var isRequestedOccurrence: Boolean
-            for (occurrence in occurrences) {
-                isRequestedOccurrence = occurrence == eventOccurrence
+            for (index in 0..occurrenceIndex) {
+                val occurrence = report.occurrences[index]
+                val isRequestedOccurrence = index == occurrenceIndex
 
                 // If several action changes the same counter, we need to merge them
                 val occurrenceChanges = mutableMapOf<String, DebugEventOccurrenceCounterState>()
@@ -80,8 +73,6 @@ class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(debuggingRepo
 
                 // Report merged changes in global state
                 countersStateMap.putAll(occurrenceChanges)
-
-                if (isRequestedOccurrence) break
             }
 
             // Convert to list and ordered it by name

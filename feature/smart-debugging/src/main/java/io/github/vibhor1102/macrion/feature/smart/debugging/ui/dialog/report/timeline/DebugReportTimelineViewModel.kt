@@ -39,7 +39,6 @@ import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
@@ -54,14 +53,12 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTim
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
@@ -74,32 +71,24 @@ class DebugReportTimelineViewModel @Inject constructor(
     smartRepository: IRepository,
 ) : ViewModel() {
 
-    /** The scenario referenced by the last debug report. Null if not found or no reports. */
-    private val scenario: Flow<Scenario?> = debuggingRepository.getLastReportOverview().map { overview ->
-        overview?.scenarioId?.let { id -> smartRepository.getScenario(id) }
-    }
+    /** List of filters applied to the timeline. */
+    private val filters = MutableStateFlow<List<DebugReportTimelineFilter>>(emptyList())
 
-    /** The image events of the scenario referenced by the last debug report. Null if not found or no reports. */
-    private val screenEvents: Flow<List<ScreenEvent>?> = scenario.flatMapLatest { scenario ->
-        scenario?.id?.databaseId?.let { dbId -> smartRepository.getScreenEventsFlow(dbId) } ?: flowOf(null)
-    }
+    val uiState: StateFlow<DebugReportTimelineUiState> = debuggingRepository.getLastReportActivity()
+        .flatMapLatest { recording ->
+            if (recording == null) return@flatMapLatest flowOf(DebugReportTimelineUiState.NotAvailable)
+            val scenarioId = recording.overview.scenarioId
+            if (smartRepository.getScenario(scenarioId) == null) {
+                return@flatMapLatest flowOf(DebugReportTimelineUiState.NotAvailable)
+            }
 
-    /** The trigger events of the scenario referenced by the last debug report. Null if not found or no reports. */
-    private val triggerEvents: Flow<List<TriggerEvent>?> = scenario.flatMapLatest { scenario ->
-        scenario?.id?.databaseId?.let { dbId -> smartRepository.getTriggerEventsFlow(dbId) } ?: flowOf(null)
-    }
-
-    /** List of filters applied to the timeline. empty by default. */
-    private val filters: MutableStateFlow<List<DebugReportTimelineFilter>> = MutableStateFlow(emptyList())
-
-    /** The occurrences of events while the scenario was running. Null if not found or no reports. */
-    private val eventsOccurrences: Flow<List<DebugReportEventOccurrence>?> =
-        debuggingRepository.getLastReportEventsOccurrences()
-
-
-    val uiState: StateFlow<DebugReportTimelineUiState> =
-        combine(eventsOccurrences, screenEvents, triggerEvents, filters) { occurrences, screenEvts, trigEvts, userFilters ->
-            occurrences.toUiState(context, screenEvts, trigEvts, userFilters)
+            combine(
+                smartRepository.getScreenEventsFlow(scenarioId),
+                smartRepository.getTriggerEventsFlow(scenarioId),
+                filters,
+            ) { screenEvents, triggerEvents, userFilters ->
+                recording.occurrences.toUiState(context, screenEvents, triggerEvents, userFilters)
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -116,14 +105,12 @@ class DebugReportTimelineViewModel @Inject constructor(
         filters.value = emptyList()
     }
 
-    private fun List<DebugReportEventOccurrence>?.toUiState(
+    private fun List<DebugReportEventOccurrence>.toUiState(
         context: Context,
-        screenEvents: List<ScreenEvent>?,
-        trigEvents: List<TriggerEvent>?,
+        screenEvents: List<ScreenEvent>,
+        trigEvents: List<TriggerEvent>,
         filters: List<DebugReportTimelineFilter>,
     ): DebugReportTimelineUiState {
-        if (this == null || screenEvents == null || trigEvents == null) return DebugReportTimelineUiState.NotAvailable
-
         val items = toUiStateItems(context, screenEvents, trigEvents, filters)
 
         val activeFilterCount = filters.getActiveCategoryCount(durationMs = lastOrNull()?.relativeTimestampMs ?: 0L)

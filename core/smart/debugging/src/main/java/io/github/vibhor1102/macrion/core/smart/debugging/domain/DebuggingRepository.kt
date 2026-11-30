@@ -18,10 +18,9 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.domain
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventOccurrence
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionTimings
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.ConditionProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -49,12 +48,9 @@ interface DebuggingRepository {
     /** Read the last detection session report overview, if any. */
     fun getLastReportOverview(): Flow<DebugReportOverview?>
 
-    /** Read the counters initial values from the last detection session report. Null if no report is available. */
-    fun getLastReportCountersInitialValues(): Flow<List<DebugReportCounterInitialValue>?>
+    /** Read the overview, event occurrences, and initial counter values together. */
+    fun getLastReportActivity(): Flow<DebugReportActivity?>
 
-    /** Read the last detection session events occurrences. List will be empty no rapport is available. */
-    fun getLastReportEventsOccurrences(): Flow<List<DebugReportEventOccurrence>?>
-
-    /** Read aggregate condition timings from the last detection session report. */
-    fun getLastReportConditionProfiles(): Flow<List<ConditionProfile>>
+    /** Read the overview and aggregate condition timings together. */
+    fun getLastReportConditionTimings(): Flow<DebugReportConditionTimings?>
 }

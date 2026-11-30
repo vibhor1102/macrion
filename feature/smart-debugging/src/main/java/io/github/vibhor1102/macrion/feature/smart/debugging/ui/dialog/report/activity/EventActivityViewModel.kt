@@ -42,22 +42,19 @@ class EventActivityViewModel @Inject constructor(
 
     private val sort = MutableStateFlow(EventActivitySort.SCENARIO_ORDER)
 
-    val uiState: StateFlow<EventActivityUiState> = debuggingRepository.getLastReportOverview()
-        .flatMapLatest { overview ->
-            if (overview == null) return@flatMapLatest flowOf(EventActivityUiState.NotAvailable)
+    val uiState: StateFlow<EventActivityUiState> = debuggingRepository.getLastReportActivity()
+        .flatMapLatest { recording ->
+            if (recording == null) return@flatMapLatest flowOf(EventActivityUiState.NotAvailable)
 
             combine(
-                smartRepository.getScreenEventsFlow(overview.scenarioId),
-                smartRepository.getTriggerEventsFlow(overview.scenarioId),
-                debuggingRepository.getLastReportEventsOccurrences(),
+                smartRepository.getScreenEventsFlow(recording.overview.scenarioId),
+                smartRepository.getTriggerEventsFlow(recording.overview.scenarioId),
                 sort,
-            ) { screenEvents, triggerEvents, occurrences, selectedSort ->
-                if (occurrences == null) return@combine EventActivityUiState.NotAvailable
-
+            ) { screenEvents, triggerEvents, selectedSort ->
                 val report = buildEventActivityReport(
                     screenEvents = screenEvents.toScreenEventActivitySources(),
                     triggerEvents = triggerEvents.toTriggerEventActivitySources(),
-                    occurrences = occurrences,
+                    occurrences = recording.occurrences,
                     sort = selectedSort,
                 )
                 report.toUiState(selectedSort)

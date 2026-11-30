@@ -49,16 +49,15 @@ class DebugReportOverviewViewModel @Inject constructor(
     smartRepository: IRepository,
 ) : ViewModel() {
 
-    private val reportData = debuggingRepository.getLastReportOverview().flatMapLatest { overview ->
-        if (overview == null) return@flatMapLatest flowOf(null)
+    private val reportData = debuggingRepository.getLastReportActivity().flatMapLatest { recording ->
+        if (recording == null) return@flatMapLatest flowOf(null)
 
         combine(
-            smartRepository.getScenarioFlow(overview.scenarioId),
-            smartRepository.getScreenEventsFlow(overview.scenarioId),
-            smartRepository.getTriggerEventsFlow(overview.scenarioId),
-            debuggingRepository.getLastReportEventsOccurrences(),
-        ) { scenario, screenEvents, triggerEvents, occurrences ->
-            OverviewReportData(overview, scenario, screenEvents, triggerEvents, occurrences)
+            smartRepository.getScenarioFlow(recording.overview.scenarioId),
+            smartRepository.getScreenEventsFlow(recording.overview.scenarioId),
+            smartRepository.getTriggerEventsFlow(recording.overview.scenarioId),
+        ) { scenario, screenEvents, triggerEvents ->
+            OverviewReportData(recording.overview, scenario, screenEvents, triggerEvents, recording.occurrences)
         }
     }
 
@@ -71,7 +70,7 @@ class DebugReportOverviewViewModel @Inject constructor(
         )
 
     private fun OverviewReportData?.toUiState(): DebugReportOverviewUiState {
-        if (this == null || scenario == null || occurrences == null) return DebugReportOverviewUiState.NotAvailable
+        if (this == null || scenario == null) return DebugReportOverviewUiState.NotAvailable
         val activity = buildEventActivityReport(
             screenEvents = screenEvents.toScreenEventActivitySources(),
             triggerEvents = triggerEvents.toTriggerEventActivitySources(),
@@ -125,5 +124,5 @@ private data class OverviewReportData(
     val scenario: Scenario?,
     val screenEvents: List<ScreenEvent>,
     val triggerEvents: List<TriggerEvent>,
-    val occurrences: List<DebugReportEventOccurrence>?,
+    val occurrences: List<DebugReportEventOccurrence>,
 )

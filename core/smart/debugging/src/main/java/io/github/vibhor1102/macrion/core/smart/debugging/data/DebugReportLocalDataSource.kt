@@ -28,8 +28,9 @@ import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toCounters
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toProtobuf
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionTimings
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.ConditionProfile
 import com.google.protobuf.MessageLite
 
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -136,80 +137,48 @@ internal class DebugReportLocalDataSource @Inject constructor(
     private fun hasCompletedReport(): Boolean =
         overviewFile.isFile && overviewFile.length() > 0 && messagesFile.isFile
 
-    /**
-     * Get the last detection session debug report overview.
-     *
-     * @return the debug report overview, if available. Writing needs to be stopped or this value will always be null.
-     */
     suspend fun readOverview(): DebugReportOverview? =
-        filesMutex.withLock {
-            if (!_isReportAvailable.value) return@withLock null
+        filesMutex.withLock { readCompletedOverview() }
 
-            val overview = overviewFile.safeInputStream()?.use { inputStream ->
-                inputStream.safeParseDebugReportOverview()?.toDomain()
-            }
-            if (overview == null) _isReportAvailable.value = false
-            overview
+    suspend fun readActivity(): DebugReportActivity? = readCompletedReport { overview, input ->
+        val occurrences = mutableListOf<DebugReportEventOccurrence>()
+        var counters: List<DebugReportCounterInitialValue>? = null
+        while (true) {
+            val message = input.safeParseDebugReportMessage() ?: break
+            if (counters == null) counters = message.toCountersInitialValues()
+            message.toDomain()?.let(occurrences::add)
+            yield()
         }
+        DebugReportActivity(overview, occurrences, counters.orEmpty())
+    }
 
-    /**
-     * Get the counters initial values from the last detection session report.
-     *
-     * @return the counters initial values, if available. Writing needs to be stopped or this will always be null.
-     */
-    suspend fun readCountersInitialValues(): List<DebugReportCounterInitialValue>? =
-        filesMutex.withLock {
-            if (!_isReportAvailable.value) return null
-
-            messagesFile.safeInputStream()?.use { inputStream ->
-                var protoMessage: ProtoDebugReportMessage?
-                while (true) {
-                    protoMessage = inputStream.safeParseDebugReportMessage() ?: break
-                    val countersInit = protoMessage.toCountersInitialValues()
-                    if (countersInit != null) return countersInit
-                }
+    suspend fun readConditionTimings(): DebugReportConditionTimings? = readCompletedReport { overview, input ->
+        while (true) {
+            val message = input.safeParseDebugReportMessage() ?: break
+            if (message.hasConditionProfileMessage()) {
+                return@readCompletedReport DebugReportConditionTimings(overview, message.conditionProfileMessage.toDomain())
             }
-
-            return null
+            yield()
         }
+        DebugReportConditionTimings(overview, emptyList())
+    }
 
-    /**
-     * Get the last detection session debug report event occurrences.
-     *
-     * @return the debug report event occurrences, if available. Writing needs to be stopped or this list will always
-     * be empty.
-     */
-    suspend fun readMessages(): List<DebugReportEventOccurrence> =
-        buildList {
-            filesMutex.withLock {
-                if (!_isReportAvailable.value) return@buildList
+    private suspend fun <T> readCompletedReport(
+        read: suspend (DebugReportOverview, InputStream) -> T,
+    ): T? = filesMutex.withLock {
+        val overview = readCompletedOverview() ?: return@withLock null
+        val messages = messagesFile.safeInputStream() ?: return@withLock null
+        messages.use { read(overview, it) }
+    }
 
-                messagesFile.safeInputStream()?.use { inputStream ->
-                    var protoMessage: ProtoDebugReportMessage?
-                    while (true) {
-                        protoMessage = inputStream.safeParseDebugReportMessage() ?: break
-                        protoMessage.toDomain()?.let { add(it) }
-                        yield() // Allow loop stop upon coroutine cancellation
-                    }
-                }
-            }
+    private fun readCompletedOverview(): DebugReportOverview? {
+        if (!_isReportAvailable.value) return null
+        val overview = overviewFile.safeInputStream()?.use { input ->
+            input.safeParseDebugReportOverview()?.toDomain()
         }
-
-    /** Read aggregate condition timings from the last completed report. */
-    suspend fun readConditionProfile(): List<ConditionProfile> =
-        filesMutex.withLock {
-            if (!_isReportAvailable.value) return@withLock emptyList()
-
-            messagesFile.safeInputStream()?.use { inputStream ->
-                while (true) {
-                    val protoMessage = inputStream.safeParseDebugReportMessage() ?: break
-                    if (protoMessage.hasConditionProfileMessage()) {
-                        return@withLock protoMessage.conditionProfileMessage.toDomain()
-                    }
-                }
-            }
-            emptyList()
-        }
+        if (overview == null) _isReportAvailable.value = false
+        return overview
+    }
 
     /** Discard both the files and any recording still writing to them. */
     suspend fun deleteReport() {

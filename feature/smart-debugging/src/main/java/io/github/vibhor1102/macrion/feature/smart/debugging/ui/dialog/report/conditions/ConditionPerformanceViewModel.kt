@@ -44,21 +44,20 @@ class ConditionPerformanceViewModel @Inject constructor(
 
     private val sort = MutableStateFlow(ConditionPerformanceSort.TOTAL_TIME)
 
-    val uiState: StateFlow<ConditionPerformanceUiState> = debuggingRepository.getLastReportOverview()
-        .flatMapLatest { overview ->
-            if (overview == null) return@flatMapLatest flowOf(ConditionPerformanceUiState.NotAvailable)
+    val uiState: StateFlow<ConditionPerformanceUiState> = debuggingRepository.getLastReportConditionTimings()
+        .flatMapLatest { recording ->
+            if (recording == null) return@flatMapLatest flowOf(ConditionPerformanceUiState.NotAvailable)
 
             combine(
-                smartRepository.getScreenEventsFlow(overview.scenarioId),
-                smartRepository.getTriggerEventsFlow(overview.scenarioId),
-                debuggingRepository.getLastReportConditionProfiles(),
+                smartRepository.getScreenEventsFlow(recording.overview.scenarioId),
+                smartRepository.getTriggerEventsFlow(recording.overview.scenarioId),
                 sort,
-            ) { screenEvents, triggerEvents, profiles, selectedSort ->
+            ) { screenEvents, triggerEvents, selectedSort ->
                 val screenConditions = screenEvents.toScreenConditionPerformanceSources()
                 val triggerConditions = triggerEvents.toTriggerConditionPerformanceSources(screenConditions.size)
                 val entries = buildConditionPerformanceReport(
                     conditions = screenConditions + triggerConditions,
-                    profiles = profiles,
+                    profiles = recording.profiles,
                     sort = selectedSort,
                 )
                 ConditionPerformanceUiState.Available(

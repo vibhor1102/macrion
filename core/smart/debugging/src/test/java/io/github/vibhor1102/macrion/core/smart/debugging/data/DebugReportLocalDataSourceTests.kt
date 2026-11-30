@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.smart.debugging.DebugReportMessage
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -67,6 +68,38 @@ class DebugReportLocalDataSourceTests {
         assertTrue(store.isReportAvailable.value)
         assertTrue(reopened.isReportAvailable.value)
         assertEquals(overview, reopened.readOverview())
+    }
+
+    @Test
+    fun reportsKeepTheirOwnOverviewAndOccurrencesWhenReplaced() = runTest {
+        val store = store()
+        val occurrence = DebugReportEventOccurrence.TriggerEvent(
+            eventId = 30,
+            relativeTimestampMs = 5,
+            conditionsResults = emptyList(),
+            counterChanges = emptyList(),
+            eventStateChanges = emptyList(),
+        )
+        store.startReportWrite()
+        store.writeEventOccurrenceToReport(occurrence)
+        assertNull(store.readActivity())
+        store.stopReportWrite(overview)
+        val original = requireNotNull(store.readActivity())
+
+        store.startReportWrite()
+        store.writeEventOccurrenceToReport(occurrence.copy(eventId = 40))
+        assertNull(store.readConditionTimings())
+        val nextOverview = overview.copy(scenarioId = 18)
+        store.stopReportWrite(nextOverview)
+        val next = requireNotNull(store.readActivity())
+        val legacyTimings = requireNotNull(store.readConditionTimings())
+
+        assertEquals(overview, original.overview)
+        assertEquals(listOf(occurrence), original.occurrences)
+        assertEquals(nextOverview, next.overview)
+        assertEquals(listOf(occurrence.copy(eventId = 40)), next.occurrences)
+        assertEquals(nextOverview, legacyTimings.overview)
+        assertTrue(legacyTimings.profiles.isEmpty())
     }
 
     @Test

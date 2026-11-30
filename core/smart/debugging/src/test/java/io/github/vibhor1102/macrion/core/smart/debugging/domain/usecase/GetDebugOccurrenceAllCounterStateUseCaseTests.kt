@@ -23,6 +23,7 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -60,30 +61,22 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
 
     // --- Helpers ---
 
-    /**
-     * Stub the repository then create the use case. The use case captures flows at construction
-     * time, so mocks must be set up before instantiation.
-     */
     private fun mockRepository(
         counterNames: Set<String>,
         initialValues: List<DebugReportCounterInitialValue>?,
         occurrences: List<DebugReportEventOccurrence>,
     ) {
-        mockWhen(mockDebuggingRepository.getLastReportOverview()).thenReturn(
-            flowOf(
-                DebugReportOverview(
-                    scenarioId = 1L,
-                    duration = 10.seconds,
-                    frameCount = 100L,
-                    averageFrameProcessingDuration = 0.1.seconds,
-                    imageEventFulfilledCount = 0,
-                    triggerEventFulfilledCount = 0,
-                    counterNames = counterNames,
-                )
-            )
+        val overview = DebugReportOverview(
+            scenarioId = 1L,
+            duration = 10.seconds,
+            frameCount = 100L,
+            averageFrameProcessingDuration = 0.1.seconds,
+            imageEventFulfilledCount = 0,
+            triggerEventFulfilledCount = 0,
+            counterNames = counterNames,
         )
-        mockWhen(mockDebuggingRepository.getLastReportCountersInitialValues()).thenReturn(flowOf(initialValues))
-        mockWhen(mockDebuggingRepository.getLastReportEventsOccurrences()).thenReturn(flowOf(occurrences))
+        mockWhen(mockDebuggingRepository.getLastReportActivity())
+            .thenReturn(flowOf(DebugReportActivity(overview, occurrences, initialValues.orEmpty())))
         useCase = GetDebugOccurrenceAllCounterStateUseCase(mockDebuggingRepository)
     }
 
@@ -110,15 +103,24 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
 
     @Test
     fun noReport_returnsEmpty() = runTest {
-        mockWhen(mockDebuggingRepository.getLastReportOverview()).thenReturn(flowOf(null))
-        mockWhen(mockDebuggingRepository.getLastReportCountersInitialValues()).thenReturn(flowOf(null))
-        mockWhen(mockDebuggingRepository.getLastReportEventsOccurrences()).thenReturn(flowOf(null))
+        mockWhen(mockDebuggingRepository.getLastReportActivity()).thenReturn(flowOf(null))
         useCase = GetDebugOccurrenceAllCounterStateUseCase(mockDebuggingRepository)
 
         val event = screenEvent(id = 1L)
         val result = useCase(event).first()
 
         assertEquals(emptyList<DebugEventOccurrenceCounterState>(), result)
+    }
+
+    @Test
+    fun anOccurrenceFromAReplacedReportDoesNotShowTheNewReportsCounterState() = runTest {
+        mockRepository(
+            counterNames = setOf("score"),
+            initialValues = listOf(DebugReportCounterInitialValue("score", 24.0)),
+            occurrences = listOf(screenEvent(id = 2)),
+        )
+
+        assertEquals(emptyList<DebugEventOccurrenceCounterState>(), useCase(screenEvent(id = 1)).first())
     }
 
     @Test

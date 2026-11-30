@@ -22,11 +22,10 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfigurationLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugReportLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventOccurrence
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionTimings
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.DebugEngine
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.ConditionProfile
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -88,18 +87,9 @@ internal class DebuggingRepositoryImpl @Inject constructor(
         }.flowOn(ioDispatcher)
 
 
-    override fun getLastReportCountersInitialValues(): Flow<List<DebugReportCounterInitialValue>?> =
-        flow {
-            emit(debugReportDataSource.readCountersInitialValues())
-        }.flowOn(ioDispatcher)
+    override fun getLastReportActivity(): Flow<DebugReportActivity?> =
+        flow { emit(debugReportDataSource.readActivity()) }.flowOn(ioDispatcher)
 
-    override fun getLastReportEventsOccurrences(): Flow<List<DebugReportEventOccurrence>?> =
-        flow {
-            emit(debugReportDataSource.readMessages())
-        }.flowOn(ioDispatcher)
-
-    override fun getLastReportConditionProfiles(): Flow<List<ConditionProfile>> =
-        flow {
-            emit(debugReportDataSource.readConditionProfile())
-        }.flowOn(ioDispatcher)
+    override fun getLastReportConditionTimings(): Flow<DebugReportConditionTimings?> =
+        flow { emit(debugReportDataSource.readConditionTimings()) }.flowOn(ioDispatcher)
 }
