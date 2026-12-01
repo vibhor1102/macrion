@@ -32,7 +32,7 @@ data class CaptureScreenshot(
     override val id: Identifier,
     override val eventId: Identifier,
     override val name: String? = null,
-    override var priority: Int = 0,
+    override val priority: Int = 0,
     val screenshotFolderUri: String? = null,
     val screenshotFolderName: String? = null,
 ) : Action() {

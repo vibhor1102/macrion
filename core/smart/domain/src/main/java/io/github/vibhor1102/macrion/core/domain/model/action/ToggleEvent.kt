@@ -34,7 +34,7 @@ data class ToggleEvent(
     override val id: Identifier,
     override val eventId: Identifier,
     override val name: String? = null,
-    override var priority: Int,
+    override val priority: Int,
     val toggleAll: Boolean = false,
     val toggleAllType: ToggleType? = null,
     val eventToggles: List<EventToggle> = emptyList(),

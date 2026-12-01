@@ -215,9 +215,7 @@ class EditionRepository @Inject constructor(
     fun updateEditedScenario(scenario: Scenario): Unit = scenarioEditor.updateEditedScenario(scenario)
     /** Update the priority of the events in the scenario. */
     fun updateImageEventsOrder(newEvents: List<ScreenEvent>) {
-        scenarioEditor.updateImageEventsOrder(
-            newEvents.mapIndexed { index, event -> event.copy(priority = index) }
-        )
+        scenarioEditor.updateImageEventsOrder(newEvents)
     }
 
     fun deleteScreenEvents(events: List<ScreenEvent>) = scenarioEditor.deleteScreenEvents(events)
@@ -250,14 +248,10 @@ class EditionRepository @Inject constructor(
         scenarioEditor.applyReviewedEventChildren(review)
 
     fun updateActionsOrder(actions: List<Action>) {
-        scenarioEditor.updateActionsOrder(
-            actions.mapIndexed { index, action -> action.copyBase(priority = index) }
-        )
+        scenarioEditor.updateActionsOrder(actions)
     }
     fun updateScreenConditionsOrder(screenConditions: List<ScreenCondition>) {
-        scenarioEditor.updateScreenConditionsOrder(
-            screenConditions.mapIndexed { index, imgCond -> imgCond.copyCondition(priority = index) }
-        )
+        scenarioEditor.updateScreenConditionsOrder(screenConditions)
     }
 
     fun upsertEditedEvent() =

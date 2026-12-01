@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScenarioEventDraftTest {
@@ -80,5 +81,24 @@ class ScenarioEventDraftTest {
 
         assertNull(editor.intentExtraEditor.editedItem.value)
         assertEquals(second, editor.editedItem.value)
+    }
+
+    @Test
+    fun normalizingLegacyPrioritiesPublishesAnEditWithoutChangingTheOriginalEvent() = runTest {
+        val originalAction = Pause(Identifier(databaseId = 8), screen.id, "Wait", priority = 9, pauseDuration = 1)
+        val originalEvent = screen.copy(actions = listOf(originalAction))
+        val editor = ScenarioEditor().apply {
+            startEdition(scenario, listOf(originalEvent), emptyList(), emptyList())
+        }
+        editor.startEventEdition(originalEvent)
+
+        editor.updateActionsOrder(listOf(originalAction))
+
+        val draft = editor.editedScreenEventState.first()
+        assertTrue(draft.hasChanged)
+        assertEquals(0, draft.value?.actions?.single()?.priority)
+        assertEquals(9, originalEvent.actions.single().priority)
+        editor.stopEventEdition()
+        assertEquals(9, editor.getScreenEvents().single().actions.single().priority)
     }
 }

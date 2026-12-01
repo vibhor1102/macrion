@@ -20,7 +20,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.util.Size
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.base.interfaces.normalizePriorities
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.ConditionOperator
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
@@ -109,9 +108,6 @@ internal object ProcessingTestData {
         counters: List<Counter> = emptyList(),
     ): TestScenario {
 
-        // Setup correct priorities
-        screenEvents.normalizePriorities()
-
         return TestScenario(
             scenario = Scenario(
                 id = scenarioId,
@@ -120,7 +116,7 @@ internal object ProcessingTestData {
                 detectionQuality = 1000, // No impact with mocked detection
                 randomize = false,       // Always keep false, we dont want randomness in tests
             ),
-            screenEvents = screenEvents,
+            screenEvents = screenEvents.mapIndexed { index, event -> event.copy(priority = index) },
             triggerEvents = triggerEvents,
             counters = counters,
         )

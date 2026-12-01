@@ -80,7 +80,7 @@ data class ScreenEvent(
     override val actions: List<Action> = emptyList(),
     override val conditions: List<ScreenCondition> =  emptyList(),
     override val enabledOnStart: Boolean = true,
-    override var priority: Int,
+    override val priority: Int,
     val keepDetecting: Boolean,
     val cooldownMs: Long,
     val folder: String? = null,

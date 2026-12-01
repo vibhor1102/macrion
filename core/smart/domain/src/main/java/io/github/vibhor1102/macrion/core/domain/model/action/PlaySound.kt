@@ -32,7 +32,7 @@ data class PlaySound(
     override val id: Identifier,
     override val eventId: Identifier,
     override val name: String? = null,
-    override var priority: Int = 0,
+    override val priority: Int = 0,
     val soundUri: String? = null,
     val soundTitle: String? = null,
 ) : Action() {

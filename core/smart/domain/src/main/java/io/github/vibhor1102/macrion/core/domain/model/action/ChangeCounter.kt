@@ -24,7 +24,7 @@ data class ChangeCounter(
     override val id: Identifier,
     override val eventId: Identifier,
     override val name: String? = null,
-    override var priority: Int,
+    override val priority: Int,
     val counterName: String,
     val operation: OperationType,
     val operationValue: CounterOperationValue,

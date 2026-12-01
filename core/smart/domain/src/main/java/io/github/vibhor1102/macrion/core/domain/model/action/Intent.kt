@@ -37,7 +37,7 @@ data class Intent(
     override val id: Identifier,
     override val eventId: Identifier,
     override val name: String? = null,
-    override var priority: Int,
+    override val priority: Int,
     val isAdvanced: Boolean? = null,
     val isBroadcast: Boolean,
     val intentAction: String? = null,

@@ -30,12 +30,15 @@ internal abstract class EventsEditor<Item : Event, ChildCondition : Condition>(
     private val onDeleteEvent: (Item) -> Unit,
     canBeEmpty: Boolean,
     parentItem: StateFlow<Scenario?>,
-): ListEditor<Item, Scenario>(canBeEmpty = canBeEmpty, parentItem = parentItem) {
+    withEventPriority: (Item, Int) -> Item = { event, _ -> event },
+    withConditionPriority: (ChildCondition, Int) -> ChildCondition = { condition, _ -> condition },
+): ListEditor<Item, Scenario>(canBeEmpty = canBeEmpty, parentItem = parentItem, withPriority = withEventPriority) {
 
     val conditionsEditor: ListEditor<ChildCondition, Item> = ListEditor(
         onListUpdated = ::onEditedEventConditionsUpdated,
         canBeEmpty = false,
         parentItem = editedItem,
+        withPriority = withConditionPriority,
     )
 
     val actionsEditor = ActionsEditor(

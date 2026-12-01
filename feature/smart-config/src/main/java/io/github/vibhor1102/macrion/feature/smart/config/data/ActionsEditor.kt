@@ -32,7 +32,11 @@ import kotlinx.coroutines.flow.StateFlow
 internal class ActionsEditor<Parent>(
     onListUpdated: (List<Action>) -> Unit,
     parentItem: StateFlow<Parent?>,
-): ListEditor<Action, Parent>(onListUpdated, parentItem = parentItem) {
+): ListEditor<Action, Parent>(
+    onListUpdated,
+    parentItem = parentItem,
+    withPriority = { action, index -> if (action.priority == index) action else action.copyBase(priority = index) },
+) {
 
     private var parentSplitAction: SplitAction? = null
     private var editedSubActionIndex: Int = -1

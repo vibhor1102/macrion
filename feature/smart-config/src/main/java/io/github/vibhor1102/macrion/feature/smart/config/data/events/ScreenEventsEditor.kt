@@ -29,7 +29,15 @@ import kotlinx.coroutines.flow.StateFlow
 internal class ScreenEventsEditor(
     onDeleteEvent: (ScreenEvent) -> Unit,
     parentItem: StateFlow<Scenario?>,
-) : EventsEditor<ScreenEvent, ScreenCondition>(onDeleteEvent, canBeEmpty = true, parentItem) {
+) : EventsEditor<ScreenEvent, ScreenCondition>(
+    onDeleteEvent,
+    canBeEmpty = true,
+    parentItem,
+    withEventPriority = { event, index -> if (event.priority == index) event else event.copy(priority = index) },
+    withConditionPriority = { condition, index ->
+        if (condition.priority == index) condition else condition.copyCondition(priority = index)
+    },
+) {
 
     override fun onEditedEventConditionsUpdated(conditions: List<ScreenCondition>) {
         val editedEvent = editedItem.value ?: return

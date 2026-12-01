@@ -55,6 +55,8 @@ Smart saves update surviving event toggles before deleting their old targets, si
 
 Smart editor item creation gets defaults from `EditedItemsBuilder`. `DraftItemCopier` uses the same draft ID generators when duplicating existing items. It remaps condition references within each copied event and retargets toggles when their destination is copied in the same batch. References outside the copy keep their original IDs so the review can identify missing targets. The review keeps its own draft while the active event editor stays open. The reorder dialog returns item IDs and applies their order to the current draft values. [Draft item copier](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/DraftItemCopier.kt)
 
+The Smart editor keeps one active event draft. Reopening that event keeps the draft, while opening another event clears its child editors. When a list changes order, the list editor creates items with new priority values and retains the original values for change detection. [Event drafts](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/data/ScenarioEditor.kt) · [List editor](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/data/base/ListEditor.kt)
+
 ## Image storage and backups
 
 Copying a saved Smart scenario reads the source and writes the copy in the same Room transaction. Both scenarios can reference the same condition image. The transaction ensures a concurrent source deletion sees the copy's reference, or the copy sees that the source is already gone. [Scenario data source](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioDataSource.kt)

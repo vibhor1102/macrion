@@ -20,8 +20,6 @@ import androidx.annotation.CallSuper
 
 import io.github.vibhor1102.macrion.core.base.interfaces.Completable
 import io.github.vibhor1102.macrion.core.base.interfaces.Identifiable
-import io.github.vibhor1102.macrion.core.base.interfaces.Prioritizable
-import io.github.vibhor1102.macrion.core.base.interfaces.normalizePriorities
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedElementState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 
@@ -34,6 +32,7 @@ internal open class ListEditor<Item , Parent>(
     private val onListUpdated: ((List<Item>) -> Unit)? = null,
     canBeEmpty: Boolean = false,
     parentItem: StateFlow<Parent?>,
+    private val withPriority: (Item, Int) -> Item = { item, _ -> item },
 ) where Item: Identifiable, Item: Completable {
 
     private val referenceList: MutableStateFlow<List<Item>?> = MutableStateFlow(null)
@@ -158,8 +157,7 @@ internal open class ListEditor<Item , Parent>(
      * @param items the items, ordered by their new order.
      */
     fun updateList(items: List<Item>?) {
-        val newList = items?.toList() ?: return
-        newList.normalizeList()
+        val newList = items?.mapIndexed { index, item -> withPriority(item, index) } ?: return
 
         _editedList.value = newList
         onListUpdated?.invoke(newList)
@@ -191,13 +189,4 @@ internal open class ListEditor<Item , Parent>(
                 }
             }
         }
-
-    private fun List<Item>.normalizeList() {
-        if (isEmpty()) return
-
-        @Suppress("UNCHECKED_CAST")
-        if (firstOrNull() is Prioritizable) {
-            (this as List<Prioritizable>).normalizePriorities()
-        }
-    }
 }

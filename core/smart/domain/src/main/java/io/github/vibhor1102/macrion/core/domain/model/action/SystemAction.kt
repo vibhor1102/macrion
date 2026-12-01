@@ -23,7 +23,7 @@ data class SystemAction(
     override val id: Identifier,
     override val eventId: Identifier,
     override val name: String?,
-    override var priority: Int,
+    override val priority: Int,
     val type: Type,
 ) : Action() {
 

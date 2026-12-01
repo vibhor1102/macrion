@@ -41,5 +41,5 @@ internal fun reconcileEventLayout(
             }
         }
     }
-    return ScenarioEventLayout(result.mapIndexed { index, event -> event.copy(priority = index) }, positions)
+    return ScenarioEventLayout(result, positions)
 }

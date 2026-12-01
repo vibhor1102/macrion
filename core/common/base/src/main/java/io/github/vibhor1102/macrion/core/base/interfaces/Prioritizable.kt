@@ -17,12 +17,8 @@
 package io.github.vibhor1102.macrion.core.base.interfaces
 
 interface Prioritizable {
-    var priority: Int
+    val priority: Int
 }
 
 fun <T : Prioritizable> Collection<T>.sortedByPriority(): Collection<T> =
     sortedBy { it.priority }
-
-fun Collection<Prioritizable>.normalizePriorities() {
-    forEachIndexed { index, item -> item.priority = index }
-}
