@@ -36,6 +36,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -195,6 +197,30 @@ class DebugEngineTests {
         engine.onSessionEnded()
         runCurrent()
         assertEquals(54L, reports.single().averageFrameProcessingDuration.inWholeMilliseconds)
+    }
+
+    @Test
+    fun captureChangeClearsThePreviousMatchWithLiveDebugOnly() = runTest {
+        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val config = mockk<DebugConfigurationLocalDataSource>()
+        val engine = engine(StandardTestDispatcher(testScheduler), dataSource, config)
+        val scenario = Scenario(Identifier(databaseId = 1), "Rotate", 600)
+        val event = ScreenEvent(
+            id = Identifier(databaseId = 2), scenarioId = scenario.id, name = "Match", conditionOperator = AND,
+            priority = 0, keepDetecting = false, cooldownMs = 0,
+        )
+
+        engine.onSessionStarted(scenario, emptyList(), true, false, emptyList())
+        engine.onEventProcessingStarted(event)
+        engine.onEventProcessingCompleted(event, true, emptyList())
+        runCurrent()
+        assertNotNull(engine.lastEventProcessed.value)
+
+        engine.onEventsProcessingCancelled()
+        runCurrent()
+
+        assertNull(engine.lastEventProcessed.value)
+        coVerify(exactly = 0) { dataSource.startReportWrite() }
     }
 
     private fun engine(

@@ -267,12 +267,15 @@ internal class DebugEngine @Inject constructor(
     }
 
     override fun onEventsProcessingCancelled() {
-        if (!isReportEnabled) return
+        val writeReport = isReportEnabled
         val completedAtMs = SystemClock.elapsedRealtime()
         record {
-            overviewRecorder.onFrameProcessingStopped(completedAtMs)
-            screenConditionOccurrenceRecorder.reset()
-            eventOccurrencesRecorder.reset()
+            _lastEventProcessed.value = null
+            if (writeReport) {
+                overviewRecorder.onFrameProcessingStopped(completedAtMs)
+                screenConditionOccurrenceRecorder.reset()
+                eventOccurrencesRecorder.reset()
+            }
         }
     }
 

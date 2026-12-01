@@ -62,7 +62,7 @@ class GetDebugLiveDetectionResultUseCase @Inject constructor(
         filterNotFulfilled: Boolean = true,
     ): Flow<DebugLiveEventOccurrence?> =
         debuggingRepository.lastImageEventProcessed
-            .filter { results -> !filterNotFulfilled || (results?.fulfilled == true) }
+            .filter { results -> results == null || !filterNotFulfilled || results.fulfilled }
             .transformLatest { results ->
                 if (results == null) {
                     emit(null)
