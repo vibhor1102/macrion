@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.external
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioStatePluginContract
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioStateProvider
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,32 +63,45 @@ class LocalePluginConditionQueryReceiver : BroadcastReceiver() {
         val orderedBroadcast = isOrderedBroadcast
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            val snapshot = runCatching { stateProvider.getSnapshot() }
-                .onFailure { Log.w(TAG, "Unable to read scenario state", it) }
-                .getOrNull()
-            val conditionResult = when {
-                snapshot == null -> ExternalActionEventContract.RESULT_CONDITION_UNKNOWN
-                else -> ExternalActionEventContract.RESULT_CONDITION_SATISFIED
-            }
-            val resultExtras = snapshot?.let {
-                Bundle().apply {
-                    putBundle(
-                        LocalePluginContract.EXTRA_VARIABLES_BUNDLE,
-                        ScenarioStatePluginContract.createVariables(it),
-                    )
+            try {
+                val snapshot = try {
+                    stateProvider.getSnapshot()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TAG, "Unable to read scenario state", error)
+                    null
                 }
-            }
+                val conditionResult = if (snapshot == null) {
+                    ExternalActionEventContract.RESULT_CONDITION_UNKNOWN
+                } else {
+                    ExternalActionEventContract.RESULT_CONDITION_SATISFIED
+                }
+                val resultExtras = snapshot?.let {
+                    Bundle().apply {
+                        putBundle(
+                            LocalePluginContract.EXTRA_VARIABLES_BUNDLE,
+                            ScenarioStatePluginContract.createVariables(it),
+                        )
+                    }
+                }
 
-            val resultReceiver = getResultReceiver(intent)
-            Log.d(
-                TAG,
-                "Scenario state query: ordered=$orderedBroadcast, resultReceiver=${resultReceiver != null}, " +
-                    "open=${snapshot?.isScenarioOpen}, state=${snapshot?.state?.value}",
-            )
-            resultReceiver?.send(conditionResult, resultExtras)
-            pendingResult.setResultCode(conditionResult)
-            pendingResult.setResultExtras(resultExtras)
-            pendingResult.finish()
+                val resultReceiver = getResultReceiver(intent)
+                Log.d(
+                    TAG,
+                    "Scenario state query: ordered=$orderedBroadcast, resultReceiver=${resultReceiver != null}, " +
+                        "open=${snapshot?.isScenarioOpen}, state=${snapshot?.state?.value}",
+                )
+                pendingResult.setResultCode(conditionResult)
+                pendingResult.setResultExtras(resultExtras)
+                try {
+                    resultReceiver?.send(conditionResult, resultExtras)
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Unable to deliver scenario state to the host result receiver", error)
+                }
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 
