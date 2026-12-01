@@ -13,6 +13,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
@@ -36,10 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
@@ -51,10 +50,6 @@ class SplitActionViewModel @Inject constructor(
     private val editionRepository: EditionRepository,
 ) : ViewModel() {
 
-    private val configuredSplit = editionRepository.editionState.editedActionState
-        .mapNotNull { it.value }
-        .filterIsInstance<SplitAction>()
-
     private val editedActionHasChanged: StateFlow<Boolean> =
         editionRepository.editionState.editedActionState
             .map { it.hasChanged }
@@ -65,11 +60,11 @@ class SplitActionViewModel @Inject constructor(
         .debounce(1000.milliseconds)
 
     val uiState: StateFlow<SplitActionUiState?> = combine(
-        configuredSplit,
         editionRepository.editionState.editedActionState,
         editionRepository.editionState.editedEventState,
         editionRepository.editionState.editedEventScreenConditionsState,
-    ) { split, actionState, eventState, conditionsState ->
+    ) { actionState, eventState, conditionsState ->
+        val split = actionState.value as? SplitAction ?: return@combine null
         split.toUiState(
             context = context,
             hasUnsavedModifications = actionState.hasChanged,
@@ -83,19 +78,19 @@ class SplitActionViewModel @Inject constructor(
     val counterNames get() = editionRepository.editionState.getAllEditedCounters().map { it.counterName }
 
     fun getEditedSplit(): SplitAction? =
-        editionRepository.editionState.getEditedAction<SplitAction>()
+        editionRepository.editionState.getEditedAction<Action>() as? SplitAction
 
     fun hasUnsavedModifications(): Boolean =
         editedActionHasChanged.value
 
     fun setName(name: String) {
-        editionRepository.editionState.getEditedAction<SplitAction>()?.let { split ->
+        getEditedSplit()?.let { split ->
             editionRepository.updateEditedAction(split.copy(name = name))
         }
     }
 
     fun addSwipe(): Int? {
-        editionRepository.editionState.getEditedAction<SplitAction>()?.let { split ->
+        getEditedSplit()?.let { split ->
             if (split.subActions.size >= 10) return null
             val eventId = split.eventId
             val subIndex = split.subActions.size
@@ -116,7 +111,7 @@ class SplitActionViewModel @Inject constructor(
     }
 
     fun addClick(): Int? {
-        editionRepository.editionState.getEditedAction<SplitAction>()?.let { split ->
+        getEditedSplit()?.let { split ->
             if (split.subActions.size >= 10) return null
             val eventId = split.eventId
             val subIndex = split.subActions.size
@@ -136,32 +131,29 @@ class SplitActionViewModel @Inject constructor(
         return null
     }
 
-    fun removeSubAction(index: Int) {
-        editionRepository.removeSubAction(index)
-    }
-
-    fun removeSubActionByKey(key: String) {
-        val index = getEditedSplit()?.subActions?.indexOfFirst { it.id.toString() == key } ?: return
+    fun removeSubActionByKey(parentId: Identifier, key: String) {
+        val parent = getEditedSplit()?.takeIf { it.id == parentId } ?: return
+        val index = parent.subActions.indexOfFirst { it.id.toString() == key }
         if (index >= 0) editionRepository.removeSubAction(index)
     }
 
-    fun updateSubAction(index: Int, change: (Action) -> Action) {
-        val parent = getEditedSplit() ?: return
+    fun getEditedSubAction(parentId: Identifier, childId: Identifier): Action? =
+        getEditedSplit()?.takeIf { it.id == parentId }?.subActions?.firstOrNull { it.id == childId }
+
+    fun updateSubAction(parentId: Identifier, childId: Identifier, change: (Action) -> Action) {
+        val parent = getEditedSplit()?.takeIf { it.id == parentId } ?: return
+        val index = parent.subActions.indexOfFirst { it.id == childId }
         val child = parent.subActions.getOrNull(index) ?: return
         val updated = change(child)
         if (updated.id != child.id || updated == child) return
-        editionRepository.updateEditedAction(parent.copy(
+        val updatedParent = parent.copy(
             subActions = parent.subActions.toMutableList().apply { set(index, updated) },
-        ))
-    }
-
-    fun updateSubAction(key: String, change: (Action) -> Action) {
-        val index = getEditedSplit()?.subActions?.indexOfFirst { it.id.toString() == key } ?: return
-        if (index >= 0) updateSubAction(index, change)
+        )
+        editionRepository.updateEditedAction(updatedParent)
     }
 
     fun unsplit() {
-        editionRepository.editionState.getEditedAction<SplitAction>()?.let { split ->
+        getEditedSplit()?.let { split ->
             editionRepository.unsplitAction(split)
         }
     }
@@ -259,6 +251,7 @@ class SplitActionViewModel @Inject constructor(
         }
 
         return SplitActionUiState(
+            id = id,
             name = name.orEmpty(),
             nameError = name.isNullOrBlank(),
             canBeSaved = canBeSaved,

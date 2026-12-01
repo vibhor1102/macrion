@@ -14,6 +14,7 @@ import android.graphics.Point
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.dumb.config.R
@@ -125,7 +126,7 @@ class DumbSplitActionViewModel @Inject constructor(
         return subIndex
     }
 
-    fun removeSubAction(index: Int) {
+    private fun removeSubAction(index: Int) {
         val current = _editedDumbSplit.value ?: return
         if (current.subActions.size <= 2) return
         val list = current.subActions.toMutableList()
@@ -143,31 +144,25 @@ class DumbSplitActionViewModel @Inject constructor(
         }
     }
 
-    fun removeSubActionByKey(key: String) {
-        val index = _editedDumbSplit.value?.subActions?.indexOfFirst { it.id.toString() == key } ?: return
+    fun removeSubActionByKey(parentId: Identifier, key: String) {
+        val parent = getEditedDumbSplit()?.takeIf { it.id == parentId } ?: return
+        val index = parent.subActions.indexOfFirst { it.id.toString() == key }
         if (index >= 0) removeSubAction(index)
     }
 
-    fun updateSubAction(index: Int, updated: DumbAction) {
-        val current = _editedDumbSplit.value ?: return
-        val list = current.subActions.toMutableList()
-        if (index in list.indices) {
-            list[index] = updated
-            _editedDumbSplit.value = current.copy(subActions = list)
-        }
-    }
+    fun getEditedSubAction(parentId: Identifier, childId: Identifier): DumbAction? =
+        getEditedDumbSplit()?.takeIf { it.id == parentId }?.subActions?.firstOrNull { it.id == childId }
 
-    fun updateSubAction(index: Int, change: (DumbAction) -> DumbAction) {
-        val current = _editedDumbSplit.value ?: return
-        val child = current.subActions.getOrNull(index) ?: return
+    fun updateSubAction(parentId: Identifier, childId: Identifier, change: (DumbAction) -> DumbAction) {
+        val parent = getEditedDumbSplit()?.takeIf { it.id == parentId } ?: return
+        val index = parent.subActions.indexOfFirst { it.id == childId }
+        val child = parent.subActions.getOrNull(index) ?: return
         val updated = change(child)
         if (updated.id != child.id || updated == child) return
-        updateSubAction(index, updated)
-    }
-
-    fun updateSubAction(key: String, change: (DumbAction) -> DumbAction) {
-        val index = _editedDumbSplit.value?.subActions?.indexOfFirst { it.id.toString() == key } ?: return
-        if (index >= 0) updateSubAction(index, change)
+        val updatedParent = parent.copy(
+            subActions = parent.subActions.toMutableList().apply { set(index, updated) },
+        )
+        _editedDumbSplit.value = updatedParent
     }
 
     private fun DumbAction.DumbSplitAction.toUiState(context: Context): DumbSplitActionUiState {
@@ -238,6 +233,7 @@ class DumbSplitActionViewModel @Inject constructor(
         }
 
         return DumbSplitActionUiState(
+            id = id,
             name = name,
             nameError = name.isBlank(),
             repeatCount = repeatCount.toString(),

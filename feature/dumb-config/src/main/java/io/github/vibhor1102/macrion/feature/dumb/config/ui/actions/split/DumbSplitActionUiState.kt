@@ -9,6 +9,7 @@
 package io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.split
 
 import androidx.annotation.DrawableRes
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 
 data class DumbSubActionItemUiState(
@@ -21,6 +22,7 @@ data class DumbSubActionItemUiState(
 )
 
 data class DumbSplitActionUiState(
+    val id: Identifier,
     val name: String,
     val nameError: Boolean,
     val repeatCount: String,

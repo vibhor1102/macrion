@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Vibhor Goel — GPLv3 */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.split
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.isPositionConfigured
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.PositionCountersEditor
 import android.graphics.Point
@@ -179,7 +180,7 @@ class SplitActionDialog(
                         addSwipeLabel = stringResource(R.string.split_action_add_swipe),
                         onAddClick = viewModel::addClick,
                         onAddSwipe = viewModel::addSwipe,
-                        onDeleteChild = viewModel::removeSubActionByKey,
+                        onDeleteChild = { viewModel.removeSubActionByKey(ui.id, it) },
                         modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
                     ) { index ->
                         SmartChildEditor(ui, ui.subActions[index])
@@ -191,6 +192,7 @@ class SplitActionDialog(
 
     @Composable
     private fun SmartChildEditor(ui: SplitActionUiState, item: SubActionItemUiState) {
+        val parentId = ui.id
         val key = item.action.id.toString()
         val maxNameLength = context.resources.getInteger(R.integer.name_max_length)
         val action = item.action
@@ -209,7 +211,7 @@ class SplitActionDialog(
         val onBefore: (String) -> Unit = { input ->
             before = input
             val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
-            viewModel.updateSubAction(key) { child -> when (child) {
+            viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                 is Click -> child.copy(waitBeforeMs = value)
                 is Swipe -> child.copy(waitBeforeMs = value)
                 else -> child
@@ -218,7 +220,7 @@ class SplitActionDialog(
         val onAfter: (String) -> Unit = { input ->
             after = input
             val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
-            viewModel.updateSubAction(key) { child -> when (child) {
+            viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                 is Click -> child.copy(waitAfterMs = value)
                 is Swipe -> child.copy(waitAfterMs = value)
                 else -> child
@@ -241,22 +243,22 @@ class SplitActionDialog(
                         !isPositionConfigured(action.to, action.toCounters),
                     maxNameLength = maxNameLength, waitBefore = before, waitAfter = after,
                     maxWaitBeforeMs = (MAX_TOUCH_DURATION_MS - (action.swipeDuration ?: 0L)).coerceAtLeast(0L),
-                    onNameChanged = { name -> viewModel.updateSubAction(key) { (it as Swipe).copy(name = name) } },
+                    onNameChanged = { name -> viewModel.updateSubAction(parentId, action.id) { (it as Swipe).copy(name = name) } },
                     onDurationChanged = { input ->
                         if (input.isBlank() || input.toLongOrNull()?.let { it <= GESTURE_DURATION_MAX_VALUE } == true)
-                            viewModel.updateSubAction(key) { (it as Swipe).copy(swipeDuration = input.toLongOrNull()) }
+                            viewModel.updateSubAction(parentId, action.id) { (it as Swipe).copy(swipeDuration = input.toLongOrNull()) }
                     },
-                    onPositionClicked = { showSwipePositionSelector(item.index) },
+                    onPositionClicked = { showSwipePositionSelector(parentId, action.id) },
                     onWaitBeforeChanged = onBefore, onWaitAfterChanged = onAfter,
                 )
                 PositionCountersEditor(
                     stringResource(R.string.coordinate_start_counters_title), action.fromCounters, action.from,
-                    viewModel.counterNames, { value -> viewModel.updateSubAction(key) { (it as Swipe).copy(fromCounters = value, path = it.path.takeIf { value == null }) } },
+                    viewModel.counterNames, { value -> viewModel.updateSubAction(parentId, action.id) { (it as Swipe).copy(fromCounters = value, path = it.path.takeIf { value == null }) } },
                     enabled = action.path?.isCurved != true,
                 )
                 PositionCountersEditor(
                     stringResource(R.string.coordinate_end_counters_title), action.toCounters, action.to,
-                    viewModel.counterNames, { value -> viewModel.updateSubAction(key) { (it as Swipe).copy(toCounters = value, path = it.path.takeIf { value == null }) } },
+                    viewModel.counterNames, { value -> viewModel.updateSubAction(parentId, action.id) { (it as Swipe).copy(toCounters = value, path = it.path.takeIf { value == null }) } },
                     enabled = action.path?.isCurved != true,
                 )
                 if (action.path?.isCurved == true) Text(stringResource(R.string.coordinate_curve_hint))
@@ -269,25 +271,28 @@ class SplitActionDialog(
                     positionState = item.clickPositionState, maxNameLength = maxNameLength,
                     waitBefore = before, waitAfter = after,
                     maxWaitBeforeMs = (MAX_TOUCH_DURATION_MS - (action.pressDuration ?: 0L)).coerceAtLeast(0L),
-                    onNameChanged = { name -> viewModel.updateSubAction(key) { (it as Click).copy(name = name) } },
+                    onNameChanged = { name -> viewModel.updateSubAction(parentId, action.id) { (it as Click).copy(name = name) } },
                     onDurationChanged = { input ->
                         if (input.isBlank() || input.toLongOrNull()?.let { it <= GESTURE_DURATION_MAX_VALUE } == true)
-                            viewModel.updateSubAction(key) { (it as Click).copy(pressDuration = input.toLongOrNull()) }
+                            viewModel.updateSubAction(parentId, action.id) { (it as Click).copy(pressDuration = input.toLongOrNull()) }
                     },
-                    onTypeSelected = { type -> viewModel.updateSubAction(key) { (it as Click).copy(positionType = type, positionCounters = null) } },
-                    onPositionSelected = { showClickPositionSelector(item.index) },
-                    onConditionSelected = { showConditionSelector(ui, item.index) },
-                    onOffsetSelected = { showClickOffsetEditor(item.index) },
+                    onTypeSelected = { type -> viewModel.updateSubAction(parentId, action.id) { (it as Click).copy(positionType = type, positionCounters = null) } },
+                    onPositionSelected = { showClickPositionSelector(parentId, action.id) },
+                    onConditionSelected = { showConditionSelector(ui, action.id) },
+                    onOffsetSelected = { showClickOffsetEditor(parentId, action.id) },
                     onWaitBeforeChanged = onBefore, onWaitAfterChanged = onAfter,
                 )
                 PositionCountersEditor(
                     stringResource(R.string.coordinate_counters_title), action.positionCounters,
                     if (action.positionType == Click.PositionType.USER_SELECTED) action.position else action.clickOffset ?: Point(0, 0),
-                    viewModel.counterNames, { value -> viewModel.updateSubAction(key) { (it as Click).copy(positionCounters = value) } },
+                    viewModel.counterNames, { value -> viewModel.updateSubAction(parentId, action.id) { (it as Click).copy(positionCounters = value) } },
                 )
             }
             else -> TextButton(onClick = {
-                viewModel.getEditedSplit()?.let { onConfigureSubAction?.invoke(it, item.index) }
+                viewModel.getEditedSplit()?.takeIf { it.id == parentId }?.let { parent ->
+                    val index = parent.subActions.indexOfFirst { it.id == action.id }
+                    if (index >= 0) onConfigureSubAction?.invoke(parent, index)
+                }
             }) { Text(item.name) }
         }
     }
@@ -320,40 +325,40 @@ class SplitActionDialog(
         }
     }
 
-    private fun showClickPositionSelector(index: Int) {
-        val click = viewModel.getEditedSplit()?.subActions?.getOrNull(index) as? Click ?: return
+    private fun showClickPositionSelector(parentId: Identifier, childId: Identifier) {
+        val click = viewModel.getEditedSubAction(parentId, childId) as? Click ?: return
         overlayManager.navigateTo(context, PositionSelectorMenu(
             tutorialMonitoringTag = MonitoredOverlayType.CLICK_POSITION.name,
             itemBriefDescription = ClickDescription(click.pressDuration ?: 1L, click.position?.toPointF()),
             onConfirm = { description -> (description as? ClickDescription)?.position?.let { point ->
-                viewModel.updateSubAction(index) { (it as Click).copy(position = point.toPoint()) }
+                viewModel.updateSubAction(parentId, childId) { (it as? Click)?.copy(position = point.toPoint()) ?: it }
             } },
         ), hideCurrent = true)
     }
 
-    private fun showSwipePositionSelector(index: Int) {
-        val swipe = viewModel.getEditedSplit()?.subActions?.getOrNull(index) as? Swipe ?: return
+    private fun showSwipePositionSelector(parentId: Identifier, childId: Identifier) {
+        val swipe = viewModel.getEditedSubAction(parentId, childId) as? Swipe ?: return
         overlayManager.navigateTo(context, PositionSelectorMenu(
             tutorialMonitoringTag = MonitoredOverlayType.SWIPE_POSITION.name,
             itemBriefDescription = SwipeDescription(swipe.swipeDuration ?: 1L, swipe.from?.toPointF(), swipe.to?.toPointF(), path = swipe.path),
             onConfirm = { description -> (description as? SwipeDescription)?.let { selected ->
                 val from = selected.from?.toPoint() ?: return@let
                 val to = selected.to?.toPoint() ?: return@let
-                viewModel.updateSubAction(index) { (it as Swipe).copy(from = from, to = to, path = selected.path) }
+                viewModel.updateSubAction(parentId, childId) { (it as? Swipe)?.copy(from = from, to = to, path = selected.path) ?: it }
             } },
         ), hideCurrent = true)
     }
 
-    private fun showConditionSelector(ui: SplitActionUiState, index: Int) {
+    private fun showConditionSelector(ui: SplitActionUiState, childId: Identifier) {
         overlayManager.navigateTo(context, ScreenConditionSelectionDialog(ui.availableConditions) { condition ->
-            viewModel.updateSubAction(index) { (it as Click).copy(clickOnConditionId = condition.id) }
+            viewModel.updateSubAction(ui.id, childId) { (it as? Click)?.copy(clickOnConditionId = condition.id) ?: it }
         }, false)
     }
 
-    private fun showClickOffsetEditor(index: Int) {
-        val click = viewModel.getEditedSplit()?.subActions?.getOrNull(index) as? Click ?: return
+    private fun showClickOffsetEditor(parentId: Identifier, childId: Identifier) {
+        val click = viewModel.getEditedSubAction(parentId, childId) as? Click ?: return
         overlayManager.navigateTo(context, ClickOffsetDialog(click) { offset ->
-            viewModel.updateSubAction(index) { (it as Click).copy(clickOffset = offset) }
+            viewModel.updateSubAction(parentId, childId) { (it as? Click)?.copy(clickOffset = offset) ?: it }
         }, false)
     }
 

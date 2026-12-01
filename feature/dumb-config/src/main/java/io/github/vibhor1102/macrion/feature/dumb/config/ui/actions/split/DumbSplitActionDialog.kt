@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toPoint
 import androidx.core.graphics.toPointF
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.GESTURE_DURATION_MAX_VALUE
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
@@ -169,10 +170,10 @@ class DumbSplitActionDialog(
                         addSwipeLabel = stringResource(R.string.split_action_add_swipe),
                         onAddClick = viewModel::addClick,
                         onAddSwipe = viewModel::addSwipe,
-                        onDeleteChild = viewModel::removeSubActionByKey,
+                        onDeleteChild = { viewModel.removeSubActionByKey(ui.id, it) },
                         modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
                     ) { index ->
-                        ChildEditor(ui.subActions[index])
+                        ChildEditor(ui.id, ui.subActions[index])
                     }
                 }
             }
@@ -218,12 +219,15 @@ class DumbSplitActionDialog(
     }
 
     @Composable
-    private fun ChildEditor(item: DumbSubActionItemUiState) {
+    private fun ChildEditor(parentId: Identifier, item: DumbSubActionItemUiState) {
         val action = item.action
         val key = action.id.toString()
         if (action !is DumbAction.DumbClick && action !is DumbAction.DumbSwipe) {
             TextButton(onClick = {
-                viewModel.getEditedDumbSplit()?.let { onConfigureSubAction?.invoke(it, item.index) }
+                viewModel.getEditedDumbSplit()?.takeIf { it.id == parentId }?.let { parent ->
+                    val index = parent.subActions.indexOfFirst { it.id == action.id }
+                    if (index >= 0) onConfigureSubAction?.invoke(parent, index)
+                }
             }) { Text(item.name) }
             return
         }
@@ -275,7 +279,7 @@ class DumbSplitActionDialog(
                 infiniteRepeatIcon = R.drawable.ic_infinite, showRepetition = false,
                 waitBefore = before, waitAfter = after, positionError = positionError,
                 maxWaitBeforeMs = (io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_DURATION_MS - initialDuration).coerceAtLeast(0L),
-                onNameChanged = { input -> viewModel.updateSubAction(key) { child -> when (child) {
+                onNameChanged = { input -> viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                     is DumbAction.DumbClick -> child.copy(name = input)
                     is DumbAction.DumbSwipe -> child.copy(name = input)
                     else -> child
@@ -283,7 +287,7 @@ class DumbSplitActionDialog(
                 onDurationChanged = { input ->
                     if (input.isBlank() || input.toLongOrNull()?.let { it <= GESTURE_DURATION_MAX_VALUE } == true) {
                         duration = input
-                        viewModel.updateSubAction(key) { child -> when (child) {
+                        viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                             is DumbAction.DumbClick -> child.copy(pressDurationMs = input.toLongOrNull() ?: 0L)
                             is DumbAction.DumbSwipe -> child.copy(swipeDurationMs = input.toLongOrNull() ?: 0L)
                             else -> child
@@ -291,12 +295,12 @@ class DumbSplitActionDialog(
                     }
                 },
                 onRepeatCountChanged = {}, onRepeatDelayChanged = {}, onInfiniteRepeatChanged = {},
-                onPositionClicked = { if (click != null) showClickPositionSelector(item.index)
-                    else showSwipePositionSelector(item.index) },
+                onPositionClicked = { if (click != null) showClickPositionSelector(parentId, action.id)
+                    else showSwipePositionSelector(parentId, action.id) },
                 onWaitBeforeChanged = { input ->
                     before = input
                     val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
-                    viewModel.updateSubAction(key) { child -> when (child) {
+                    viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                         is DumbAction.DumbClick -> child.copy(waitBeforeMs = value)
                         is DumbAction.DumbSwipe -> child.copy(waitBeforeMs = value)
                         else -> child
@@ -305,7 +309,7 @@ class DumbSplitActionDialog(
                 onWaitAfterChanged = { input ->
                     after = input
                     val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
-                    viewModel.updateSubAction(key) { child -> when (child) {
+                    viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                         is DumbAction.DumbClick -> child.copy(waitAfterMs = value)
                         is DumbAction.DumbSwipe -> child.copy(waitAfterMs = value)
                         else -> child
@@ -336,25 +340,25 @@ class DumbSplitActionDialog(
         }
     }
 
-    private fun showClickPositionSelector(index: Int) {
-        val click = viewModel.getEditedDumbSplit()?.subActions?.getOrNull(index) as? DumbAction.DumbClick ?: return
+    private fun showClickPositionSelector(parentId: Identifier, childId: Identifier) {
+        val click = viewModel.getEditedSubAction(parentId, childId) as? DumbAction.DumbClick ?: return
         overlayManager.navigateTo(context, PositionSelectorMenu(
             itemBriefDescription = ClickDescription(click.pressDurationMs, click.position.toEditionPosition()),
             onConfirm = { description -> (description as? ClickDescription)?.position?.let { position ->
-                viewModel.updateSubAction(index) { (it as DumbAction.DumbClick).copy(position = position.toPoint()) }
+                viewModel.updateSubAction(parentId, childId) { (it as? DumbAction.DumbClick)?.copy(position = position.toPoint()) ?: it }
             } },
         ), hideCurrent = true)
     }
 
-    private fun showSwipePositionSelector(index: Int) {
-        val swipe = viewModel.getEditedDumbSplit()?.subActions?.getOrNull(index) as? DumbAction.DumbSwipe ?: return
+    private fun showSwipePositionSelector(parentId: Identifier, childId: Identifier) {
+        val swipe = viewModel.getEditedSubAction(parentId, childId) as? DumbAction.DumbSwipe ?: return
         overlayManager.navigateTo(context, PositionSelectorMenu(
             itemBriefDescription = SwipeDescription(swipe.swipeDurationMs,
                 swipe.fromPosition.toEditionPosition(), swipe.toPosition.toEditionPosition(), path = swipe.path),
             onConfirm = { description -> (description as? SwipeDescription)?.let { selected ->
                 val from = selected.from?.toPoint() ?: return@let
                 val to = selected.to?.toPoint() ?: return@let
-                viewModel.updateSubAction(index) { (it as DumbAction.DumbSwipe).copy(fromPosition = from, toPosition = to, path = selected.path) }
+                viewModel.updateSubAction(parentId, childId) { (it as? DumbAction.DumbSwipe)?.copy(fromPosition = from, toPosition = to, path = selected.path) ?: it }
             } },
         ), hideCurrent = true)
     }

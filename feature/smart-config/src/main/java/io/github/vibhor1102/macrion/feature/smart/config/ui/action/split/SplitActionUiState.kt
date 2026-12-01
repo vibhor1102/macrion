@@ -9,6 +9,7 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.split
 
 import androidx.annotation.DrawableRes
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.UiScreenCondition
@@ -25,6 +26,7 @@ data class SubActionItemUiState(
 )
 
 data class SplitActionUiState(
+    val id: Identifier,
     val name: String,
     val nameError: Boolean,
     val canBeSaved: Boolean,

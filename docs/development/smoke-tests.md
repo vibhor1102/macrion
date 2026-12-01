@@ -35,6 +35,7 @@ Use these only when they help diagnose a failure in the main paths or fit a late
 
 - In a disposable Smart scenario, edit an image event with a saved condition and add a second image condition. Use the event editor’s Try button before saving. On the screen where the pictures were captured, confirm both condition results appear and the event can run its inert Wait action. Exit Try and discard the changes.
 - If the Smart event already has two inert actions, reorder them, save from the event and root scenario editors, then reopen and verify the order.
+- If the pass already opens a disposable multi-touch gesture, edit one stroke's position, return from the picker, and confirm the other stroke kept its position. Discard the test edit before playback.
 
 - If the source has two disposable events linked by a Toggle Event action, copy both at once and verify the action targets the corresponding event in the destination.
 - Copy an image-based event or condition from one disposable Smart scenario into another. Confirm Copy is enabled after selecting an item. Reopen the destination and verify its thumbnail has pixels. Delete the copied event, save, and confirm the source scenario still displays and matches its image.
