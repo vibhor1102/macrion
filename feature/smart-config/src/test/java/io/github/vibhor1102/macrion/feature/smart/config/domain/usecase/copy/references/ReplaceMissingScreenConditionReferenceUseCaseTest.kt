@@ -20,16 +20,14 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
+import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ItemWithMissingReferences
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.MissingCopyReference
 
-import android.util.Log
 
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
 
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -41,8 +39,6 @@ class ReplaceMissingScreenConditionReferenceUseCaseTest {
 
     @Before
     fun setUp() {
-        mockkStatic(Log::class)
-        every { Log.e(any(), any()) } returns 0
         useCase = ReplaceMissingScreenConditionReferenceUseCase()
     }
 
@@ -52,13 +48,12 @@ class ReplaceMissingScreenConditionReferenceUseCaseTest {
         val replacementConditionId = Identifier(databaseId = 200L)
         val click = click(clickOnConditionId = oldConditionId)
         val event = triggerEventWithActions(listOf(click))
-        val item = ItemWithMissingReferences.ActionItem(item = click, missingReferences = emptyList())
         val missingRef = MissingCopyReference.ScreenConditionReference("Old Condition", conditionId = oldConditionId)
         val replacement = mockk<ScreenCondition.Image>(relaxed = true) {
             every { id } returns replacementConditionId
         }
 
-        val result = useCase(event, item, missingRef, replacement) as TriggerEvent
+        val result = useCase(event, click.id, missingRef, replacement) as TriggerEvent
         val updatedClick = result.actions[0] as Click
         assertEquals(replacementConditionId, updatedClick.clickOnConditionId)
     }
@@ -67,11 +62,10 @@ class ReplaceMissingScreenConditionReferenceUseCaseTest {
     fun `non-click action returns unchanged event`() {
         val pause = mockk<Pause>(relaxed = true)
         val event = triggerEventWithActions(listOf(pause))
-        val item = ItemWithMissingReferences.ActionItem(item = pause, missingReferences = emptyList())
         val missingRef = MissingCopyReference.ScreenConditionReference("Old Condition", conditionId = Identifier(databaseId = 100L))
         val replacement = mockk<ScreenCondition.Image>(relaxed = true)
 
-        val result = useCase(event, item, missingRef, replacement)
+        val result = useCase(event, pause.id, missingRef, replacement)
         assertEquals(event, result)
     }
 
@@ -81,11 +75,10 @@ class ReplaceMissingScreenConditionReferenceUseCaseTest {
         val differentConditionId = Identifier(databaseId = 999L)
         val click = click(clickOnConditionId = clickConditionId)
         val event = triggerEventWithActions(listOf(click))
-        val item = ItemWithMissingReferences.ActionItem(item = click, missingReferences = emptyList())
         val missingRef = MissingCopyReference.ScreenConditionReference("Other Condition", conditionId = differentConditionId)
         val replacement = mockk<ScreenCondition.Image>(relaxed = true)
 
-        val result = useCase(event, item, missingRef, replacement)
+        val result = useCase(event, click.id, missingRef, replacement)
         assertEquals(event, result)
     }
 
@@ -93,15 +86,14 @@ class ReplaceMissingScreenConditionReferenceUseCaseTest {
     fun `action not found in event returns unchanged event`() {
         val conditionId = Identifier(databaseId = 100L)
         val click = click(clickOnConditionId = conditionId)
-        val otherClick = click(clickOnConditionId = Identifier(databaseId = 999L))
+        val otherClick = click.copy(id = Identifier(tempId = ACTION_ID.databaseId))
         val event = triggerEventWithActions(listOf(otherClick))
-        val item = ItemWithMissingReferences.ActionItem(item = click, missingReferences = emptyList())
         val missingRef = MissingCopyReference.ScreenConditionReference("Old Condition", conditionId = conditionId)
         val replacement = mockk<ScreenCondition.Image>(relaxed = true) {
             every { id } returns Identifier(databaseId = 200L)
         }
 
-        val result = useCase(event, item, missingRef, replacement)
+        val result = useCase(event, click.id, missingRef, replacement)
         assertEquals(event, result)
     }
 
@@ -112,16 +104,38 @@ class ReplaceMissingScreenConditionReferenceUseCaseTest {
         val replacementConditionId = Identifier(databaseId = 200L)
         val click = click(clickOnConditionId = conditionId)
         val event = triggerEventWithActions(listOf(pause, click))
-        val item = ItemWithMissingReferences.ActionItem(item = click, missingReferences = emptyList())
         val missingRef = MissingCopyReference.ScreenConditionReference("Old Condition", conditionId = conditionId)
         val replacement = mockk<ScreenCondition.Image>(relaxed = true) {
             every { id } returns replacementConditionId
         }
 
-        val result = useCase(event, item, missingRef, replacement) as TriggerEvent
+        val result = useCase(event, click.id, missingRef, replacement) as TriggerEvent
         assertEquals(pause, result.actions[0])
         val updatedClick = result.actions[1] as Click
         assertEquals(replacementConditionId, updatedClick.clickOnConditionId)
+    }
+
+    @Test
+    fun `repairing a second condition on a gesture preserves the first repair`() {
+        val oldFirst = Identifier(databaseId = 100L)
+        val oldSecond = Identifier(databaseId = 101L)
+        val newFirst = Identifier(tempId = 1L)
+        val newSecond = Identifier(tempId = 2L)
+        val firstClick = click(oldFirst)
+        val secondClick = click(oldSecond).copy(id = Identifier(databaseId = 2L))
+        val gesture = SplitAction(
+            id = Identifier(databaseId = 3L), eventId = EVENT_ID, priority = 0,
+            subActions = listOf(firstClick, secondClick),
+        )
+        val source = triggerEventWithActions(listOf(gesture))
+        val firstReplacement = mockk<ScreenCondition.Image> { every { id } returns newFirst }
+        val secondReplacement = mockk<ScreenCondition.Image> { every { id } returns newSecond }
+
+        val first = useCase(source, gesture.id, MissingCopyReference.ScreenConditionReference("First", oldFirst), firstReplacement)
+        val result = useCase(first, gesture.id, MissingCopyReference.ScreenConditionReference("Second", oldSecond), secondReplacement)
+
+        val updated = result.actions.single() as SplitAction
+        assertEquals(listOf(newFirst, newSecond), updated.subActions.map { (it as Click).clickOnConditionId })
     }
 
     private fun triggerEventWithActions(actions: List<io.github.vibhor1102.macrion.core.domain.model.action.Action>) = TriggerEvent(

@@ -57,7 +57,7 @@ Smart editor item creation gets defaults from `EditedItemsBuilder`. `DraftItemCo
 
 The Smart editor keeps one active event draft. Reopening that event keeps the draft, while opening another event clears its child editors. When a list changes order, the list editor creates items with new priority values and retains the original values for change detection. [Event drafts](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/data/ScenarioEditor.kt) · [List editor](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/data/base/ListEditor.kt)
 
-Replacing a counter updates the affected events in the scenario draft, keeping their folder placement and execution order. Copy repair uses the same counter reference rules and applies each fix to the latest action or condition by ID. [Counter reference replacement](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/counter/CounterReferenceReplacement.kt)
+Replacing a counter updates the affected events in the scenario draft, keeping their folder placement and execution order. Copy repair uses the same counter reference rules. Counter, condition-position, and event-target repairs resolve the latest action or condition by ID, and the review checks references against its current draft. [Counter reference replacement](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/counter/CounterReferenceReplacement.kt) · [Copy action repair](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/copy/references/CopyActionRepair.kt)
 
 ## Image storage and backups
 

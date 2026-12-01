@@ -23,7 +23,6 @@ import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
-import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -39,13 +38,18 @@ class FixEventChildrenCopyDialog(
     private val dialogArguments: Arguments, private val onFixConfirmed: (Event) -> Unit,
 ) : OverlayDialog(R.style.ScenarioConfigTheme) {
     data class Arguments(val resultingEventList: List<Event>, val parent: Event, val showHelpMessage: Boolean) {
-        companion object {
-            fun forChildCopy(scenarioEvents: List<Event>, parent: Event): Arguments {
-                val events = scenarioEvents.toMutableList()
-                val parentIndex = events.indexOfFirst { it.id == parent.id }
-                if (parentIndex == -1) events.add(parent) else events[parentIndex] = parent
+        fun withParent(updatedParent: Event): Arguments {
+            if (parent == updatedParent) return this
+            return copy(parent = updatedParent, resultingEventList = resultingEventList.withEvent(updatedParent))
+        }
 
-                return Arguments(events, parent, showHelpMessage = true)
+        companion object {
+            fun forChildCopy(scenarioEvents: List<Event>, parent: Event): Arguments =
+                Arguments(scenarioEvents.withEvent(parent), parent, showHelpMessage = true)
+
+            private fun List<Event>.withEvent(event: Event): List<Event> {
+                val index = indexOfFirst { it.id == event.id }
+                return if (index < 0) this + event else toMutableList().apply { set(index, event) }
             }
         }
     }
@@ -124,8 +128,16 @@ class FixEventChildrenCopyDialog(
     private fun onMissingReferenceClicked(item: FixCopyUiItem.Item.EventChildren, reference: MissingCopyReference) {
         when (reference) {
             is MissingCopyReference.EventToggleReference -> {
-                val action = (item as? FixCopyUiItem.Item.EventChildren.ActionItem)?.uiAction?.action as? ToggleEvent ?: return
-                showReplaceEventToggleDialog(action) { viewModel.updateEventToggles(item, reference, it) }
+                val actionId = (item as? FixCopyUiItem.Item.EventChildren.ActionItem)?.uiAction?.action?.id ?: return
+                val parent = viewModel.getFixedEventToCopy() ?: return
+                val action = parent.actions.firstOrNull { it.id == actionId } as? ToggleEvent ?: return
+                overlayManager.navigateTo(
+                    context,
+                    EventTogglesDialog(action, parent, viewModel.getResultingEvents()) {
+                        viewModel.updateEventToggles(actionId, it)
+                    },
+                    true,
+                )
             }
             is MissingCopyReference.ScreenConditionReference -> showReplaceScreenConditionDialog { viewModel.updateScreenCondition(item, reference, it) }
             is MissingCopyReference.CounterReference -> showReplaceCounterDialog { viewModel.updateCounter(item, reference, it) }
@@ -133,13 +145,6 @@ class FixEventChildrenCopyDialog(
     }
     private fun showReplaceScreenConditionDialog(selected: (ScreenCondition) -> Unit) = overlayManager.navigateTo(
         context, ScreenConditionSelectionDialog(viewModel.getScreenConditionReplacementCandidates(context), selected), true)
-    private fun showReplaceEventToggleDialog(action: ToggleEvent, selected: (List<EventToggle>) -> Unit) {
-        overlayManager.navigateTo(
-            context,
-            EventTogglesDialog(action, dialogArguments.parent, dialogArguments.resultingEventList, selected),
-            true,
-        )
-    }
     private fun showReplaceCounterDialog(selected: (String) -> Unit) =
         overlayManager.navigateTo(context, CounterSelectionDialog(selected), true)
 }

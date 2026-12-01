@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2026 Kevin Buzeau
+ * Copyright (C) 2026 Vibhor Goel
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,42 +17,16 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.references
 
-import android.util.Log
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ItemWithMissingReferences
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.MissingCopyReference
 import javax.inject.Inject
 
 class ReplaceMissingEventToggleReferenceUseCase @Inject constructor() {
 
-    operator fun invoke(
-        event: Event,
-        itemToEdit: ItemWithMissingReferences.ActionItem,
-        missingReference: MissingCopyReference.EventToggleReference,
-        replacement: List<EventToggle>,
-    ): Event {
-
-        val actionToEdit =
-            if (itemToEdit.item is ToggleEvent) itemToEdit.item
-            else {
-                Log.e(TAG, "Can't replace, action is not a ToggleEvent action.")
-                return event
-            }
-
-        val actionIndex = event.actions.indexOf(actionToEdit)
-        if (actionIndex !in event.actions.indices) {
-            Log.e(TAG, "Can't find action to edit in provided event.")
-            return event
+    operator fun invoke(event: Event, actionId: Identifier, replacement: List<EventToggle>): Event =
+        event.updateCopiedAction(actionId) { action ->
+            if (action is ToggleEvent) action.copy(eventToggles = replacement) else action
         }
-
-        return event.copyBase(
-            actions = event.actions.toMutableList().apply {
-                set(actionIndex, actionToEdit.copy(eventToggles = replacement))
-            }
-        )
-    }
 }
-
-private const val TAG = "ReplaceMissingEventToggleReferenceUseCase"

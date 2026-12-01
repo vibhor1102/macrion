@@ -81,7 +81,8 @@ class FixEventsCopyDialog(
         back(); onFixConfirmed(viewModel.getFixedEventsToCopy())
     }
     private fun showFixChildrenDialog(event: Event) {
+        val current = viewModel.getFixedEventsToCopy().firstOrNull { it.id == event.id } ?: return
         overlayManager.navigateTo(context, FixEventChildrenCopyDialog(
-            FixEventChildrenCopyDialog.Arguments(viewModel.getResultingEventList(), event, false), viewModel::updateEvent), true)
+            FixEventChildrenCopyDialog.Arguments(viewModel.getResultingEventList(), current, false), viewModel::updateEvent), true)
     }
 }

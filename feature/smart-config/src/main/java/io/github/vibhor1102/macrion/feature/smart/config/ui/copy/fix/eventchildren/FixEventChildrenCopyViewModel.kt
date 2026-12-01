@@ -20,6 +20,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
@@ -71,33 +72,23 @@ class FixEventChildrenCopyViewModel @Inject constructor(
         itemsToCopy.compareAndSet(null, arguments)
     }
 
-    /** Get the list of possible replacements for a */
+    /** Conditions that can provide a detected position for an action. */
     fun getScreenConditionReplacementCandidates(context: Context): List<UiScreenCondition> {
         val event = itemsToCopy.value?.parent
         if (event == null || event !is ScreenEvent) return emptyList()
 
         val conditions = event.conditions
 
-        return conditions.map { condition ->
+        return conditions.filter { it.shouldBeDetected }.map { condition ->
             condition.toUiScreenCondition(context = context, shortThreshold = true, inError = false)
         }
     }
 
     fun updateEventToggles(
-        item: FixCopyUiItem.Item.EventChildren,
-        missingRef: MissingCopyReference.EventToggleReference,
+        actionId: Identifier,
         replacement: List<EventToggle>,
-    ) {
-        if (item !is FixCopyUiItem.Item.EventChildren.ActionItem) return
-
-        val newEvent = replaceMissingEventToggleReferenceUseCase(
-            event = itemsToCopy.value?.parent ?: return,
-            itemToEdit = item.itemWithMissingReferences,
-            missingReference = missingRef,
-            replacement = replacement,
-        )
-
-        itemsToCopy.update { old -> old?.copy(parent = newEvent) }
+    ) = updateParent { event ->
+        replaceMissingEventToggleReferenceUseCase(event, actionId, replacement)
     }
 
     fun updateScreenCondition(
@@ -107,33 +98,28 @@ class FixEventChildrenCopyViewModel @Inject constructor(
     ) {
         if (item !is FixCopyUiItem.Item.EventChildren.ActionItem) return
 
-        val newEvent = replaceMissingScreenConditionReferenceUseCase(
-            event = itemsToCopy.value?.parent ?: return,
-            itemToEdit = item.itemWithMissingReferences,
-            missingReference = missingRef,
-            replacement = replacement,
-        )
-
-        itemsToCopy.update { old -> old?.copy(parent = newEvent) }
+        updateParent { event ->
+            replaceMissingScreenConditionReferenceUseCase(event, item.uiAction.action.id, missingRef, replacement)
+        }
     }
 
     fun updateCounter(
         item: FixCopyUiItem.Item.EventChildren,
         missingRef: MissingCopyReference.CounterReference,
         replacement: String,
-    ) {
-        val newEvent = replaceMissingCounterReferenceUseCase(
-            event = itemsToCopy.value?.parent ?: return,
-            itemToEdit = item.itemWithMissingReferences,
-            missingReference = missingRef,
-            replacement = replacement,
-        )
+    ) = updateParent { event ->
+        replaceMissingCounterReferenceUseCase(event, item.itemWithMissingReferences, missingRef, replacement)
+    }
 
-        itemsToCopy.update { old -> old?.copy(parent = newEvent) }
+    private fun updateParent(update: (Event) -> Event) {
+        itemsToCopy.update { args -> args?.withParent(update(args.parent)) }
     }
 
     fun getFixedEventToCopy(): Event? =
         itemsToCopy.value?.parent
+
+    fun getResultingEvents(): List<Event> =
+        itemsToCopy.value?.resultingEventList.orEmpty()
 
     private suspend fun FixEventChildrenCopyDialog.Arguments?.toUiState(context: Context): FixEventsChildrenCopyUiState {
         val items = this?.let { (events, event, showHelpMessage) ->
@@ -163,8 +149,8 @@ class FixEventChildrenCopyViewModel @Inject constructor(
         }
 
     private suspend fun List<Action>.toUiState(context: Context, events: List<Event>): List<FixCopyUiItem.Item.EventChildren.ActionItem> =
-        map { action ->
-            val result = getActionMissingReferencesUseCase(action, events)
+        getActionMissingReferencesUseCase(this, events).map { result ->
+            val action = result.item
             val isValid = result.missingReferences.isEmpty()
             FixCopyUiItem.Item.EventChildren.ActionItem(
                 uiAction = action.toUiAction(context, inError = false),

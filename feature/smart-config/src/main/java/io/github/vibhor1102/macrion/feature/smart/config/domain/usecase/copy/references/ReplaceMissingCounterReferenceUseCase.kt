@@ -31,12 +31,8 @@ class ReplaceMissingCounterReferenceUseCase @Inject constructor() {
         missingReference: MissingCopyReference.CounterReference,
         replacement: String,
     ): Event = when (itemToEdit) {
-        is ItemWithMissingReferences.ActionItem -> {
-            val actions = event.actions.map { current ->
-                if (current.id == itemToEdit.item.id) current.replaceCounterReference(missingReference.name, replacement)
-                else current
-            }
-            if (actions == event.actions) event else event.copyBase(actions = actions)
+        is ItemWithMissingReferences.ActionItem -> event.updateCopiedAction(itemToEdit.item.id) { current ->
+            current.replaceCounterReference(missingReference.name, replacement)
         }
         is ItemWithMissingReferences.ConditionItem -> {
             val conditions = event.conditions.map { current ->

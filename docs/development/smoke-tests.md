@@ -38,6 +38,7 @@ Use these only when they help diagnose a failure in the main paths or fit a late
 
 - If the source has two disposable events linked by a Toggle Event action, copy both at once and verify the action targets the corresponding event in the destination.
 - Copy an image-based event or condition from one disposable Smart scenario into another. Confirm Copy is enabled after selecting an item. Reopen the destination and verify its thumbnail has pixels. Delete the copied event, save, and confirm the source scenario still displays and matches its image.
+- If the copy review already shows several missing references on one item, fix two and check that the second repair leaves the first in place.
 - With a disposable overlay and a non-default toolbar scale, tuck the toolbar and drag it to the visible dismissal target. Verify it follows the finger and stops the scenario when released over the target. Restore the original scale afterward.
 - With two disposable Smart scenarios and capture active, use the toolbar switcher while paused. Confirm the selected scenario replaces the first and runs when Play is pressed, with no new capture prompt.
 - Capture the same static area in a disposable draft and discard it. Reopen and run the saved Smart scenario to confirm its original image still matches. Capture the result on the same screen used for the saved condition.

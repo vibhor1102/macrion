@@ -22,14 +22,9 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ItemWithMissingReferences
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.MissingCopyReference
 
-import android.util.Log
 
-import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
 
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -41,8 +36,6 @@ class ReplaceMissingEventToggleReferenceUseCaseTest {
 
     @Before
     fun setUp() {
-        mockkStatic(Log::class)
-        every { Log.e(any(), any()) } returns 0
         useCase = ReplaceMissingEventToggleReferenceUseCase()
     }
 
@@ -51,11 +44,9 @@ class ReplaceMissingEventToggleReferenceUseCaseTest {
         val originalToggle = eventToggle(targetEventId = OLD_EVENT_ID)
         val action = toggleEvent(toggles = listOf(originalToggle))
         val event = triggerEventWithActions(listOf(action))
-        val item = ItemWithMissingReferences.ActionItem(item = action, missingReferences = emptyList())
-        val missingRef = MissingCopyReference.EventToggleReference("Missing Event")
         val replacementToggle = eventToggle(targetEventId = NEW_EVENT_ID)
 
-        val result = useCase(event, item, missingRef, listOf(replacementToggle)) as TriggerEvent
+        val result = useCase(event, action.id, listOf(replacementToggle)) as TriggerEvent
         val updatedAction = result.actions[0] as ToggleEvent
         assertEquals(listOf(replacementToggle), updatedAction.eventToggles)
     }
@@ -66,35 +57,41 @@ class ReplaceMissingEventToggleReferenceUseCaseTest {
         val toggle2 = eventToggle(targetEventId = Identifier(databaseId = 99L))
         val action = toggleEvent(toggles = listOf(toggle1, toggle2))
         val event = triggerEventWithActions(listOf(action))
-        val item = ItemWithMissingReferences.ActionItem(item = action, missingReferences = emptyList())
-        val missingRef = MissingCopyReference.EventToggleReference("Missing Event")
         val newToggle = eventToggle(targetEventId = NEW_EVENT_ID)
 
-        val result = useCase(event, item, missingRef, listOf(newToggle)) as TriggerEvent
+        val result = useCase(event, action.id, listOf(newToggle)) as TriggerEvent
         val updatedAction = result.actions[0] as ToggleEvent
         assertEquals(listOf(newToggle), updatedAction.eventToggles)
+    }
+
+    @Test
+    fun `retargeting preserves the latest action details`() {
+        val original = toggleEvent(listOf(eventToggle(OLD_EVENT_ID)))
+        val edited = original.copy(name = "Edited name")
+        val event = triggerEventWithActions(listOf(edited))
+        val replacement = listOf(eventToggle(NEW_EVENT_ID))
+
+        val result = useCase(event, original.id, replacement)
+
+        assertEquals(edited.copy(eventToggles = replacement), result.actions.single())
     }
 
     @Test
     fun `non-toggle-event action returns unchanged event`() {
         val pause = mockk<Pause>(relaxed = true)
         val event = triggerEventWithActions(listOf(pause))
-        val item = ItemWithMissingReferences.ActionItem(item = pause, missingReferences = emptyList())
-        val missingRef = MissingCopyReference.EventToggleReference("Missing Event")
 
-        val result = useCase(event, item, missingRef, emptyList())
+        val result = useCase(event, pause.id, emptyList())
         assertEquals(event, result)
     }
 
     @Test
     fun `action not found in event returns unchanged event`() {
         val action = toggleEvent(toggles = listOf(eventToggle(targetEventId = OLD_EVENT_ID)))
-        val otherAction = toggleEvent(toggles = listOf(eventToggle(targetEventId = NEW_EVENT_ID)))
+        val otherAction = action.copy(id = Identifier(tempId = ACTION_ID.databaseId))
         val event = triggerEventWithActions(listOf(otherAction))
-        val item = ItemWithMissingReferences.ActionItem(item = action, missingReferences = emptyList())
-        val missingRef = MissingCopyReference.EventToggleReference("Missing Event")
 
-        val result = useCase(event, item, missingRef, emptyList())
+        val result = useCase(event, action.id, emptyList())
         assertEquals(event, result)
     }
 
@@ -103,11 +100,9 @@ class ReplaceMissingEventToggleReferenceUseCaseTest {
         val pause = mockk<Pause>(relaxed = true)
         val action = toggleEvent(toggles = listOf(eventToggle(targetEventId = OLD_EVENT_ID)))
         val event = triggerEventWithActions(listOf(pause, action))
-        val item = ItemWithMissingReferences.ActionItem(item = action, missingReferences = emptyList())
-        val missingRef = MissingCopyReference.EventToggleReference("Missing Event")
         val newToggle = eventToggle(targetEventId = NEW_EVENT_ID)
 
-        val result = useCase(event, item, missingRef, listOf(newToggle)) as TriggerEvent
+        val result = useCase(event, action.id, listOf(newToggle)) as TriggerEvent
         assertEquals(pause, result.actions[0])
         val updatedAction = result.actions[1] as ToggleEvent
         assertEquals(listOf(newToggle), updatedAction.eventToggles)

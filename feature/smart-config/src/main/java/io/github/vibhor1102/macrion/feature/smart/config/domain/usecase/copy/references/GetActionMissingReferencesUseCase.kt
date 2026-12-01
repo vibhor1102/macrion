@@ -54,16 +54,22 @@ class GetActionMissingReferencesUseCase @Inject constructor(
 ) {
 
     suspend operator fun invoke(
-        action: Action,
+        actions: List<Action>,
         eventsToCopy: List<Event> = emptyList(),
-    ): ItemWithMissingReferences.ActionItem {
+    ): List<ItemWithMissingReferences.ActionItem> {
+        if (actions.isEmpty()) return emptyList()
 
         // We want to check for conflict on the resulting list, allowing cross-referenced items within the same copy
-        val copyResultEvents: Map<Identifier, Event> = buildMap {
-            putAll(editionRepository.editionState.getAllEditedEvents().map { event -> event.id to event })
-            putAll(eventsToCopy.map { event -> event.id to event })
+        val copyResultEvents = (editionRepository.editionState.getAllEditedEvents() + eventsToCopy).associateBy { it.id }
+        return actions.map { action ->
+            ItemWithMissingReferences.ActionItem(action, findMissingReferences(action, copyResultEvents))
         }
+    }
 
+    private suspend fun findMissingReferences(
+        action: Action,
+        copyResultEvents: Map<Identifier, Event>,
+    ): List<MissingCopyReference> {
         val missingReferences = when (action) {
             is ChangeCounter -> action.getMissingReferences()
             is Notification -> action.getMissingReferences()
@@ -79,7 +85,7 @@ class GetActionMissingReferencesUseCase @Inject constructor(
             is CaptureScreenshot,
             is Swipe,
             is SystemAction -> emptyList()
-            is SplitAction -> action.subActions.flatMap { invoke(it, eventsToCopy).missingReferences }
+            is SplitAction -> action.subActions.flatMap { findMissingReferences(it, copyResultEvents) }
         }
 
         val positionReferences = action.positionCounterNames()
@@ -92,10 +98,7 @@ class GetActionMissingReferencesUseCase @Inject constructor(
             val name = smartRepository.getConditionName(id) ?: "Unknown"
             MissingCopyReference.ScreenConditionReference(name, id)
         }
-        return ItemWithMissingReferences.ActionItem(
-            item = action,
-            missingReferences = (missingReferences + positionReferences + conditionReferences).distinct(),
-        )
+        return (missingReferences + positionReferences + conditionReferences).distinct()
     }
 
     private fun ChangeCounter.getMissingReferences(): List<MissingCopyReference> =

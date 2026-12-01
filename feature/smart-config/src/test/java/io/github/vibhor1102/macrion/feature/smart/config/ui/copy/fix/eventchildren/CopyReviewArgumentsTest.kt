@@ -31,6 +31,18 @@ class CopyReviewArgumentsTest {
         assertEquals(listOf(draft, other), args.resultingEventList)
     }
 
+    @Test
+    fun changingTheDraftUpdatesTheParentUsedForReferenceLookup() {
+        val args = FixEventChildrenCopyDialog.Arguments.forChildCopy(listOf(draft, other), draft)
+        val repaired = eventWithId(draftId)
+
+        val updated = args.withParent(repaired)
+
+        assertSame(repaired, updated.parent)
+        assertEquals(listOf(repaired, other), updated.resultingEventList)
+        assertEquals(listOf(draft, other), args.resultingEventList)
+    }
+
     private fun eventWithId(eventId: Identifier): Event = mockk<Event> {
         every { id } returns eventId
     }

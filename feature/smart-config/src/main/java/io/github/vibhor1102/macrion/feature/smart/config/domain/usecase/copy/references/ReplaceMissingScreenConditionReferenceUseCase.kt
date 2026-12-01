@@ -17,62 +17,21 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.references
 
-import android.util.Log
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.replacePositionCondition
-import io.github.vibhor1102.macrion.core.domain.model.action.Action
-import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
-import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.Intent
-import io.github.vibhor1102.macrion.core.domain.model.action.Notification
-import io.github.vibhor1102.macrion.core.domain.model.action.Pause
-import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
-import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
-import io.github.vibhor1102.macrion.core.domain.model.action.SetText
-import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
-import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
-import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ItemWithMissingReferences
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.MissingCopyReference
-import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
-import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import javax.inject.Inject
-
 
 class ReplaceMissingScreenConditionReferenceUseCase @Inject constructor() {
 
     operator fun invoke(
         event: Event,
-        itemToEdit: ItemWithMissingReferences.ActionItem,
+        actionId: Identifier,
         missingReference: MissingCopyReference.ScreenConditionReference,
         replacement: ScreenCondition,
-    ): Event {
-
-        val newAction = itemToEdit.item.replaceScreenConditionReference(missingReference, replacement)
-            ?: return event
-
-        val actionIndex = event.actions.indexOf(itemToEdit.item)
-        if (actionIndex !in event.actions.indices) {
-            Log.e(TAG, "Can't find action to edit in provided event.")
-            return event
-        }
-
-        return event.copyBase(
-            actions = event.actions.toMutableList().apply {
-                removeAt(actionIndex)
-                add(actionIndex, newAction)
-            }
-        )
-    }
-
-    private fun Action.replaceScreenConditionReference(
-        missingReference: MissingCopyReference.ScreenConditionReference,
-        replacement: ScreenCondition,
-    ): Action? {
-
-        return replacePositionCondition(missingReference.conditionId, replacement.id).takeIf { it != this }
+    ): Event = event.updateCopiedAction(actionId) { action ->
+        action.replacePositionCondition(missingReference.conditionId, replacement.id)
     }
 }
-
-private const val TAG = "ReplaceMissingScreenConditionReferenceUseCase"

@@ -72,7 +72,10 @@ class FixEventsCopyViewModel @Inject constructor(
         eventsToCopy.value ?: emptyList()
 
     fun getResultingEventList(): List<Event> =
-        (eventsToCopy.value ?: emptyList()) + editionRepository.editionState.getAllEditedEvents()
+        resultingEvents(eventsToCopy.value.orEmpty())
+
+    private fun resultingEvents(copies: List<Event>): List<Event> =
+        copies + editionRepository.editionState.getAllEditedEvents()
 
     private fun List<Event>?.toUiState(): FixEventsCopyUiState {
         if (this == null) {
@@ -82,12 +85,13 @@ class FixEventsCopyViewModel @Inject constructor(
             )
         }
 
+        val resultingEvents = resultingEvents(this)
         var isCopyValid = true
         val items = buildList {
             add(FixCopyUiItem.Header(R.string.item_header_event_copy_fix))
             addAll(
                 this@toUiState.map { event ->
-                    val isEventValid = event.isComplete() && !isEventRelatedToUnreachableItemUseCase(event, getResultingEventList())
+                    val isEventValid = event.isComplete() && !isEventRelatedToUnreachableItemUseCase(event, resultingEvents)
                     isCopyValid = isCopyValid && isEventValid
                     FixCopyUiItem.Item.EventItem(
                         uiEvent = event.toUiEvent(),

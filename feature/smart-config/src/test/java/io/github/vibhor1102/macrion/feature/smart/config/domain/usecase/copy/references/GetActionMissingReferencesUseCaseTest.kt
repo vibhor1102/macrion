@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.re
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
+import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.core.domain.model.action.Notification
@@ -41,6 +42,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.mod
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 
 import kotlinx.coroutines.test.runTest
 
@@ -69,25 +71,25 @@ class GetActionMissingReferencesUseCaseTest {
 
     @Test
     fun `pause action has no missing references`() = runTest {
-        val result = useCase(mockk<Pause>(relaxed = true))
+        val result = references(mockk<Pause>(relaxed = true))
         assertActionItem(result, expectedMissingCount = 0)
     }
 
     @Test
     fun `swipe action has no missing references`() = runTest {
-        val result = useCase(mockk<Swipe>(relaxed = true))
+        val result = references(mockk<Swipe>(relaxed = true))
         assertActionItem(result, expectedMissingCount = 0)
     }
 
     @Test
     fun `intent action has no missing references`() = runTest {
-        val result = useCase(mockk<Intent>(relaxed = true))
+        val result = references(mockk<Intent>(relaxed = true))
         assertActionItem(result, expectedMissingCount = 0)
     }
 
     @Test
     fun `system action has no missing references`() = runTest {
-        val result = useCase(mockk<SystemAction>(relaxed = true))
+        val result = references(mockk<SystemAction>(relaxed = true))
         assertActionItem(result, expectedMissingCount = 0)
     }
 
@@ -98,14 +100,14 @@ class GetActionMissingReferencesUseCaseTest {
     @Test
     fun `change counter with reachable counter name and number value has no missing references`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns mockk<Counter>()
-        val result = useCase(changeCounter(COUNTER_NAME, CounterOperationValue.Number(5.0)))
+        val result = references(changeCounter(COUNTER_NAME, CounterOperationValue.Number(5.0)))
         assertActionItem(result, expectedMissingCount = 0)
     }
 
     @Test
     fun `change counter with missing counter name has one counter reference`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns null
-        val result = useCase(changeCounter(COUNTER_NAME, CounterOperationValue.Number(5.0)))
+        val result = references(changeCounter(COUNTER_NAME, CounterOperationValue.Number(5.0)))
         assertActionItem(result, expectedMissingCount = 1)
         assertEquals(MissingCopyReference.CounterReference(COUNTER_NAME), result.missingReferences[0])
     }
@@ -114,7 +116,7 @@ class GetActionMissingReferencesUseCaseTest {
     fun `change counter with reachable name but missing counter value has one counter reference`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns mockk<Counter>()
         every { mockEditionState.getCounter(COUNTER_VALUE_NAME) } returns null
-        val result = useCase(changeCounter(COUNTER_NAME, CounterOperationValue.Counter(COUNTER_VALUE_NAME)))
+        val result = references(changeCounter(COUNTER_NAME, CounterOperationValue.Counter(COUNTER_VALUE_NAME)))
         assertActionItem(result, expectedMissingCount = 1)
         assertEquals(MissingCopyReference.CounterReference(COUNTER_VALUE_NAME), result.missingReferences[0])
     }
@@ -123,7 +125,7 @@ class GetActionMissingReferencesUseCaseTest {
     fun `change counter with both name and value missing has two counter references`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns null
         every { mockEditionState.getCounter(COUNTER_VALUE_NAME) } returns null
-        val result = useCase(changeCounter(COUNTER_NAME, CounterOperationValue.Counter(COUNTER_VALUE_NAME)))
+        val result = references(changeCounter(COUNTER_NAME, CounterOperationValue.Counter(COUNTER_VALUE_NAME)))
         assertActionItem(result, expectedMissingCount = 2)
         assertTrue(result.missingReferences.contains(MissingCopyReference.CounterReference(COUNTER_NAME)))
         assertTrue(result.missingReferences.contains(MissingCopyReference.CounterReference(COUNTER_VALUE_NAME)))
@@ -138,7 +140,7 @@ class GetActionMissingReferencesUseCaseTest {
         val click = mockk<Click>(relaxed = true) {
             every { positionType } returns Click.PositionType.USER_SELECTED
         }
-        assertActionItem(useCase(click), expectedMissingCount = 0)
+        assertActionItem(references(click), expectedMissingCount = 0)
     }
 
     @Test
@@ -147,7 +149,7 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns null
         }
-        assertActionItem(useCase(click), expectedMissingCount = 0)
+        assertActionItem(references(click), expectedMissingCount = 0)
     }
 
     @Test
@@ -165,7 +167,7 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns conditionId
         }
-        assertActionItem(useCase(click), expectedMissingCount = 0)
+        assertActionItem(references(click), expectedMissingCount = 0)
     }
 
     @Test
@@ -184,7 +186,7 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns conditionId
         }
-        val result = useCase(click)
+        val result = references(click)
         assertActionItem(result, expectedMissingCount = 1)
         val ref = result.missingReferences[0] as MissingCopyReference.ScreenConditionReference
         assertEquals(CONDITION_NAME, ref.name)
@@ -206,7 +208,7 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns conditionId
         }
-        assertActionItem(useCase(click, eventsToCopy = listOf(copyEvent)), expectedMissingCount = 0)
+        assertActionItem(references(click, eventsToCopy = listOf(copyEvent)), expectedMissingCount = 0)
     }
 
     @Test
@@ -225,7 +227,7 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns conditionId
         }
-        val result = useCase(click, eventsToCopy = listOf(copyEvent))
+        val result = references(click, eventsToCopy = listOf(copyEvent))
         assertActionItem(result, expectedMissingCount = 1)
         val ref = result.missingReferences[0] as MissingCopyReference.ScreenConditionReference
         assertEquals(CONDITION_NAME, ref.name)
@@ -243,7 +245,7 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns conditionId
         }
-        val result = useCase(click)
+        val result = references(click)
         assertEquals(
             listOf(MissingCopyReference.ScreenConditionReference("Unknown", conditionId)),
             result.missingReferences,
@@ -261,7 +263,7 @@ class GetActionMissingReferencesUseCaseTest {
             every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
             every { clickOnConditionId } returns conditionId
         }
-        val result = useCase(click)
+        val result = references(click)
         assertActionItem(result, expectedMissingCount = 1)
         val ref = result.missingReferences[0] as MissingCopyReference.ScreenConditionReference
         assertEquals(CONDITION_NAME, ref.name)
@@ -274,19 +276,19 @@ class GetActionMissingReferencesUseCaseTest {
 
     @Test
     fun `notification with no counter references has no missing references`() = runTest {
-        assertActionItem(useCase(notification("Hello world")), expectedMissingCount = 0)
+        assertActionItem(references(notification("Hello world")), expectedMissingCount = 0)
     }
 
     @Test
     fun `notification with reachable counter reference has no missing references`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns mockk<Counter>()
-        assertActionItem(useCase(notification("Value: {$COUNTER_NAME}")), expectedMissingCount = 0)
+        assertActionItem(references(notification("Value: {$COUNTER_NAME}")), expectedMissingCount = 0)
     }
 
     @Test
     fun `notification with missing counter reference has one counter reference`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns null
-        val result = useCase(notification("Value: {$COUNTER_NAME}"))
+        val result = references(notification("Value: {$COUNTER_NAME}"))
         assertActionItem(result, expectedMissingCount = 1)
         assertEquals(MissingCopyReference.CounterReference(COUNTER_NAME), result.missingReferences[0])
     }
@@ -297,19 +299,19 @@ class GetActionMissingReferencesUseCaseTest {
 
     @Test
     fun `set text with no counter references has no missing references`() = runTest {
-        assertActionItem(useCase(setText("Hello world")), expectedMissingCount = 0)
+        assertActionItem(references(setText("Hello world")), expectedMissingCount = 0)
     }
 
     @Test
     fun `set text with reachable counter reference has no missing references`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns mockk<Counter>()
-        assertActionItem(useCase(setText("Value: {$COUNTER_NAME}")), expectedMissingCount = 0)
+        assertActionItem(references(setText("Value: {$COUNTER_NAME}")), expectedMissingCount = 0)
     }
 
     @Test
     fun `set text with missing counter reference has one counter reference`() = runTest {
         every { mockEditionState.getCounter(COUNTER_NAME) } returns null
-        val result = useCase(setText("Value: {$COUNTER_NAME}"))
+        val result = references(setText("Value: {$COUNTER_NAME}"))
         assertActionItem(result, expectedMissingCount = 1)
         assertEquals(MissingCopyReference.CounterReference(COUNTER_NAME), result.missingReferences[0])
     }
@@ -323,7 +325,7 @@ class GetActionMissingReferencesUseCaseTest {
         val action = mockk<ToggleEvent>(relaxed = true) {
             every { toggleAll } returns true
         }
-        assertActionItem(useCase(action), expectedMissingCount = 0)
+        assertActionItem(references(action), expectedMissingCount = 0)
     }
 
     @Test
@@ -332,7 +334,7 @@ class GetActionMissingReferencesUseCaseTest {
         every { mockEditionState.getAllEditedEvents() } returns listOf(event)
 
         val action = toggleEvent(listOf(eventToggle(targetEventId = EVENT_ID)))
-        assertActionItem(useCase(action), expectedMissingCount = 0)
+        assertActionItem(references(action), expectedMissingCount = 0)
     }
 
     @Test
@@ -341,7 +343,7 @@ class GetActionMissingReferencesUseCaseTest {
         every { mockEditionState.getAllEditedEvents() } returns emptyList()
 
         val action = toggleEvent(listOf(eventToggle(targetEventId = OTHER_EVENT_ID)))
-        assertActionItem(useCase(action, eventsToCopy = listOf(copyEvent)), expectedMissingCount = 0)
+        assertActionItem(references(action, eventsToCopy = listOf(copyEvent)), expectedMissingCount = 0)
     }
 
     @Test
@@ -350,7 +352,7 @@ class GetActionMissingReferencesUseCaseTest {
         coEvery { mockSmartRepository.getEventName(OTHER_EVENT_ID) } returns null
 
         val action = toggleEvent(listOf(eventToggle(targetEventId = OTHER_EVENT_ID)))
-        val result = useCase(action)
+        val result = references(action)
         assertActionItem(result, expectedMissingCount = 1)
         assertEquals(MissingCopyReference.EventToggleReference("Unknown"), result.missingReferences[0])
     }
@@ -361,7 +363,7 @@ class GetActionMissingReferencesUseCaseTest {
         coEvery { mockSmartRepository.getEventName(OTHER_EVENT_ID) } returns EVENT_NAME
 
         val action = toggleEvent(listOf(eventToggle(targetEventId = OTHER_EVENT_ID)))
-        val result = useCase(action)
+        val result = references(action)
         assertActionItem(result, expectedMissingCount = 1)
         assertEquals(MissingCopyReference.EventToggleReference(EVENT_NAME), result.missingReferences[0])
     }
@@ -377,16 +379,31 @@ class GetActionMissingReferencesUseCaseTest {
             eventToggle(targetEventId = OTHER_EVENT_ID),
             eventToggle(targetEventId = anotherEventId),
         ))
-        assertActionItem(useCase(action), expectedMissingCount = 1)
+        assertActionItem(references(action), expectedMissingCount = 1)
     }
 
     @Test
     fun `toggle event with null targetEventId has no missing references`() = runTest {
         val action = toggleEvent(listOf(eventToggle(targetEventId = null)))
-        assertActionItem(useCase(action), expectedMissingCount = 0)
+        assertActionItem(references(action), expectedMissingCount = 0)
     }
 
     // endregion
+
+    @Test
+    fun `all actions in one review use the same event snapshot`() = runTest {
+        val target = mockk<Event> { every { id } returns OTHER_EVENT_ID }
+        every { mockEditionState.getAllEditedEvents() } returns listOf(target) andThen emptyList()
+        val action = toggleEvent(listOf(eventToggle(targetEventId = OTHER_EVENT_ID)))
+
+        val results = useCase(listOf(action, action.copy(id = Identifier(databaseId = 12L))))
+
+        assertEquals(listOf(emptyList<MissingCopyReference>(), emptyList()), results.map { it.missingReferences })
+        verify(exactly = 1) { mockEditionState.getAllEditedEvents() }
+    }
+
+    private suspend fun references(action: Action, eventsToCopy: List<Event> = emptyList()) =
+        useCase(listOf(action), eventsToCopy).single()
 
     private fun assertActionItem(result: ItemWithMissingReferences.ActionItem, expectedMissingCount: Int) {
         assertEquals(expectedMissingCount, result.missingReferences.size)
