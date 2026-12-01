@@ -17,6 +17,7 @@
  */
 package io.github.vibhor1102.macrion.core.settings.engine
 
+import android.util.Log
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -31,6 +32,7 @@ import io.github.vibhor1102.macrion.core.settings.engine.data.SettingsDataSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,12 +55,31 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
     private val coroutineScope: CoroutineScope = CoroutineScope(ioDispatcher + SupervisorJob())
 
+    // DataStore makes each edit atomic. Submit edits from this repository in the order callers made them.
+    private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+
+    init {
+        coroutineScope.launch {
+            for (write in writes) {
+                try {
+                    write()
+                } catch (error: IOException) {
+                    Log.w(TAG, "Could not write settings", error)
+                }
+            }
+        }
+    }
+
+    private fun enqueueWrite(write: suspend () -> Unit) {
+        writes.trySend(write)
+    }
+
     private val _showOverlaysOnLockScreen = dataSource.showOverlaysOnLockScreen()
         .stateIn(coroutineScope, SharingStarted.Eagerly, false)
     override val showOverlaysOnLockScreenFlow: Flow<Boolean> = _showOverlaysOnLockScreen
     override fun showOverlaysOnLockScreen(): Boolean = _showOverlaysOnLockScreen.value
     override fun setShowOverlaysOnLockScreen(show: Boolean) {
-        coroutineScope.launch { dataSource.setShowOverlaysOnLockScreen(show) }
+        enqueueWrite { dataSource.setShowOverlaysOnLockScreen(show) }
     }
 
     private val _isLegacyNotificationUiEnabledFlow: StateFlow<Boolean> = dataSource.isLegacyNotificationUiEnabled()
@@ -100,9 +122,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
     override fun getToolbarScalePercent(): Int = _toolbarScalePercentFlow.value
 
     override fun setToolbarScalePercent(percent: Int) {
-        coroutineScope.launch {
-            dataSource.setToolbarScalePercent(percent)
-        }
+        enqueueWrite { dataSource.setToolbarScalePercent(percent) }
     }
 
     private val _areAdvancedSettingsEnabledFlow: StateFlow<Boolean> = dataSource.areAdvancedSettingsEnabled()
@@ -112,11 +132,11 @@ internal class SettingsRepositoryImpl @Inject constructor(
     override fun areAdvancedSettingsEnabled(): Boolean = _areAdvancedSettingsEnabledFlow.value
 
     override fun enableAdvancedSettings() {
-        coroutineScope.launch { dataSource.setAdvancedSettingsEnabled(true) }
+        enqueueWrite { dataSource.setAdvancedSettingsEnabled(true) }
     }
 
     override fun disableAdvancedSettingsAndRestoreDefaults() {
-        coroutineScope.launch { dataSource.setAdvancedSettingsEnabled(false, restoreDefaults = true) }
+        enqueueWrite { dataSource.setAdvancedSettingsEnabled(false, restoreDefaults = true) }
     }
 
     override val hasSeenAdvancedWarningFlow: Flow<Boolean> = dataSource.hasSeenAdvancedWarning()
@@ -129,9 +149,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
     override fun getMaxToleratedDifference(): Int = _maxToleratedDifferenceFlow.value
 
     override fun setMaxToleratedDifference(difference: Int) {
-        coroutineScope.launch {
-            dataSource.setMaxToleratedDifference(difference)
-        }
+        enqueueWrite { dataSource.setMaxToleratedDifference(difference) }
     }
 
     private val _screenshotRateLimitPerMinuteFlow: StateFlow<Int> = dataSource.effectiveScreenshotRateLimitPerMinute()
@@ -141,27 +159,25 @@ internal class SettingsRepositoryImpl @Inject constructor(
     override fun getScreenshotRateLimitPerMinute(): Int = _screenshotRateLimitPerMinuteFlow.value
 
     override fun setScreenshotRateLimitPerMinute(limit: Int) {
-        coroutineScope.launch {
-            dataSource.setScreenshotRateLimitPerMinute(limit)
-        }
+        enqueueWrite { dataSource.setScreenshotRateLimitPerMinute(limit) }
     }
 
     override val toolbarAutoHideSettings: Flow<ToolbarAutoHideSettings> = dataSource.toolbarAutoHideSettings()
         .distinctUntilChanged()
 
     override fun configureToolbarAutoHide(delaySeconds: Int?) {
-        coroutineScope.launch { dataSource.configureToolbarAutoHide(delaySeconds) }
+        enqueueWrite { dataSource.configureToolbarAutoHide(delaySeconds) }
     }
 
     override fun toggleToolbarAutoHide() {
-        coroutineScope.launch { dataSource.toggleToolbarAutoHide() }
+        enqueueWrite { dataSource.toggleToolbarAutoHide() }
     }
 
     override val allowPreviewHandleEditingFlow: Flow<Boolean> =
         dataSource.allowPreviewHandleEditing()
 
     override fun togglePreviewHandleEditing() {
-        coroutineScope.launch { dataSource.togglePreviewHandleEditing() }
+        enqueueWrite { dataSource.togglePreviewHandleEditing() }
     }
 
     override val scenarioSortSettings: Flow<ScenarioSortSettings> = scenarioSortSettingsDatasource.getSortConfig()
@@ -169,27 +185,19 @@ internal class SettingsRepositoryImpl @Inject constructor(
 
 
     override fun toggleFilterScenarioUi() {
-        coroutineScope.launch {
-            dataSource.toggleFilterScenarioUi()
-        }
+        enqueueWrite { dataSource.toggleFilterScenarioUi() }
     }
 
     override fun toggleScenarioSwitcher() {
-        coroutineScope.launch {
-            dataSource.toggleScenarioSwitcher()
-        }
+        enqueueWrite { dataSource.toggleScenarioSwitcher() }
     }
 
     override fun toggleHomeButton() {
-        coroutineScope.launch {
-            dataSource.toggleHomeButton()
-        }
+        enqueueWrite { dataSource.toggleHomeButton() }
     }
 
     override fun toggleStopConfirmation() {
-        coroutineScope.launch {
-            dataSource.toggleStopConfirmation()
-        }
+        enqueueWrite { dataSource.toggleStopConfirmation() }
     }
 
 
@@ -197,9 +205,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
         _isLegacyNotificationUiEnabledFlow.value
 
     override fun toggleLegacyNotificationUi() {
-        coroutineScope.launch {
-            dataSource.toggleLegacyNotificationUi()
-        }
+        enqueueWrite { dataSource.toggleLegacyNotificationUi() }
     }
 
 
@@ -207,9 +213,7 @@ internal class SettingsRepositoryImpl @Inject constructor(
         _isEntireScreenCaptureForcedFlow.value
 
     override fun toggleForceEntireScreenCapture() {
-        coroutineScope.launch {
-            dataSource.toggleForceEntireScreenCapture()
-        }
+        enqueueWrite { dataSource.toggleForceEntireScreenCapture() }
     }
 
 
@@ -217,24 +221,24 @@ internal class SettingsRepositoryImpl @Inject constructor(
         _isInputBlockWorkaroundEnabledFlow.value
 
     override fun toggleInputBlockWorkaround() {
-        coroutineScope.launch {
-            dataSource.toggleInputBlockWorkaround()
-        }
+        enqueueWrite { dataSource.toggleInputBlockWorkaround() }
     }
 
     override fun setScenarioSortType(type: ScenarioSortType) {
-        coroutineScope.launch { scenarioSortSettingsDatasource.setSortType(type) }
+        enqueueWrite { scenarioSortSettingsDatasource.setSortType(type) }
     }
 
     override fun setScenarioSortOrder(invertSortOrder: Boolean) {
-        coroutineScope.launch { scenarioSortSettingsDatasource.setSortOrder(invertSortOrder) }
+        enqueueWrite { scenarioSortSettingsDatasource.setSortOrder(invertSortOrder) }
     }
 
     override fun setScenarioSortShowDumb(show: Boolean) {
-        coroutineScope.launch { scenarioSortSettingsDatasource.setShowDumb(show) }
+        enqueueWrite { scenarioSortSettingsDatasource.setShowDumb(show) }
     }
 
     override fun setScenarioSortShowSmart(show: Boolean) {
-        coroutineScope.launch { scenarioSortSettingsDatasource.setShowSmart(show) }
+        enqueueWrite { scenarioSortSettingsDatasource.setShowSmart(show) }
     }
 }
+
+private const val TAG = "SettingsRepository"

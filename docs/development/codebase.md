@@ -27,6 +27,8 @@ Display geometry listeners run during a loaded scenario. Scenario creation, tuto
 
 The scenario list retains the selected scenario while Android permissions and accessibility troubleshooting are pending. The recreated Activity reads the current step from the ViewModel. A completed launch is consumed once, and permission callbacks can only advance the request that registered them. [Scenario launch state](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/scenarios/viewmodel/ScenarioViewModel.kt)
 
+The settings repository queues writes in caller order. A reset waits for earlier edits before restoring defaults. DataStore owns the stored keys and commits each edit atomically. [Settings repository](../../core/common/settings/src/main/java/io/github/vibhor1102/macrion/core/settings/engine/SettingsRepositoryImpl.kt)
+
 The accessibility diagnostics read the previous session's metrics before writing this session's events. The monitor writes Start and Stop in callback order so a quick stop cannot leave diagnostics showing a running scenario. [Accessibility metrics monitor](../../core/common/quality/src/main/java/io/github/vibhor1102/macrion/core/common/quality/domain/QualityMetricsMonitor.kt)
 
 Home and the Quick Settings launcher resolve the selected scenario while the capture grant is pending. Activity cancellation leaves the grant for the recreated screen. A missing scenario or lookup error clears the current grant so the user can retry. [Screen capture grant](../../core/common/display/src/main/java/io/github/vibhor1102/macrion/core/display/recorder/PendingProjectionGrant.kt)
