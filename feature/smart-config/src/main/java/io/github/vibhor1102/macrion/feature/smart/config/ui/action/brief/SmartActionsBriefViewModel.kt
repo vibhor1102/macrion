@@ -31,6 +31,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefActionPreview
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleKind
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
@@ -141,15 +142,15 @@ class SmartActionsBriefViewModel @Inject constructor(
         .distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val actionVisualization: Flow<ItemBriefDescription?> =
+    val actionVisualization: Flow<BriefActionPreview?> =
         combine(briefVisualizationState, editedActions, editedEvent) { state, actions, event ->
             if (state.gestureCaptureStarted) null else Triple(state, actions.value.orEmpty(), event)
         }
             .filterNotNull()
             .mapLatest { (state, actions, event) ->
                 val focusedOrder = state.focusedIndex + 1
-                if (state.showAllPreviews && actions.hasMultipleSpatialPreviews()) {
-                    val focusedAction = actions.getOrNull(state.focusedIndex)
+                val focusedAction = actions.getOrNull(state.focusedIndex)
+                val description = if (state.showAllPreviews && actions.hasMultipleSpatialPreviews()) {
                     val focusedSpatial = focusedAction?.toSpatialDescription()
                     val focusedFallback = when {
                         focusedAction == null -> null
@@ -173,7 +174,7 @@ class SmartActionsBriefViewModel @Inject constructor(
                         focusedFallback = focusedFallback,
                     )
                 } else {
-                    val focusedAction = actions.getOrNull(state.focusedIndex) ?: return@mapLatest null
+                    if (focusedAction == null) return@mapLatest null
                     val focusedDescription = focusedAction.toActionDescription(context, event)
                     when (focusedDescription) {
                         is ClickDescription, is SwipeDescription, is SplitDescription -> ActionCarouselDescription(
@@ -183,6 +184,11 @@ class SmartActionsBriefViewModel @Inject constructor(
                         else -> focusedDescription
                     }
                 }
+                BriefActionPreview(
+                    description = description,
+                    actionId = focusedAction?.id,
+                    strokeIds = (focusedAction as? SplitAction)?.subActions.orEmpty().map(Action::id),
+                )
             }
 
     val canCopyActions: Flow<Boolean> = isActionCopyAvailableUseCase()
@@ -393,11 +399,12 @@ class SmartActionsBriefViewModel @Inject constructor(
             }
         }
         return if (this is SplitAction) {
-            val index = move.handle.sourceChildIndex ?: return null
+            val strokeId = move.strokeId ?: return null
+            val index = subActions.indexOfFirst { it.id == strokeId }
             val child = subActions.getOrNull(index) ?: return null
             val changed = moveTouch(child) ?: return null
             copy(subActions = subActions.toMutableList().apply { set(index, changed) })
-        } else if (move.handle.sourceChildIndex == null) moveTouch(this) else null
+        } else if (move.strokeId == null) moveTouch(this) else null
     }
 
     override fun isExistingTopLevelAction(action: Action): Boolean =

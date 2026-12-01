@@ -29,6 +29,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefActionPreview
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleKind
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
@@ -115,9 +116,17 @@ class DumbScenarioBriefViewModel @Inject constructor(
             actionList[visualizationState.focusedIndex] to filterUpdates
         }
 
-    val dumbActionVisualization: Flow<ItemBriefDescription?> = focusedAction
+    val dumbActionVisualization: Flow<BriefActionPreview?> = focusedAction
         .filter { !it.second }
-        .map { (action, _) -> action?.toBriefDescription() }
+        .map { (action, _) ->
+            action?.let {
+                BriefActionPreview(
+                    description = it.toBriefDescription(),
+                    actionId = it.id,
+                    strokeIds = (it as? DumbAction.DumbSplitAction)?.subActions.orEmpty().map(DumbAction::id),
+                )
+            }
+        }
 
 
     fun startGestureCaptureState() {
@@ -285,11 +294,12 @@ class DumbScenarioBriefViewModel @Inject constructor(
             }
         }
         return if (this is DumbAction.DumbSplitAction) {
-            val index = move.handle.sourceChildIndex ?: return null
+            val strokeId = move.strokeId ?: return null
+            val index = subActions.indexOfFirst { it.id == strokeId }
             val child = subActions.getOrNull(index) ?: return null
             val changed = moveTouch(child) ?: return null
             copy(subActions = subActions.toMutableList().apply { set(index, changed) })
-        } else if (move.handle.sourceChildIndex == null) moveTouch(this) else null
+        } else if (move.strokeId == null) moveTouch(this) else null
     }
 
     fun updateDumbActionsOrder(order: List<Identifier>) =

@@ -34,7 +34,6 @@ import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.M
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
-import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.createDumbBriefOverlayToolbar
@@ -101,7 +100,7 @@ class DumbScenarioBriefMenu(
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.isGestureCaptureStarted.collect(::updateRecordingState) }
                 launch { viewModel.dumbActionsBriefList.collect(::updateItemList) }
-                launch { viewModel.dumbActionVisualization.collect(::updateDumbActionVisualisation) }
+                launch { viewModel.dumbActionVisualization.collect(briefViewBinding::setActionPreview) }
             }
         }
     }
@@ -300,9 +299,6 @@ class DumbScenarioBriefMenu(
         showDumbActionCreationUiFlow()
     }
 
-    private fun updateDumbActionVisualisation(details: ItemBriefDescription?) {
-        briefViewBinding.viewBrief.setDescription(details, true)
-    }
 
     private fun updateRecordingState(isRecording: Boolean) {
         this.isRecording = isRecording

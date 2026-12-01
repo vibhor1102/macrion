@@ -35,7 +35,6 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.bri
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBriefMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
-import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.createActionsOverlayToolbar
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
@@ -96,7 +95,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
                 launch { viewModel.isGestureCaptureStarted.collect(::updateRecordingState) }
                 launch { viewModel.actionBriefList.collect(::updateActions) }
                 launch { viewModel.canCompareActionPreviews.collect(::updatePreviewToggleVisibility) }
-                launch { viewModel.actionVisualization.collect(::updateActionVisualisation) }
+                launch { viewModel.actionVisualization.collect(briefViewBinding::setActionPreview) }
                 launch { viewModel.showAllActionPreviews.collect(::updatePreviewMode) }
                 launch { viewModel.isTutorialModeEnabled.collect(::updateTutorialModeState) }
                 launch { viewModel.isTestingAction.collect(::updateReplayingState) }
@@ -340,9 +339,6 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         )
     }
 
-    private fun updateActionVisualisation(visualization: ItemBriefDescription?) {
-        briefViewBinding.viewBrief.setDescription(visualization, true)
-    }
 
     private fun updateTutorialModeState(isTutorialEnabled: Boolean) {
         setBriefPanelAutoHide(!isTutorialEnabled)

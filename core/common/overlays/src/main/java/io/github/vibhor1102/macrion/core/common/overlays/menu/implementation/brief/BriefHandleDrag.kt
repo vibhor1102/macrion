@@ -19,11 +19,25 @@ data class BriefHandle(
     val position: PointF,
 )
 
+/** The focused action and original stroke order belong to the same snapshot as the drawing. */
+data class BriefActionPreview(
+    val description: ItemBriefDescription?,
+    val actionId: Identifier? = null,
+    val strokeIds: List<Identifier> = emptyList(),
+)
+
 data class BriefHandleMove(
     val actionId: Identifier,
+    val strokeId: Identifier?,
     val handle: BriefHandle,
     val newPosition: PointF,
 )
+
+internal fun BriefActionPreview.beginHandleMove(focusedActionId: Identifier?, handle: BriefHandle): BriefHandleMove? {
+    val target = actionId?.takeIf { it == focusedActionId } ?: return null
+    val stroke = handle.sourceChildIndex?.let { strokeIds.getOrNull(it) ?: return null }
+    return BriefHandleMove(target, stroke, handle, handle.position)
+}
 
 /** Only the focused card contributes hit targets, even when other cards remain visible. */
 internal fun ItemBriefDescription.findFocusedHandle(touch: PointF, hitRadiusPx: Float): BriefHandle? {

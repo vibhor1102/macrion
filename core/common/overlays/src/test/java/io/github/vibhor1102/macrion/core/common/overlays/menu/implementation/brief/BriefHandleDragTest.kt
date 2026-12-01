@@ -4,6 +4,7 @@ import android.graphics.PointF
 import io.github.vibhor1102.macrion.core.base.gesture.SwipeNode
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePath
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ActionCarouselDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ClickDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.NumberedActionPreview
@@ -51,6 +52,25 @@ class BriefHandleDragTest {
         assertEquals(BriefHandleKind.SWIPE_END, handle.kind)
         val moved = carousel.withFocusedHandleMoved(handle, PointF(220f, 230f))
         assertEquals(PointF(220f, 230f), moved.focusedHandlePosition(handle))
+    }
+
+    @Test fun aHandleCanOnlyEditTheActionAndStrokeFromItsPreview() {
+        val actionId = Identifier(databaseId = 1)
+        val hiddenStroke = Identifier(tempId = 2)
+        val drawnStroke = Identifier(tempId = 3)
+        val tap = PointF(20f, 20f)
+        val description = SplitDescription(
+            subDescriptions = listOf(ClickDescription(position = tap)),
+            sourceIndices = listOf(1),
+        )
+        val preview = BriefActionPreview(description, actionId, listOf(hiddenStroke, drawnStroke))
+        val handle = checkNotNull(description.findFocusedHandle(tap, 32f))
+
+        assertNull(preview.beginHandleMove(Identifier(databaseId = 4), handle))
+        assertNull(preview.copy(strokeIds = listOf(hiddenStroke)).beginHandleMove(actionId, handle))
+        val move = checkNotNull(preview.beginHandleMove(actionId, handle))
+        assertEquals(actionId, move.actionId)
+        assertEquals(drawnStroke, move.strokeId)
     }
 
     @Test fun laterOverlappingNodeWinsAndOtherCurveNodesStayAnchored() {

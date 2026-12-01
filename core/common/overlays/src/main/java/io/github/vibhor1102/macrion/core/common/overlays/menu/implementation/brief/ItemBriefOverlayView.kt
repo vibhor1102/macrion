@@ -200,7 +200,7 @@ class ItemBriefOverlayView private constructor(
     var displayConfig by mutableStateOf(initialDisplayConfig)
         private set
 
-    val currentDescription = mutableStateOf<ItemBriefDescription?>(null)
+    private val preview = mutableStateOf<BriefActionPreview?>(null)
     private val isAnimateEnabled = mutableStateOf(true)
     private val dragDescription = mutableStateOf<ItemBriefDescription?>(null)
     private val isHandleDragging = mutableStateOf(false)
@@ -213,9 +213,7 @@ class ItemBriefOverlayView private constructor(
 
     val viewBrief: ItemBriefViewFacade = object : ItemBriefViewFacade {
         override fun setDescription(newDescription: ItemBriefDescription?, animate: Boolean) {
-            currentDescription.value = newDescription
-            isAnimateEnabled.value = animate
-            settlePendingPreview()
+            updatePreview(BriefActionPreview(newDescription), animate)
         }
     }
 
@@ -284,9 +282,27 @@ class ItemBriefOverlayView private constructor(
         onHandleMoved = callback
     }
 
+    fun setActionPreview(actionPreview: BriefActionPreview?) {
+        updatePreview(actionPreview, animate = true)
+    }
+
+    private fun updatePreview(actionPreview: BriefActionPreview?, animate: Boolean) {
+        val previous = preview.value
+        preview.value = actionPreview
+        isAnimateEnabled.value = animate
+        if (previous?.actionId != actionPreview?.actionId || previous?.strokeIds != actionPreview?.strokeIds) {
+            pendingMove = null
+            dragDescription.value = null
+        }
+        settlePendingPreview()
+    }
+
+    private fun focusedActionId(): Identifier? =
+        briefItems.value.getOrNull(navigationRequest.value.index)?.id
+
     private fun settlePendingPreview() {
         val pending = pendingMove ?: return
-        val shownPosition = currentDescription.value?.focusedHandlePosition(pending.handle) ?: return
+        val shownPosition = preview.value?.description?.focusedHandlePosition(pending.handle) ?: return
         if (!isHandleDragging.value &&
             abs(shownPosition.x - pending.newPosition.x) < 1f &&
             abs(shownPosition.y - pending.newPosition.y) < 1f
@@ -458,7 +474,7 @@ class ItemBriefOverlayView private constructor(
             },
         ) {
             ItemBriefCanvas(
-                description = dragDescription.value ?: currentDescription.value,
+                description = dragDescription.value ?: preview.value?.description,
                 displayConfig = displayConfig,
                 animate = isAnimateEnabled.value && !isHandleDragging.value,
                 modifier = Modifier.fillMaxSize(),
@@ -523,7 +539,7 @@ class ItemBriefOverlayView private constructor(
                         undoNotice.value = null
                         if (restored) {
                             val pending = pendingMove
-                            val displayed = dragDescription.value ?: currentDescription.value
+                            val displayed = dragDescription.value ?: preview.value?.description
                             if (pending != null && displayed != null) {
                                 dragDescription.value = displayed.withFocusedHandleMoved(
                                     pending.handle, pending.handle.position,
@@ -643,12 +659,13 @@ class ItemBriefOverlayView private constructor(
                     }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val originalDescription = dragDescription.value ?: currentDescription.value
+                        val startingPreview = preview.value ?: return@awaitEachGesture
+                        val originalDescription = dragDescription.value ?: startingPreview.description
                             ?: return@awaitEachGesture
                         val handle = originalDescription.findFocusedHandle(
                             PointF(down.position.x, down.position.y), hitRadiusPx,
                         ) ?: return@awaitEachGesture
-                        val actionId = briefItems.value.getOrNull(navigationRequest.value.index)?.id
+                        val startingMove = startingPreview.beginHandleMove(focusedActionId(), handle)
                             ?: return@awaitEachGesture
                         val pointerId = down.id
                         var dragging = false
@@ -657,6 +674,7 @@ class ItemBriefOverlayView private constructor(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
+                                if (preview.value != startingPreview || focusedActionId() != startingMove.actionId) break
                                 if (event.changes.any { it.id != pointerId && it.pressed }) {
                                     break
                                 }
@@ -687,7 +705,7 @@ class ItemBriefOverlayView private constructor(
                             }
                         }
                         if (dragging && released && newPosition != handle.position) {
-                            val move = BriefHandleMove(actionId, handle, newPosition)
+                            val move = startingMove.copy(newPosition = newPosition)
                             val undo = onHandleMoved?.invoke(move)
                             if (undo != null) {
                                 pendingMove = move
