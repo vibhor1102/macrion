@@ -220,8 +220,11 @@ abstract class BaseOverlay internal constructor(
         if (lifecycleRegistry.currentState != State.STARTED) return
 
         Log.d(TAG, "resume overlay ${hashCode()}")
+        val resumingLifecycle = lifecycleRegistry
         onResume()
-        lifecycleRegistry.currentState = State.RESUMED
+        if (lifecycleRegistry === resumingLifecycle && resumingLifecycle.currentState == State.STARTED) {
+            resumingLifecycle.currentState = State.RESUMED
+        }
     }
 
     override fun pause() {
@@ -237,8 +240,10 @@ abstract class BaseOverlay internal constructor(
      * If the lifecycle doesn't allows it, does nothing.
      */
     override fun stop() {
-        if (!lifecycleRegistry.currentState.isAtLeast(State.STARTED)) return
-        if (lifecycleRegistry.currentState.isAtLeast(State.RESUMED)) pause()
+        val stoppingLifecycle = lifecycleRegistry
+        if (!stoppingLifecycle.currentState.isAtLeast(State.STARTED)) return
+        if (stoppingLifecycle.currentState.isAtLeast(State.RESUMED)) pause()
+        if (lifecycleRegistry !== stoppingLifecycle || stoppingLifecycle.currentState != State.STARTED) return
 
         Log.d(TAG, "hide overlay ${hashCode()}")
         lifecycleRegistry.currentState = State.CREATED
@@ -252,8 +257,10 @@ abstract class BaseOverlay internal constructor(
      */
     @CallSuper
     override fun destroy() {
-        if (!lifecycleRegistry.currentState.isAtLeast(State.CREATED)) return
-        if (lifecycleRegistry.currentState.isAtLeast(State.STARTED)) stop()
+        val destroyingLifecycle = lifecycleRegistry
+        if (!destroyingLifecycle.currentState.isAtLeast(State.CREATED)) return
+        if (destroyingLifecycle.currentState.isAtLeast(State.STARTED)) stop()
+        if (lifecycleRegistry !== destroyingLifecycle || !destroyingLifecycle.currentState.isAtLeast(State.CREATED)) return
 
         Log.d(TAG, "destroy overlay ${hashCode()}")
 

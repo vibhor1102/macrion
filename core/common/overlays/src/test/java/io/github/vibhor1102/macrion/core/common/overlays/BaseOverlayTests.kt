@@ -25,6 +25,7 @@ import android.view.WindowManager
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 
+import io.github.vibhor1102.macrion.core.common.overlays.base.BaseOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.testutils.mockSystemService
 
 import org.junit.Assert.assertEquals
@@ -50,7 +51,7 @@ class BaseOverlayTests {
      * Tested class implementation redirecting the abstract method calls to the provided mock interface.
      * @param impl the mock called for each abstract method calls.
      */
-    class BaseOverlayTestImpl(private val impl: BaseOverlayImpl? = null) : io.github.vibhor1102.macrion.core.common.overlays.base.BaseOverlay() {
+    class BaseOverlayTestImpl(private val impl: BaseOverlayImpl? = null) : BaseOverlay() {
         override fun onCreate() { impl?.onCreate() }
         override fun onStart() { impl?.onStart() }
         override fun onStop() { impl?.onStop() }
@@ -201,6 +202,53 @@ class BaseOverlayTests {
         verify(overlayControllerImpl, never()).onStop()
         verify(overlayControllerImpl, never()).onDismissed()
         assertEquals(expectedState, overlay.lifecycle.currentState)
+    }
+
+    @Test
+    fun finishDuringResumeDoesNotResumeTheDestroyedOverlay() {
+        val closingOverlay = object : BaseOverlay() {
+            override fun onResume() = finish()
+        }
+        closingOverlay.create(mockContext, dismissListener::onDismissed)
+
+        closingOverlay.resume()
+
+        assertEquals(Lifecycle.State.DESTROYED, closingOverlay.lifecycle.currentState)
+        verify(dismissListener).onDismissed(mockContext, closingOverlay)
+    }
+
+    @Test
+    fun finishDuringPauseDoesNotStopTheDestroyedOverlayAgain() {
+        var stopCount = 0
+        val closingOverlay = object : BaseOverlay() {
+            override fun onPause() = finish()
+            override fun onStop() { stopCount++ }
+        }
+        closingOverlay.create(mockContext, dismissListener::onDismissed)
+        closingOverlay.resume()
+
+        closingOverlay.stop()
+
+        assertEquals(Lifecycle.State.DESTROYED, closingOverlay.lifecycle.currentState)
+        assertEquals(1, stopCount)
+        verify(dismissListener).onDismissed(mockContext, closingOverlay)
+    }
+
+    @Test
+    fun finishDuringStopDoesNotDestroyTheOverlayAgain() {
+        var destroyCount = 0
+        val closingOverlay = object : BaseOverlay() {
+            override fun onStop() = finish()
+            override fun onDestroy() { destroyCount++ }
+        }
+        closingOverlay.create(mockContext, dismissListener::onDismissed)
+        closingOverlay.start()
+
+        closingOverlay.destroy()
+
+        assertEquals(Lifecycle.State.DESTROYED, closingOverlay.lifecycle.currentState)
+        assertEquals(1, destroyCount)
+        verify(dismissListener).onDismissed(mockContext, closingOverlay)
     }
 
     @Test
