@@ -16,10 +16,12 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.data.events
 
-import io.github.vibhor1102.macrion.core.domain.model.AND
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
+import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
+import io.github.vibhor1102.macrion.core.domain.model.action.requiredPositionConditions
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -42,27 +44,20 @@ internal class ScreenEventsEditor(
     override fun onEditedEventConditionsUpdated(conditions: List<ScreenCondition>) {
         val editedEvent = editedItem.value ?: return
 
-        actionsEditor.editedList.value?.let { actions ->
-            val newActions = actions.toMutableList()
-            actions.forEach { action ->
+        val remainingIds = conditions.mapTo(mutableSetOf()) { it.id }
+        val removedIds = editedEvent.conditions.mapNotNullTo(mutableSetOf()) { condition ->
+            condition.id.takeUnless(remainingIds::contains)
+        }
+        if (removedIds.isNotEmpty()) {
+            val actions = actionsEditor.editedList.value.orEmpty()
+            val remainingActions = actions.mapNotNull { action ->
                 when {
-                    // Skip all actions but clicks
-                    action !is Click -> return@forEach
-
-                    // Nothing to do on user selected position
-                    action.positionType == Click.PositionType.USER_SELECTED -> return@forEach
-
-                    // Condition was referenced and used by an action, delete it
-                    editedEvent.conditionOperator == AND && conditions.find { action.clickOnConditionId == it.id } == null ->
-                        newActions.remove(action)
-
-                    // Condition was referenced but not used by an action, delete the reference
-                    editedEvent.conditionOperator == OR && action.clickOnConditionId != null ->
-                        newActions[newActions.indexOf(action)] = action.copy(clickOnConditionId = null)
+                    action.requiredPositionConditions(editedEvent.conditionOperator).any(removedIds::contains) -> null
+                    editedEvent.conditionOperator == OR -> action.clearDeletedClickTargets(removedIds)
+                    else -> action
                 }
             }
-
-            actionsEditor.updateList(newActions)
+            if (remainingActions != actions) actionsEditor.updateList(remainingActions)
         }
 
         editedItem.value?.let { event ->
@@ -75,5 +70,10 @@ internal class ScreenEventsEditor(
         conditions: List<ScreenCondition>,
         actions: List<Action>,
     ): ScreenEvent = event.copy(conditions = conditions, actions = actions)
+}
 
+private fun Action.clearDeletedClickTargets(removedIds: Set<Identifier>): Action = when (this) {
+    is Click -> if (clickOnConditionId in removedIds) copy(clickOnConditionId = null) else this
+    is SplitAction -> copy(subActions = subActions.map { it.clearDeletedClickTargets(removedIds) })
+    else -> this
 }

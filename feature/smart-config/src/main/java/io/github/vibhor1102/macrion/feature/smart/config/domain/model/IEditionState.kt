@@ -82,9 +82,6 @@ interface IEditionState {
     /** Check if the edited Event is referenced by an Action in the edited scenario. */
     fun isEditedEventReferencedByAction(): Boolean
 
-    /**
-     * Check if the edited Condition is referenced by a Click Action in the edited event.
-     * If the edited event is set to OR, do not consider the reference as true.
-     */
-    fun isEditedConditionReferencedByClick(): Boolean
+    /** Tells if deleting the edited condition would remove an action that needs its position. */
+    fun isEditedConditionRequiredByAction(): Boolean
 }

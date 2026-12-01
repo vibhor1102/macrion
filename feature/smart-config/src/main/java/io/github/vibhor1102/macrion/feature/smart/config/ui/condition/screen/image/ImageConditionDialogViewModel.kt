@@ -182,8 +182,8 @@ class ImageConditionViewModel @Inject constructor(
         }
     }
 
-    fun isConditionRelatedToClick(): Boolean =
-        editionRepository.editionState.isEditedConditionReferencedByClick()
+    fun isConditionRequiredByAction(): Boolean =
+        editionRepository.editionState.isEditedConditionRequiredByAction()
 
     fun toggleLimiter() {
         editionRepository.editionState.getEditedCondition<ScreenCondition.Image>()?.let { condition ->

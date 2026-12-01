@@ -1,6 +1,7 @@
 package io.github.vibhor1102.macrion.core.domain.model.action
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 
@@ -27,6 +28,13 @@ fun Action.referencedPositionConditions(): List<Identifier> = when (this) {
     is ChangeCounter -> listOfNotNull((operationValue as? CounterOperationValue.ConditionPosition)?.conditionId)
     is SplitAction -> subActions.flatMap { it.referencedPositionConditions() }
     else -> emptyList()
+}
+
+/** OR clicks use any matching condition. A counter position always needs its specific condition. */
+fun Action.requiredPositionConditions(conditionOperator: Int): List<Identifier> = when (this) {
+    is Click -> if (conditionOperator == AND) referencedPositionConditions() else emptyList()
+    is SplitAction -> subActions.flatMap { it.requiredPositionConditions(conditionOperator) }
+    else -> referencedPositionConditions()
 }
 
 fun Action.replacePositionCondition(old: Identifier, replacement: Identifier): Action = when (this) {

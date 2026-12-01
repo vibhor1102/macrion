@@ -211,7 +211,7 @@ class TextConditionDialog(private val listener: OnConditionConfigCompleteListene
     }
     private fun save() { listener.onConfirmClicked(); super.back() }
     private fun onDeleteClicked() {
-        if (viewModel.isConditionRelatedToClick()) context.showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
+        if (viewModel.isConditionRequiredByAction()) context.showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
         else onConfirmDelete()
     }
     private fun onConfirmDelete() { listener.onDeleteClicked(); super.back() }

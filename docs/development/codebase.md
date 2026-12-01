@@ -61,6 +61,8 @@ Replacing a counter updates the affected events in the scenario draft, keeping t
 
 The check that opens Smart copy review and the review itself use the same reference rules. The check looks up the draft event and any other events being copied with it. A fixed position reference needs a condition that can detect a match. The review then resolves display names for items that need repair. [Copy reference check](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/copy/CopyReferenceCheck.kt)
 
+Condition deletion warns before removing an action that needs the condition's position. A multi-touch gesture is removed as a unit if it depends on that position. OR clicks continue to use the first match after a deleted condition's ID is cleared. Reordering conditions leaves action targets intact. [Screen events editor](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/data/events/ScreenEventsEditor.kt)
+
 ## Image storage and backups
 
 Copying a saved Smart scenario reads the source and writes the copy in the same Room transaction. Both scenarios can reference the same condition image. The transaction ensures a concurrent source deletion sees the copy's reference, or the copy sees that the source is already gone. [Scenario data source](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioDataSource.kt)

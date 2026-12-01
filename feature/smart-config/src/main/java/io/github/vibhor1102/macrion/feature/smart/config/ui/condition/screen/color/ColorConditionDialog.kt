@@ -229,7 +229,7 @@ class ColorConditionDialog(private val listener: OnConditionConfigCompleteListen
     }
     private fun save() { listener.onConfirmClicked(); super.back() }
     private fun onDeleteClicked() {
-        if (viewModel.isConditionRelatedToClick()) context.showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
+        if (viewModel.isConditionRequiredByAction()) context.showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
         else onConfirmDelete()
     }
     private fun onConfirmDelete() { listener.onDeleteClicked(); super.back() }

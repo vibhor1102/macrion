@@ -239,7 +239,7 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
     }
     private fun save() { listener.onConfirmClicked(); super.back() }
     private fun onDeleteClicked() {
-        if (viewModel.isConditionRelatedToClick()) context.showDeleteConditionsWithAssociatedActionsDialog(::confirmDelete)
+        if (viewModel.isConditionRequiredByAction()) context.showDeleteConditionsWithAssociatedActionsDialog(::confirmDelete)
         else confirmDelete()
     }
     private fun confirmDelete() { listener.onDeleteClicked(); super.back() }

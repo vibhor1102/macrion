@@ -102,8 +102,8 @@ class NumberConditionViewModel @Inject constructor(
     fun hasUnsavedModifications(): Boolean =
         numberInput.hasDraft || editedConditionHasChanged.value
 
-    fun isConditionRelatedToClick(): Boolean =
-        editionRepository.editionState.isEditedConditionReferencedByClick()
+    fun isConditionRequiredByAction(): Boolean =
+        editionRepository.editionState.isEditedConditionRequiredByAction()
 
     fun setName(name: String) {
         updateEditedCondition { it.copy(name = name) }

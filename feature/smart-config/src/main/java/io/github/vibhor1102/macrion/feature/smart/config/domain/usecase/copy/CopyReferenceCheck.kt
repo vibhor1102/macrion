@@ -3,7 +3,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.text.findCounterReferences
-import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Notification
@@ -13,6 +12,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.action.hasDetectableCondition
 import io.github.vibhor1102.macrion.core.domain.model.action.positionCounterNames
 import io.github.vibhor1102.macrion.core.domain.model.action.referencedPositionConditions
+import io.github.vibhor1102.macrion.core.domain.model.action.requiredPositionConditions
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
@@ -63,7 +63,7 @@ internal class CopyReferenceCheck(editionState: IEditionState, eventsToCopy: Lis
 private fun Action.canUsePositionReference(event: ScreenEvent?, conditionId: Identifier): Boolean {
     if (event == null) return false
     // OR clicks use the first matched condition. A stored ID must still belong to their event.
-    return if (this is ChangeCounter || event.conditionOperator == AND) {
+    return if (conditionId in requiredPositionConditions(event.conditionOperator)) {
         event.hasDetectableCondition(conditionId)
     } else {
         event.conditions.any { it.id == conditionId }
