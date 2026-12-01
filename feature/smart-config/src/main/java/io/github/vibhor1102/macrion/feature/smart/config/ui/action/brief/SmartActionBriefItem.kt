@@ -99,22 +99,26 @@ internal fun SmartActionBriefItem(
                 }
             }
         }
-
     }
 }
 
-@Composable private fun SmartActionPortrait(details: UiAction) {
-    Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(start = 16.dp)) { BriefText(details.name, 17, true, 1); BriefText(details.description, 14, false, 1) }
-        BriefIcon(details, Modifier.padding(end = 16.dp))
-    }
-}
-@Composable private fun SmartActionLandscape(details: UiAction) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        BriefText(details.name, 17, true, 2, TextAlign.Center); Spacer(Modifier.height(8.dp)); BriefText(details.description, 14, false, 2, TextAlign.Center); Spacer(Modifier.height(8.dp)); BriefIcon(details)
-    }
-}
-@Composable private fun BriefText(text: String, size: Int, title: Boolean, lines: Int, align: TextAlign? = null) = Text(text, fontSize = size.sp, fontWeight = if (title) FontWeight.Bold else FontWeight.Normal, fontStyle = if (title) FontStyle.Normal else FontStyle.Italic, maxLines = lines, overflow = TextOverflow.Ellipsis, textAlign = align)
+@Composable
+private fun BriefText(
+    text: String,
+    size: Int,
+    title: Boolean,
+    lines: Int,
+    align: TextAlign? = null,
+) = Text(
+    text = text,
+    fontSize = size.sp,
+    fontWeight = if (title) FontWeight.Bold else FontWeight.Normal,
+    fontStyle = if (title) FontStyle.Normal else FontStyle.Italic,
+    maxLines = lines,
+    overflow = TextOverflow.Ellipsis,
+    textAlign = align,
+)
+
 @Composable private fun BriefIcon(details: UiAction, modifier: Modifier = Modifier) {
     Box(modifier.size(32.dp)) {
         Icon(
