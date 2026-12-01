@@ -30,7 +30,7 @@ import io.github.vibhor1102.macrion.core.base.dumpWithTimeout
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -41,7 +41,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -77,14 +77,14 @@ class QualityRepository @Inject constructor(
     private val _quality: MutableStateFlow<Quality> = MutableStateFlow(Quality.Unknown)
     val quality: StateFlow<Quality> = _quality
 
-    private var backToHighJob: Job? = null
-
     private val debugQuality: MutableStateFlow<Quality?> =
         MutableStateFlow(null)
     private var debugReceiver: DebugQualityReceiver? = null
 
     init {
-        monitorQuality(startingQuality, debugQuality, _quality).launchIn(coroutineScopeIo)
+        monitorQuality()
+            .onEach { _quality.value = it }
+            .launchIn(coroutineScopeIo)
 
         if (BuildConfig.DEBUG) {
             debugReceiver = DebugQualityReceiver { quality ->
@@ -110,26 +110,17 @@ class QualityRepository @Inject constructor(
         }
     }
 
-    private fun monitorQuality(
-        startingQuality: Flow<Quality>,
-        debugQuality: Flow<Quality?>,
-        currentQuality: MutableStateFlow<Quality>,
-    ) : Flow<Quality?> =
-        combine(startingQuality, debugQuality) { starting, debug ->
-            debug ?: starting
-        }.onEach { quality ->
-            currentQuality.emit(quality)
-            backToHighJob?.cancel()
-
-            quality.backToHighDelay?.let { backToHighDuration ->
-                backToHighJob = coroutineScopeIo.launch {
-                    delay(backToHighDuration)
-
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun monitorQuality(): Flow<Quality> =
+        combine(startingQuality, debugQuality) { starting, debug -> debug ?: starting }
+            .transformLatest { quality ->
+                emit(quality)
+                quality.backToHighDelay?.let { recoveryDelay ->
+                    delay(recoveryDelay)
                     Log.i(TAG, "Grace period expired, quality is back to High")
-                    currentQuality.emit(Quality.High)
+                    emit(Quality.High)
                 }
             }
-        }
 
     private fun QualityMetrics.toQuality(): Quality = when {
         // Check if that's not the first time the service is started
