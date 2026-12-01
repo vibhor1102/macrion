@@ -12,4 +12,4 @@
 
 ## Device verification
 
-The `24219dc6e` smoke pass verified Android picker export and restore and confirmed that Smart playback stayed active through an actual display rotation. A post-rotation match and completed report still need verification. The Toggle Event copy picker had no source action, so the next pass can import the new test fixture first. Simple edit and playback also remain queued. The rolling five-hour window limits when those checks can run. [Smoke queue and run history](smoke-tests.md)
+The `d1919e8ed` smoke pass covered Toggle Event copy and repair, Smart playback through rotation, and Simple playback to idle. The reopened Toggle Event target name, a Smart match before and after rotation with a completed report, and a changed Simple Wait duration after reopening still need device verification. The preceding `24219dc6e` pass verified a native ZIP export and restore. The next Hydrogen pass is eligible after 2026-12-01 01:01:35.360 UTC. [Smoke queue and run history](smoke-tests.md)
