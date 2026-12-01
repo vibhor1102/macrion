@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +62,12 @@ internal class ScreenshotExecutor @Inject constructor(
             }
         }
 
-        val screenshot = displayRecorder.takeScreenshot()
+        val screenshot = try {
+            displayRecorder.takeScreenshot()
+        } catch (error: ScreenCaptureException) {
+            Log.w(TAG, "Cannot capture screenshot: display frame could not be read", error)
+            return true
+        }
         if (screenshot == null) {
             Log.w(TAG, "Cannot capture screenshot: DisplayRecorder returned null frame")
             return true

@@ -12,6 +12,7 @@ import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -79,5 +80,16 @@ class ScreenshotExecutorTests {
         for (i in 1..25) {
             assertTrue("Capture $i should succeed when rate limit is disabled (0)", executor.captureScreenshot(null))
         }
+    }
+
+    @Test
+    fun captureReadFailureDoesNotStopPlaybackAndStillCountsTowardTheRateLimit() = runTest {
+        mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(1)
+        mockWhen(mockDisplayRecorder.takeScreenshot()).thenAnswer {
+            throw ScreenCaptureException(IllegalStateException("Cannot lock frame buffer"))
+        }
+
+        assertTrue(executor.captureScreenshot(null))
+        assertFalse(executor.captureScreenshot(null))
     }
 }
