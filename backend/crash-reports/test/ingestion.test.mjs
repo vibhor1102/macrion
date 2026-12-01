@@ -194,12 +194,15 @@ test('Discord receives only compact metadata for a newly accepted report', async
   });
   t.after(h.close);
   const r = fixture(); r.crash.message = 'private message';
+  r.device.model = 'owner@example.org';
   assert.equal((await send(h.mf, r)).status, 201);
   for (let i = 0; i < 50 && requests.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(requests.length, 1);
   const body = await requests[0].json();
   assert(body.content.includes(r.reportId));
   assert(body.content.includes(r.crash.type));
+  assert(body.content.includes('[redacted]'));
+  assert(!body.content.includes(r.device.model));
   assert(!JSON.stringify(body).includes('private message'));
   assert.deepEqual(body.allowed_mentions, { parse: [] });
   assert.equal((await send(h.mf, r)).status, 200);

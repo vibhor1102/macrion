@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later
-import { InvalidReport, MAX_BYTES, sanitizedJson, validateReport } from "./report";
+import { InvalidReport, MAX_BYTES, sanitizeReport, validateReport, type Report } from "./report";
 
 export interface Env {
   DB: D1Database;
@@ -62,7 +62,7 @@ export async function expireReports(db: D1Database, now: number) {
   ]);
 }
 
-export async function notifyDiscord(env: Env, report: import("./report").Report): Promise<void> {
+async function notifyDiscord(env: Env, report: Report): Promise<void> {
   const webhook = env.DISCORD_WEBHOOK_URL;
   if (!webhook) return;
   let url: URL;
@@ -100,8 +100,8 @@ export default {
       if (!(await env.SOURCE_LIMIT.limit({ key: await sourceKey(request, env.RATE_LIMIT_SECRET, day) })).success) return reply(429, "rate_limited");
       if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? "") ||
           (request.headers.has("content-encoding") && request.headers.get("content-encoding") !== "identity")) return reply(415, "unsupported_media_type");
-      const report = validateReport(await readBody(request));
-      const payload = sanitizedJson(report), bytes = encoder.encode(payload);
+      const report = sanitizeReport(validateReport(await readBody(request)));
+      const payload = JSON.stringify(report), bytes = encoder.encode(payload);
       if (bytes.length > MAX_BYTES) return reply(413, "body_too_large");
       const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
       // One atomic statement + insert trigger: parallel requests cannot race the daily cap.
@@ -114,7 +114,7 @@ export default {
           AND COALESCE((SELECT bytes FROM daily_usage WHERE day = ?), 0) + ? <= ?
         ON CONFLICT(report_id) DO NOTHING RETURNING report_id
       `).bind(report.reportId, now, now + RETENTION, hash, payload, bytes.length,
-        report.build.versionCode, JSON.parse(payload).crash.type, day, DAILY_REPORTS, day, bytes.length, DAILY_BYTES).first();
+        report.build.versionCode, report.crash.type, day, DAILY_REPORTS, day, bytes.length, DAILY_BYTES).first();
       if (inserted) {
         ctx.waitUntil(notifyDiscord(env, report));
         return reply(201, "accepted");

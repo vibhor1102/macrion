@@ -147,7 +147,7 @@ const patterns = [
   /\/(?:storage|sdcard|data\/(?:user|user_de|data)|home)\/[^\s<>"']+/g,
 ];
 // Validate first. Sorting object keys makes formatting/key-order-only retries identical.
-export function sanitizedJson(report: Report): string {
+export function sanitizeReport(report: Report): Report {
   function visit(v: unknown): unknown {
     if (typeof v === "string") return patterns.reduce((s, p) => s.replace(p, "[redacted]"), v);
     if (Array.isArray(v)) return v.map(visit);
@@ -155,5 +155,5 @@ export function sanitizedJson(report: Report): string {
       Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, child]) => [k, visit(child)]));
     return v;
   }
-  return JSON.stringify(visit(report));
+  return visit(report) as Report;
 }
