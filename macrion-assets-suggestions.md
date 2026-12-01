@@ -15,3 +15,7 @@ This depends on a pinned fetch and cache path with verified hashes, matching hea
 ## Standalone diagrams
 
 `documentation/diagrams/` and `docs/public/diagrams/` contain byte-identical copies of the scenario structure and processing diagrams. If the diagrams will be shared across projects, keep one canonical source in the assets repository and have the docs build copy a pinned revision. If the documentation site is their only consumer, keeping one copy under `docs/public/diagrams/` is simpler.
+
+## Alternate store listing icon
+
+`smartautoclicker/src/main/ic_smart_auto_clicker-playstore.png` is a 512-pixel Macrion logo with different padding from the current Fastlane icon. It sits outside Android's resource and asset directories, has no tracked references, and is absent from the debug APK. If the alternate artwork is still useful, the assets repository would give it a clearer home alongside other standalone artwork. Check for out-of-repository consumers of the old path first. Keep the current Fastlane icon and screenshots in place for storefront metadata.
