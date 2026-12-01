@@ -95,8 +95,8 @@ internal class DebugReportLocalDataSource @Inject constructor(
         filesMutex.withLock {
             val output = messagesOutputStream ?: return
             try {
+                // Readers can only open a completed report. Close flushes the remaining messages before publication.
                 message().writeDelimitedTo(output)
-                output.flush()
             } catch (error: IOException) {
                 Log.e(LOG_TAG, "Cannot write debug report message", error)
                 closeUnfinishedMessages()
@@ -167,12 +167,21 @@ internal class DebugReportLocalDataSource @Inject constructor(
         read: suspend (DebugReportOverview, InputStream) -> T,
     ): T? = filesMutex.withLock {
         val overview = readCompletedOverview() ?: return@withLock null
-        val messages = messagesFile.safeInputStream() ?: return@withLock null
+        val messages = messagesFile.safeInputStream()
+        if (messages == null) {
+            _isReportAvailable.value = false
+            return@withLock null
+        }
         messages.use { read(overview, it) }
     }
 
     private fun readCompletedOverview(): DebugReportOverview? {
         if (!_isReportAvailable.value) return null
+        if (!hasCompletedReport()) {
+            _isReportAvailable.value = false
+            return null
+        }
+
         val overview = overviewFile.safeInputStream()?.use { input ->
             input.safeParseDebugReportOverview()?.toDomain()
         }

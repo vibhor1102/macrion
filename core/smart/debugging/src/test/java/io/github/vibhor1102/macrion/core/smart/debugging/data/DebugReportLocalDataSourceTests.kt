@@ -71,6 +71,30 @@ class DebugReportLocalDataSourceTests {
     }
 
     @Test
+    fun finishingAReportPublishesTheBufferedOccurrences() = runTest {
+        val store = store()
+        val occurrences = (1L..20L).map { timestamp ->
+            DebugReportEventOccurrence.TriggerEvent(
+                eventId = 30,
+                relativeTimestampMs = timestamp,
+                conditionsResults = emptyList(),
+                counterChanges = emptyList(),
+                eventStateChanges = emptyList(),
+            )
+        }
+
+        store.startReportWrite()
+        occurrences.forEach { store.writeEventOccurrenceToReport(it) }
+
+        assertEquals(0L, cache.root.resolve("DebugReportMessages.pb").length())
+        assertNull(store.readActivity())
+
+        store.stopReportWrite(overview)
+
+        assertEquals(occurrences, store().readActivity()?.occurrences)
+    }
+
+    @Test
     fun reportsKeepTheirOwnOverviewAndOccurrencesWhenReplaced() = runTest {
         val store = store()
         val occurrence = DebugReportEventOccurrence.TriggerEvent(
@@ -100,6 +124,19 @@ class DebugReportLocalDataSourceTests {
         assertEquals(listOf(occurrence.copy(eventId = 40)), next.occurrences)
         assertEquals(nextOverview, legacyTimings.overview)
         assertTrue(legacyTimings.profiles.isEmpty())
+    }
+
+    @Test
+    fun evictingTheMessagesInvalidatesAnAvailableReport() = runTest {
+        val store = store()
+        store.startReportWrite()
+        store.stopReportWrite(overview)
+        assertTrue(store.isReportAvailable.value)
+
+        assertTrue(cache.root.resolve("DebugReportMessages.pb").delete())
+
+        assertNull(store.readOverview())
+        assertFalse(store.isReportAvailable.value)
     }
 
     @Test
