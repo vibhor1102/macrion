@@ -20,19 +20,24 @@ import io.github.vibhor1102.macrion.core.common.quality.data.INVALID_TIME
 import io.github.vibhor1102.macrion.core.common.quality.data.QualityDataSource
 import io.github.vibhor1102.macrion.core.common.quality.data.QualityMetrics
 
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -53,7 +58,7 @@ class QualityMetricsMonitorTest {
     @Test
     fun `startingQualityMetrics is replayed to subscribers arriving after the first read`() = testScope.runTest {
         val monitor = QualityMetricsMonitor(mockQualityDataSource, testDispatcher)
-        // Let the eager sharing consume the data source before anyone subscribes.
+        // Let the monitor read the data source before anyone subscribes.
         advanceUntilIdle()
 
         val starting = withTimeoutOrNull(TIMEOUT_MS) { monitor.startingQualityMetrics.first() }
@@ -70,6 +75,44 @@ class QualityMetricsMonitorTest {
         advanceUntilIdle()
 
         assertEquals(METRICS_INITIAL, monitor.startingQualityMetrics.first())
+    }
+
+    @Test
+    fun `startup baseline precedes writes and a stop waits for a pending start`() = testScope.runTest {
+        val initialRead = CompletableDeferred<Unit>()
+        val firstWrite = CompletableDeferred<Unit>()
+        val written = mutableListOf<QualityMetrics>()
+        var startedWrites = 0
+        every { mockQualityDataSource.qualityMetrics() } returns flow {
+            initialRead.await()
+            emit(qualityMetricsFlow.value)
+        }
+        coEvery { mockQualityDataSource.edit(any()) } coAnswers {
+            val transform = firstArg<suspend (QualityMetrics) -> QualityMetrics>()
+            if (++startedWrites == 1) firstWrite.await()
+            val updated = transform(qualityMetricsFlow.value)
+            qualityMetricsFlow.value = updated
+            written.add(updated)
+        }
+
+        val monitor = QualityMetricsMonitor(mockQualityDataSource, testDispatcher)
+        monitor.onServiceForegroundStart()
+        monitor.onServiceForegroundEnd()
+        runCurrent()
+        assertEquals(0, startedWrites)
+
+        initialRead.complete(Unit)
+        runCurrent()
+        assertEquals(METRICS_INITIAL, monitor.startingQualityMetrics.first())
+        assertEquals(1, startedWrites)
+        assertTrue(written.isEmpty())
+
+        firstWrite.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, written.size)
+        assertTrue(written.first().lastScenarioStartTimeMs > 0)
+        assertEquals(METRICS_INITIAL, written.last())
     }
 
     private companion object {

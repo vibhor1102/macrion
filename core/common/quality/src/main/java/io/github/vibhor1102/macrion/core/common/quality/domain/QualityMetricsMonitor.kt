@@ -28,9 +28,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 import javax.inject.Inject
@@ -45,45 +46,43 @@ class QualityMetricsMonitor @Inject constructor(
     private val coroutineScopeIo: CoroutineScope =
         CoroutineScope(SupervisorJob() + ioDispatcher)
 
-    internal val currentQualityMetrics: Flow<QualityMetrics> = qualityDataSource
-        .qualityMetrics()
+    private val updates = Channel<(QualityMetrics) -> QualityMetrics>(Channel.UNLIMITED)
+    private val startingMetrics = MutableStateFlow<QualityMetrics?>(null)
 
-    internal val startingQualityMetrics: Flow<QualityMetrics> = currentQualityMetrics
-        .take(1)
-        .shareIn(coroutineScopeIo, SharingStarted.Eagerly, replay = 1)
+    internal val currentQualityMetrics: Flow<QualityMetrics> = qualityDataSource.qualityMetrics()
+    internal val startingQualityMetrics: Flow<QualityMetrics> = startingMetrics.filterNotNull()
+
+    init {
+        coroutineScopeIo.launch {
+            try {
+                // The diagnostic baseline must describe the previous session, before this process writes.
+                startingMetrics.value = currentQualityMetrics.first()
+                for (update in updates) qualityDataSource.edit { update(it) }
+            } finally {
+                updates.cancel()
+            }
+        }
+    }
 
     fun onServiceConnected() {
-        coroutineScopeIo.launch {
-            qualityDataSource.edit { currentMetrics ->
-
-                var newLossCount = currentMetrics.accessibilityLossCount
-                if (currentMetrics.lastServiceStartTimeMs != INVALID_TIME
-                    && currentMetrics.lastScenarioStartTimeMs == INVALID_TIME) {
-                    newLossCount += 1
-                }
-
-                currentMetrics.copy(
-                    lastServiceStartTimeMs = System.currentTimeMillis(),
-                    accessibilityLossCount = newLossCount,
-                )
-            }
+        val startedAt = System.currentTimeMillis()
+        updates.trySend { currentMetrics ->
+            val lostAccessibility = currentMetrics.lastServiceStartTimeMs != INVALID_TIME &&
+                currentMetrics.lastScenarioStartTimeMs == INVALID_TIME
+            currentMetrics.copy(
+                lastServiceStartTimeMs = startedAt,
+                accessibilityLossCount = currentMetrics.accessibilityLossCount + if (lostAccessibility) 1 else 0,
+            )
         }
     }
 
     fun onServiceForegroundStart() {
-        coroutineScopeIo.launch {
-            qualityDataSource.edit { currentMetrics ->
-                currentMetrics.copy(lastScenarioStartTimeMs = System.currentTimeMillis())
-            }
-        }
+        val startedAt = System.currentTimeMillis()
+        updates.trySend { it.copy(lastScenarioStartTimeMs = startedAt) }
     }
 
     fun onServiceForegroundEnd() {
-        coroutineScopeIo.launch {
-            qualityDataSource.edit { currentMetrics ->
-                currentMetrics.copy(lastScenarioStartTimeMs = INVALID_TIME)
-            }
-        }
+        updates.trySend { it.copy(lastScenarioStartTimeMs = INVALID_TIME) }
     }
 
     fun onServiceUnbind() {
@@ -94,11 +93,7 @@ class QualityMetricsMonitor @Inject constructor(
     }
 
     internal fun onTroubleshootingDisplayed() {
-        coroutineScopeIo.launch {
-            qualityDataSource.edit { currentMetrics ->
-                currentMetrics.copy(troubleshootingDisplayCount = currentMetrics.troubleshootingDisplayCount + 1)
-            }
-        }
+        updates.trySend { it.copy(troubleshootingDisplayCount = it.troubleshootingDisplayCount + 1) }
     }
 }
 
