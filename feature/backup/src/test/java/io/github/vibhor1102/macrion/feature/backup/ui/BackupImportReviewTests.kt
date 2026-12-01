@@ -32,7 +32,7 @@ class BackupImportReviewTests {
         try {
             val repository = repositoryWithCleanup()
             val display = mockk<DisplayConfigManager>()
-            every { display.displayConfig.sizePx } returns Point(1080, 1920)
+            every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
             coEvery { repository.prepareScenarioImport(any()) } returns plan
             every { repository.restorePreparedScenarioBackup(plan, any(), true) } returns flowOf(Backup.Completed(1, 0, false))
             val context = ApplicationProvider.getApplicationContext<Context>()
@@ -76,7 +76,7 @@ class BackupImportReviewTests {
         try {
             val repository = repositoryWithCleanup()
             val display = mockk<DisplayConfigManager>()
-            every { display.displayConfig.sizePx } returns Point(1080, 1920)
+            every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
             coEvery { repository.prepareScenarioImport(any()) } returns plan
             every { repository.restorePreparedScenarioBackup(plan, any(), false) } returns flowOf(Backup.Completed(1, 0, false))
             val context = ApplicationProvider.getApplicationContext<Context>()
@@ -98,7 +98,7 @@ class BackupImportReviewTests {
         try {
             val repository = repositoryWithCleanup()
             val display = mockk<DisplayConfigManager>()
-            every { display.displayConfig.sizePx } returns Point(1080, 1920)
+            every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
             coEvery { repository.prepareScenarioImport(any()) } returnsMany listOf(activePlan, nextReview)
             every { repository.restorePreparedScenarioBackup(activePlan, any(), false) } returns flow {
                 emit(Backup.Loading())

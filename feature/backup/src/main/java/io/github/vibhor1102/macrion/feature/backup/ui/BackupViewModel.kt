@@ -167,7 +167,7 @@ class BackupViewModel @Inject constructor(
                     check(!klickrCompatibleExport || prepared != null) { "Klick'r export requires a reviewed plan" }
                     preparedKlickrExport = null
                     try {
-                        val screenSize = displayConfigManager.displayConfig.sizePx
+                        val screenSize = displayConfigManager.readCurrentDisplaySize()
                         val backupFlow = if (prepared != null) {
                             repository.createPreparedScenarioBackup(uri, prepared, screenSize)
                         } else {
@@ -210,7 +210,7 @@ class BackupViewModel @Inject constructor(
 
     private suspend fun restorePreparedImport(context: Context, plan: BackupImportPlan, allowPartial: Boolean) {
         try {
-            repository.restorePreparedScenarioBackup(plan, displayConfigManager.displayConfig.sizePx, allowPartial).collect { backup ->
+            repository.restorePreparedScenarioBackup(plan, displayConfigManager.readCurrentDisplaySize(), allowPartial).collect { backup ->
                 _backupState.value = BackupDialogPresentation.progress(
                     context, backup, isImport = true, partialPlan = plan.takeIf { allowPartial },
                 )

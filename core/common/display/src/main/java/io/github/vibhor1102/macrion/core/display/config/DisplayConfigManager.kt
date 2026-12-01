@@ -142,7 +142,7 @@ class DisplayConfigManager @Inject constructor(
     private fun getCurrentDisplayConfig(): DisplayConfig {
         val rotation = display.rotation
         return DisplayConfig(
-            sizePx = getCurrentDisplaySize(),
+            sizePx = readCurrentDisplaySize(),
             orientation = rotation.toOrientation(),
             safeInsetTopPx = getCurrentDisplaySafeInsetTop(),
             roundedCorners = buildMap {
@@ -162,7 +162,8 @@ class DisplayConfigManager @Inject constructor(
         else -> Configuration.ORIENTATION_UNDEFINED
     }
 
-    private fun getCurrentDisplaySize(): Point =
+    /** Read the display size from Android even when no scenario is monitoring it. */
+    fun readCurrentDisplaySize(): Point =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             windowManager.currentWindowMetrics.bounds.let { windowBound ->
                 Point(windowBound.width(), windowBound.height())
@@ -215,7 +216,7 @@ class DisplayConfigManager @Inject constructor(
             append(prefix).println("* DisplayMetrics:")
             append(contentPrefix, displayConfig)
             append(contentPrefix, display)
-            append(contentPrefix).append("DisplaySize: ${getCurrentDisplaySize()}").println()
+            append(contentPrefix).append("DisplaySize: ${readCurrentDisplaySize()}").println()
         }
     }
 }

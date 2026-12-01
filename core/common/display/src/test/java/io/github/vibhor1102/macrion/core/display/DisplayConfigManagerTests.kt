@@ -133,6 +133,19 @@ class DisplayConfigManagerTests {
     }
 
     @Test
+    fun readsCurrentSizeAfterRotationWithoutStartingMonitoring() {
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
+        mockCurrentWindowMetrics()
+        displayConfigManager = DisplayConfigManager(mockContext)
+
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_90)
+        mockCurrentWindowMetrics(DISPLAY_SIZE_Y, DISPLAY_SIZE_X)
+
+        assertEquals(Point(DISPLAY_SIZE_Y, DISPLAY_SIZE_X), displayConfigManager.readCurrentDisplaySize())
+        assertEquals(Point(DISPLAY_SIZE_X, DISPLAY_SIZE_Y), displayConfigManager.displayConfig.sizePx)
+    }
+
+    @Test
     fun getScreenSize_update_rotated_modern() {
         mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
         mockCurrentWindowMetrics()

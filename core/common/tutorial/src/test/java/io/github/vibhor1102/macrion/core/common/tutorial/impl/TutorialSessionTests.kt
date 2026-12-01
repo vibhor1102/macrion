@@ -3,14 +3,12 @@ package io.github.vibhor1102.macrion.core.common.tutorial.impl
 
 import android.app.Activity
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Point
 import android.os.Build
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.tutorial.Tutorial
 import io.github.vibhor1102.macrion.core.common.tutorial.impl.engine.TutorialEngine
 import io.github.vibhor1102.macrion.core.common.tutorial.impl.monitoring.MonitoredViewsManagerImpl
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityService
@@ -122,9 +120,7 @@ class TutorialSessionTests {
     private fun TestScope.repository(): TutorialRepositoryImpl {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val display = mockk<DisplayConfigManager> {
-            every { displayConfig } returns DisplayConfig(
-                Point(1080, 1920), Configuration.ORIENTATION_PORTRAIT, 0, emptyMap(),
-            )
+            every { readCurrentDisplaySize() } returns Point(1080, 1920)
         }
         return TutorialRepositoryImpl(
             dispatcher, dispatcher, display, connection, smartRepository, engine, monitoredViews, mockk(), mockk(),

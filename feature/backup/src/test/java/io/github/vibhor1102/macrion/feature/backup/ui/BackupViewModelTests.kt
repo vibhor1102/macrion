@@ -49,7 +49,7 @@ class BackupViewModelTests {
             KlickrCompatibilityProjector.createPlan(emptyList(), emptyList())
         }
         var writerExited = false
-        every { display.displayConfig.sizePx } returns Point(1080, 1920)
+        every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
         coEvery { repository.prepareScenarioBackup(emptyList(), emptyList(), true) } returns prepared
         every { repository.createPreparedScenarioBackup(any(), prepared, any()) } returns flow {
             try {
@@ -177,7 +177,7 @@ class BackupViewModelTests {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repository = mockk<BackupRepository>()
         val display = mockk<DisplayConfigManager>()
-        every { display.displayConfig.sizePx } returns Point(1080, 1920)
+        every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
         every { repository.createNativeScenarioBackup(any(), any(), any(), any()) } returns
             flow { throw IOException("Backup could not be opened") }
         val model = BackupViewModel(repository, display)

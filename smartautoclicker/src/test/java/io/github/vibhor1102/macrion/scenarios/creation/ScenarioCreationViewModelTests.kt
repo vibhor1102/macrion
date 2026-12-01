@@ -36,7 +36,7 @@ class ScenarioCreationViewModelTests {
         every { getString(R.string.default_scenario_name) } returns "Default"
     }
     private val display = mockk<DisplayConfigManager> {
-        every { displayConfig.sizePx } returns Point(1080, 1920)
+        every { readCurrentDisplaySize() } returns Point(1080, 1920)
     }
     private val model = ScenarioCreationViewModel(context, smartRepository, dumbRepository, display)
 

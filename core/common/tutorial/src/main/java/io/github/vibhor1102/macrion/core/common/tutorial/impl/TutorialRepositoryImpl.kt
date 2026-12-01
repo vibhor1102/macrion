@@ -201,7 +201,7 @@ internal class TutorialRepositoryImpl @Inject constructor(
     }
 
     private fun getDefaultDetectionQuality(): Int {
-        val displaySize = displayConfigManager.displayConfig.sizePx
+        val displaySize = displayConfigManager.readCurrentDisplaySize()
         val biggestScreenSideSize: Int = max(displaySize.x, displaySize.y)
 
         return max(400, floor(biggestScreenSideSize / 2.05).toInt())

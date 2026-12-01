@@ -121,7 +121,7 @@ class ScenarioCreationViewModel @Inject constructor(
         ) > 0
 
     private fun getDefaultDetectionQuality(): Int {
-        val displaySize = displayConfigManager.displayConfig.sizePx
+        val displaySize = displayConfigManager.readCurrentDisplaySize()
         val biggestScreenSideSize: Int = max(displaySize.x, displaySize.y)
 
         return max(
