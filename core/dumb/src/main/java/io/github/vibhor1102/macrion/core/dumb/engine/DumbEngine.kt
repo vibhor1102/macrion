@@ -88,10 +88,10 @@ class DumbEngine @Inject constructor(
     fun init(dumbScenario: DumbScenario) {
         release()
         dumbActionExecutor.setUnblockWorkaround(settingsRepository.isInputBlockWorkaroundEnabled())
+        val scope = CoroutineScope(ioDispatcher + SupervisorJob() + logProcessingFailure)
+        processingScope = scope
         dumbScenarioDbId.value = dumbScenario.id.databaseId
-
-        processingScope = CoroutineScope(ioDispatcher + SupervisorJob() + logProcessingFailure)
-        processingScope?.launch {
+        scope.launch {
             dumbRepository.markAsUsed(dumbScenario.id)
         }
     }
@@ -102,9 +102,7 @@ class DumbEngine @Inject constructor(
         val scope = processingScope ?: return
         val dbId = dumbScenarioDbId.value ?: return
         val generation = ++executionGeneration
-        // Pending loading is part of playback ownership: Pause must cancel it, too.
-        _isRunning.value = true
-        startJob = scope.launch(start = CoroutineStart.LAZY) {
+        val loading = scope.launch(start = CoroutineStart.LAZY) {
             var started = false
             try {
                 val scenario = dumbRepository.getDumbScenario(dbId)
@@ -119,7 +117,10 @@ class DumbEngine @Inject constructor(
                 if (!started) stopIfCurrent(generation)
             }
         }
-        startJob?.start()
+        // Observers can pause synchronously when loading is published as playback.
+        startJob = loading
+        _isRunning.value = true
+        loading.start()
     }
 
     @Synchronized
@@ -127,7 +128,6 @@ class DumbEngine @Inject constructor(
         if (_isRunning.value || processingScope == null) return false
         Log.i(TAG, "Trying dumb action: $dumbAction")
         onTryCompletedListener = completionListener
-        _isRunning.value = true
         startEngine(dumbAction.toDumbScenarioTry(), ++executionGeneration)
         return true
     }
@@ -135,24 +135,29 @@ class DumbEngine @Inject constructor(
     @Synchronized
     fun stopDumbScenario() {
         ++executionGeneration
-        _isRunning.value = false
-        startJob?.cancel()
-        startJob = null
-        timeoutJob?.cancel()
-        timeoutJob = null
-        executionJob?.cancel()
-        executionJob = null
+        val loading = startJob
+        val timeout = timeoutJob
+        val execution = executionJob
         val completed = onTryCompletedListener
+        startJob = null
+        timeoutJob = null
+        executionJob = null
         onTryCompletedListener = null
+        loading?.cancel()
+        timeout?.cancel()
+        execution?.cancel()
+        // An observer can start a new run as soon as the engine becomes idle.
+        _isRunning.value = false
         completed?.invoke()
     }
 
     @Synchronized
     fun release() {
-        stopDumbScenario()
-        dumbScenarioDbId.value = null
-        processingScope?.cancel()
+        val scope = processingScope
         processingScope = null
+        dumbScenarioDbId.value = null
+        stopDumbScenario()
+        scope?.cancel()
     }
 
     /** Called under this engine's monitor; no database or gesture work runs inside it. */
@@ -181,6 +186,7 @@ class DumbEngine @Inject constructor(
         }
         timeoutJob = timeout
         executionJob = execution
+        _isRunning.value = true
         timeout?.start()
         execution.start()
     }

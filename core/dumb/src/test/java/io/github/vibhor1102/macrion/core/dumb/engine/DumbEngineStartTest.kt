@@ -7,6 +7,7 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -86,6 +87,82 @@ class DumbEngineStartTest {
         runCurrent()
         assertFalse(engine.isRunning.value)
         engine.release()
+    }
+
+    @Test fun replayStartedByAnIdleObserverSurvivesThePreviousStop() = runTest {
+        val repository = mock<IDumbRepository>()
+        val initialLoad = CompletableDeferred<DumbScenario?>()
+        var reads = 0
+        whenever(repository.getDumbScenario(1)).doSuspendableAnswer {
+            if (++reads == 1) initialLoad.await() else scenario
+        }
+        val executor = mock<DumbActionExecutor>()
+        val engine = DumbEngine(repository, executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
+        engine.init(scenario)
+        engine.startDumbScenario()
+        runCurrent()
+
+        var retried = false
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            engine.isRunning.collect { running ->
+                if (!running && !retried) {
+                    retried = true
+                    engine.startDumbScenario()
+                }
+            }
+        }
+        try {
+            engine.stopDumbScenario()
+            runCurrent()
+
+            assertTrue(retried)
+            verify(executor).executeDumbAction(action, false)
+            assertFalse(engine.isRunning.value)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test fun aRunningObserverCanPauseBeforeTheScenarioLookupStarts() = runTest {
+        val repository = mock<IDumbRepository>()
+        val engine = DumbEngine(
+            repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
+        )
+        engine.init(scenario)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            engine.isRunning.collect { running -> if (running) engine.stopDumbScenario() }
+        }
+        try {
+            engine.startDumbScenario()
+            runCurrent()
+
+            assertFalse(engine.isRunning.value)
+            verify(repository, never()).getDumbScenario(1)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test fun aRunningObserverCanCancelTryBeforeTheActionStarts() = runTest {
+        val executor = mock<DumbActionExecutor>()
+        val engine = DumbEngine(
+            mock<IDumbRepository>(), executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
+        )
+        engine.init(scenario)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            engine.isRunning.collect { running -> if (running) engine.stopDumbScenario() }
+        }
+        try {
+            var completions = 0
+            assertTrue(engine.tryDumbAction(action) { completions++ })
+            runCurrent()
+
+            verify(executor, never()).executeDumbAction(any(), any())
+            assertEquals(1, completions)
+            assertFalse(engine.isRunning.value)
+        } finally {
+            engine.release()
+        }
     }
 
     @Test fun usageLookupAndActionFailuresAllowAnotherPlay() = runTest {
