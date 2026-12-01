@@ -17,7 +17,6 @@
  */
 package io.github.vibhor1102.macrion.feature.tutorial.ui
 
-import android.graphics.Point
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -56,22 +55,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.display.recorder.MediaProjectionRequest
@@ -83,20 +75,18 @@ import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCatego
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategoryUiItems
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialItem
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
-import io.github.vibhor1102.macrion.feature.tutorial.ui.dialogs.TutorialSuccessDialog
+import io.github.vibhor1102.macrion.feature.tutorial.ui.game.TutorialGameHost
 import io.github.vibhor1102.macrion.feature.tutorial.ui.game.clickcount.ClickCountGameScreen
 import io.github.vibhor1102.macrion.feature.tutorial.ui.game.clickcount.ClickCountGameViewModel
 import io.github.vibhor1102.macrion.feature.tutorial.ui.game.timing.TimingGameScreen
 import io.github.vibhor1102.macrion.feature.tutorial.ui.game.timing.TimingGameViewModel
 import io.github.vibhor1102.macrion.feature.tutorial.ui.list.TutorialListScreen
 import io.github.vibhor1102.macrion.feature.tutorial.ui.list.TutorialListViewModel
-import io.github.vibhor1102.macrion.feature.tutorial.ui.overlay.TutorialFullscreenOverlay
 import io.github.vibhor1102.macrion.feature.tutorial.ui.slideshow.TutorialSlideshowContent
 import io.github.vibhor1102.macrion.core.ui.R as CoreUiR
 
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 private const val STATE_PENDING_TUTORIAL = "pendingTutorialProjection"
@@ -246,19 +236,35 @@ class TutorialActivity : ComponentActivity() {
                         }
 
                         is TutorialDestination.ClickCountGame -> {
-                            ClickCountGameHost(
+                            TutorialGameHost(
                                 viewModel = clickCountGameViewModel,
                                 overlayManager = overlayManager,
                                 onNavigateBack = { popBackStack() },
-                            )
+                            ) { showMenuPlaceholder, onMenuPositioned ->
+                                ClickCountGameScreen(
+                                    uiStateFlow = clickCountGameViewModel.uiState,
+                                    showOverlayMenuPlaceholder = showMenuPlaceholder,
+                                    onOverlayMenuPositioned = onMenuPositioned,
+                                    onTargetHit = clickCountGameViewModel::onTargetHit,
+                                    onStartGame = clickCountGameViewModel::startGame,
+                                )
+                            }
                         }
 
                         is TutorialDestination.TimingGame -> {
-                            TimingGameHost(
+                            TutorialGameHost(
                                 viewModel = timingGameViewModel,
                                 overlayManager = overlayManager,
                                 onNavigateBack = { popBackStack() },
-                            )
+                            ) { showMenuPlaceholder, onMenuPositioned ->
+                                TimingGameScreen(
+                                    uiStateFlow = timingGameViewModel.uiState,
+                                    showOverlayMenuPlaceholder = showMenuPlaceholder,
+                                    onOverlayMenuPositioned = onMenuPositioned,
+                                    onTimingClick = timingGameViewModel::onTimingButtonHit,
+                                    onRetryClick = timingGameViewModel::resetGame,
+                                )
+                            }
                         }
                     }
                 }
@@ -409,212 +415,6 @@ private fun TutorialSlideshowHost(
                 }
             },
             onClose = onClose,
-        )
-    }
-}
-
-@Composable
-private fun ClickCountGameHost(
-    viewModel: ClickCountGameViewModel,
-    overlayManager: OverlayManager,
-    onNavigateBack: () -> Unit,
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var showOverlayMenuPlaceholder by remember { mutableStateOf(true) }
-    var overlayMenuPosition by remember { mutableStateOf<IntOffset?>(null) }
-    var showCompletionDialog by remember { mutableStateOf(false) }
-
-    fun lockMenuPosition(position: IntOffset) {
-        overlayManager.lockMenuPosition(Point(position.x, position.y))
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> {
-                    overlayMenuPosition?.let(::lockMenuPosition)
-                    if (viewModel.shouldDisplayFloatingUi.value && overlayManager.isOverlayStackHidden()) {
-                        overlayManager.restoreVisibility()
-                    }
-                }
-
-                Lifecycle.Event.ON_STOP -> {
-                    viewModel.stopDetection()
-                    if (viewModel.shouldDisplayFloatingUi.value) {
-                        overlayManager.hideAll()
-                    }
-                    overlayManager.removeTopOverlay()
-                    overlayManager.unlockMenuPosition()
-                }
-
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            showCompletionDialog = false
-            viewModel.stopDetection()
-            if (viewModel.shouldDisplayFloatingUi.value) {
-                overlayManager.hideAll()
-            }
-            overlayManager.removeTopOverlay()
-            overlayManager.unlockMenuPosition()
-            viewModel.stopTutorial()
-        }
-    }
-
-    LaunchedEffect(viewModel, lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch {
-                viewModel.shouldDisplayStepOverlay.collect { show ->
-                    showOverlayMenuPlaceholder = !overlayManager.isOverlayStackVisible()
-                    if (show) overlayManager.setTopOverlay(TutorialFullscreenOverlay())
-                    else overlayManager.removeTopOverlay()
-                }
-            }
-            launch {
-                viewModel.shouldDisplayFloatingUi.collect { show ->
-                    if (show) overlayManager.restoreVisibility()
-                    else overlayManager.hideAll()
-                }
-            }
-            launch {
-                viewModel.shouldDisplayCompletionDialog.collect { show ->
-                    if (show) showCompletionDialog = true
-                }
-            }
-            launch {
-                viewModel.shouldStopGame.collect { shouldStop ->
-                    if (shouldStop) onNavigateBack()
-                }
-            }
-        }
-    }
-
-    ClickCountGameScreen(
-        uiStateFlow = viewModel.uiState,
-        showOverlayMenuPlaceholder = showOverlayMenuPlaceholder,
-        onOverlayMenuPositioned = { position ->
-            overlayMenuPosition = position
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                lockMenuPosition(position)
-            }
-        },
-        onTargetHit = viewModel::onTargetHit,
-        onStartGame = viewModel::startGame,
-    )
-
-    if (showCompletionDialog) {
-        TutorialSuccessDialog(
-            onDismiss = { showCompletionDialog = false },
-            onClose = {
-                showCompletionDialog = false
-                onNavigateBack()
-            },
-        )
-    }
-}
-
-@Composable
-private fun TimingGameHost(
-    viewModel: TimingGameViewModel,
-    overlayManager: OverlayManager,
-    onNavigateBack: () -> Unit,
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var showOverlayMenuPlaceholder by remember { mutableStateOf(true) }
-    var overlayMenuPosition by remember { mutableStateOf<IntOffset?>(null) }
-    var showCompletionDialog by remember { mutableStateOf(false) }
-
-    fun lockMenuPosition(position: IntOffset) {
-        overlayManager.lockMenuPosition(Point(position.x, position.y))
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> {
-                    overlayMenuPosition?.let(::lockMenuPosition)
-                    if (viewModel.shouldDisplayFloatingUi.value && overlayManager.isOverlayStackHidden()) {
-                        overlayManager.restoreVisibility()
-                    }
-                }
-
-                Lifecycle.Event.ON_STOP -> {
-                    viewModel.stopDetection()
-                    if (viewModel.shouldDisplayFloatingUi.value) {
-                        overlayManager.hideAll()
-                    }
-                    overlayManager.removeTopOverlay()
-                    overlayManager.unlockMenuPosition()
-                }
-
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            showCompletionDialog = false
-            viewModel.stopDetection()
-            if (viewModel.shouldDisplayFloatingUi.value) {
-                overlayManager.hideAll()
-            }
-            overlayManager.removeTopOverlay()
-            overlayManager.unlockMenuPosition()
-            viewModel.stopTutorial()
-        }
-    }
-
-    LaunchedEffect(viewModel, lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch {
-                viewModel.shouldDisplayStepOverlay.collect { show ->
-                    showOverlayMenuPlaceholder = !overlayManager.isOverlayStackVisible()
-                    if (show) overlayManager.setTopOverlay(TutorialFullscreenOverlay())
-                    else overlayManager.removeTopOverlay()
-                }
-            }
-            launch {
-                viewModel.shouldDisplayFloatingUi.collect { show ->
-                    if (show) overlayManager.restoreVisibility()
-                    else overlayManager.hideAll()
-                }
-            }
-            launch {
-                viewModel.shouldDisplayCompletionDialog.collect { show ->
-                    if (show) showCompletionDialog = true
-                }
-            }
-            launch {
-                viewModel.shouldStopGame.collect { shouldStop ->
-                    if (shouldStop) onNavigateBack()
-                }
-            }
-        }
-    }
-
-    TimingGameScreen(
-        uiStateFlow = viewModel.uiState,
-        showOverlayMenuPlaceholder = showOverlayMenuPlaceholder,
-        onOverlayMenuPositioned = { position ->
-            overlayMenuPosition = position
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                lockMenuPosition(position)
-            }
-        },
-        onTimingClick = viewModel::onTimingButtonHit,
-        onRetryClick = viewModel::resetGame,
-    )
-
-    if (showCompletionDialog) {
-        TutorialSuccessDialog(
-            onDismiss = { showCompletionDialog = false },
-            onClose = {
-                showCompletionDialog = false
-                onNavigateBack()
-            },
         )
     }
 }
