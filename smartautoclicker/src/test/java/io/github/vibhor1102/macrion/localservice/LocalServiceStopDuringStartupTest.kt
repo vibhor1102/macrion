@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.localservice
 
 import android.app.Activity
 import android.app.Application
+import android.app.Notification
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
@@ -186,17 +187,20 @@ class LocalServiceStopDuringStartupTest {
         val appComponents = mockk<AppComponentsProvider> {
             every { scenarioActivityComponentName } returns ComponentName(context.packageName, "ScenarioActivity")
         }
+        var notification: Notification? = null
         val service = LocalService(
             context = context,
             overlayManager = overlays,
             appComponentsProvider = appComponents,
-            settingsRepository = mockk(relaxed = true),
+            settingsRepository = mockk(relaxed = true) {
+                every { isLegacyNotificationUiEnabled() } returns true
+            },
             smartRepository = mockk(),
             smartProcessingRepository = smart,
             dumbEngine = dumb,
             tutorialRepository = mockk(relaxed = true),
             debuggingRepository = mockk(relaxed = true),
-            onStart = { _, _, _ -> },
+            onStart = { _, _, foreground -> notification = foreground },
             onScenarioChanged = { _, _ -> },
             onScenarioStateChanged = {},
             onStop = {},
@@ -207,14 +211,16 @@ class LocalServiceStopDuringStartupTest {
             runCurrent()
             verify { smart.startScreenRecord(Activity.RESULT_OK, any()) }
 
-            context.sendBroadcast(Intent("io.github.vibhor1102.macrion.PAUSE").setPackage(context.packageName))
+            val playAction = checkNotNull(notification).actions.first().actionIntent
+            val playIntent = shadowOf(playAction).savedIntent
+            context.sendBroadcast(Intent(playIntent).setAction("io.github.vibhor1102.macrion.PAUSE"))
             shadowOf(Looper.getMainLooper()).idle()
             runCurrent()
             phase.value = DetectionPhase.RECORDING
             runCurrent()
             coVerify(exactly = 0) { smart.startDetection(any(), any(), any()) }
 
-            context.sendBroadcast(Intent("io.github.vibhor1102.macrion.PLAY").setPackage(context.packageName))
+            playAction.send()
             shadowOf(Looper.getMainLooper()).idle()
             runCurrent()
             coVerify(exactly = 1) { smart.startDetection(context, false, false) }

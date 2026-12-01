@@ -19,26 +19,27 @@ package io.github.vibhor1102.macrion.feature.notifications.ui
 
 import android.app.Notification
 import android.content.Context
+import android.net.Uri
 
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.feature.notifications.R
 import io.github.vibhor1102.macrion.core.ui.utils.notificationIconResId
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationAction
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationState
-import io.github.vibhor1102.macrion.feature.notifications.model.getPendingIntent
 
 internal class LegacyNotificationBuilder(
     context: Context,
     channelId: String,
     initialState: ServiceNotificationState,
-    private val appComponentsProvider: AppComponentsProvider,
-) : ServiceNotificationBuilder(context, channelId) {
+    appComponentsProvider: AppComponentsProvider,
+    actionScope: Uri,
+) : ServiceNotificationBuilder(context, channelId, appComponentsProvider, actionScope) {
 
     init {
         setContentTitle(context.getString(R.string.notification_title, initialState.scenarioName))
         setContentText(context.getString(R.string.notification_message))
-        setContentIntent(ServiceNotificationAction.Config.getPendingIntent(context, appComponentsProvider))
-        setDeleteIntent(ServiceNotificationAction.Dismiss.getPendingIntent(context, appComponentsProvider))
+        setContentIntent(actionIntent(context, ServiceNotificationAction.Config))
+        setDeleteIntent(actionIntent(context, ServiceNotificationAction.Dismiss))
         setSmallIcon(notificationIconResId())
         setCategory(Notification.CATEGORY_SERVICE)
         setOngoing(true)
@@ -69,7 +70,7 @@ internal class LegacyNotificationBuilder(
         addAction(
             action.iconRes,
             context.getString(action.textRes),
-            action.getPendingIntent(context, appComponentsProvider),
+            actionIntent(context, action),
         )
 }
 

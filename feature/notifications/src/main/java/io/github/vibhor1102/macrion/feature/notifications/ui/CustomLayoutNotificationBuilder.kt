@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.feature.notifications.ui
 
 import android.app.Notification
 import android.content.Context
+import android.net.Uri
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import androidx.annotation.IdRes
@@ -28,14 +29,14 @@ import io.github.vibhor1102.macrion.feature.notifications.R
 import io.github.vibhor1102.macrion.core.ui.utils.notificationIconResId
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationAction
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationState
-import io.github.vibhor1102.macrion.feature.notifications.model.getPendingIntent
 
 internal class CustomLayoutNotificationBuilder(
     context: Context,
     channelId: String,
     initialState: ServiceNotificationState,
-    private val appComponentsProvider: AppComponentsProvider,
-) : ServiceNotificationBuilder(context, channelId) {
+    appComponentsProvider: AppComponentsProvider,
+    actionScope: Uri,
+) : ServiceNotificationBuilder(context, channelId, appComponentsProvider, actionScope) {
 
     private var customContentView: RemoteViews? = null
     private var customBigContentView: RemoteViews? = null
@@ -46,8 +47,8 @@ internal class CustomLayoutNotificationBuilder(
         setOngoing(true)
         setLocalOnly(true)
         setStyle(NotificationCompat.DecoratedCustomViewStyle())
-        setContentIntent(ServiceNotificationAction.Config.getPendingIntent(context, appComponentsProvider))
-        setDeleteIntent(ServiceNotificationAction.Dismiss.getPendingIntent(context, appComponentsProvider))
+        setContentIntent(actionIntent(context, ServiceNotificationAction.Config))
+        setDeleteIntent(actionIntent(context, ServiceNotificationAction.Dismiss))
 
         updateState(context, initialState)
     }
@@ -104,6 +105,6 @@ internal class CustomLayoutNotificationBuilder(
     private fun RemoteViews.addAction(context: Context, @IdRes viewId: Int, action: ServiceNotificationAction) {
         setImageViewResource(viewId, action.iconRes)
         setContentDescription(viewId, context.getString(action.textRes))
-        setOnClickPendingIntent(viewId, action.getPendingIntent(context, appComponentsProvider))
+        setOnClickPendingIntent(viewId, actionIntent(context, action))
     }
 }

@@ -20,6 +20,7 @@ package io.github.vibhor1102.macrion.feature.notifications
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 
@@ -32,6 +33,7 @@ import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
 import io.github.vibhor1102.macrion.feature.notifications.model.SERVICE_CHANNEL_ID
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationState
 import io.github.vibhor1102.macrion.feature.notifications.model.createMacrionServiceNotificationChannel
+import io.github.vibhor1102.macrion.feature.notifications.model.newNotificationActionScope
 import io.github.vibhor1102.macrion.feature.notifications.receivers.NightModeReceiver
 import io.github.vibhor1102.macrion.feature.notifications.receivers.NotificationActionsReceiver
 import io.github.vibhor1102.macrion.feature.notifications.ui.ServiceNotificationBuilder
@@ -47,8 +49,9 @@ class ServiceNotificationController(
 
     private val notificationManager: NotificationManagerCompat =
         NotificationManagerCompat.from(context)
+    private var notificationActionScope: Uri? = null
     private val notificationActionReceiver: NotificationActionsReceiver =
-        NotificationActionsReceiver(listener::notifyAction)
+        NotificationActionsReceiver({ notificationActionScope }, listener::notifyAction)
     private val nightModeReceiver: NightModeReceiver =
         NightModeReceiver(::updateNotification)
 
@@ -60,28 +63,29 @@ class ServiceNotificationController(
         Log.i(TAG, "Create notification")
 
         nightModeReceiver.register(context)
-        notificationActionReceiver.register(context)
+        notificationActionReceiver.register(context, exported = false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             notificationManager.createNotificationChannel(createMacrionServiceNotificationChannel(context))
         }
 
-        notificationState = ServiceNotificationState(
+        val state = ServiceNotificationState(
             scenarioName = scenarioName ?: "",
             isScenarioRunning = isRunning,
             isMenuVisible = isMenuVisible,
             isNightMode = nightModeReceiver.isNightModeEnabled,
         )
 
-        val forceLegacyNotification = settingsRepository.isLegacyNotificationUiEnabled()
-
-        val builder = notificationBuilder
-            ?: context.newServiceNotificationBuilder(
-                channelId = SERVICE_CHANNEL_ID,
-                initialState = notificationState!!,
-                appComponentsProvider = appComponentsProvider,
-                forceLegacy = forceLegacyNotification,
-            )
+        val actionScope = newNotificationActionScope()
+        notificationActionScope = actionScope
+        notificationState = state
+        val builder = context.newServiceNotificationBuilder(
+            channelId = SERVICE_CHANNEL_ID,
+            initialState = state,
+            appComponentsProvider = appComponentsProvider,
+            actionScope = actionScope,
+            forceLegacy = settingsRepository.isLegacyNotificationUiEnabled(),
+        )
         notificationBuilder = builder
         return builder.build()
     }
@@ -128,6 +132,8 @@ class ServiceNotificationController(
     }
 
     fun destroyNotification() {
+        notificationActionScope = null
+        notificationState = null
         nightModeReceiver.unregister()
         notificationActionReceiver.unregister()
         notificationBuilder = null

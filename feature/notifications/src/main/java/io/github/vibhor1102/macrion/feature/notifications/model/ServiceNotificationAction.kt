@@ -22,8 +22,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.feature.notifications.R
+import java.util.UUID
 
 
 internal sealed class ServiceNotificationAction {
@@ -85,6 +87,7 @@ internal sealed class NotificationActionPendingIntent {
 
 internal fun getAllActionsBroadcastIntentFilter(): IntentFilter =
     IntentFilter().apply {
+        addDataScheme(NOTIFICATION_ACTION_SCHEME)
         addAction(ServiceNotificationAction.Play.getBroadcastAction())
         addAction(ServiceNotificationAction.Pause.getBroadcastAction())
         addAction(ServiceNotificationAction.Show.getBroadcastAction())
@@ -106,7 +109,14 @@ internal fun Intent.toServiceNotificationAction(): ServiceNotificationAction? =
         else -> null
     }
 
-internal fun ServiceNotificationAction.getPendingIntent(context: Context, appComponentsProvider: AppComponentsProvider): PendingIntent =
+internal fun newNotificationActionScope(): Uri =
+    Uri.fromParts(NOTIFICATION_ACTION_SCHEME, UUID.randomUUID().toString(), null)
+
+internal fun ServiceNotificationAction.getPendingIntent(
+    context: Context,
+    appComponentsProvider: AppComponentsProvider,
+    actionScope: Uri,
+): PendingIntent =
     when (val intent = getIntent(appComponentsProvider)) {
         is NotificationActionPendingIntent.Activity ->
             PendingIntent.getActivity(
@@ -120,7 +130,7 @@ internal fun ServiceNotificationAction.getPendingIntent(context: Context, appCom
             PendingIntent.getBroadcast(
                 context,
                 0,
-                Intent(intent.action).setPackage(context.packageName),
+                Intent(intent.action).setPackage(context.packageName).setData(actionScope),
                 PendingIntent.FLAG_IMMUTABLE,
             )
     }
@@ -149,3 +159,5 @@ private fun ServiceNotificationAction.getBroadcastAction(): String =
         ServiceNotificationAction.Dismiss -> "io.github.vibhor1102.macrion.DISMISS"
         ServiceNotificationAction.Config -> throw IllegalArgumentException("This action doesn't use broadcasts")
     }
+
+private const val NOTIFICATION_ACTION_SCHEME = "macrion-notification"

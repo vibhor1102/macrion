@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.notifications.receivers
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.SafeBroadcastReceiver
@@ -27,10 +28,14 @@ import io.github.vibhor1102.macrion.feature.notifications.model.toServiceNotific
 
 
 internal class NotificationActionsReceiver(
+    private val activeActionScope: () -> Uri?,
     private val onReceived: (ServiceNotificationAction) -> Unit,
 ): SafeBroadcastReceiver(getAllActionsBroadcastIntentFilter()) {
 
     override fun onReceive(context: Context, intent: Intent) {
+        val scope = activeActionScope() ?: return
+        if (intent.data != scope) return
+
         intent.toServiceNotificationAction()?.let { action ->
             Log.i(TAG, "Notification action received: ${intent.action}")
             onReceived(action)
