@@ -186,7 +186,7 @@ class ScreenConditionsBriefMenu(
     }
 
     override fun onItemBriefClicked(item: ItemBrief) {
-        showScreenConditionConfigDialog((item.data as UiScreenCondition).condition)
+        viewModel.findCurrentCondition((item.data as UiScreenCondition).condition)?.let(::showScreenConditionConfigDialog)
     }
 
     override fun onDeleteItemClicked(item: ItemBrief) {
@@ -199,7 +199,7 @@ class ScreenConditionsBriefMenu(
     }
 
     override fun onPlayItemClicked(item: ItemBrief) {
-        showTryConditionOverlay((item.data as UiScreenCondition).condition)
+        viewModel.findCurrentCondition((item.data as UiScreenCondition).condition)?.let(::showTryConditionOverlay)
     }
 
     override fun onFocusedItemChanged(index: Int) {

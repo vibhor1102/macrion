@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.br
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Point
 import android.graphics.PointF
 import android.graphics.Rect
 import androidx.annotation.ColorInt
@@ -31,11 +30,9 @@ import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
-import io.github.vibhor1102.macrion.core.domain.model.WHOLE_SCREEN
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -78,7 +75,6 @@ internal enum class ConditionDeletionResult {
 class ScreenConditionsBriefViewModel @Inject constructor(
     @ApplicationContext context: Context,
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
-    private val displayConfigManager: DisplayConfigManager,
     tutorialRepository: TutorialRepository,
     bitmapRepository: BitmapRepository,
     private val editionRepository: EditionRepository,
@@ -102,7 +98,7 @@ class ScreenConditionsBriefViewModel @Inject constructor(
             is ScreenCondition.Color ->
                 condition.toColorItemDescription()
             is ScreenCondition.Image ->
-                condition.toImageItemDescription(displayConfigManager.displayConfig.sizePx, focusedCondition.second)
+                condition.toImageItemDescription(focusedCondition.second)
             is ScreenCondition.Number ->
                 condition.toTextItemDescription(context)
             is ScreenCondition.Text ->
@@ -128,15 +124,17 @@ class ScreenConditionsBriefViewModel @Inject constructor(
         currentFocusItemIndex.value = index
     }
 
-    internal fun deleteScreenCondition(target: ScreenCondition, force: Boolean = false): ConditionDeletionResult {
+    internal fun findCurrentCondition(target: ScreenCondition): ScreenCondition? {
         val state = editionRepository.editionState
         val event = state.getEditedEvent() as? ScreenEvent
-        if (event?.id != target.eventId) return ConditionDeletionResult.MISSING
-        val condition = state.getEditedEventConditions<ScreenCondition>()?.firstOrNull { it.id == target.id }
-            ?: return ConditionDeletionResult.MISSING
+        if (event?.id != target.eventId) return null
+        return state.getEditedEventConditions<ScreenCondition>()?.firstOrNull { it.id == target.id }
+    }
 
+    internal fun deleteScreenCondition(target: ScreenCondition, force: Boolean = false): ConditionDeletionResult {
+        val condition = findCurrentCondition(target) ?: return ConditionDeletionResult.MISSING
         editionRepository.startConditionEdition(condition)
-        if (!force && state.isEditedConditionRequiredByAction()) {
+        if (!force && editionRepository.editionState.isEditedConditionRequiredByAction()) {
             editionRepository.stopConditionEdition()
             return ConditionDeletionResult.REQUIRES_CONFIRMATION
         }
@@ -153,11 +151,9 @@ class ScreenConditionsBriefViewModel @Inject constructor(
 
     fun updateConditionThreshold(scenarioId: Identifier, previewedCondition: ScreenCondition, newThreshold: Int) {
         val state = editionRepository.editionState
-        val event = state.getEditedEvent() as? ScreenEvent ?: return
-        if (getEditedScenario()?.id != scenarioId || event.id != previewedCondition.eventId) return
+        if (getEditedScenario()?.id != scenarioId) return
         if (state.getEditedCondition<Condition>() != null) return
-        val condition = state.getEditedEventConditions<ScreenCondition>()
-            ?.firstOrNull { it.id == previewedCondition.id } ?: return
+        val condition = findCurrentCondition(previewedCondition) ?: return
         if (condition.threshold == newThreshold) return
 
         editionRepository.apply {
@@ -208,7 +204,7 @@ private fun ScreenCondition.Color.toColorItemDescription(): ColorConditionDescri
         conditionPosition = PointF(detectionArea.left.toFloat(), detectionArea.top.toFloat()),
     )
 
-private fun ScreenCondition.Image.toImageItemDescription(screenArea: Point, bitmap: Bitmap?): ImageConditionDescription =
+private fun ScreenCondition.Image.toImageItemDescription(bitmap: Bitmap?): ImageConditionDescription =
     ImageConditionDescription(
         conditionBitmap = bitmap,
         conditionDetectionType = when (detectionType) {
@@ -221,7 +217,6 @@ private fun ScreenCondition.Image.toImageItemDescription(screenArea: Point, bitm
             when (detectionType) {
                 EXACT -> area
                 IN_AREA -> detectionArea
-                WHOLE_SCREEN -> Rect(0, 0, screenArea.x, screenArea.y)
                 else -> null
             },
     )

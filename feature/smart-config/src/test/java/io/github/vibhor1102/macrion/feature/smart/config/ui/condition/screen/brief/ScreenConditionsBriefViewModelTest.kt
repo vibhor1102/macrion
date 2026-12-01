@@ -22,6 +22,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -51,18 +53,20 @@ class ScreenConditionsBriefViewModelTest {
         val store = ViewModelStore()
         Dispatchers.setMain(dispatcher)
         try {
-            val model = ScreenConditionsBriefViewModel(mockk(), dispatcher, mockk(), tutorials, mockk(), repository)
+            val model = ScreenConditionsBriefViewModel(mockk(), dispatcher, tutorials, mockk(), repository)
             store.put("conditions", model)
 
             assertEquals(ConditionDeletionResult.REQUIRES_CONFIRMATION, model.deleteScreenCondition(target))
             verify(exactly = 0) { repository.deleteEditedCondition() }
 
             conditions = listOf(other, edited)
+            assertSame(edited, model.findCurrentCondition(target))
             assertEquals(ConditionDeletionResult.DELETED, model.deleteScreenCondition(target, force = true))
             verify(exactly = 1) { repository.startConditionEdition(edited) }
             verify(exactly = 0) { repository.startConditionEdition(other) }
 
             conditions = listOf(other)
+            assertNull(model.findCurrentCondition(target))
             assertEquals(ConditionDeletionResult.MISSING, model.deleteScreenCondition(target, force = true))
             verify(exactly = 1) { repository.deleteEditedCondition() }
         } finally {

@@ -47,6 +47,7 @@ data class ImageConditionDescription(
     val conditionBitmap: Bitmap?,
     val conditionDetectionType: ImageConditionBriefRenderingType,
     val conditionPosition: Rect,
+    /** Whole-screen previews use the canvas bounds. */
     val conditionDetectionArea: Rect?,
 ) : ItemBriefDescription
 

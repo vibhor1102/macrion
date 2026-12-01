@@ -45,7 +45,6 @@ internal fun DrawScope.drawImageConditionIndicator(
     primaryColor: Color,
     backgroundColor: Color,
 ) {
-    val detectionArea = description.conditionDetectionArea ?: return
     val pos = description.conditionPosition
     val bitmap = description.conditionBitmap
 
@@ -53,10 +52,8 @@ internal fun DrawScope.drawImageConditionIndicator(
         ImageConditionBriefRenderingType.WHOLE_SCREEN -> {
             drawDisplayBorder(displayConfig, primaryColor, thicknessPx)
             if (bitmap != null) {
-                val offsetX = (detectionArea.width() - pos.width()) / 2
-                val offsetY = (detectionArea.height() - pos.height()) / 2
-                val left = detectionArea.left + offsetX
-                val top = detectionArea.top + offsetY
+                val left = (size.width.toInt() - pos.width()) / 2
+                val top = (size.height.toInt() - pos.height()) / 2
                 drawImage(
                     image = bitmap.asImageBitmap(),
                     dstOffset = IntOffset(left, top),
@@ -66,6 +63,7 @@ internal fun DrawScope.drawImageConditionIndicator(
         }
 
         ImageConditionBriefRenderingType.AREA, ImageConditionBriefRenderingType.EXACT -> {
+            val detectionArea = description.conditionDetectionArea ?: return
             val holeRect = Rect(
                 detectionArea.left.toFloat(),
                 detectionArea.top.toFloat(),
