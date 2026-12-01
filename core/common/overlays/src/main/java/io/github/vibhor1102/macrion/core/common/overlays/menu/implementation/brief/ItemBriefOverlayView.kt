@@ -238,14 +238,9 @@ class ItemBriefOverlayView private constructor(
     private val controlState = mutableStateOf(ItemBriefControlsState())
     private val briefItems = mutableStateOf<List<ItemBrief>>(emptyList())
     private val navigationRequest = mutableStateOf(CarouselNavigationRequest(0, 0))
-    private val isPanelVisible = mutableStateOf(false)
-    private val isPointerActive = mutableStateOf(false)
-    private val isCarouselScrolling = mutableStateOf(false)
+    private val panelVisibility = BriefPanelVisibility()
     val isGestureRecording = mutableStateOf(false)
     private val isInstructionsVisible = mutableStateOf(false)
-    private val isPanelAutoHideEnabled = mutableStateOf(true)
-
-    private val panelTimerTrigger = mutableIntStateOf(0)
     private val instructionsTimerTrigger = mutableIntStateOf(0)
 
     private var briefItemContent: (@Composable (ItemBrief, Int, () -> Unit) -> Unit)? = null
@@ -385,16 +380,11 @@ class ItemBriefOverlayView private constructor(
 
     /** Reveal the panel and restart its idle countdown after an interaction. */
     fun showOrResetPanelTimer() {
-        if (isGestureRecording.value) return
-        isPanelVisible.value = true
-        panelTimerTrigger.intValue++
+        if (!isGestureRecording.value) panelVisibility.reveal()
     }
 
     fun hidePanel() {
-        panelTimerTrigger.intValue = 0
-        isPointerActive.value = false
-        isCarouselScrolling.value = false
-        isPanelVisible.value = false
+        panelVisibility.hide()
         undoNotice.value = null
     }
 
@@ -404,31 +394,7 @@ class ItemBriefOverlayView private constructor(
     }
 
     fun setPanelAutoHideEnabled(enabled: Boolean) {
-        if (isPanelAutoHideEnabled.value == enabled) return
-        isPanelAutoHideEnabled.value = enabled
-        if (!enabled) {
-            panelTimerTrigger.intValue = 0
-        } else if (isPanelVisible.value) {
-            showOrResetPanelTimer()
-        }
-    }
-
-    private fun onPointerDown() {
-        if (isGestureRecording.value) return
-        isPointerActive.value = true
-        showOrResetPanelTimer()
-    }
-
-    private fun onPointerUp() {
-        if (!isPointerActive.value) return
-        isPointerActive.value = false
-        showOrResetPanelTimer()
-    }
-
-    private fun onCarouselScrollChanged(scrolling: Boolean) {
-        if (isCarouselScrolling.value == scrolling) return
-        isCarouselScrolling.value = scrolling
-        if (!scrolling && !isPointerActive.value) showOrResetPanelTimer()
+        panelVisibility.setAutoHideEnabled(enabled)
     }
 
     fun showOrResetInstructionsTimer() {
@@ -443,28 +409,20 @@ class ItemBriefOverlayView private constructor(
 
     fun dispose() {
         viewRecorder.clearAndHide()
-        panelTimerTrigger.intValue = 0
+        hidePanel()
         instructionsTimerTrigger.intValue = 0
-        undoNotice.value = null
         onHandleMoved = null
     }
 
     @Composable
     private fun OverlayContent() {
         val context = LocalContext.current
-        LaunchedEffect(
-            panelTimerTrigger.intValue,
-            isPanelAutoHideEnabled.value,
-            isPointerActive.value,
-            isCarouselScrolling.value,
-            undoNotice.value?.id,
-        ) {
-            if (panelTimerTrigger.intValue > 0 && isPanelAutoHideEnabled.value &&
-                !isPointerActive.value && !isCarouselScrolling.value && undoNotice.value == null
-            ) {
-                delay(context.recommendedPanelHideDelayMs())
-                isPanelVisible.value = false
-            }
+        val idleRevision = panelVisibility.idleRevision
+        LaunchedEffect(idleRevision, undoNotice.value?.id) {
+            if (idleRevision == null || undoNotice.value != null) return@LaunchedEffect
+            delay(context.recommendedPanelHideDelayMs())
+            // Input can arrive before Compose restarts this effect with the new revision.
+            if (undoNotice.value == null) panelVisibility.onIdleTimeout(idleRevision)
         }
         LaunchedEffect(instructionsTimerTrigger.intValue) {
             if (instructionsTimerTrigger.intValue > 0) {
@@ -488,13 +446,13 @@ class ItemBriefOverlayView private constructor(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val tracksPanel = !isGestureRecording.value
-                    if (tracksPanel) onPointerDown()
+                    if (tracksPanel) panelVisibility.onPointerDown()
                     try {
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Final)
                         } while (event.changes.any { it.pressed })
                     } finally {
-                        if (tracksPanel) onPointerUp()
+                        if (tracksPanel) panelVisibility.onPointerUp()
                     }
                 }
             },
@@ -517,7 +475,7 @@ class ItemBriefOverlayView private constructor(
             // An exiting panel still owns pointer input during its animation. Recording must
             // expose the entire gesture surface immediately, not just hide the panel visually.
             if (!isGestureRecording.value) AnimatedVisibility(
-                visible = isPanelVisible.value,
+                visible = panelVisibility.isVisible,
                 enter = if (isPortrait) slideInVertically { it } + fadeIn() else slideInHorizontally { -it } + fadeIn(),
                 exit = if (isPortrait) {
                     slideOutVertically(
@@ -542,7 +500,7 @@ class ItemBriefOverlayView private constructor(
             // The legacy root consumed a tap while its auto-hidden panel was away and used it to
             // reveal that panel. Keep that explicit here, but never place a hit target over a
             // visible brief card.
-            if (!isPanelVisible.value && !isGestureRecording.value) {
+            if (!panelVisibility.isVisible && !isGestureRecording.value) {
                 val interactionSource = remember { MutableInteractionSource() }
                 Box(
                     Modifier
@@ -555,7 +513,7 @@ class ItemBriefOverlayView private constructor(
                 )
             }
 
-            if (activeUndoNotice != null && isPanelVisible.value) {
+            if (activeUndoNotice != null && panelVisibility.isVisible) {
                 HandleUndoSnackbar(
                     notice = activeUndoNotice,
                     isPortrait = isPortrait,
@@ -643,7 +601,7 @@ class ItemBriefOverlayView private constructor(
                 onItemClicked = onItemClicked,
                 onFocusedItemChanged = ::handleFocusedItemChanged,
                 firstItemModifier = firstItemModifier(),
-                onScrollInProgressChanged = ::onCarouselScrollChanged,
+                onScrollInProgressChanged = panelVisibility::setScrolling,
                 onDeleteAnimationChanged = { isDeleteAnimating.value = it },
             )
         } else if (briefItems.value.isEmpty()) {
@@ -678,8 +636,8 @@ class ItemBriefOverlayView private constructor(
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(hitRadiusPx, displayConfig.sizePx, orientation, isHandleEditingEnabled.value, isPanelVisible.value) {
-                    if (!isHandleEditingEnabled.value || !isPanelVisible.value || onHandleMoved == null
+                .pointerInput(hitRadiusPx, displayConfig.sizePx, orientation, isHandleEditingEnabled.value, panelVisibility.isVisible) {
+                    if (!isHandleEditingEnabled.value || !panelVisibility.isVisible || onHandleMoved == null
                     ) {
                         return@pointerInput
                     }
