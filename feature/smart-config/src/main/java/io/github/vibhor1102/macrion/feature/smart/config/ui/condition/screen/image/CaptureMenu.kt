@@ -25,7 +25,6 @@ import android.view.ViewGroup
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
 import android.widget.Toast
 
-import androidx.annotation.IntDef
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
@@ -59,19 +58,10 @@ class CaptureMenu(
 
         /** Tag for logs */
         private const val TAG = "ConditionSelectorMenu"
+    }
 
-        /** Describe the state of the capture. */
-        @IntDef(SELECTION, CAPTURE, ADJUST, SAVE)
-        @Retention(AnnotationRetention.SOURCE)
-        private annotation class ConditionCaptureState
-        /** User is selecting the screenshot to take. */
-        private const val SELECTION = 1
-        /** User have clicked on the capture button and we are waiting for the screenshot result. */
-        private const val CAPTURE = 2
-        /** User is selecting a part of the capture for the event condition. */
-        private const val ADJUST = 3
-        /** User is selecting a part of the capture for the event condition. */
-        private const val SAVE = 4
+    private enum class CaptureStep {
+        TAKE_SCREENSHOT, CAPTURING, ADJUST_SELECTION, SAVING
     }
 
     /** The view model for this menu. */
@@ -89,12 +79,11 @@ class CaptureMenu(
     private val selectorController = SelectorController(hasCapture = true, ::onSelectorValidityChanged)
 
     /** The current state of the overlay. */
-    @ConditionCaptureState
-    private var state: Int = 0
+    private var state = CaptureStep.TAKE_SCREENSHOT
         set(value) {
             field = value
             when (value) {
-                SELECTION -> {
+                CaptureStep.TAKE_SCREENSHOT -> {
                     confirmButton.setImageResource(R.drawable.ic_capture)
                     setMenuVisibility(View.VISIBLE)
                     setMenuItemsVisibility(
@@ -105,16 +94,15 @@ class CaptureMenu(
                     )
                     setOverlayViewVisibility(false)
                     selectorController.setShown(false)
-                    // Resetting an old valid selection reports invalid; the capture action itself
-                    // must remain available in this initial state.
                     setMenuItemViewEnabled(confirmButton, true)
+                    setMenuItemViewEnabled(cancelButton, true)
                 }
-                CAPTURE -> {
+                CaptureStep.CAPTURING -> {
                     setMenuVisibility(View.GONE)
                     setOverlayViewVisibility(true)
                     selectorController.setShown(false)
                 }
-                ADJUST -> {
+                CaptureStep.ADJUST_SELECTION -> {
                     confirmButton.setImageResource(R.drawable.ic_confirm)
                     setMenuVisibility(View.VISIBLE)
                     setMenuItemsVisibility(
@@ -124,8 +112,12 @@ class CaptureMenu(
                         )
                     )
                     selectorController.setShown(true)
+                    setMenuItemViewEnabled(confirmButton, selectorController.isValid)
+                    setMenuItemViewEnabled(cancelButton, true)
+                    setMenuItemViewEnabled(helpButton, true)
+                    setMenuItemViewEnabled(hideButton, true)
                 }
-                SAVE -> {
+                CaptureStep.SAVING -> {
                     setMenuItemViewEnabled(confirmButton, false)
                     setMenuItemViewEnabled(cancelButton, false)
                     setMenuItemViewEnabled(helpButton, false)
@@ -149,10 +141,10 @@ class CaptureMenu(
 
     override fun onStart() {
         super.onStart()
-        state = SELECTION
+        state = CaptureStep.TAKE_SCREENSHOT
     }
 
-    override fun onStop() = viewModel.cancelScreenshot()
+    override fun onStop() = viewModel.cancelCapture()
 
     override fun onMenuItemClicked(viewId: Int) {
         when (viewId) {
@@ -169,7 +161,7 @@ class CaptureMenu(
      * @param isValid validity of the selector.
      */
     private fun onSelectorValidityChanged(isValid: Boolean) {
-        setMenuItemViewEnabled(confirmButton, isValid, isValid)
+        if (state == CaptureStep.ADJUST_SELECTION) setMenuItemViewEnabled(confirmButton, isValid)
     }
 
     /**
@@ -178,15 +170,15 @@ class CaptureMenu(
      */
     private fun onConfirm() {
         when (state) {
-            SELECTION -> onTakeScreenshotClicked()
+            CaptureStep.TAKE_SCREENSHOT -> onTakeScreenshotClicked()
 
-            ADJUST -> {
-                state = SAVE
+            CaptureStep.ADJUST_SELECTION -> {
+                state = CaptureStep.SAVING
                 try {
                     val selection = selectorController.getCaptureSelection()
                     viewModel.createImageCondition(context, selection.first, selection.second) { imageCondition ->
                         if (imageCondition == null) {
-                            state = ADJUST
+                            state = CaptureStep.ADJUST_SELECTION
                             Toast.makeText(context, R.string.toast_condition_image_save_failed, Toast.LENGTH_SHORT).show()
                         } else {
                             back()
@@ -195,9 +187,11 @@ class CaptureMenu(
                     }
                 } catch (ex: IllegalStateException) {
                     Log.e(TAG, "Condition selection failed", ex)
-                    state = ADJUST
+                    state = CaptureStep.ADJUST_SELECTION
                 }
             }
+
+            CaptureStep.CAPTURING, CaptureStep.SAVING -> Unit
         }
     }
 
@@ -207,8 +201,9 @@ class CaptureMenu(
      */
     private fun onCancel() {
         when (state) {
-            SELECTION -> back()
-            ADJUST -> state = SELECTION
+            CaptureStep.TAKE_SCREENSHOT -> back()
+            CaptureStep.ADJUST_SELECTION -> state = CaptureStep.TAKE_SCREENSHOT
+            CaptureStep.CAPTURING, CaptureStep.SAVING -> Unit
         }
     }
 
@@ -224,16 +219,16 @@ class CaptureMenu(
             overlayManager.requestScreenCapture(context)
             return
         }
-        state = CAPTURE
+        state = CaptureStep.CAPTURING
         viewModel.takeScreenshot { screenshot ->
             if (screenshot == null) {
                 Toast.makeText(context, R.string.toast_capture_failed, Toast.LENGTH_LONG).show()
-                state = SELECTION
+                state = CaptureStep.TAKE_SCREENSHOT
                 return@takeScreenshot
             }
 
             selectorController.showCapture(screenshot)
-            state = ADJUST
+            state = CaptureStep.ADJUST_SELECTION
         }
     }
 }

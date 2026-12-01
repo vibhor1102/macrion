@@ -49,6 +49,7 @@ class CaptureViewModel @Inject constructor(
 ) : ViewModel()  {
 
     private var screenshotJob: Job? = null
+    private var conditionSaveJob: Job? = null
 
     fun needsScreenCapture(): Boolean = smartProcessingRepository.isFullyStopped()
 
@@ -75,6 +76,12 @@ class CaptureViewModel @Inject constructor(
         screenshotJob = null
     }
 
+    fun cancelCapture() {
+        cancelScreenshot()
+        conditionSaveJob?.cancel()
+        conditionSaveJob = null
+    }
+
     /**
      * Create a new condition with the default values from configuration.
      *
@@ -83,7 +90,8 @@ class CaptureViewModel @Inject constructor(
      * @param bitmap the image for the condition to create.
      */
     fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap, completed: (ScreenCondition.Image?) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        conditionSaveJob?.cancel()
+        conditionSaveJob = viewModelScope.launch(Dispatchers.IO) {
             val condition = try {
                 editionRepository.createImageCondition(context, area, bitmap)
             } catch (cancelled: CancellationException) {

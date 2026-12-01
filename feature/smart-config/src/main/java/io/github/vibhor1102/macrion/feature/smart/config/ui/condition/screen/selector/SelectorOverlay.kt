@@ -96,7 +96,8 @@ class SelectorController(
     private var minimumWidth = 0f
     private var minimumHeight = 0f
     private var screenSize = Size.Zero
-    private var isValid = false
+    var isValid = false
+        private set
 
     fun setShown(value: Boolean) {
         visible = value

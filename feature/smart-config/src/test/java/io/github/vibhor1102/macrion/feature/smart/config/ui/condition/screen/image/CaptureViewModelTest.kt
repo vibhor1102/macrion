@@ -216,4 +216,26 @@ class CaptureViewModelTest {
         assertTrue("Completed callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
         assertNull(result)
     }
+
+    @Test
+    fun stoppingTheCaptureCancelsThePendingSaveCallback() {
+        val started = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val callback = CountDownLatch(1)
+        coEvery { mockEditionRepository.createImageCondition(any(), any(), any()) } coAnswers {
+            started.countDown()
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.countDown()
+            }
+        }
+
+        viewModel.createImageCondition(mockk(), mockk(), mockk()) { callback.countDown() }
+        assertTrue(started.await(1, TimeUnit.SECONDS))
+        viewModel.cancelCapture()
+
+        assertTrue(cancelled.await(1, TimeUnit.SECONDS))
+        assertEquals(1L, callback.count)
+    }
 }
