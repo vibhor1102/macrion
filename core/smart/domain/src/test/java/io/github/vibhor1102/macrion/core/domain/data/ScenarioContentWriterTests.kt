@@ -23,8 +23,12 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +47,39 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class ScenarioContentWriterTests {
+
+    @Test
+    fun confirmedDeleteFinishesImageCleanupWhenItsCallerIsCancelled() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "To delete", 600)
+            val path = "detached.png"
+            val id = requireNotNull(dataSource.addCompleteScenario(
+                scenario, listOf(event(scenario.id, Identifier(tempId = 2), path)), emptyList(),
+            ))
+            var cleanupFinished = false
+            lateinit var deletion: Job
+            deletion = launch(start = CoroutineStart.LAZY) {
+                dataSource.deleteScenario(Identifier(databaseId = id)) { paths ->
+                    deletion.cancel()
+                    delay(1)
+                    assertEquals(listOf(path), paths)
+                    assertTrue(dataSource.getReferencedImagePaths(paths).isEmpty())
+                    cleanupFinished = true
+                }
+            }
+            deletion.join()
+
+            assertTrue(deletion.isCancelled)
+            assertTrue(cleanupFinished)
+            assertNull(dataSource.getScenarioContent(id))
+        } finally {
+            database.close()
+        }
+    }
 
     @Test
     fun imageCleanupFailureDoesNotReportCommittedWritesAsFailed() = runTest {

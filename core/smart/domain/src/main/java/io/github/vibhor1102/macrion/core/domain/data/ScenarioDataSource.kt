@@ -43,9 +43,13 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toEntity
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 
 import java.lang.Exception
 import javax.inject.Inject
@@ -144,8 +148,13 @@ internal class ScenarioDataSource @Inject constructor(
     suspend fun deleteScenario(scenarioId: Identifier, onImageConditionsRemoved: suspend (List<String>) -> Unit) {
         Log.d(TAG, "Delete scenario from the database: $scenarioId")
 
-        val paths = database.scenarioDao().deleteAndGetImagePaths(scenarioId.databaseId)
-        cleanUpRemovedImages(paths, onImageConditionsRemoved)
+        currentCoroutineContext().ensureActive()
+        // Keep the detached paths available through cleanup even if the confirming screen closes.
+        withContext(NonCancellable) {
+            val paths = database.scenarioDao().deleteAndGetImagePaths(scenarioId.databaseId)
+            cleanUpRemovedImages(paths, onImageConditionsRemoved)
+        }
+        currentCoroutineContext().ensureActive()
     }
 
     suspend fun addCompleteScenario(
