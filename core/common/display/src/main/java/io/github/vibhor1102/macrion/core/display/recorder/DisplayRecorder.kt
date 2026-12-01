@@ -21,39 +21,27 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Point
 import android.hardware.display.VirtualDisplay
-import android.media.Image
-import android.media.ImageReader
-import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.util.Log
-import androidx.annotation.MainThread
-import androidx.annotation.WorkerThread
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import kotlinx.coroutines.delay
-
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Record the screen and provide [Image] from it.
+ * Owns the screen capture projection, its virtual display, and the frame reader.
  *
- * Uses the [MediaProjection] API to create a [VirtualDisplay] not shown to the user and containing a copy of the
- * user device screen content. An [ImageReader] is attached to this display in order to monitor every new frame
- * displayed on the screen, received in the form of an [Image]. Then, process those Image with ScenarioProcessor
- * according to the current mode (capture/detection). All Image processing code is executed on a background thread
- * (methods annotated with [WorkerThread]), and all results callbacks are executed on the main thread (the thread that
- * has instantiated this class).
- *
- * To start recording, call [startProjection] (see method documentation for permission management). This must be done
- * before any other action on this object. Once the recording isn't necessary anymore, you must stop it by calling
- * [stopProjection] in order to release all resources associated with this object.
+ * [startProjection] installs a user-approved Android capture grant. [startScreenRecord] opens the
+ * virtual display and its reader. The mutex serializes display changes, reads, and teardown across
+ * the engine and editor. Android delivers projection callbacks on the main thread, so frame reads
+ * also check whether the current projection and geometry still match the reader.
  */
-@MainThread
 @Singleton
 class DisplayRecorder @Inject internal constructor(
     @param:ApplicationContext private val context: Context,
@@ -72,6 +60,7 @@ class DisplayRecorder @Inject internal constructor(
 
     private class CaptureSession {
         @Volatile var content = CapturedContent()
+        val stopped = AtomicBoolean(false)
     }
 
     private data class CapturedContent(val size: Point? = null, val isVisible: Boolean = true, val revision: Long = 0)
@@ -118,7 +107,7 @@ class DisplayRecorder @Inject internal constructor(
             data,
             onContentResize = { size ->
                 val content = session.content
-                if (content.size != size) {
+                if (!session.stopped.get() && content.size != size) {
                     Log.d(TAG, "Captured content resized to $size")
                     val revision = if (content.size == null) content.revision else content.revision + 1
                     session.content = content.copy(size = size, revision = revision)
@@ -127,12 +116,15 @@ class DisplayRecorder @Inject internal constructor(
             },
             onContentVisibilityChanged = { isVisible ->
                 val content = session.content
-                if (content.isVisible != isVisible) {
+                if (!session.stopped.get() && content.isVisible != isVisible) {
                     session.content = content.copy(isVisible = isVisible, revision = content.revision + 1)
                     if (isVisible && captureSession === session) onContentVisibleAgain()
                 }
             },
-            stopListener = stoppedListener,
+            stopListener = {
+                // Android can end capture before the engine can acquire the recorder lock to clean up.
+                if (session.stopped.compareAndSet(false, true) && captureSession === session) stoppedListener()
+            },
         )
         if (!started) {
             captureSession = null
@@ -156,7 +148,8 @@ class DisplayRecorder @Inject internal constructor(
 
         Log.i(TAG, "Start screen record with display size $displaySize")
 
-        val content = captureSession?.content ?: return@withLock false
+        val session = captureSession?.takeUnless { it.stopped.get() } ?: return@withLock false
+        val content = session.content
         val geometry = ReaderGeometry(displaySize, displayConfigManager.displayConfig.rotation, content.revision)
         imageReaderProxy.resize(displaySize)
         try {
@@ -207,7 +200,8 @@ class DisplayRecorder @Inject internal constructor(
     fun isCaptureGeometryReady(): Boolean {
         val display = displayConfigManager.displayConfig
         val geometry = readerGeometry ?: return false
-        val content = captureSession?.content ?: return false
+        val session = captureSession?.takeUnless { it.stopped.get() } ?: return false
+        val content = session.content
         return content.isVisible && geometry.contentRevision == content.revision &&
             geometry.displaySize == display.sizePx && geometry.rotation == display.rotation &&
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || content.size == display.sizePx)
@@ -237,12 +231,15 @@ class DisplayRecorder @Inject internal constructor(
         waitForFrame(SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS, SCREENSHOT_RETRY_DELAY_MS) {
             mutex.withLock {
                 // The next acquisition can overwrite the reader's source bitmap.
-                if (!isCaptureGeometryReady()) return@withLock null
+                if (!isScreenshotGeometryReady()) return@withLock null
                 val frame = imageReaderProxy.getLastFrameForScreenshot() ?: return@withLock null
-                if (!isCaptureGeometryReady()) return@withLock null
                 frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false)
+                    ?.takeIf { isScreenshotGeometryReady() }
             }
         }
+
+    private fun isScreenshotGeometryReady(): Boolean =
+        isCaptureGeometryReady() && displayConfigManager.isDisplayRotationCurrent()
 
     /**
      * Stop the screen recording.

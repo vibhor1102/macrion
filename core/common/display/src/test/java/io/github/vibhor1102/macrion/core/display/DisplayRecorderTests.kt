@@ -137,6 +137,7 @@ class DisplayRecorderTests {
         mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(
             DisplayConfig(TEST_DATA_DISPLAY_SIZE, Configuration.ORIENTATION_LANDSCAPE, 0, emptyMap()),
         )
+        mockWhen(mockDisplayConfigManager.isDisplayRotationCurrent()).thenReturn(true)
         displayRecorder = DisplayRecorder(
             mockContext,
             MediaProjectionProxy(),
@@ -270,6 +271,21 @@ class DisplayRecorderTests {
 
         assertNotSame(bitmap, screenshot)
         assertEquals(Color.RED, screenshot.getPixel(0, 0))
+    }
+
+    @Test
+    fun screenshotWaitsWhenDisplayRotationChangesBeforeMetrics() = runTest {
+        val imageReader = mock(ImageReaderProxy::class.java)
+        mockWhen(imageReader.surface).thenReturn(mockSurface)
+        val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), imageReader, mockDisplayConfigManager)
+        recorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped)
+        recorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        mockWhen(mockDisplayConfigManager.isDisplayRotationCurrent()).thenReturn(false)
+
+        assertEquals(null, recorder.takeScreenshot())
+
+        verify(imageReader, never()).getLastFrameForScreenshot()
+        assertEquals(2_000L, testScheduler.currentTime)
     }
 
     @Test
@@ -423,11 +439,16 @@ class DisplayRecorderTests {
     fun onStoppedCallback() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
+        assertTrue(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
+        assertTrue(displayRecorder.isCaptureGeometryReady())
 
         val projectionCbCaptor = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
         verify(mockMediaProjection).registerCallback(projectionCbCaptor.capture(), anyNotNull())
         projectionCbCaptor.value.onStop()
+        projectionCbCaptor.value.onStop()
 
         verify(mockStoppedListener).onStopped()
+        assertFalse(displayRecorder.isCaptureGeometryReady())
+        assertEquals(null, displayRecorder.acquireLatestBitmap())
     }
 }
