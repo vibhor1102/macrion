@@ -73,18 +73,15 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
 
     @Composable private fun Content() {
         CompositionLocalProvider(LocalMonitoredViewsManager provides viewModel.monitoredViewsManager) {
+            val duration by viewModel.durationInput.collectAsStateWithLifecycle()
             val initialName by viewModel.name.collectAsStateWithLifecycle(null)
-            val displayedDuration by viewModel.duration.collectAsStateWithLifecycle(null)
-            val unit by viewModel.selectedUnitItem.collectAsStateWithLifecycle(TimeUnitDropDownItem.Milliseconds)
             val nameError by viewModel.nameError.collectAsStateWithLifecycle(false)
             val durationError by viewModel.durationError.collectAsStateWithLifecycle(false)
             val restart by viewModel.restartWhenReached.collectAsStateWithLifecycle(false)
             val saveEnabled by viewModel.conditionCanBeSaved.collectAsStateWithLifecycle(false)
             var name by rememberSaveable { mutableStateOf("") }
-            var duration by rememberSaveable { mutableStateOf("") }
             val durationFocusRequester = remember { FocusRequester() }
             LaunchedEffect(initialName) { initialName?.let { name = it } }
-            LaunchedEffect(displayedDuration) { displayedDuration?.let { duration = it } }
 
             Surface(
             shape = OverlayDialogShape,
@@ -97,12 +94,8 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
                             isError = nameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             OutlinedTextField(
-                                duration,
-                                {
-                                    val filtered = it.filter(Char::isDigit)
-                                    duration = filtered
-                                    viewModel.setDuration(filtered.toLongOrNull())
-                                },
+                                duration.text,
+                                { viewModel.setDuration(it.filter(Char::isDigit)) },
                                 Modifier
                                     .weight(0.7f)
                                     .focusRequester(durationFocusRequester)
@@ -112,7 +105,7 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
                                     )
                                     .tutorialTextAnchor(
                                         MonitoredViewType.TIMER_REACHED_CONDITION_FIELD_AFTER,
-                                        duration,
+                                        duration.text,
                                     ),
                                 label = { Text(context.getString(R.string.input_field_label_timer_duration_no_unit)) },
                                 isError = durationError,
@@ -121,7 +114,7 @@ class TimerReachedConditionDialog(private val listener: OnConditionConfigComplet
                                 keyboardActions = macrionDoneKeyboardActions()
                             )
                             Spacer(Modifier.width(16.dp))
-                            TimeUnitDropdown(unit, Modifier.weight(0.3f))
+                            TimeUnitDropdown(duration.unit, Modifier.weight(0.3f))
                         }
                         RestartCard(restart)
                     }

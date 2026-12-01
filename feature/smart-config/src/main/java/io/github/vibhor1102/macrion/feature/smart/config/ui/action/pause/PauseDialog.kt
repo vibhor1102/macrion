@@ -14,7 +14,6 @@ import android.app.Dialog
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
-import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.TimeUnitDropDownItem
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionPauseEditor
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
@@ -46,25 +45,22 @@ class PauseDialog(private val listener: OnActionConfigCompleteListener) : Overla
     }
 
     @Composable private fun Content() {
+        val duration by viewModel.durationInput.collectAsStateWithLifecycle()
         val initialName by viewModel.name.collectAsStateWithLifecycle(initialValue = null)
-        val displayedDuration by viewModel.pauseDuration.collectAsStateWithLifecycle(initialValue = null)
-        val unit by viewModel.selectedUnitItem.collectAsStateWithLifecycle(TimeUnitDropDownItem.Milliseconds)
         val nameError by viewModel.nameError.collectAsStateWithLifecycle(false)
         val durationError by viewModel.pauseDurationError.collectAsStateWithLifecycle(false)
         val saveEnabled by viewModel.isValidAction.collectAsStateWithLifecycle(false)
         var name by remember { mutableStateOf("") }
-        var duration by remember { mutableStateOf("") }
         LaunchedEffect(initialName) { initialName?.let { name = it } }
-        LaunchedEffect(displayedDuration) { displayedDuration?.let { duration = it } }
         MacrionPauseEditor(
-            title = context.getString(R.string.dialog_title_pause), name = name, duration = duration,
-            selectedUnit = unit, nameLabel = context.getString(R.string.generic_name),
+            title = context.getString(R.string.dialog_title_pause), name = name, duration = duration.text,
+            selectedUnit = duration.unit, nameLabel = context.getString(R.string.generic_name),
             durationLabel = context.getString(R.string.input_field_label_pause_duration),
             unitLabel = context.getString(R.string.dropdown_label_time_unit), nameError = nameError,
             durationError = durationError, saveEnabled = saveEnabled,
             maxNameLength = context.resources.getInteger(R.integer.name_max_length),
             onNameChanged = { name = it; viewModel.setName(it) },
-            onDurationChanged = { duration = it; viewModel.setPauseDuration(it.toLongOrNull()) },
+            onDurationChanged = viewModel::setPauseDuration,
             onUnitChanged = viewModel::setTimeUnit, onDismiss = ::back,
             onDelete = { listener.onDeleteClicked(); super.back() },
             onSave = { viewModel.saveLastConfig(); listener.onConfirmClicked(); super.back() },

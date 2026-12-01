@@ -22,10 +22,8 @@ import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
+import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.DurationInput
 import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.TimeUnitDropDownItem
-import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.findAppropriateTimeUnit
-import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.formatDuration
-import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.toDurationMs
 import io.github.vibhor1102.macrion.feature.dumb.config.data.getDumbConfigPreferences
 import io.github.vibhor1102.macrion.feature.dumb.config.data.putPauseDurationConfig
 
@@ -36,8 +34,7 @@ import javax.inject.Inject
 
 internal data class DumbPauseDraft(
     val action: DumbAction.DumbPause,
-    val unit: TimeUnitDropDownItem,
-    val durationText: String,
+    val duration: DurationInput,
 )
 
 class DumbPauseViewModel @Inject constructor() : ViewModel() {
@@ -48,8 +45,7 @@ class DumbPauseViewModel @Inject constructor() : ViewModel() {
     /** Overlay recreation keeps this view model and the user's pending input. */
     fun initializeDraft(pause: DumbAction.DumbPause) {
         if (_draft.value != null) return
-        val unit = pause.pauseDurationMs.findAppropriateTimeUnit()
-        _draft.value = DumbPauseDraft(pause, unit, unit.formatDuration(pause.pauseDurationMs))
+        _draft.value = DumbPauseDraft(pause, DurationInput.fromMilliseconds(pause.pauseDurationMs))
     }
 
     fun getEditedDumbPause(): DumbAction.DumbPause? = _draft.value?.action
@@ -61,19 +57,15 @@ class DumbPauseViewModel @Inject constructor() : ViewModel() {
     fun setDuration(text: String) {
         _draft.update { draft ->
             draft ?: return@update null
-            val durationMs = text.toLongOrNull().toDurationMs(draft.unit)
-            draft.copy(action = draft.action.copy(pauseDurationMs = durationMs), durationText = text)
+            val input = draft.duration.copy(text = text)
+            draft.copy(action = draft.action.copy(pauseDurationMs = input.toMilliseconds() ?: -1), duration = input)
         }
     }
 
     fun setTimeUnit(unit: TimeUnitDropDownItem) {
         _draft.update { draft ->
             draft ?: return@update null
-            if (draft.unit == unit) return@update draft
-            val durationText = if (draft.action.pauseDurationMs > 0) {
-                unit.formatDuration(draft.action.pauseDurationMs)
-            } else draft.durationText
-            draft.copy(unit = unit, durationText = durationText)
+            draft.copy(duration = draft.duration.withUnit(unit, draft.action.pauseDurationMs))
         }
     }
 

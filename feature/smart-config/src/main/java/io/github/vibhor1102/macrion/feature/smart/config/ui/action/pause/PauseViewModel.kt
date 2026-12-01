@@ -25,16 +25,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
+import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.DurationInput
 import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.TimeUnitDropDownItem
-import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.findAppropriateTimeUnit
-import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.formatDuration
-import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.toDurationMs
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.utils.getEventConfigPreferences
 import io.github.vibhor1102.macrion.feature.smart.config.utils.putPauseDurationConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
@@ -42,15 +39,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
-@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+@OptIn(FlowPreview::class)
 class PauseViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val editionRepository: EditionRepository,
@@ -81,22 +78,13 @@ class PauseViewModel @Inject constructor(
     /** Tells if the action name is valid or not. */
     val nameError: Flow<Boolean> = configuredPause.map { it.name?.isEmpty() ?: true }
 
-    private val _selectedUnitItem: MutableStateFlow<TimeUnitDropDownItem> = MutableStateFlow(
-        editionRepository.editionState.getEditedAction<Pause>()?.let { action ->
-            action.pauseDuration.findAppropriateTimeUnit()
-        } ?: TimeUnitDropDownItem.Milliseconds
+    private val _durationInput = MutableStateFlow(
+        DurationInput.fromMilliseconds(editionRepository.editionState.getEditedAction<Pause>()?.pauseDuration ?: 0),
     )
-    val selectedUnitItem: Flow<TimeUnitDropDownItem> = _selectedUnitItem
+    internal val durationInput = _durationInput.asStateFlow()
 
-    /** The duration of the pause in milliseconds. */
-    val pauseDuration: Flow<String?> = _selectedUnitItem
-        .flatMapLatest { unitItem ->
-            configuredPause
-                .map { unitItem.formatDuration(it.pauseDuration ?: 0) }
-                .take(1)
-        }
     /** Tells if the pause duration value is valid or not. */
-    val pauseDurationError: Flow<Boolean> = configuredPause.map { (it.pauseDuration ?: -1) <= 0 }
+    val pauseDurationError: Flow<Boolean> = configuredPause.map { (it.pauseDuration ?: -1) < 0 }
 
     /** Tells if the configured pause is valid and can be saved. */
     val isValidAction: Flow<Boolean> = editionRepository.editionState.editedActionState
@@ -116,22 +104,19 @@ class PauseViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Set the duration of the pause.
-     * @param duration the new duration.
-     */
-    fun setPauseDuration(duration: Long?) {
-        editionRepository.editionState.getEditedAction<Pause>()?.let { oldPause ->
-            val newDurationMs = duration.toDurationMs(_selectedUnitItem.value)
-
-            if (oldPause.pauseDuration != newDurationMs) {
-                editionRepository.updateEditedAction(oldPause.copy(pauseDuration = newDurationMs))
-            }
+    fun setPauseDuration(text: String) {
+        val pause = editionRepository.editionState.getEditedAction<Pause>() ?: return
+        val nextInput = _durationInput.value.copy(text = text)
+        val durationMs = nextInput.toMilliseconds()
+        _durationInput.value = nextInput
+        if (pause.pauseDuration != durationMs) {
+            editionRepository.updateEditedAction(pause.copy(pauseDuration = durationMs))
         }
     }
 
     fun setTimeUnit(unit: TimeUnitDropDownItem) {
-        _selectedUnitItem.value = unit
+        val durationMs = editionRepository.editionState.getEditedAction<Pause>()?.pauseDuration
+        _durationInput.value = _durationInput.value.withUnit(unit, durationMs)
     }
 
     fun saveLastConfig() {

@@ -27,8 +27,8 @@ class DumbPauseViewModelTest {
         model.initializeDraft(wait)
 
         assertEquals(wait.copy(name = "Longer wait", pauseDurationMs = 3_000), model.getEditedDumbPause())
-        assertEquals(TimeUnitDropDownItem.Milliseconds, model.draft.value?.unit)
-        assertEquals("03000", model.draft.value?.durationText)
+        assertEquals(TimeUnitDropDownItem.Milliseconds, model.draft.value?.duration?.unit)
+        assertEquals("03000", model.draft.value?.duration?.text)
     }
 
     @Test
@@ -37,13 +37,13 @@ class DumbPauseViewModelTest {
         model.initializeDraft(wait)
         model.setTimeUnit(TimeUnitDropDownItem.Milliseconds)
 
-        assertEquals("2000", model.draft.value?.durationText)
+        assertEquals("2000", model.draft.value?.duration?.text)
         assertEquals(wait, model.getEditedDumbPause())
 
         model.setDuration("")
         model.setTimeUnit(TimeUnitDropDownItem.Seconds)
 
-        assertEquals("", model.draft.value?.durationText)
+        assertEquals("", model.draft.value?.duration?.text)
         assertFalse(checkNotNull(model.getEditedDumbPause()).isValid())
     }
 }

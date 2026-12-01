@@ -41,8 +41,8 @@ class DumbPauseDialog(
         MacrionPauseEditor(
             title = context.getString(R.string.item_title_dumb_pause),
             name = state.action.name,
-            duration = state.durationText,
-            selectedUnit = state.unit,
+            duration = state.duration.text,
+            selectedUnit = state.duration.unit,
             nameLabel = context.getString(R.string.input_field_label_name),
             durationLabel = context.getString(R.string.input_field_label_pause_duration),
             unitLabel = context.getString(R.string.dropdown_label_time_unit),
