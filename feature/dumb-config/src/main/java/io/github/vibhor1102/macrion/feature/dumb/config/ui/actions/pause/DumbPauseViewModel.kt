@@ -29,75 +29,56 @@ import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.toDurationMs
 import io.github.vibhor1102.macrion.feature.dumb.config.data.getDumbConfigPreferences
 import io.github.vibhor1102.macrion.feature.dumb.config.data.putPauseDurationConfig
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
+
+internal data class DumbPauseDraft(
+    val action: DumbAction.DumbPause,
+    val unit: TimeUnitDropDownItem,
+    val durationText: String,
+)
 
 class DumbPauseViewModel @Inject constructor() : ViewModel() {
 
-    private val _editedDumbPause: MutableStateFlow<DumbAction.DumbPause?> = MutableStateFlow(null)
-    private val editedDumbPause: Flow<DumbAction.DumbPause> = _editedDumbPause.filterNotNull()
+    private val _draft = MutableStateFlow<DumbPauseDraft?>(null)
+    internal val draft = _draft.asStateFlow()
 
-    /** Tells if the configured dumb pause is valid and can be saved. */
-    val isValidDumbPause: Flow<Boolean> = _editedDumbPause
-        .map { it != null && it.isValid() }
-
-    /** The name of the pause. */
-    val name: Flow<String> = editedDumbPause
-        .map { it.name }
-        .take(1)
-    /** Tells if the action name is valid or not. */
-    val nameError: Flow<Boolean> = editedDumbPause
-        .map { it.name.isEmpty() }
-
-    private val _selectedUnitItem: MutableStateFlow<TimeUnitDropDownItem> =
-        MutableStateFlow(TimeUnitDropDownItem.Milliseconds)
-    val selectedUnitItem: Flow<TimeUnitDropDownItem> = _selectedUnitItem
-
-    /** The duration of the pause. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val pauseDuration: Flow<String> = selectedUnitItem
-        .flatMapLatest { unitItem ->
-            editedDumbPause
-                .map { unitItem.formatDuration(it.pauseDurationMs) }
-                .take(1)
-        }
-    /** Tells if the press duration value is valid or not. */
-    val pauseDurationError: Flow<Boolean> = editedDumbPause
-        .map { it.pauseDurationMs <= 0 }
-
-    fun setEditedDumbPause(pause: DumbAction.DumbPause) {
-        _selectedUnitItem.value = pause.pauseDurationMs.findAppropriateTimeUnit()
-        _editedDumbPause.value = pause.copy()
+    /** Overlay recreation keeps this view model and the user's pending input. */
+    fun initializeDraft(pause: DumbAction.DumbPause) {
+        if (_draft.value != null) return
+        val unit = pause.pauseDurationMs.findAppropriateTimeUnit()
+        _draft.value = DumbPauseDraft(pause, unit, unit.formatDuration(pause.pauseDurationMs))
     }
 
-    fun getEditedDumbPause(): DumbAction.DumbPause? =
-        _editedDumbPause.value
+    fun getEditedDumbPause(): DumbAction.DumbPause? = _draft.value?.action
 
-    fun setName(newName: String) {
-        _editedDumbPause.value = _editedDumbPause.value?.copy(name = newName)
+    fun setName(name: String) {
+        _draft.update { draft -> draft?.copy(action = draft.action.copy(name = name)) }
     }
 
-    fun setPauseDurationMs(duration: Long) {
-        _editedDumbPause.value = _editedDumbPause.value?.let { oldValue ->
-            val newDurationMs = duration.toDurationMs(_selectedUnitItem.value)
-
-            if (oldValue.pauseDurationMs == newDurationMs) return
-            oldValue.copy(pauseDurationMs = newDurationMs)
+    fun setDuration(text: String) {
+        _draft.update { draft ->
+            draft ?: return@update null
+            val durationMs = text.toLongOrNull().toDurationMs(draft.unit)
+            draft.copy(action = draft.action.copy(pauseDurationMs = durationMs), durationText = text)
         }
     }
 
     fun setTimeUnit(unit: TimeUnitDropDownItem) {
-        _selectedUnitItem.value = unit
+        _draft.update { draft ->
+            draft ?: return@update null
+            if (draft.unit == unit) return@update draft
+            val durationText = if (draft.action.pauseDurationMs > 0) {
+                unit.formatDuration(draft.action.pauseDurationMs)
+            } else draft.durationText
+            draft.copy(unit = unit, durationText = durationText)
+        }
     }
 
     fun saveLastConfig(context: Context) {
-        _editedDumbPause.value?.let { pause ->
+        getEditedDumbPause()?.let { pause ->
             context.getDumbConfigPreferences().edit {
                 putPauseDurationConfig(pause.pauseDurationMs)
             }
