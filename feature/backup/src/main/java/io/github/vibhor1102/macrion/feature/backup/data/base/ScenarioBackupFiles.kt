@@ -86,6 +86,9 @@ internal const val CONDITION_BACKUP_MATCH_REGEX =
 internal const val MACRION_CONDITION_BACKUP_MATCH_REGEX =
     """[0-9]+/$CONDITION_FILE_PREFIX-?[0-9]+\.macrion$CONDITION_BACKUP_EXTENSION"""
 
+internal const val MACRION_RAW_CONDITION_BACKUP_MATCH_REGEX =
+    """[0-9]+/$CONDITION_FILE_PREFIX-?[0-9]+\.macrion"""
+
 /**
  * Regex matching a legacy condition file into its folder in a backup archive.
  * Will match any file like "scenarioId/Condition_randomNumber".

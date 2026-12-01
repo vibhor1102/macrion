@@ -44,11 +44,65 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class BackupImportPreparationTests {
+    @Test fun nativeRoundTripRestoresOneRawFileSharedByTwoConditions() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("native-raw-image").toFile()
+        val path = "Condition_15"
+        val pixels = ByteArray(20 * 20 * 4) { it.toByte() }
+        val screenSize = Point(1080, 1920)
+        try {
+            val sourceImages = directory.resolve("source-images").apply { mkdir() }
+            sourceImages.resolve(path).writeBytes(pixels)
+            val archive = directory.resolve("legacy-image.zip")
+            BackupArchiveWriter(sourceImages, directory, context.contentResolver).write(
+                Uri.fromFile(archive),
+                BackupExportPlan(emptyList(), listOf(smartScenario(path, path)), BackupArchiveFormat.MACRION_NATIVE),
+                screenSize,
+                BackupProgress(
+                    onProgressChanged = { _, _ -> },
+                    onError = { fail("Unexpected export error: $it") },
+                    onCompleted = { _, _, _, _, _ -> },
+                ),
+            )
+            ZipFile(archive).use { zip ->
+                val images = zip.entries().asSequence().filter { it.name.contains("Condition_") }.toList()
+                assertEquals(listOf("1/$path.macrion"), images.map { it.name })
+                assertArrayEquals(pixels, zip.getInputStream(images.single()).use { it.readBytes() })
+            }
+
+            val appFiles = directory.resolve("app-files").apply { mkdir() }
+            val plan = BackupImportPreparer(directory, context.contentResolver).prepare(Uri.fromFile(archive))
+            try {
+                assertFalse(plan.issues.toString(), plan.requiresReview)
+                var restoredPaths = emptyList<String?>()
+                BackupArchiveRestorer(appFiles, ConditionImageWrites()) {}.restore(
+                    plan, screenSize,
+                    BackupProgress(
+                        onProgressChanged = { _, _ -> },
+                        onError = { fail("Unexpected restore error: $it") },
+                        onCompleted = { _, smartScenarios, failures, _, _ ->
+                            assertEquals(0, failures)
+                            restoredPaths = smartScenarios.single().events.single().conditions.map { it.path }
+                        },
+                    ),
+                )
+                assertEquals(listOf(path, path), restoredPaths)
+                assertEquals(listOf(path), appFiles.list().orEmpty().toList())
+                assertArrayEquals(pixels, appFiles.resolve(path).readBytes())
+            } finally {
+                plan.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun nativeExportLeavesTheDocumentUntouchedWhenASelectedScenarioDisappears() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val scenarioDao = mockk<ScenarioDao>()

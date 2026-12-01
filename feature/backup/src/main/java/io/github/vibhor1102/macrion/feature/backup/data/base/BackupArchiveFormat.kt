@@ -35,6 +35,11 @@ internal enum class BackupArchiveEntry(
         BackupEntryKind.CONDITION_IMAGE,
         MACRION_CONDITION_BACKUP_MATCH_REGEX.toRegex(),
     ),
+    NATIVE_RAW_IMAGE(
+        BackupArchiveFormat.MACRION_NATIVE,
+        BackupEntryKind.CONDITION_IMAGE,
+        MACRION_RAW_CONDITION_BACKUP_MATCH_REGEX.toRegex(),
+    ),
     KLICKR_SMART(
         BackupArchiveFormat.KLICKR_COMPATIBLE,
         BackupEntryKind.SMART_SCENARIO,
@@ -84,4 +89,4 @@ internal fun String.withMacrionSubExtension(): String {
 }
 
 internal fun String.withoutMacrionSubExtension(): String =
-    replace(Regex("\\.macrion(?=\\.[^./]+$)"), "")
+    replace(Regex("\\.macrion(?=\\.[^./]+$|$)"), "")
