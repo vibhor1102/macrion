@@ -30,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.R
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.overlays.di.OverlaysEntryPoint
@@ -64,14 +65,14 @@ abstract class ItemBriefMenu(
     @Suppress("ModifierFactoryExtensionFunction")
     protected open fun firstBriefItemModifier(): Modifier = Modifier
 
-    protected open fun onItemBriefClicked(index: Int, item: ItemBrief): Unit = Unit
+    protected open fun onItemBriefClicked(item: ItemBrief): Unit = Unit
     protected open fun onItemPositionCardClicked(index: Int, itemCount: Int): Unit = Unit
     /** Returns an undo operation when a handle move was accepted. */
     protected open fun onHandleMoved(move: BriefHandleMove): (() -> Boolean)? = null
     protected open fun onReorderClicked(): Unit = Unit
     protected open fun onMoveItemClicked(from: Int, to: Int) = Unit
     protected abstract fun onPlayItemClicked(index: Int)
-    protected abstract fun onDeleteItemClicked(index: Int)
+    protected abstract fun onDeleteItemClicked(item: ItemBrief)
 
     override fun onCreateOverlayView(): View {
         briefViewBinding = ItemBriefOverlayView.inflate(
@@ -96,8 +97,8 @@ abstract class ItemBriefMenu(
             setBriefItemsContent(
                 initialItemIndex = initialItemIndex,
                 itemContent = { item, orientation, onClick -> ItemBriefContent(item, orientation, onClick) },
-                onItemClicked = { index, item ->
-                    debounceUserInteraction { onItemBriefClicked(index, item) }
+                onItemClicked = { id ->
+                    debounceUserInteraction { openBriefItem(id) }
                 },
                 onFocusedItemChanged = { index ->
                     focusedItemIndex = index
@@ -110,10 +111,14 @@ abstract class ItemBriefMenu(
             setEmptyText(noItemText)
 
             setControlCallbacks(
-                onDelete = { debounceUserInteraction {
-                    showOrResetPanelTimer()
-                    onDeleteItemClicked(focusedItemIndex)
-                } },
+                onDelete = {
+                    getFocusedItemBrief()?.let { item ->
+                        debounceUserInteraction {
+                            showOrResetPanelTimer()
+                            onDeleteItemClicked(item)
+                        }
+                    }
+                },
                 onPosition = { debounceUserInteraction {
                     onItemPositionCardClicked(getFocusedItemIndex(), briefItems.size)
                 } },
@@ -169,6 +174,10 @@ abstract class ItemBriefMenu(
     protected fun getFocusedItemBrief(): ItemBrief? {
         if (briefItems.isEmpty()) return null
         return briefItems.getOrNull(getFocusedItemIndex().coerceIn(0, briefItems.lastIndex))
+    }
+
+    internal fun openBriefItem(id: Identifier) {
+        briefItems.firstOrNull { it.id == id }?.let(::onItemBriefClicked)
     }
 
     protected fun hidePanel(): Unit =

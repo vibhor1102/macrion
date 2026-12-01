@@ -290,13 +290,6 @@ class DumbScenarioBriefViewModel @Inject constructor(
     fun updateDumbActionsOrder(order: List<Identifier>) =
         dumbEditionRepository.reorderDumbActions(order)
 
-    fun deleteDumbAction(index: Int) {
-        val actions = dumbEditionRepository.editedDumbScenario.value?.dumbActions ?: return
-        if (index !in actions.indices) return
-
-        deleteDumbAction(actions[index])
-    }
-
     fun deleteDumbAction(action: DumbAction) {
         dumbEditionRepository.deleteDumbAction(action)
     }

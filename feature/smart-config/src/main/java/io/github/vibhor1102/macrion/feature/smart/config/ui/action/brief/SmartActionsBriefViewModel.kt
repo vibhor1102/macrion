@@ -317,12 +317,13 @@ class SmartActionsBriefViewModel @Inject constructor(
         current.reorderedByIds(order)?.let(editionRepository::updateActionsOrder)
     }
 
-    fun deleteAction(index: Int) {
-        val actions = editionRepository.editionState.getEditedEventActions<Action>()?.toMutableList() ?: return
-        if (index !in actions.indices) return
+    fun deleteAction(target: Action) {
+        val state = editionRepository.editionState
+        if (state.getEditedEvent()?.id != target.eventId) return
+        val action = state.getEditedEventActions<Action>()?.firstOrNull { it.id == target.id } ?: return
 
         editionRepository.apply {
-            startActionEdition(actions[index])
+            startActionEdition(action)
             deleteEditedAction()
         }
     }

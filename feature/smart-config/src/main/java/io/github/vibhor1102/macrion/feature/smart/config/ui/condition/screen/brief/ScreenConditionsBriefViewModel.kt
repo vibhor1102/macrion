@@ -71,6 +71,10 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 
+internal enum class ConditionDeletionResult {
+    DELETED, MISSING, REQUIRES_CONFIRMATION,
+}
+
 class ScreenConditionsBriefViewModel @Inject constructor(
     @ApplicationContext context: Context,
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
@@ -124,18 +128,21 @@ class ScreenConditionsBriefViewModel @Inject constructor(
         currentFocusItemIndex.value = index
     }
 
-    fun deleteScreenCondition(index: Int, force: Boolean = false): Boolean {
-        val conditions = editionRepository.editionState.getEditedEventConditions<ScreenCondition>()?.toMutableList() ?: return false
-        if (index !in conditions.indices) return false
+    internal fun deleteScreenCondition(target: ScreenCondition, force: Boolean = false): ConditionDeletionResult {
+        val state = editionRepository.editionState
+        val event = state.getEditedEvent() as? ScreenEvent
+        if (event?.id != target.eventId) return ConditionDeletionResult.MISSING
+        val condition = state.getEditedEventConditions<ScreenCondition>()?.firstOrNull { it.id == target.id }
+            ?: return ConditionDeletionResult.MISSING
 
-        editionRepository.startConditionEdition(conditions[index])
-        if (!force && editionRepository.editionState.isEditedConditionRequiredByAction()) {
+        editionRepository.startConditionEdition(condition)
+        if (!force && state.isEditedConditionRequiredByAction()) {
             editionRepository.stopConditionEdition()
-            return false
+            return ConditionDeletionResult.REQUIRES_CONFIRMATION
         }
 
         editionRepository.deleteEditedCondition()
-        return true
+        return ConditionDeletionResult.DELETED
     }
 
     fun getEditedScenario(): Scenario? = editionRepository.editionState.getScenario()

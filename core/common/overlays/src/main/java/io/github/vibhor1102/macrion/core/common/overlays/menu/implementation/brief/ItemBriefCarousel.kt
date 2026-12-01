@@ -82,7 +82,7 @@ internal fun BriefItemsCarousel(
     navigationRequest: CarouselNavigationRequest,
     emptyTextRes: Int,
     itemContent: @Composable (ItemBrief, Int, () -> Unit) -> Unit,
-    onItemClicked: (Int, ItemBrief) -> Unit,
+    onItemClicked: (Identifier) -> Unit,
     onFocusedItemChanged: (Int) -> Unit,
     firstItemModifier: Modifier,
     onScrollInProgressChanged: (Boolean) -> Unit,
@@ -252,7 +252,7 @@ internal fun BriefItemsCarousel(
                     isDeleting = isDeleting,
                     orientation = orientation,
                 ) {
-                    itemContent(brief, orientation) { if (!isDeleting) onItemClicked(page, brief) }
+                    itemContent(brief, orientation) { if (!isDeleting) onItemClicked(brief.id) }
                 }
             }
         } else {
@@ -275,7 +275,7 @@ internal fun BriefItemsCarousel(
                     isDeleting = isDeleting,
                     orientation = orientation,
                 ) {
-                    itemContent(brief, orientation) { if (!isDeleting) onItemClicked(page, brief) }
+                    itemContent(brief, orientation) { if (!isDeleting) onItemClicked(brief.id) }
                 }
             }
         }

@@ -180,6 +180,18 @@ class ItemBriefMenuFocusTest {
         assertEquals(listOf(1), menu.focusNotifications)
     }
 
+    @Test
+    fun cardClickResolvesTheLatestItemByIdAndSkipsRemovedItems() {
+        val menu = menu()
+        menu.update(listOf(a, b))
+        val edited = b.copy(data = "Edited while the carousel was animating")
+        menu.update(listOf(edited))
+        menu.openBriefItem(b.id)
+        menu.openBriefItem(a.id)
+
+        assertEquals(listOf(edited), menu.openedItems)
+    }
+
     private fun menu(initialIndex: Int = 0) = TestMenu(binding, initialIndex).apply {
         context = RuntimeEnvironment.getApplication()
     }
@@ -192,6 +204,7 @@ class ItemBriefMenuFocusTest {
         initialItemIndex = initialIndex,
     ) {
         val focusNotifications = mutableListOf<Int>()
+        val openedItems = mutableListOf<ItemBrief>()
         init { briefViewBinding = binding }
         fun update(items: List<ItemBrief>) = updateItemList(items)
         fun focusedIndex() = getFocusedItemIndex()
@@ -204,6 +217,7 @@ class ItemBriefMenuFocusTest {
         @Composable override fun ItemBriefContent(item: ItemBrief, orientation: Int, onClick: () -> Unit) = Unit
         override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup = error("No menu view needed")
         override fun onPlayItemClicked(index: Int) = Unit
-        override fun onDeleteItemClicked(index: Int) = Unit
+        override fun onDeleteItemClicked(item: ItemBrief) = Unit
+        override fun onItemBriefClicked(item: ItemBrief) { openedItems.add(item) }
     }
 }

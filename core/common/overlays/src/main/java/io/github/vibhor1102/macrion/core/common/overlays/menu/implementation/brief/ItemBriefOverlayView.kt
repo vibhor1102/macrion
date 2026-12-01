@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.R
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.ui.R as UiR
@@ -248,7 +249,7 @@ class ItemBriefOverlayView private constructor(
     private val instructionsTimerTrigger = mutableIntStateOf(0)
 
     private var briefItemContent: (@Composable (ItemBrief, Int, () -> Unit) -> Unit)? = null
-    private var onItemClicked: (Int, ItemBrief) -> Unit = { _, _ -> }
+    private var onItemClicked: (Identifier) -> Unit = {}
     private var onFocusedItemChanged: (Int) -> Unit = {}
     private var firstItemModifier by mutableStateOf<@Composable () -> Modifier>({ Modifier })
 
@@ -334,7 +335,7 @@ class ItemBriefOverlayView private constructor(
     fun setBriefItemsContent(
         initialItemIndex: Int,
         itemContent: @Composable (ItemBrief, Int, () -> Unit) -> Unit,
-        onItemClicked: (Int, ItemBrief) -> Unit,
+        onItemClicked: (Identifier) -> Unit,
         onFocusedItemChanged: (Int) -> Unit,
         firstItemModifier: @Composable () -> Modifier = { Modifier },
     ) {

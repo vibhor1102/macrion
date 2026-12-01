@@ -185,14 +185,15 @@ class ScreenConditionsBriefMenu(
         )
     }
 
-    override fun onItemBriefClicked(index: Int, item: ItemBrief) {
+    override fun onItemBriefClicked(item: ItemBrief) {
         showScreenConditionConfigDialog((item.data as UiScreenCondition).condition)
     }
 
-    override fun onDeleteItemClicked(index: Int) {
-        if (!viewModel.deleteScreenCondition(index)) {
+    override fun onDeleteItemClicked(item: ItemBrief) {
+        val condition = (item.data as UiScreenCondition).condition
+        if (viewModel.deleteScreenCondition(condition) == ConditionDeletionResult.REQUIRES_CONFIRMATION) {
             context.showDeleteConditionsWithAssociatedActionsDialog {
-                viewModel.deleteScreenCondition(index, force = true)
+                if (overlayManager.isCurrentOverlay(this)) viewModel.deleteScreenCondition(condition, force = true)
             }
         }
     }

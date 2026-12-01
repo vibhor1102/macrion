@@ -143,7 +143,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
     override fun firstBriefItemModifier(): Modifier =
         Modifier.tutorialAnchor(MonitoredViewType.ACTIONS_BRIEF_FIRST_ITEM)
 
-    override fun onItemBriefClicked(index: Int, item: ItemBrief) {
+    override fun onItemBriefClicked(item: ItemBrief) {
         showActionConfigDialog((item.data as UiAction).action)
     }
 
@@ -223,8 +223,8 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         )
     }
 
-    override fun onDeleteItemClicked(index: Int) {
-        viewModel.deleteAction(index)
+    override fun onDeleteItemClicked(item: ItemBrief) {
+        viewModel.deleteAction((item.data as UiAction).action)
     }
 
     override fun onHandleMoved(move: BriefHandleMove): (() -> Boolean)? =

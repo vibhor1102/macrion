@@ -165,7 +165,7 @@ class DumbEditionRepository @Inject constructor(
     }
 
     fun deleteDumbAction(dumbAction: DumbAction) {
-        val editedScenario = _editedDumbScenario.value ?: return
+        val editedScenario = _editedDumbScenario.value?.takeIf { it.id == dumbAction.scenarioId } ?: return
         val deleteIndex = editedScenario.dumbActions.indexOfFirst { it.id == dumbAction.id }
         if (deleteIndex < 0) return
 

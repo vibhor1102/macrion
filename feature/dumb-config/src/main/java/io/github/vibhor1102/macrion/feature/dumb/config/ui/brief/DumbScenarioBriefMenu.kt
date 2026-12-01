@@ -210,8 +210,8 @@ class DumbScenarioBriefMenu(
         )
     }
 
-    override fun onDeleteItemClicked(index: Int) {
-        viewModel.deleteDumbAction(index)
+    override fun onDeleteItemClicked(item: ItemBrief) {
+        viewModel.deleteDumbAction((item.data as DumbActionDetails).action)
     }
 
     override fun onHandleMoved(move: BriefHandleMove): (() -> Boolean)? =
@@ -241,7 +241,7 @@ class DumbScenarioBriefMenu(
         )
     }
 
-    override fun onItemBriefClicked(index: Int, item: ItemBrief) {
+    override fun onItemBriefClicked(item: ItemBrief) {
         showDumbActionEditionUiFlow((item.data as DumbActionDetails).action)
     }
 
