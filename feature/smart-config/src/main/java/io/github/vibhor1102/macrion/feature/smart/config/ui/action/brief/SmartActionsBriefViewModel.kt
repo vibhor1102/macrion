@@ -215,9 +215,9 @@ class SmartActionsBriefViewModel @Inject constructor(
             .copy(gestureCaptureStarted = true)
     }
 
-    fun endGestureCaptureState(context: Context, gesture: ItemBriefDescription) {
-        briefVisualizationState.value = briefVisualizationState.value.copy(gestureCaptureStarted = false)
-        val action = gesture.toAction(context) ?: return
+    fun endGestureCaptureState(context: Context, gesture: ItemBriefDescription?) {
+        cancelGestureCaptureState()
+        val action = gesture?.toAction(context) ?: return
         editionRepository.apply {
             startActionEdition(action)
             upsertEditedAction()

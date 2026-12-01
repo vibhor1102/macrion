@@ -292,8 +292,7 @@ class DumbScenarioBriefMenu(
         if (isGestureCaptureStarted()) return
 
         viewModel.startGestureCaptureState()
-        startGestureCapture { gesture, isFinished ->
-            if (gesture == null || !isFinished) return@startGestureCapture
+        startGestureCapture { gesture ->
             viewModel.endGestureCaptureState(context, gesture)
         }
     }

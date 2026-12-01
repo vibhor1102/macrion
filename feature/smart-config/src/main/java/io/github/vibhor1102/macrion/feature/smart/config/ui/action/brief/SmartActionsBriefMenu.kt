@@ -265,12 +265,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         if (isGestureCaptureStarted()) return
 
         viewModel.startGestureCaptureState()
-        startGestureCapture { gesture, isFinished ->
-            if (!isFinished) return@startGestureCapture
-            if (gesture == null) {
-                viewModel.cancelGestureCaptureState()
-                return@startGestureCapture
-            }
+        startGestureCapture { gesture ->
             viewModel.endGestureCaptureState(context, gesture)
         }
     }

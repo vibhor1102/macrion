@@ -125,8 +125,9 @@ class DumbScenarioBriefViewModel @Inject constructor(
             .copy(gestureCaptureStarted = true)
     }
 
-    fun endGestureCaptureState(context: Context, gesture: ItemBriefDescription) {
-        val action = gesture.toDumbAction(context) ?: return
+    fun endGestureCaptureState(context: Context, gesture: ItemBriefDescription?) {
+        cancelGestureCaptureState()
+        val action = gesture?.toDumbAction(context) ?: return
         dumbEditionRepository.addNewDumbAction(action)
     }
 

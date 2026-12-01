@@ -201,7 +201,7 @@ abstract class ItemBriefMenu(
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    protected fun startGestureCapture(onNewAction: (gesture: ItemBriefDescription?, isFinished: Boolean) -> Unit) {
+    protected fun startGestureCapture(onFinished: (ItemBriefDescription?) -> Unit) {
         briefViewBinding.setGestureRecording(true)
         briefViewBinding.showOrResetInstructionsTimer()
         briefViewBinding.viewBrief.setDescription(null)
@@ -211,18 +211,16 @@ abstract class ItemBriefMenu(
 
             var isCaptureStarted = false
             gestureCaptureListener = { gesture, isFinished ->
-                if (gesture != null && !isCaptureStarted){
+                if (gesture != null && !isCaptureStarted) {
                     isCaptureStarted = true
                     briefViewBinding.hideInstructions()
                 }
-                briefViewBinding.viewBrief.setDescription(
-                    newDescription = gesture?.toActionDescription(),
-                    animate = isFinished,
-                )
+                val description = gesture?.toActionDescription()
+                briefViewBinding.viewBrief.setDescription(description, animate = isFinished)
 
                 if (isFinished) {
                     stopGestureCapture()
-                    onNewAction(gesture?.toActionDescription(), true)
+                    onFinished(description)
                 }
             }
         }
