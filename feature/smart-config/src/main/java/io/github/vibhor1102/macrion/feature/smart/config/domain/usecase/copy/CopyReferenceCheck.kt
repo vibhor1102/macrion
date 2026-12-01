@@ -3,12 +3,14 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.text.findCounterReferences
+import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Notification
 import io.github.vibhor1102.macrion.core.domain.model.action.SetText
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
+import io.github.vibhor1102.macrion.core.domain.model.action.hasDetectableCondition
 import io.github.vibhor1102.macrion.core.domain.model.action.positionCounterNames
 import io.github.vibhor1102.macrion.core.domain.model.action.referencedPositionConditions
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
@@ -16,6 +18,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionState
 
 internal sealed interface UnresolvedActionReference {
@@ -48,10 +51,22 @@ internal class CopyReferenceCheck(editionState: IEditionState, eventsToCopy: Lis
                 if (!hasCounter(name)) yield(UnresolvedActionReference.Counter(name))
             }
             action.referencedPositionConditions().distinct().forEach { conditionId ->
-                val conditions = events[action.eventId]?.conditions.orEmpty()
-                if (conditions.none { it.id == conditionId }) yield(UnresolvedActionReference.Position(conditionId))
+                val event = events[action.eventId] as? ScreenEvent
+                if (!action.canUsePositionReference(event, conditionId)) {
+                    yield(UnresolvedActionReference.Position(conditionId))
+                }
             }
         }
+    }
+}
+
+private fun Action.canUsePositionReference(event: ScreenEvent?, conditionId: Identifier): Boolean {
+    if (event == null) return false
+    // OR clicks use the first matched condition. A stored ID must still belong to their event.
+    return if (this is ChangeCounter || event.conditionOperator == AND) {
+        event.hasDetectableCondition(conditionId)
+    } else {
+        event.conditions.any { it.id == conditionId }
     }
 }
 

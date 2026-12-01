@@ -18,6 +18,8 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.re
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.AND
+import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
@@ -31,6 +33,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
+import io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinate
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -406,6 +409,35 @@ class GetActionMissingReferencesUseCaseTest {
 
     private suspend fun references(action: Action, eventsToCopy: List<Event> = emptyList()) =
         useCase(listOf(action), eventsToCopy).single()
+
+    @Test
+    fun `a condition checking for absence cannot supply a required position`() = runTest {
+        val conditionId = Identifier(databaseId = 100L)
+        val condition = mockk<ScreenCondition> {
+            every { id } returns conditionId
+            every { shouldBeDetected } returns false
+        }
+        val andEvent = ScreenEvent(
+            id = EVENT_ID, scenarioId = OTHER_EVENT_ID, name = "Event", conditionOperator = AND,
+            conditions = listOf(condition), priority = 0, keepDetecting = false, cooldownMs = 0,
+        )
+        val orEvent = andEvent.copy(conditionOperator = OR)
+        val click = mockk<Click>(relaxed = true) {
+            every { eventId } returns EVENT_ID
+            every { positionType } returns Click.PositionType.ON_DETECTED_CONDITION
+            every { clickOnConditionId } returns conditionId
+        }
+        val counter = changeCounter(
+            COUNTER_NAME, CounterOperationValue.ConditionPosition(conditionId, ConditionCoordinate.CENTER_X),
+        )
+        every { mockEditionState.getCounter(COUNTER_NAME) } returns mockk<Counter>()
+        coEvery { mockSmartRepository.getConditionName(conditionId) } returns CONDITION_NAME
+        val missing = listOf(MissingCopyReference.ScreenConditionReference(CONDITION_NAME, conditionId))
+
+        assertEquals(missing, references(click, listOf(andEvent)).missingReferences)
+        assertEquals(emptyList<MissingCopyReference>(), references(click, listOf(orEvent)).missingReferences)
+        assertEquals(missing, references(counter, listOf(orEvent)).missingReferences)
+    }
 
     private fun assertActionItem(result: ItemWithMissingReferences.ActionItem, expectedMissingCount: Int) {
         assertEquals(expectedMissingCount, result.missingReferences.size)

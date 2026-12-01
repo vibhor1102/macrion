@@ -59,7 +59,7 @@ The Smart editor keeps one active event draft. Reopening that event keeps the dr
 
 Replacing a counter updates the affected events in the scenario draft, keeping their folder placement and execution order. Copy repair uses the same counter reference rules. Counter, condition-position, and event-target repairs resolve the latest action or condition by ID, and the review checks references against its current draft. [Counter reference replacement](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/counter/CounterReferenceReplacement.kt) · [Copy action repair](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/copy/references/CopyActionRepair.kt)
 
-The check that opens Smart copy review and the review itself use the same reference rules. The check looks up the draft event and any other events being copied with it. The review then resolves display names for missing items. [Copy reference check](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/copy/CopyReferenceCheck.kt)
+The check that opens Smart copy review and the review itself use the same reference rules. The check looks up the draft event and any other events being copied with it. A fixed position reference needs a condition that can detect a match. The review then resolves display names for items that need repair. [Copy reference check](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/copy/CopyReferenceCheck.kt)
 
 ## Image storage and backups
 

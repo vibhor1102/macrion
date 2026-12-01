@@ -2,6 +2,11 @@ package io.github.vibhor1102.macrion.core.domain.model.action
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+
+/** A condition must be configured to detect a match to supply screen coordinates. */
+fun ScreenEvent.hasDetectableCondition(conditionId: Identifier?): Boolean =
+    conditions.any { it.id == conditionId && it.shouldBeDetected }
 
 fun Action.positionCounterNames(): List<String> = when (this) {
     is Click -> positionCounters?.names().orEmpty()

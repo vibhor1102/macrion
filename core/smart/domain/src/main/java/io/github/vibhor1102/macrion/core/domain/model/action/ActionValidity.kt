@@ -30,13 +30,11 @@ fun Action.isValidForEvent(event: Event?): Boolean {
         is Click -> when (event) {
             is TriggerEvent -> positionType == Click.PositionType.USER_SELECTED && clickOnConditionId == null
             is ScreenEvent -> positionType != Click.PositionType.ON_DETECTED_CONDITION ||
-                event.conditionOperator != AND || event.conditions.any {
-                    it.id == clickOnConditionId && it.shouldBeDetected
-                }
+                event.conditionOperator != AND || event.hasDetectableCondition(clickOnConditionId)
             else -> true
         }
         is ChangeCounter -> (operationValue as? CounterOperationValue.ConditionPosition)
-            ?.let { operand -> event is ScreenEvent && event.conditions.any { it.id == operand.conditionId && it.shouldBeDetected } } ?: true
+            ?.let { operand -> event is ScreenEvent && event.hasDetectableCondition(operand.conditionId) } ?: true
         is SplitAction -> subActions.all { it.isValidForEvent(event) }
         else -> true
     }
