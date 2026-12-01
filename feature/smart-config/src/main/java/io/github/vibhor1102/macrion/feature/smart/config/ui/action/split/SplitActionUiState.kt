@@ -8,7 +8,6 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.split
 
-import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
@@ -16,10 +15,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.conditi
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.click.ClickPositionUiState
 
 data class SubActionItemUiState(
-    val index: Int,
     val name: String,
-    val details: String,
-    @DrawableRes val icon: Int,
     val isComplete: Boolean,
     val action: Action,
     val clickPositionState: ClickPositionUiState? = null,
@@ -30,9 +26,7 @@ data class SplitActionUiState(
     val name: String,
     val nameError: Boolean,
     val canBeSaved: Boolean,
-    val hasUnsavedModifications: Boolean,
     val subActions: List<SubActionItemUiState>,
-    val durationMs: Long,
     val canDeleteSubAction: Boolean,
     val canUnsplit: Boolean,
     val event: Event?,

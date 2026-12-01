@@ -32,6 +32,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.dp
 
+import io.github.vibhor1102.macrion.core.base.gesture.combinedStrokeEndTime
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.ui.R
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
@@ -144,14 +145,7 @@ fun ItemBriefCanvas(
 
     val simultaneousTime = remember { Animatable(-1f) }
     LaunchedEffect(animationDescription, animateTouchLocations) {
-        val children = (animationDescription as? SplitDescription)?.subDescriptions.orEmpty()
-        val endTime = children.maxOfOrNull { child ->
-            when (child) {
-                is SwipeDescription -> child.startOffsetMs + child.swipeDurationMs
-                is ClickDescription -> child.startOffsetMs + child.pressDurationMs
-                else -> 0L
-            }
-        } ?: 0L
+        val endTime = (animationDescription as? SplitDescription)?.animationEndMs() ?: 0L
         if (!animateTouchLocations || endTime <= 0L) {
             simultaneousTime.snapTo(-1f)
             return@LaunchedEffect
@@ -160,7 +154,7 @@ fun ItemBriefCanvas(
             simultaneousTime.snapTo(-1f)
             delay(250)
             simultaneousTime.snapTo(0f)
-            simultaneousTime.animateTo(endTime.toFloat(), tween(endTime.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), easing = LinearEasing))
+            simultaneousTime.animateTo(endTime.toFloat(), tween(endTime.toInt(), easing = LinearEasing))
             delay(500)
         }
     }
@@ -381,5 +375,14 @@ fun ItemBriefCanvas(
 }
 
 /** Compose durations use Int milliseconds, while action durations use Long milliseconds. */
+internal fun SplitDescription.animationEndMs(): Long =
+    subDescriptions.mapNotNull { child ->
+        when (child) {
+            is SwipeDescription -> combinedStrokeEndTime(child.swipeDurationMs, child.startOffsetMs)
+            is ClickDescription -> combinedStrokeEndTime(child.pressDurationMs, child.startOffsetMs)
+            else -> null
+        }
+    }.maxOrNull() ?: 0L
+
 internal fun Long.toPreviewAnimationDuration(minimumMillis: Int): Int =
     coerceIn(minimumMillis.toLong(), Int.MAX_VALUE.toLong()).toInt()

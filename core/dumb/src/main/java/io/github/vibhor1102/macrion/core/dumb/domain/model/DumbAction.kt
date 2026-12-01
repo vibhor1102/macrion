@@ -96,13 +96,16 @@ sealed class DumbAction : Identifiable {
     ) : DumbAction(), RepeatableWithDelay {
 
         override fun isValid(): Boolean =
-            name.isNotBlank() && subActions.size in 2..MAX_TOUCH_STROKES && subActions.all {
-                it.isValid() && when (it) {
-                    is DumbClick -> isCombinedTouchTimingValid(it.pressDurationMs, it.waitBeforeMs, it.waitAfterMs)
-                    is DumbSwipe -> isCombinedTouchTimingValid(it.swipeDurationMs, it.waitBeforeMs, it.waitAfterMs)
-                    else -> false
-                }
-            } && (waitBeforeMs ?: 0L) >= 0L && (waitAfterMs ?: 0L) >= 0L && isRepeatCountValid() && isRepeatDelayValid()
+            name.isNotBlank() && subActions.size in 2..MAX_TOUCH_STROKES && subActions.all(::isValidStroke) &&
+                (waitBeforeMs ?: 0L) >= 0L && (waitAfterMs ?: 0L) >= 0L && isRepeatCountValid() && isRepeatDelayValid()
+
+        companion object {
+            fun isValidStroke(action: DumbAction): Boolean = action.isValid() && when (action) {
+                is DumbClick -> isCombinedTouchTimingValid(action.pressDurationMs, action.waitBeforeMs, action.waitAfterMs)
+                is DumbSwipe -> isCombinedTouchTimingValid(action.swipeDurationMs, action.waitBeforeMs, action.waitAfterMs)
+                else -> false
+            }
+        }
     }
 
     data class DumbPause(

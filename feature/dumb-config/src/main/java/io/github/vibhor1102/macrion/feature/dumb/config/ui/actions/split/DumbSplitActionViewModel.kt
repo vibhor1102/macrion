@@ -16,7 +16,6 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
-import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
 import io.github.vibhor1102.macrion.feature.dumb.config.data.getDumbConfigPreferences
@@ -166,70 +165,13 @@ class DumbSplitActionViewModel @Inject constructor(
     }
 
     private fun DumbAction.DumbSplitAction.toUiState(context: Context): DumbSplitActionUiState {
-        val items = subActions.mapIndexed { index, subAction ->
-            when (subAction) {
-                is DumbAction.DumbSwipe -> {
-                    val hasPos = subAction.fromPosition.x >= 0 && subAction.fromPosition.y >= 0 &&
-                        subAction.toPosition.x >= 0 && subAction.toPosition.y >= 0
-                    val details = if (hasPos) {
-                        val base = context.getString(
-                            R.string.item_desc_dumb_swipe_details,
-                            formatDuration(subAction.swipeDurationMs),
-                            subAction.fromPosition.x,
-                            subAction.fromPosition.y,
-                            subAction.toPosition.x,
-                            subAction.toPosition.y,
-                        )
-                        val delays = subAction.delaysSummary()
-                        if (delays.isNotEmpty()) "$base ($delays)" else base
-                    } else {
-                        context.getString(R.string.split_action_position_not_set)
-                    }
-                    DumbSubActionItemUiState(
-                        index = index,
-                        name = subAction.name.ifBlank { "${context.getString(R.string.item_title_dumb_swipe)} ${index + 1}" },
-                        details = details,
-                        icon = R.drawable.ic_swipe,
-                        isComplete = subAction.isValid() && io.github.vibhor1102.macrion.core.base.gesture.isCombinedTouchTimingValid(
-                            subAction.swipeDurationMs, subAction.waitBeforeMs, subAction.waitAfterMs),
-                        action = subAction,
-                    )
-                }
-                is DumbAction.DumbClick -> {
-                    val hasPos = subAction.position.x >= 0 && subAction.position.y >= 0
-                    val details = if (hasPos) {
-                        val base = context.getString(
-                            R.string.item_desc_dumb_click_details,
-                            formatDuration(subAction.pressDurationMs),
-                            subAction.position.x,
-                            subAction.position.y,
-                        )
-                        val delays = subAction.delaysSummary()
-                        if (delays.isNotEmpty()) "$base ($delays)" else base
-                    } else {
-                        context.getString(R.string.split_action_position_not_set)
-                    }
-                    DumbSubActionItemUiState(
-                        index = index,
-                        name = subAction.name.ifBlank { "${context.getString(R.string.item_title_dumb_click)} ${index + 1}" },
-                        details = details,
-                        icon = R.drawable.ic_click,
-                        isComplete = subAction.isValid() && io.github.vibhor1102.macrion.core.base.gesture.isCombinedTouchTimingValid(
-                            subAction.pressDurationMs, subAction.waitBeforeMs, subAction.waitAfterMs),
-                        action = subAction,
-                    )
-                }
-                else -> {
-                    DumbSubActionItemUiState(
-                        index = index,
-                        name = subAction.name.orEmpty().ifBlank { "Action ${index + 1}" },
-                        details = "",
-                        icon = R.drawable.ic_swipe,
-                        isComplete = subAction.isValid(),
-                        action = subAction,
-                    )
-                }
+        val items = subActions.mapIndexed { index, stroke ->
+            val name = when (stroke) {
+                is DumbAction.DumbClick -> stroke.name.ifBlank { "${context.getString(R.string.item_title_dumb_click)} ${index + 1}" }
+                is DumbAction.DumbSwipe -> stroke.name.ifBlank { "${context.getString(R.string.item_title_dumb_swipe)} ${index + 1}" }
+                else -> stroke.name.orEmpty().ifBlank { "Action ${index + 1}" }
             }
+            DumbSubActionItemUiState(name, DumbAction.DumbSplitAction.isValidStroke(stroke), stroke)
         }
 
         return DumbSplitActionUiState(
@@ -245,35 +187,8 @@ class DumbSplitActionViewModel @Inject constructor(
             waitAfter = waitAfterMs?.toString().orEmpty(),
             canBeSaved = isValid(),
             subActions = items,
-            durationMs = subActions.maxOfOrNull { child ->
-                when (child) {
-                    is DumbAction.DumbClick -> (child.waitBeforeMs ?: 0L) + child.pressDurationMs + (child.waitAfterMs ?: 0L)
-                    is DumbAction.DumbSwipe -> (child.waitBeforeMs ?: 0L) + child.swipeDurationMs + (child.waitAfterMs ?: 0L)
-                    else -> 0L
-                }
-            } ?: 0L,
             canDeleteSubAction = subActions.size > 2,
             canUnsplit = dumbEditionRepository.editedDumbScenario.value?.dumbActions?.any { it.id == id } == true,
         )
-    }
-
-    private fun DumbAction.DumbSwipe.delaysSummary(): String = buildString {
-        val wb = waitBeforeMs
-        val wa = waitAfterMs
-        if (wb != null && wb > 0) append("Wait before: ${wb}ms")
-        if (wa != null && wa > 0) {
-            if (isNotEmpty()) append(" • ")
-            append("Wait after: ${wa}ms")
-        }
-    }
-
-    private fun DumbAction.DumbClick.delaysSummary(): String = buildString {
-        val wb = waitBeforeMs
-        val wa = waitAfterMs
-        if (wb != null && wb > 0) append("Wait before: ${wb}ms")
-        if (wa != null && wa > 0) {
-            if (isNotEmpty()) append(" • ")
-            append("Wait after: ${wa}ms")
-        }
     }
 }

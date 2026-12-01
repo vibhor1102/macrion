@@ -8,15 +8,11 @@
  */
 package io.github.vibhor1102.macrion.feature.dumb.config.ui.actions.split
 
-import androidx.annotation.DrawableRes
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 
 data class DumbSubActionItemUiState(
-    val index: Int,
     val name: String,
-    val details: String,
-    @DrawableRes val icon: Int,
     val isComplete: Boolean,
     val action: DumbAction,
 )
@@ -34,7 +30,6 @@ data class DumbSplitActionUiState(
     val waitAfter: String,
     val canBeSaved: Boolean,
     val subActions: List<DumbSubActionItemUiState>,
-    val durationMs: Long,
     val canDeleteSubAction: Boolean,
     val canUnsplit: Boolean,
 )

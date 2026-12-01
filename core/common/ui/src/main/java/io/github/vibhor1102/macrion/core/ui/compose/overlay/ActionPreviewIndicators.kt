@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import io.github.vibhor1102.macrion.core.base.gesture.combinedStrokeEndTime
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ClickDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ActionCarouselDescription
@@ -48,7 +49,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 internal fun childProgress(timeMs: Float, startMs: Long, durationMs: Long): Float? {
-    if (durationMs <= 0L || timeMs < startMs || timeMs >= startMs + durationMs) return null
+    val endMs = combinedStrokeEndTime(durationMs, startMs) ?: return null
+    if (timeMs < startMs || timeMs >= endMs) return null
     return ((timeMs - startMs) / durationMs).coerceIn(0f, 1f)
 }
 

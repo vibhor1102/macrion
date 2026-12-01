@@ -21,7 +21,6 @@ import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
 import io.github.vibhor1102.macrion.core.domain.model.action.isValidMultiTouchChildForEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
-import io.github.vibhor1102.macrion.core.ui.R as UiR
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.click.buildClickPositionUiState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
@@ -67,7 +66,6 @@ class SplitActionViewModel @Inject constructor(
         val split = actionState.value as? SplitAction ?: return@combine null
         split.toUiState(
             context = context,
-            hasUnsavedModifications = actionState.hasChanged,
             canBeSaved = actionState.canBeSaved,
             event = eventState.value,
             availableConditions = conditionsState.value.orEmpty().filter { it.shouldBeDetected }
@@ -180,74 +178,24 @@ class SplitActionViewModel @Inject constructor(
 
     private suspend fun SplitAction.toUiState(
         context: Context,
-        hasUnsavedModifications: Boolean,
         canBeSaved: Boolean,
         event: Event?,
         availableConditions: List<UiScreenCondition>,
     ): SplitActionUiState {
-        val items = subActions.mapIndexed { index, subAction ->
-            when (subAction) {
-                is Swipe -> {
-                    val hasPos = subAction.from != null && subAction.to != null
-                    val details = if (subAction.fromCounters != null || subAction.toCounters != null) {
-                        context.getString(R.string.coordinate_counters_title)
-                    } else if (hasPos) {
-                        val base = context.getString(
-                            R.string.field_swipe_positions_desc,
-                            subAction.from!!.x,
-                            subAction.from!!.y,
-                            subAction.to!!.x,
-                            subAction.to!!.y,
-                        ) + " • ${subAction.swipeDuration ?: 0}ms"
-                        val delays = subAction.delaysSummary()
-                        if (delays.isNotEmpty()) "$base ($delays)" else base
-                    } else {
-                        context.getString(R.string.split_action_stroke_not_configured)
-                    }
-                    SubActionItemUiState(
-                        index = index,
-                        name = subAction.name ?: "${context.getString(R.string.item_swipe_title)} ${index + 1}",
-                        details = details,
-                        icon = UiR.drawable.ic_swipe,
-                        isComplete = subAction.isValidMultiTouchChildForEvent(event),
-                        action = subAction,
-                    )
-                }
-                is Click -> {
-                    val hasPos = subAction.position != null || subAction.positionType == Click.PositionType.ON_DETECTED_CONDITION
-                    val details = if (subAction.positionCounters != null) {
-                        context.getString(R.string.coordinate_counters_title)
-                    } else if (hasPos) {
-                        val base = if (subAction.positionType == Click.PositionType.ON_DETECTED_CONDITION)
-                            context.getString(R.string.split_action_detected_position)
-                        else "(${subAction.position!!.x}, ${subAction.position!!.y}) • ${subAction.pressDuration ?: 0}ms"
-                        val delays = subAction.delaysSummary()
-                        if (delays.isNotEmpty()) "$base ($delays)" else base
-                    } else {
-                        context.getString(R.string.split_action_stroke_not_configured)
-                    }
-                    SubActionItemUiState(
-                        index = index,
-                        name = subAction.name ?: "${context.getString(R.string.item_click_title)} ${index + 1}",
-                        details = details,
-                        icon = UiR.drawable.ic_click,
-                        isComplete = subAction.isValidMultiTouchChildForEvent(event),
-                        action = subAction,
-                        clickPositionState = event?.let { buildClickPositionUiState(context, it,
-                            subAction, availableConditions, bitmapRepository) },
-                    )
-                }
-                else -> {
-                    SubActionItemUiState(
-                        index = index,
-                        name = subAction.name ?: "Action ${index + 1}",
-                        details = "",
-                        icon = UiR.drawable.ic_swipe,
-                        isComplete = subAction.isValidMultiTouchChildForEvent(event),
-                        action = subAction,
-                    )
-                }
+        val items = subActions.mapIndexed { index, stroke ->
+            val name = when (stroke) {
+                is Click -> stroke.name ?: "${context.getString(R.string.item_click_title)} ${index + 1}"
+                is Swipe -> stroke.name ?: "${context.getString(R.string.item_swipe_title)} ${index + 1}"
+                else -> stroke.name ?: "Action ${index + 1}"
             }
+            SubActionItemUiState(
+                name = name,
+                isComplete = stroke.isValidMultiTouchChildForEvent(event),
+                action = stroke,
+                clickPositionState = if (stroke is Click && event != null) {
+                    buildClickPositionUiState(context, event, stroke, availableConditions, bitmapRepository)
+                } else null,
+            )
         }
 
         return SplitActionUiState(
@@ -255,39 +203,11 @@ class SplitActionViewModel @Inject constructor(
             name = name.orEmpty(),
             nameError = name.isNullOrBlank(),
             canBeSaved = canBeSaved,
-            hasUnsavedModifications = hasUnsavedModifications,
             subActions = items,
-            durationMs = subActions.maxOfOrNull { child ->
-                when (child) {
-                    is Click -> (child.waitBeforeMs ?: 0L) + (child.pressDuration ?: 0L) + (child.waitAfterMs ?: 0L)
-                    is Swipe -> (child.waitBeforeMs ?: 0L) + (child.swipeDuration ?: 0L) + (child.waitAfterMs ?: 0L)
-                    else -> 0L
-                }
-            } ?: 0L,
             canDeleteSubAction = subActions.size > 2,
             canUnsplit = editionRepository.editionState.getEditedEventActions<Action>()?.any { it.id == id } == true,
             event = event,
             availableConditions = availableConditions,
         )
-    }
-
-    private fun Swipe.delaysSummary(): String = buildString {
-        val wb = waitBeforeMs
-        val wa = waitAfterMs
-        if (wb != null && wb > 0) append("Wait before: ${wb}ms")
-        if (wa != null && wa > 0) {
-            if (isNotEmpty()) append(" • ")
-            append("Wait after: ${wa}ms")
-        }
-    }
-
-    private fun Click.delaysSummary(): String = buildString {
-        val wb = waitBeforeMs
-        val wa = waitAfterMs
-        if (wb != null && wb > 0) append("Wait before: ${wb}ms")
-        if (wa != null && wa > 0) {
-            if (isNotEmpty()) append(" • ")
-            append("Wait after: ${wa}ms")
-        }
     }
 }
