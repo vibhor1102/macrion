@@ -9,7 +9,6 @@ import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.processing.domain.EventType
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfigurationLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugReportLocalDataSource
@@ -70,8 +69,8 @@ class DebugEngineTests {
         val engine = engine(StandardTestDispatcher(testScheduler), dataSource, config)
 
         engine.onSessionStarted(Scenario(Identifier(databaseId = 1), "First", 600), emptyList(), true, true, emptyList())
-        engine.onEventsListProcessingStarted(EventType.Screen)
-        engine.onEventsProcessingCompleted(EventType.Screen)
+        engine.onFrameProcessingStarted()
+        engine.onFrameProcessingCompleted()
         engine.onSessionEnded()
         runCurrent()
         assertTrue(firstWriteReached.isCompleted)
@@ -79,8 +78,8 @@ class DebugEngineTests {
         try {
             engine.onSessionStarted(Scenario(Identifier(databaseId = 2), "Second", 600), emptyList(), true, true, emptyList())
             repeat(2) {
-                engine.onEventsListProcessingStarted(EventType.Screen)
-                engine.onEventsProcessingCompleted(EventType.Screen)
+                engine.onFrameProcessingStarted()
+                engine.onFrameProcessingCompleted()
             }
             runCurrent()
             coVerify(exactly = 1) { dataSource.startReportWrite() }
@@ -170,7 +169,7 @@ class DebugEngineTests {
         val result = ProcessedConditionResult.Screen(true, true, condition, 100.0, null, null)
 
         engine.onSessionStarted(scenario, emptyList(), true, true, listOf(condition))
-        engine.onEventsListProcessingStarted(EventType.Screen)
+        engine.onFrameProcessingStarted()
         engine.onEventProcessingStarted(event)
         engine.onScreenConditionProcessingStarted()
         ShadowSystemClock.advanceBy(Duration.ofMillis(23))
@@ -181,7 +180,7 @@ class DebugEngineTests {
         engine.onEventProcessingStarted(event)
         ShadowSystemClock.advanceBy(Duration.ofMillis(31))
         engine.onEventProcessingCompleted(event, fulfilled = false, emptyList())
-        engine.onEventsProcessingCompleted(EventType.Screen)
+        engine.onFrameProcessingCompleted()
         ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
         runCurrent()
 
@@ -196,7 +195,9 @@ class DebugEngineTests {
 
         engine.onSessionEnded()
         runCurrent()
-        assertEquals(54L, reports.single().averageFrameProcessingDuration.inWholeMilliseconds)
+        val report = reports.single()
+        assertEquals(1L, report.frameCount)
+        assertEquals(54L, report.averageFrameProcessingDuration.inWholeMilliseconds)
     }
 
     @Test

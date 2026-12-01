@@ -47,8 +47,8 @@ interface SmartProcessingListener {
     ) = Unit
 
 
-    /** The processing of the [ScreenEvent] list on a new screen frame has begun. */
-    fun onEventsListProcessingStarted(eventType: EventType) = Unit
+    /** Processing has begun for one captured frame, including its trigger and screen events. */
+    fun onFrameProcessingStarted() = Unit
 
     /** The processing of an [Event] on the current screen frame has begun. */
     fun onEventProcessingStarted(event: Event) = Unit
@@ -74,8 +74,8 @@ interface SmartProcessingListener {
         timing: EventOccurrenceTiming? = null,
     ) = Unit
 
-    /** The processing of the [Event] list on a new screen frame is complete. */
-    fun onEventsProcessingCompleted(eventType: EventType) = Unit
+    /** Processing has finished for the current frame. */
+    fun onFrameProcessingCompleted() = Unit
 
     /**
      * The processing of the [Event] list has been cancelled.
@@ -120,8 +120,3 @@ data class EventOccurrenceTiming(
     val detectedAtNs: Long,
     val actionsCompletedAtNs: Long,
 )
-
-enum class EventType {
-    Screen,
-    Trigger
-}

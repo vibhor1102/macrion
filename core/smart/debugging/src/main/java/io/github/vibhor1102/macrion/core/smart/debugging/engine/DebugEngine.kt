@@ -30,7 +30,6 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.processing.domain.EventType
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfigurationLocalDataSource
@@ -176,7 +175,7 @@ internal class DebugEngine @Inject constructor(
     }
 
     // Processing started on current frame
-    override fun onEventsListProcessingStarted(eventType: EventType) {
+    override fun onFrameProcessingStarted() {
         if (!isReportEnabled) return
         val startedAtMs = SystemClock.elapsedRealtime()
         record {
@@ -258,7 +257,7 @@ internal class DebugEngine @Inject constructor(
     }
 
     // Processing ended on current frame
-    override fun onEventsProcessingCompleted(eventType: EventType) {
+    override fun onFrameProcessingCompleted() {
         if (!isReportEnabled) return
         val completedAtMs = SystemClock.elapsedRealtime()
         record {
@@ -268,11 +267,9 @@ internal class DebugEngine @Inject constructor(
 
     override fun onEventsProcessingCancelled() {
         val writeReport = isReportEnabled
-        val completedAtMs = SystemClock.elapsedRealtime()
         record {
             _lastEventProcessed.value = null
             if (writeReport) {
-                overviewRecorder.onFrameProcessingStopped(completedAtMs)
                 screenConditionOccurrenceRecorder.reset()
                 eventOccurrencesRecorder.reset()
             }

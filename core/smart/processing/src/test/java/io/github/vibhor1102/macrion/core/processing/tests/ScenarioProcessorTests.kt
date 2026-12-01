@@ -247,6 +247,27 @@ class ScenarioProcessorTests {
     }
 
     @Test
+    fun triggerAndScreenEventsAreReportedAsOneFrame() = runTest {
+        val screenEvent = newEvent(id = 2)
+        val triggerEvent = TriggerEvent(
+            id = Identifier(databaseId = 3),
+            scenarioId = screenEvent.scenarioId,
+            name = "Trigger",
+            conditionOperator = AND,
+        )
+        scenarioProcessor = createNewScenarioProcessor(listOf(screenEvent), listOf(triggerEvent))
+
+        scenarioProcessor.process(mockScreenBitmap)
+
+        val callbacks = Mockito.inOrder(mockProgressListener, mockImageDetector)
+        callbacks.verify(mockProgressListener).onFrameProcessingStarted()
+        callbacks.verify(mockImageDetector).setScreenBitmap(mockScreenBitmap, "")
+        callbacks.verify(mockProgressListener).onFrameProcessingCompleted()
+        verify(mockProgressListener, times(1)).onFrameProcessingStarted()
+        verify(mockProgressListener, times(1)).onFrameProcessingCompleted()
+    }
+
+    @Test
     fun noConditions_withActions() = runTest {
         val event = newEvent(
             conditions = emptyList(),

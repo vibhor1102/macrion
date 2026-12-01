@@ -29,7 +29,6 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.processing.data.processor.state.ProcessingState
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
-import io.github.vibhor1102.macrion.core.processing.domain.EventType
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import io.github.vibhor1102.macrion.core.processing.domain.EventOccurrenceTiming
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
@@ -105,42 +104,23 @@ internal class ScenarioProcessor(
         processingState.clearScreenConditionResults()
     }
 
-    /**
-     * Find an event with the conditions fulfilled on the current image.
-     *
-     * @param screenFrame the bitmap containing the current screen display.
-     *
-     * @return the first Event with all conditions fulfilled, or null if none has been found.
-     */
+    /** Evaluate trigger and screen events for one captured frame. */
     suspend fun process(screenFrame: Bitmap) {
-        // No more events enabled, there is nothing more to do. Stop the detection.
         if (processingState.areAllEventsDisabled()) {
             onStopRequested()
             return
         }
 
-        processingState.snapshotPendingBroadcasts()
-
-        // Handle all trigger events enabled during previous processing
-        if (!processingState.areAllTriggerEventsDisabled()) {
-            progressListener?.onEventsListProcessingStarted(EventType.Trigger)
-            processTriggerEvents()
-            progressListener?.onEventsProcessingCompleted(EventType.Trigger)
+        progressListener?.onFrameProcessingStarted()
+        try {
+            processingState.snapshotPendingBroadcasts()
+            if (!processingState.areAllTriggerEventsDisabled()) processTriggerEvents()
+            if (canDispatchGesture?.invoke() == false) return
+            if (!processingState.areAllScreenEventsDisabled()) processScreenEvents(screenFrame)
+            actionExecutor.onScenarioLoopFinished()
+        } finally {
+            progressListener?.onFrameProcessingCompleted()
         }
-
-        if (canDispatchGesture?.invoke() == false) return
-
-        // Handle the image detection
-        if (!processingState.areAllScreenEventsDisabled()) {
-            progressListener?.onEventsListProcessingStarted(EventType.Screen)
-            processScreenEvents(screenFrame)
-            progressListener?.onEventsProcessingCompleted(EventType.Screen)
-        }
-
-        // Loop is completed
-        actionExecutor.onScenarioLoopFinished()
-
-        return
     }
 
     private suspend fun processTriggerEvents() {
