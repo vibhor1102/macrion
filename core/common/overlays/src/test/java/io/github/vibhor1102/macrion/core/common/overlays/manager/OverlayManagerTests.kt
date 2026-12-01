@@ -28,6 +28,11 @@ import androidx.lifecycle.Lifecycle
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.common.overlays.other.FullscreenOverlay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.flow.MutableStateFlow
 
 import androidx.test.core.app.ApplicationProvider
@@ -247,6 +252,36 @@ class OverlayManagerTests {
 
         Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay1))
         Mockito.verify(mockOverlay2).destroy()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun navigationWaitsForADismissalRequestedFromResume() = runTest {
+        mockOverlay1.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+        val nextTop = async {
+            overlayManager.backStackTopFlow.first { it !== mockOverlay1 }
+        }
+        runCurrent()
+
+        mockOverlay2.withLifecycle()
+        Mockito.doAnswer {
+            overlayManager.navigateBackFrom(mockContext, mockOverlay2)
+            null
+        }.`when`(mockOverlay2).resume()
+        overlayManager.navigateTo(mockContext, mockOverlay2)
+        val dismissal = argumentCaptor<((Context, Overlay) -> Unit)?>()
+        Mockito.verify(mockOverlay2).create(anyNotNull(), dismissal.capture())
+        Assert.assertFalse(overlayManager.isCurrentOverlay(mockOverlay2))
+
+        mockOverlay3.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay3)
+        runCurrent()
+        Mockito.verify(mockOverlay3, Mockito.never()).create(anyNotNull(), anyNotNull())
+        Assert.assertFalse(nextTop.isCompleted)
+
+        dismissal.value?.invoke(mockContext, mockOverlay2)
+        Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay3))
+        Assert.assertSame(mockOverlay3, nextTop.await())
     }
 
     @Test fun anOverlayLosesOwnershipAsSoonAsTeardownStarts() {

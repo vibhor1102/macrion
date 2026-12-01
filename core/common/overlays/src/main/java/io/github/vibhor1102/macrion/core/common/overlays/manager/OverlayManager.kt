@@ -44,7 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.map
 
 import java.io.PrintWriter
 import java.util.UUID
@@ -111,8 +112,15 @@ class OverlayManager @Inject internal constructor(
      */
     private val lifecyclesRegistry = LifecycleStatesRegistry()
 
-    /** Tells if we are currently executing navigation requests. */
-    private var isNavigating: MutableStateFlow<OverlayNavigationRequest?> = MutableStateFlow(null)
+    private sealed interface NavigationStatus {
+        data class Settled(val top: Overlay?) : NavigationStatus
+        data class Executing(val request: OverlayNavigationRequest) : NavigationStatus
+        data object Resuming : NavigationStatus
+    }
+
+    private val navigationStatus = MutableStateFlow<NavigationStatus>(NavigationStatus.Settled(null))
+    private val currentRequest: OverlayNavigationRequest?
+        get() = (navigationStatus.value as? NavigationStatus.Executing)?.request
     /** The overlay at the top of the stack (the top visible one). Null if the stack is empty. */
     private var topOverlay: Overlay? = null
     /** The tells if the stack is hidden by [hideAll]. */
@@ -122,13 +130,10 @@ class OverlayManager @Inject internal constructor(
     private var topOverlaySavedState: Lifecycle.State? = null
     private val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
 
-    /** Flow on the top of the overlay stack. Null if the stack is empty. */
-    val backStackTopFlow: Flow<Overlay?> = isNavigating
-        .filter { navigating -> navigating == null }
-        .combine(overlayBackStack.topFlow) { _, stackTop ->
-            Log.d(TAG, "New back stack top: $stackTop")
-            stackTop
-        }
+    /** The stack top after navigation completes, or null once the stack is empty. */
+    val backStackTopFlow: Flow<Overlay?> = navigationStatus
+        .filterIsInstance<NavigationStatus.Settled>()
+        .map { it.top }
         .distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -143,16 +148,16 @@ class OverlayManager @Inject internal constructor(
     fun getBackStackTop(): Overlay? =
         overlayBackStack.topFlow.value
 
-    /** Whether [overlay] still owns the top of the stack and no navigation is in progress. */
+    /** Whether [overlay] still owns the top of the stack and no request is executing. */
     fun isCurrentOverlay(overlay: Overlay): Boolean =
-        isNavigating.value == null && overlayBackStack.top === overlay
+        currentRequest == null && overlayBackStack.topFlow.value === overlay
 
     /** Whether no overlay from a previous scenario session remains. */
     fun isEmpty(): Boolean = topOverlay == null && overlayBackStack.isEmpty()
 
     /** Start a new root only when navigation can report whether its setup succeeded. */
     fun navigateToRoot(context: Context, overlay: BaseOverlay): Boolean {
-        if (!isEmpty() || isNavigating.value != null) return false
+        if (!isEmpty() || currentRequest != null) return false
         navigateTo(context, overlay)
         return overlayBackStack.top === overlay
     }
@@ -163,19 +168,19 @@ class OverlayManager @Inject internal constructor(
         onKeyguardStateChanged(!settingsRepository.showOverlaysOnLockScreen() && keyguardStateDataSource.isKeyguardVisible())
         Log.d(
             TAG, "Pushing NavigateTo request: HideCurrent=$hideCurrent, Overlay=${newOverlay.hashCode()}" +
-                    ", currently navigating: ${isNavigating.value}")
+                    ", currently navigating: $currentRequest")
 
         overlayNavigationRequestStack.push(OverlayNavigationRequest.NavigateTo(newOverlay, hideCurrent))
-        if (isNavigating.value == null) executeNextNavigationRequest(context)
+        if (currentRequest == null) executeNextNavigationRequest(context)
     }
 
     /** Destroys the currently shown overlay. */
     fun navigateUp(context: Context): Boolean {
         if (overlayBackStack.isEmpty()) return false
-        Log.d(TAG, "Pushing NavigateUp request, currently navigating: ${isNavigating.value}")
+        Log.d(TAG, "Pushing NavigateUp request, currently navigating: $currentRequest")
 
         overlayNavigationRequestStack.push(OverlayNavigationRequest.NavigateUp)
-        if (isNavigating.value == null) executeNextNavigationRequest(context)
+        if (currentRequest == null) executeNextNavigationRequest(context)
         return true
     }
 
@@ -183,7 +188,7 @@ class OverlayManager @Inject internal constructor(
     internal fun navigateBackFrom(context: Context, overlay: Overlay): Boolean {
         if (!overlayBackStack.contains(overlay)) return false
         overlayNavigationRequestStack.push(OverlayNavigationRequest.BackFrom(overlay))
-        if (isNavigating.value == null) executeNextNavigationRequest(context)
+        if (currentRequest == null) executeNextNavigationRequest(context)
         return true
     }
 
@@ -191,7 +196,7 @@ class OverlayManager @Inject internal constructor(
     fun closeAll(context: Context) {
         if (topOverlay == null && overlayBackStack.isEmpty()) return
 
-        Log.d(TAG, "Close all overlays (${overlayBackStack.size}, currently navigating: ${isNavigating.value}")
+        Log.d(TAG, "Close all overlays (${overlayBackStack.size}, currently navigating: $currentRequest")
 
         activityHideRequest = null
         overlayNavigationRequestStack.clear()
@@ -199,7 +204,7 @@ class OverlayManager @Inject internal constructor(
         topOverlay?.destroy()
         topOverlay = null
         topOverlaySavedState = null
-        val dismissingTop = when (isNavigating.value) {
+        val dismissingTop = when (currentRequest) {
             OverlayNavigationRequest.NavigateUp, is OverlayNavigationRequest.BackFrom -> true
             else -> false
         }
@@ -207,7 +212,7 @@ class OverlayManager @Inject internal constructor(
         repeat(pendingDismissals) {
             overlayNavigationRequestStack.push(OverlayNavigationRequest.NavigateUp)
         }
-        if (isNavigating.value == null) executeNextNavigationRequest(context)
+        if (currentRequest == null) executeNextNavigationRequest(context)
 
         // Once everything is closed, reset the stack hidden state
         _isStackHidden.value = false
@@ -376,7 +381,8 @@ class OverlayManager @Inject internal constructor(
 
     private fun executeNextNavigationRequest(context: Context) {
         val request = if (overlayNavigationRequestStack.isNotEmpty()) overlayNavigationRequestStack.pop() else null
-        isNavigating.value = request
+        navigationStatus.value =
+            if (request == null) NavigationStatus.Resuming else NavigationStatus.Executing(request)
         Log.d(TAG, "Executing next navigation request $request")
 
         when (request) {
@@ -492,7 +498,10 @@ class OverlayManager @Inject internal constructor(
             }
         }
 
-        isNavigating.value = null
+        // Resume can start a new request, including a dismissal that completes later.
+        if (navigationStatus.value == NavigationStatus.Resuming) {
+            navigationStatus.value = NavigationStatus.Settled(overlayBackStack.top)
+        }
     }
 
     private fun onDisplayGeometryChanged() {
