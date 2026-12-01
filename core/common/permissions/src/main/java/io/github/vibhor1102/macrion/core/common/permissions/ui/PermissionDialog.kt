@@ -66,9 +66,9 @@ fun PermissionsHost(
                 },
             )
         }
-        PermissionUiState.MandatoryDenied -> {
+        is PermissionUiState.MandatoryDenied -> key(state) {
             MandatoryPermissionDeniedDialog(
-                onConfirm = permissionsController::onMandatoryDeniedDismissed,
+                onConfirm = { permissionsController.onMandatoryDeniedDismissed(state) },
             )
         }
         PermissionUiState.Idle -> Unit

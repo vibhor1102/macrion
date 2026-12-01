@@ -28,7 +28,7 @@ import javax.inject.Inject
 sealed interface PermissionUiState {
     data object Idle : PermissionUiState
     class Request(val permission: Permission) : PermissionUiState
-    data object MandatoryDenied : PermissionUiState
+    class MandatoryDenied internal constructor() : PermissionUiState
 }
 
 @ActivityRetainedScoped
@@ -71,26 +71,19 @@ class PermissionsController @Inject constructor() {
     }
 
     private fun handleNextPermission(context: Context) {
-        // All granted ? We are good
-        if (permissionsRequestedLeft.isEmpty()) {
-            Log.i(TAG, "All permission are granted !")
-            notifyAllGranted()
+        while (permissionsRequestedLeft.isNotEmpty()) {
+            val nextPermission = permissionsRequestedLeft.first()
+            permissionsRequestedLeft.remove(nextPermission)
+            if (nextPermission.isOptionalAndRequestedBefore(context)) {
+                Log.d(TAG, "Skipping already requested permission $nextPermission")
+                continue
+            }
+
+            Log.i(TAG, "show permission dialog for $nextPermission")
+            _uiState.value = PermissionUiState.Request(nextPermission)
             return
         }
-
-        // Take the next permission on the list
-        val nextPermission = permissionsRequestedLeft.popFirst()
-
-        // This permission is optional and has already been requested, skip it
-        if (nextPermission.isOptionalAndRequestedBefore(context)) {
-            Log.d(TAG, "Skipping already requested permission $nextPermission")
-            handleNextPermission(context)
-            return
-        }
-
-        // Show the dialog and handle the result
-        Log.i(TAG, "show permission dialog for $nextPermission")
-        _uiState.value = PermissionUiState.Request(nextPermission)
+        notifyAllGranted()
     }
 
     fun onPermissionResult(request: PermissionUiState.Request, isGranted: Boolean) {
@@ -100,19 +93,18 @@ class PermissionsController @Inject constructor() {
 
         val context = currentContext
         if (isGranted || currentPermission.isOptional) {
-            _uiState.value = PermissionUiState.Idle
             if (context != null) {
                 handleNextPermission(context)
             } else {
                 notifyAllGranted()
             }
         } else {
-            _uiState.value = PermissionUiState.MandatoryDenied
+            _uiState.value = PermissionUiState.MandatoryDenied()
         }
     }
 
-    fun onMandatoryDeniedDismissed() {
-        if (_uiState.value != PermissionUiState.MandatoryDenied) return
+    fun onMandatoryDeniedDismissed(denial: PermissionUiState.MandatoryDenied) {
+        if (_uiState.value !== denial) return
         val callback = mandatoryDeniedCallback
         clear()
         callback?.invoke()
@@ -128,15 +120,12 @@ class PermissionsController @Inject constructor() {
         allGrantedCallback = null
         mandatoryDeniedCallback = null
         currentContext = null
-        _uiState.value = PermissionUiState.Idle
         permissionsRequestedLeft.clear()
+        _uiState.value = PermissionUiState.Idle
     }
 
     private fun Permission.isOptionalAndRequestedBefore(context: Context) =
         isOptional && hasBeenRequestedBefore(context)
-
-    private fun MutableSet<Permission>.popFirst(): Permission =
-        first().also(::remove)
 }
 
 private const val TAG = "PermissionsController"

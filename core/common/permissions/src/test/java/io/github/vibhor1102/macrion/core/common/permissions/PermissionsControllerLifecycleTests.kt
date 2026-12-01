@@ -3,7 +3,12 @@ package io.github.vibhor1102.macrion.core.common.permissions
 import android.content.Context
 import android.app.NotificationManager
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
+import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,8 +31,8 @@ class PermissionsControllerLifecycleTests {
         controller.startPermissionsUiFlow(context, listOf(PermissionPostNotification()), { newCompletions++ }, { newCompletions++ }, resumeExisting = true)
         assertSame(pending, controller.uiState.value)
         controller.onPermissionResult(pending, false)
-        assertEquals(PermissionUiState.MandatoryDenied, controller.uiState.value)
-        controller.onMandatoryDeniedDismissed()
+        val denial = controller.uiState.value as PermissionUiState.MandatoryDenied
+        controller.onMandatoryDeniedDismissed(denial)
         assertEquals(0, oldCompletions)
         assertEquals(1, newCompletions)
         controller.onPermissionResult(pending, true)
@@ -69,5 +74,49 @@ class PermissionsControllerLifecycleTests {
         assertNotSame(first, second)
         controller.onPermissionResult(second, true)
         assertEquals(1, completions)
+    }
+
+    @Test fun oldDenialCannotAcknowledgeAReplacementDenial() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val controller = PermissionsController()
+        val permission = PermissionPostNotification()
+        var denials = 0
+        controller.startPermissionsUiFlow(context, listOf(permission), { fail("Not granted") }, { fail("Replaced") })
+        controller.onPermissionResult(controller.uiState.value as PermissionUiState.Request, false)
+        val previous = controller.uiState.value as PermissionUiState.MandatoryDenied
+
+        controller.startPermissionsUiFlow(context, listOf(permission), { fail("Not granted") }, { denials++ })
+        controller.onPermissionResult(controller.uiState.value as PermissionUiState.Request, false)
+        val active = controller.uiState.value as PermissionUiState.MandatoryDenied
+        controller.onMandatoryDeniedDismissed(previous)
+        assertSame(active, controller.uiState.value)
+        assertEquals(0, denials)
+
+        controller.onMandatoryDeniedDismissed(active)
+        assertEquals(PermissionUiState.Idle, controller.uiState.value)
+        assertEquals(1, denials)
+    }
+
+    @Test fun grantingOnePermissionDoesNotPublishIdleWhileAnotherIsPending() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val controller = PermissionsController()
+        val first = PermissionPostNotification()
+        val second = PermissionOverlay()
+        val observed = mutableListOf<PermissionUiState>()
+        val collecting = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            controller.uiState.collect { observed += it }
+        }
+        try {
+            controller.startPermissionsUiFlow(context, listOf(first, second), { fail("Second permission is pending") })
+            val firstRequest = controller.uiState.value as PermissionUiState.Request
+            controller.onPermissionResult(firstRequest, true)
+            val secondRequest = controller.uiState.value as PermissionUiState.Request
+            assertEquals(second, secondRequest.permission)
+            assertEquals(listOf(PermissionUiState.Idle, firstRequest, secondRequest), observed)
+        } finally {
+            collecting.cancel()
+        }
     }
 }
