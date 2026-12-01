@@ -125,7 +125,7 @@ class TriggerConditionListDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
     })
 
     private fun showTriggerConditionDialog(condition: TriggerCondition) {
-        viewModel.startConditionEdition(condition)
+        if (!viewModel.startConditionEdition(condition)) return
         val listener = object : OnConditionConfigCompleteListener {
             override fun onConfirmClicked() { viewModel.upsertEditedCondition() }
             override fun onDeleteClicked() { viewModel.removeEditedCondition() }

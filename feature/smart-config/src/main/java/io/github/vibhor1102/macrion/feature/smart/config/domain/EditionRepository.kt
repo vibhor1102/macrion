@@ -267,8 +267,8 @@ class EditionRepository @Inject constructor(
 
     // --- CONDITION
 
-    fun startConditionEdition(condition: Condition) =
-        scenarioEditor.currentEventEditor.value?.conditionsEditor?.startItemEdition(condition)
+    fun startConditionEdition(condition: Condition): Boolean =
+        scenarioEditor.startConditionEdition(condition)
     fun updateEditedCondition(condition: Condition) =
         scenarioEditor.currentEventEditor.value?.conditionsEditor?.updateEditedItem(condition)
     fun upsertEditedCondition() =

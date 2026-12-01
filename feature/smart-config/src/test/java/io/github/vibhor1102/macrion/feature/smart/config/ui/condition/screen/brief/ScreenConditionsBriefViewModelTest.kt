@@ -45,7 +45,10 @@ class ScreenConditionsBriefViewModelTest {
             every { isEditedConditionRequiredByAction() } returns true
             every { editedEventScreenConditionsState } returns flowOf(EditedListState(null, emptyList(), false, false))
         }
-        val repository = mockk<EditionRepository>(relaxed = true) { every { editionState } returns state }
+        val repository = mockk<EditionRepository>(relaxed = true) {
+            every { editionState } returns state
+            every { startConditionEdition(any()) } returns true
+        }
         val tutorials = mockk<TutorialRepository> {
             every { tutorialState } returns MutableStateFlow<TutorialState>(TutorialState.Stopped)
         }

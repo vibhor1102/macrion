@@ -66,7 +66,7 @@ class TriggerConditionListViewModel @Inject constructor(
                 editionRepository.editedItemsBuilder.createNewOnTimerReached(context)
         }
 
-    fun startConditionEdition(condition: Condition) = editionRepository.startConditionEdition(condition)
+    fun startConditionEdition(condition: Condition): Boolean = editionRepository.startConditionEdition(condition)
 
     /** Insert/update a new condition to the event. */
     fun upsertEditedCondition() =

@@ -255,13 +255,10 @@ class ScreenConditionsBriefMenu(
                     when (choice) {
                         ScreenConditionTypeChoice.OnColorDetected -> showNewColorCaptureOverlay()
                         ScreenConditionTypeChoice.OnImageDetected -> showNewImageCaptureOverlay()
-                        ScreenConditionTypeChoice.OnNumberDetected -> viewModel.createNumberCondition(context) { condition ->
-                            showScreenConditionConfigDialog(condition)
-                        }
-
-                        ScreenConditionTypeChoice.OnTextDetected -> viewModel.createTextCondition(context) { condition ->
-                            showScreenConditionConfigDialog(condition)
-                        }
+                        ScreenConditionTypeChoice.OnNumberDetected ->
+                            viewModel.createNumberCondition(context)?.let(::showScreenConditionConfigDialog)
+                        ScreenConditionTypeChoice.OnTextDetected ->
+                            viewModel.createTextCondition(context)?.let(::showScreenConditionConfigDialog)
                     }
                 },
                 onCancelledListener = {},
@@ -274,9 +271,7 @@ class ScreenConditionsBriefMenu(
         overlayManager.navigateTo(
             context = context,
             newOverlay = ColorCaptureMenu { position, color ->
-                viewModel.createColorCondition(context, position, color) { condition ->
-                    showScreenConditionConfigDialog(condition)
-                }
+                viewModel.createColorCondition(context, position, color)?.let(::showScreenConditionConfigDialog)
             },
             hideCurrent = true,
         )
@@ -293,7 +288,7 @@ class ScreenConditionsBriefMenu(
     }
 
     private fun showScreenConditionConfigDialog(condition: ScreenCondition) {
-        viewModel.startConditionEdition(condition)
+        if (!viewModel.startConditionEdition(condition)) return
 
         val conditionConfigDialogListener: OnConditionConfigCompleteListener by lazy {
             object : OnConditionConfigCompleteListener {

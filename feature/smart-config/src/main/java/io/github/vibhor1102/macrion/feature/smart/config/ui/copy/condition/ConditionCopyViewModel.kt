@@ -160,7 +160,7 @@ class ConditionCopyViewModel @Inject constructor(
 
     fun saveCopyConditions(conditionCopies: List<Condition>) {
         conditionCopies.forEach { condition ->
-            editionRepository.startConditionEdition(condition)
+            if (!editionRepository.startConditionEdition(condition)) return@forEach
             editionRepository.updateEditedCondition(condition)
             editionRepository.upsertEditedCondition()
         }

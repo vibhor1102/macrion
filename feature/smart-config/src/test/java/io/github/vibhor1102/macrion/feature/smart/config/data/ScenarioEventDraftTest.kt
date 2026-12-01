@@ -7,6 +7,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
+import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,6 +64,27 @@ class ScenarioEventDraftTest {
         assertNull(previous.editedItem.value)
         assertNull(previous.actionsEditor.editedItem.value)
         assertEquals(listOf(screen, trigger), editor.allEditedEvents.first())
+    }
+
+    @Test
+    fun aConditionCanOnlyBeOpenedInTheEventItBelongsTo() {
+        val replacement = trigger.copy(id = Identifier(databaseId = 4))
+        val editor = ScenarioEditor().apply {
+            startEdition(scenario, emptyList(), listOf(trigger, replacement), emptyList())
+        }
+        val original = TriggerCondition.OnTimerReached(
+            id = Identifier(tempId = 10), eventId = trigger.id, name = "Timer",
+            durationMs = 500, restartWhenReached = false,
+        )
+        editor.startEventEdition(trigger)
+        assertTrue(editor.startConditionEdition(original))
+
+        editor.startEventEdition(replacement)
+        val replacementCondition = original.copy(eventId = replacement.id)
+        assertTrue(editor.startConditionEdition(replacementCondition))
+
+        assertFalse(editor.startConditionEdition(original))
+        assertEquals(replacementCondition, editor.currentEventEditor.value?.conditionsEditor?.editedItem?.value)
     }
 
     @Test

@@ -106,6 +106,13 @@ internal class ScenarioEditor {
     fun updateEditedEvent(event: Event) =
         currentEventEditor.value?.updateEditedItem(event)
 
+    fun startConditionEdition(condition: Condition): Boolean {
+        val editor = currentEventEditor.value ?: return false
+        if (editor.editedItem.value?.id != condition.eventId) return false
+        editor.conditionsEditor.startItemEdition(condition)
+        return true
+    }
+
     fun replaceEventReferences(events: List<Event>) {
         imageEventsEditor.replaceItems(events.filterIsInstance<ScreenEvent>())
         triggerEventsEditor.replaceItems(events.filterIsInstance<TriggerEvent>())

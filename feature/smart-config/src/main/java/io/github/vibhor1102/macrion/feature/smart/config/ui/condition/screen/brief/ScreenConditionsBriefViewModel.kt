@@ -53,7 +53,6 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.conditi
 import dagger.hilt.android.qualifiers.ApplicationContext
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -62,8 +61,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 import javax.inject.Inject
 
@@ -133,7 +130,7 @@ class ScreenConditionsBriefViewModel @Inject constructor(
 
     internal fun deleteScreenCondition(target: ScreenCondition, force: Boolean = false): ConditionDeletionResult {
         val condition = findCurrentCondition(target) ?: return ConditionDeletionResult.MISSING
-        editionRepository.startConditionEdition(condition)
+        if (!editionRepository.startConditionEdition(condition)) return ConditionDeletionResult.MISSING
         if (!force && editionRepository.editionState.isEditedConditionRequiredByAction()) {
             editionRepository.stopConditionEdition()
             return ConditionDeletionResult.REQUIRES_CONFIRMATION
@@ -144,7 +141,7 @@ class ScreenConditionsBriefViewModel @Inject constructor(
     }
 
     fun getEditedScenario(): Scenario? = editionRepository.editionState.getScenario()
-    fun startConditionEdition(condition: Condition) = editionRepository.startConditionEdition(condition)
+    fun startConditionEdition(condition: Condition): Boolean = editionRepository.startConditionEdition(condition)
     fun upsertEditedCondition() = editionRepository.upsertEditedCondition()
     fun removeEditedCondition() = editionRepository.deleteEditedCondition()
     fun dismissEditedCondition() = editionRepository.stopConditionEdition()
@@ -157,7 +154,7 @@ class ScreenConditionsBriefViewModel @Inject constructor(
         if (condition.threshold == newThreshold) return
 
         editionRepository.apply {
-            startConditionEdition(condition)
+            if (!startConditionEdition(condition)) return
             updateEditedCondition(condition.copyCondition(threshold = newThreshold))
             upsertEditedCondition()
             stopConditionEdition()
@@ -169,32 +166,21 @@ class ScreenConditionsBriefViewModel @Inject constructor(
         current.reorderedByIds(order)?.let(editionRepository::updateScreenConditionsOrder)
     }
 
-    fun createColorCondition(context: Context, position: PointF, @ColorInt color: Int, completed: (ScreenCondition.Color) -> Unit) {
-         viewModelScope.launch(Dispatchers.IO) {
-             val condition = editionRepository.editedItemsBuilder.createNewColorCondition(
-                 context = context,
-                 color = color,
-                 detectionArea = Rect(
-                     position.x.toInt(), position.y.toInt(),
-                     position.x.toInt() + 1, position.y.toInt() + 1
-                 ),
-             )
-             withContext(Dispatchers.Main) { completed(condition) }
-         }
+    fun createColorCondition(context: Context, position: PointF, @ColorInt color: Int): ScreenCondition.Color? {
+        if (editionRepository.editionState.getEditedEvent() !is ScreenEvent) return null
+        val x = position.x.toInt()
+        val y = position.y.toInt()
+        return editionRepository.editedItemsBuilder.createNewColorCondition(context, color, Rect(x, y, x + 1, y + 1))
     }
 
-    fun createTextCondition(context: Context, completed: (ScreenCondition.Text) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val condition = editionRepository.editedItemsBuilder.createNewTextCondition(context)
-            withContext(Dispatchers.Main) { completed(condition) }
-        }
+    fun createTextCondition(context: Context): ScreenCondition.Text? {
+        if (editionRepository.editionState.getEditedEvent() !is ScreenEvent) return null
+        return editionRepository.editedItemsBuilder.createNewTextCondition(context)
     }
 
-    fun createNumberCondition(context: Context, completed: (ScreenCondition.Number) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val condition = editionRepository.editedItemsBuilder.createNewNumberCondition(context)
-            withContext(Dispatchers.Main) { completed(condition) }
-        }
+    fun createNumberCondition(context: Context): ScreenCondition.Number? {
+        if (editionRepository.editionState.getEditedEvent() !is ScreenEvent) return null
+        return editionRepository.editedItemsBuilder.createNewNumberCondition(context)
     }
 }
 
