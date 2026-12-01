@@ -120,15 +120,19 @@ class BackupRepository @Inject constructor(
         smartScenarioIds: List<Long>,
         klickrCompatible: Boolean,
     ): PreparedBackupExport {
-        val dumbScenarios = dumbScenarioIds.mapNotNull {
-            dumbDatabase.dumbScenarioDao().getDumbScenariosWithAction(it)
+        val dumbScenarios = dumbScenarioIds.map { id ->
+            checkNotNull(dumbDatabase.dumbScenarioDao().getDumbScenariosWithAction(id)) {
+                "Selected Simple scenario $id is no longer available for export"
+            }
         }
         return conditionImageWrites.retainForRead(
             paths = { plan -> plan.smartScenarios.asSequence().flatMap { it.exportedConditionImagePaths() }.asIterable() },
         ) {
             withContext(Dispatchers.IO) {
-                val smartScenarios = smartScenarioIds.mapNotNull {
-                    smartDatabase.scenarioDao().getCompleteScenario(it)
+                val smartScenarios = smartScenarioIds.map { id ->
+                    checkNotNull(smartDatabase.scenarioDao().getCompleteScenario(id)) {
+                        "Selected Smart scenario $id is no longer available for export"
+                    }
                 }
                 if (klickrCompatible) KlickrCompatibilityProjector.createPlan(dumbScenarios, smartScenarios)
                 else BackupExportPlan(dumbScenarios, smartScenarios, BackupArchiveFormat.MACRION_NATIVE)

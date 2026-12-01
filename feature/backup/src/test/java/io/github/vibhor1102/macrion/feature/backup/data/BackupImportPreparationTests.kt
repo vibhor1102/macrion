@@ -7,6 +7,8 @@ import android.graphics.Point
 import android.net.Uri
 import android.os.Build
 import androidx.room.Room
+import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.database.dao.ScenarioDao
 import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ActionType
 import io.github.vibhor1102.macrion.core.database.entity.CompleteActionEntity
@@ -47,6 +49,28 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class BackupImportPreparationTests {
+    @Test fun nativeExportLeavesTheDocumentUntouchedWhenASelectedScenarioDisappears() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenarioDao = mockk<ScenarioDao>()
+        coEvery { scenarioDao.getCompleteScenario(1) } returns mockk<CompleteScenario>()
+        coEvery { scenarioDao.getCompleteScenario(2) } returns null
+        val smartDatabase = mockk<ClickDatabase> { every { scenarioDao() } returns scenarioDao }
+        val repository = BackupRepository(context, mockk(), mockk(), smartDatabase, mockk(), ConditionImageWrites())
+        val destination = File.createTempFile("backup-selection", ".zip", context.cacheDir)
+        try {
+            destination.writeText("original contents")
+            val failure = runCatching {
+                repository.createNativeScenarioBackup(Uri.fromFile(destination), emptyList(), listOf(1, 2), Point(600, 800))
+                    .toList()
+            }.exceptionOrNull()
+
+            assertEquals("Selected Smart scenario 2 is no longer available for export", failure?.message)
+            assertEquals("original contents", destination.readText())
+        } finally {
+            destination.delete()
+        }
+    }
+
     @Test fun exportCancellationIsNotReportedAsAnArchiveError() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("backup-export-cancel").toFile()
