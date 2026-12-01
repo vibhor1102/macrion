@@ -53,9 +53,8 @@ class NotificationSoundRepository @Inject constructor(
             val ringtoneManager = RingtoneManager(context).apply {
                 setType(RingtoneManager.TYPE_NOTIFICATION)
             }
-            val cursor = ringtoneManager.cursor
             val queriedSounds = mutableListOf<NotificationSoundItem>()
-            if (cursor != null) {
+            ringtoneManager.cursor?.use { cursor ->
                 while (cursor.moveToNext()) {
                     val title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX)
                     val uri = ringtoneManager.getRingtoneUri(cursor.position)?.toString()

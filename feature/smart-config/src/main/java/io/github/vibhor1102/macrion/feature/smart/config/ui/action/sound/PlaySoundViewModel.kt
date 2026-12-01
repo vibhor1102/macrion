@@ -17,10 +17,6 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.sound
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import androidx.core.net.toUri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,9 +30,9 @@ import javax.inject.Inject
 
 @OptIn(FlowPreview::class)
 class PlaySoundViewModel @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+    @ApplicationContext context: Context,
     private val editionRepository: EditionRepository,
-    private val soundRepository: NotificationSoundRepository,
+    soundRepository: NotificationSoundRepository,
 ) : ViewModel() {
 
     private val configuredPlaySound = editionRepository.editionState.editedActionState
@@ -55,11 +51,10 @@ class PlaySoundViewModel @Inject constructor(
     private val availableSounds: List<NotificationSoundItem> =
         soundRepository.getNotificationSounds()
 
-    private val playingPreviewUri = MutableStateFlow<String?>(null)
-    private var previewPlayer: MediaPlayer? = null
+    private val previewPlayer = SoundPreviewPlayer(context)
 
     val uiState: StateFlow<PlaySoundDialogUiState?> =
-        combine(configuredPlaySound, editedActionHasChanged, playingPreviewUri) { sound, hasChanged, previewUri ->
+        combine(configuredPlaySound, editedActionHasChanged, previewPlayer.activeUri) { sound, hasChanged, previewUri ->
             sound.toUiState(hasChanged, availableSounds, previewUri)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -81,65 +76,15 @@ class PlaySoundViewModel @Inject constructor(
 
     fun togglePreview(uri: String?) {
         if (uri.isNullOrBlank()) return
-        if (playingPreviewUri.value == uri) {
-            stopPreview()
-        } else {
-            startPreview(uri)
-        }
+        if (previewPlayer.activeUri.value == uri) stopPreview()
+        else previewPlayer.play(uri)
     }
 
     fun playPreview(uri: String?) {
-        if (!uri.isNullOrBlank()) {
-            startPreview(uri)
-        }
+        if (!uri.isNullOrBlank()) previewPlayer.play(uri)
     }
 
-    private fun startPreview(uriString: String) {
-        stopPreview()
-        try {
-            val uri = uriString.toUri()
-            val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(context, uri)
-                setOnCompletionListener {
-                    stopPreview()
-                }
-                setOnErrorListener { _, what, extra ->
-                    Log.w(TAG, "Preview MediaPlayer error: what=$what, extra=$extra")
-                    stopPreview()
-                    true
-                }
-                prepare()
-                start()
-            }
-            previewPlayer = player
-            playingPreviewUri.value = uriString
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to preview sound: $uriString", e)
-            stopPreview()
-        }
-    }
-
-    fun stopPreview() {
-        previewPlayer?.let { player ->
-            try {
-                if (player.isPlaying) {
-                    player.stop()
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Error stopping preview player", e)
-            } finally {
-                player.release()
-            }
-        }
-        previewPlayer = null
-        playingPreviewUri.value = null
-    }
+    fun stopPreview() = previewPlayer.stop()
 
     override fun onCleared() {
         stopPreview()
@@ -151,5 +96,3 @@ class PlaySoundViewModel @Inject constructor(
         }
     }
 }
-
-private const val TAG = "PlaySoundViewModel"
