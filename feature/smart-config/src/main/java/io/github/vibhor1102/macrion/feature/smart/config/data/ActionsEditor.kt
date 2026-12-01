@@ -20,8 +20,6 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
-import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
-import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
@@ -48,12 +46,6 @@ internal class ActionsEditor<Parent>(
         parentItem = editedItem,
     )
 
-    val eventToggleEditor: ListEditor<EventToggle, Action> = ListEditor(
-        onListUpdated = ::onEditedActionEventToggleUpdated,
-        canBeEmpty = true,
-        parentItem = editedItem,
-    )
-
     fun startSubActionEdition(parent: SplitAction, subIndex: Int) {
         val currentParent = (editedItem.value as? SplitAction)?.takeIf { it.id == parent.id } ?: parent
         val subAction = currentParent.subActions.getOrNull(subIndex) ?: return
@@ -71,11 +63,10 @@ internal class ActionsEditor<Parent>(
         parentSplitAction = null
         parentReference = null
         editedSubActionIndex = -1
+        intentExtraEditor.stopEdition()
         super.startItemEdition(item)
-        when (val current = editedItem.value) {
-            is Intent -> intentExtraEditor.startEdition(current.extras ?: emptyList())
-            is ToggleEvent -> eventToggleEditor.startEdition(current.eventToggles)
-            else -> Unit
+        (editedItem.value as? Intent)?.let { intent ->
+            intentExtraEditor.startEdition(intent.extras.orEmpty())
         }
     }
 
@@ -272,12 +263,5 @@ internal class ActionsEditor<Parent>(
         if (action == null || action !is Intent) return
 
         updateEditedItem(action.copy(extras = extras))
-    }
-
-    private fun onEditedActionEventToggleUpdated(eventToggles: List<EventToggle>) {
-        val action = editedItem.value
-        if (action == null || action !is ToggleEvent) return
-
-        updateEditedItem(action.copy(eventToggles = eventToggles))
     }
 }

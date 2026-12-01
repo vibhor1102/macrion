@@ -1,0 +1,84 @@
+/* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
+package io.github.vibhor1102.macrion.feature.smart.config.data
+
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.model.OR
+import io.github.vibhor1102.macrion.core.domain.model.action.Action
+import io.github.vibhor1102.macrion.core.domain.model.action.Intent
+import io.github.vibhor1102.macrion.core.domain.model.action.Pause
+import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ScenarioEventDraftTest {
+    private val scenario = Scenario(Identifier(databaseId = 1), "Scenario", 600)
+    private val screen = ScreenEvent(
+        id = Identifier(databaseId = 2),
+        scenarioId = scenario.id,
+        name = "Screen event",
+        conditionOperator = OR,
+        priority = 0,
+        keepDetecting = false,
+        cooldownMs = 0,
+    )
+    private val trigger = TriggerEvent(Identifier(databaseId = 3), scenario.id, "Trigger", OR)
+
+    @Test
+    fun reopeningTheCurrentEventKeepsItsUnsavedFieldsAndAction() {
+        val editor = ScenarioEditor().apply { startEdition(scenario, listOf(screen), listOf(trigger), emptyList()) }
+        editor.startEventEdition(screen)
+        val draft = screen.copy(name = "Unsaved name")
+        editor.updateEditedEvent(draft)
+        val action = Pause(Identifier(tempId = 10), screen.id, "Unsaved action", priority = 0, pauseDuration = 1)
+        checkNotNull(editor.currentEventEditor.value).actionsEditor.startItemEdition(action)
+
+        editor.startEventEdition(screen)
+
+        assertEquals(draft, editor.currentEventEditor.value?.editedItem?.value)
+        assertEquals(action, editor.currentEventEditor.value?.actionsEditor?.editedItem?.value)
+    }
+
+    @Test
+    fun changingEventTypeClearsTheOldDraftFromCopyAndPreviewLists() = runTest {
+        val editor = ScenarioEditor().apply { startEdition(scenario, listOf(screen), listOf(trigger), emptyList()) }
+        editor.startEventEdition(screen)
+        editor.updateEditedEvent(screen.copy(name = "Abandoned name"))
+        val previous = checkNotNull(editor.currentEventEditor.value)
+        previous.actionsEditor.startItemEdition(
+            Pause(Identifier(tempId = 10), screen.id, "Abandoned action", priority = 0, pauseDuration = 1),
+        )
+
+        editor.startEventEdition(trigger)
+
+        assertNull(previous.editedItem.value)
+        assertNull(previous.actionsEditor.editedItem.value)
+        assertEquals(listOf(screen, trigger), editor.allEditedEvents.first())
+    }
+
+    @Test
+    fun openingAnotherIntentCannotReapplyThePreviousActionsExtra() {
+        val originalActionId = Identifier(databaseId = 11)
+        val firstExtra = IntentExtra(Identifier(databaseId = 12), originalActionId, "key", "original")
+        val first = Intent(originalActionId, screen.id, priority = 0, isBroadcast = true, extras = listOf(firstExtra))
+        val second = first.copy(id = Identifier(databaseId = 13), priority = 1, extras = emptyList())
+        val editor = ActionsEditor<Any>({}, MutableStateFlow(null)).apply {
+            startEdition(listOf<Action>(first, second))
+        }
+        editor.startItemEdition(first)
+        editor.intentExtraEditor.startItemEdition(firstExtra)
+        editor.intentExtraEditor.updateEditedItem(firstExtra.copy(value = "abandoned"))
+
+        editor.startItemEdition(second)
+        editor.intentExtraEditor.upsertEditedItem()
+
+        assertNull(editor.intentExtraEditor.editedItem.value)
+        assertEquals(second, editor.editedItem.value)
+    }
+}

@@ -23,7 +23,6 @@ import io.github.vibhor1102.macrion.core.domain.model.action.referencedPositionC
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
-import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
@@ -178,11 +177,6 @@ internal class EditionState internal constructor(
             eventEditor?.actionsEditor?.intentExtraEditor?.editedItemState  ?: emptyFlow()
         }
 
-    override val editedActionEventTogglesState: Flow<EditedListState<EventToggle>> =
-        editor.currentEventEditor.flatMapLatest { eventEditor ->
-            eventEditor?.actionsEditor?.eventToggleEditor?.listState  ?: emptyFlow()
-        }
-
     override fun getScenario(): Scenario? =
         editor.editedScenario.value
 
@@ -218,12 +212,6 @@ internal class EditionState internal constructor(
 
     override fun getEditedIntentExtra(): IntentExtra<out Any>? =
         editor.currentEventEditor.value?.actionsEditor?.intentExtraEditor?.editedItem?.value
-
-    override fun getEditedActionEventToggles(): List<EventToggle>? =
-        editor.currentEventEditor.value?.actionsEditor?.editedItem?.value?.let { action ->
-            if (action is ToggleEvent) action.eventToggles
-            else null
-        }
 
     override fun isEventIdValidInEditedScenario(eventId: Identifier): Boolean =
         getAllEditedEvents().find { eventId == it.id } != null

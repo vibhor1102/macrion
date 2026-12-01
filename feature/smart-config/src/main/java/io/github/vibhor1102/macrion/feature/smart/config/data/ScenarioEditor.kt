@@ -90,12 +90,17 @@ internal class ScenarioEditor {
 
     @Suppress("UNCHECKED_CAST")
     fun startEventEdition(event: Event) {
-        _currentEventEditor.value = when (event) {
+        val nextEditor = when (event) {
             is ScreenEvent -> imageEventsEditor
             is TriggerEvent -> triggerEventsEditor
         } as EventsEditor<Event, Condition>
 
-        currentEventEditor.value?.startItemEdition(event)
+        val previousEditor = _currentEventEditor.value
+        if (previousEditor === nextEditor && nextEditor.editedItem.value?.id == event.id) return
+
+        previousEditor?.stopItemEdition()
+        nextEditor.startItemEdition(event)
+        _currentEventEditor.value = nextEditor
     }
 
     fun updateEditedEvent(event: Event) =

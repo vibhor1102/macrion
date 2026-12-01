@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.model
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
-import io.github.vibhor1102.macrion.core.domain.model.action.toggleevent.EventToggle
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
@@ -60,10 +59,9 @@ interface IEditionState {
     val editedEventActionsState: Flow<EditedListState<Action>>
     val editedActionState: Flow<EditedElementState<Action>>
 
-    // Edited Actions child items (IntentExtra and EventToggles)
+    // Edited Intent action extras
     val editedActionIntentExtrasState: Flow<EditedListState<IntentExtra<out Any>>>
     val editedIntentExtraState: Flow<EditedElementState<IntentExtra<out Any>>>
-    val editedActionEventTogglesState: Flow<EditedListState<EventToggle>>
 
     // Edited items getters
     fun getScenario(): Scenario?
@@ -76,7 +74,6 @@ interface IEditionState {
     fun <T : Condition> getEditedCondition(): T?
     fun <T : Action> getEditedAction(): T?
     fun getEditedIntentExtra(): IntentExtra<out Any>?
-    fun getEditedActionEventToggles(): List<EventToggle>?
 
 
     /** Check if this event id is set for one of the edited events. */
