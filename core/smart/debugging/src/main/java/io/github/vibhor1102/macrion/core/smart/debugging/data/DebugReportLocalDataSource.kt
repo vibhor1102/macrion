@@ -22,7 +22,6 @@ import android.util.AtomicFile
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.extensions.safeDelete
-import io.github.vibhor1102.macrion.core.base.extensions.safeInputStream
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toDomain
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toCountersInitialValues
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toProtobuf
@@ -144,7 +143,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
         val occurrences = mutableListOf<DebugReportEventOccurrence>()
         var counters: List<DebugReportCounterInitialValue>? = null
         while (true) {
-            val message = input.safeParseDebugReportMessage() ?: break
+            val message = ProtoDebugReportMessage.parseDelimitedFrom(input) ?: break
             if (counters == null) counters = message.toCountersInitialValues()
             message.toDomain()?.let(occurrences::add)
             yield()
@@ -154,7 +153,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
 
     suspend fun readConditionTimings(): DebugReportConditionTimings? = readCompletedReport { overview, input ->
         while (true) {
-            val message = input.safeParseDebugReportMessage() ?: break
+            val message = ProtoDebugReportMessage.parseDelimitedFrom(input) ?: break
             if (message.hasConditionProfileMessage()) {
                 return@readCompletedReport DebugReportConditionTimings(overview, message.conditionProfileMessage.toDomain())
             }
@@ -167,12 +166,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
         read: suspend (DebugReportOverview, InputStream) -> T,
     ): T? = filesMutex.withLock {
         val overview = readCompletedOverview() ?: return@withLock null
-        val messages = messagesFile.safeInputStream()
-        if (messages == null) {
-            _isReportAvailable.value = false
-            return@withLock null
-        }
-        messages.use { read(overview, it) }
+        readReportFile(messagesFile) { read(overview, it) }
     }
 
     private fun readCompletedOverview(): DebugReportOverview? {
@@ -182,8 +176,8 @@ internal class DebugReportLocalDataSource @Inject constructor(
             return null
         }
 
-        val overview = overviewFile.safeInputStream()?.use { input ->
-            input.safeParseDebugReportOverview()?.toDomain()
+        val overview = readReportFile(overviewFile) { input ->
+            ProtoDebugReportOverview.parseDelimitedFrom(input)?.toDomain()
         }
         if (overview == null) _isReportAvailable.value = false
         return overview
@@ -209,22 +203,16 @@ internal class DebugReportLocalDataSource @Inject constructor(
         }
     }
 
-    private fun InputStream.safeParseDebugReportOverview(): ProtoDebugReportOverview? {
-        try {
-            return ProtoDebugReportOverview.parseDelimitedFrom(this)
-        } catch (ioEx: IOException) {
-            Log.e(LOG_TAG, "Cannot read DebugReportOverview from file, IOException", ioEx)
-            return null
-        }
-    }
-
-    private fun InputStream.safeParseDebugReportMessage(): ProtoDebugReportMessage? {
-        try {
-            return ProtoDebugReportMessage.parseDelimitedFrom(this)
-        } catch (ioEx: IOException) {
-            Log.e(LOG_TAG, "Cannot read DebugReportMessage from file, IOException", ioEx)
-            return null
-        }
+    private inline fun <T> readReportFile(file: File, read: (InputStream) -> T): T? = try {
+        file.inputStream().buffered().use(read)
+    } catch (error: IOException) {
+        Log.e(LOG_TAG, "Cannot read ${file.name}", error)
+        _isReportAvailable.value = false
+        null
+    } catch (error: SecurityException) {
+        Log.e(LOG_TAG, "Cannot access ${file.name}", error)
+        _isReportAvailable.value = false
+        null
     }
 }
 

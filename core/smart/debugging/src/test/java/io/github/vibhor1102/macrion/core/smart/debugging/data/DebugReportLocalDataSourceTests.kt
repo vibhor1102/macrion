@@ -140,6 +140,22 @@ class DebugReportLocalDataSourceTests {
     }
 
     @Test
+    fun aMalformedMessageDoesNotReturnPartialActivityOrEmptyTimings() = runTest {
+        val store = store()
+        store.startReportWrite()
+        store.writeMessageToReport(DebugReportMessage.getDefaultInstance())
+        store.stopReportWrite(overview)
+        // An unterminated message-length varint after an otherwise readable message.
+        cache.root.resolve("DebugReportMessages.pb").appendBytes(byteArrayOf(0x80.toByte()))
+
+        assertNull(store.readActivity())
+        assertFalse(store.isReportAvailable.value)
+        val reopened = store()
+        assertNull(reopened.readConditionTimings())
+        assertFalse(reopened.isReportAvailable.value)
+    }
+
+    @Test
     fun failedMessageFileOpenCannotPublishAReport() = runTest {
         cache.newFolder("DebugReportMessages.pb")
         val store = store()
