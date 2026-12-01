@@ -20,11 +20,3 @@ fun combinedStrokeEndTime(duration: Long?, before: Long?): Long? {
     if (start !in 0..(MAX_TOUCH_DURATION_MS - duration)) return null
     return start + duration
 }
-
-/** Each wait-after starts when its own finger lifts, including while other fingers remain down. */
-fun combinedTouchTailDelay(endTimes: List<Long>, waitsAfter: List<Long>): Long {
-    val gestureEnd = endTimes.maxOrNull() ?: return 0L
-    return endTimes.indices.maxOfOrNull { index ->
-        ((waitsAfter.getOrNull(index) ?: 0L) - (gestureEnd - endTimes[index])).coerceAtLeast(0L)
-    } ?: 0L
-}

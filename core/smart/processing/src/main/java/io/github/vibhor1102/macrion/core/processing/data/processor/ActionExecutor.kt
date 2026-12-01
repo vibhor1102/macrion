@@ -22,7 +22,6 @@ import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent as AndroidIntent
-import io.github.vibhor1102.macrion.core.base.gesture.combinedTouchTailDelay
 import android.graphics.Path
 import android.graphics.Point
 import android.util.Log
@@ -30,7 +29,7 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureScheduler
 import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
-import io.github.vibhor1102.macrion.core.common.actions.gesture.addStroke
+import io.github.vibhor1102.macrion.core.common.actions.gesture.CombinedGestureBuilder
 import io.github.vibhor1102.macrion.core.common.actions.gesture.buildSingleStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.line
 import io.github.vibhor1102.macrion.core.common.actions.gesture.moveTo
@@ -234,64 +233,33 @@ internal class ActionExecutor(
     private suspend fun executeSplitAction(event: Event, splitAction: SplitAction, results: ConditionsResults?): Boolean {
         if (!splitAction.isComplete()) return true
 
-        val builder = GestureDescription.Builder()
-        var hasValidStroke = false
-
+        val builder = CombinedGestureBuilder(random)
         for (subAction in splitAction.subActions) {
             when (subAction) {
                 is Swipe -> {
-                    val from = resolvePosition(subAction.from, subAction.fromCounters, processingState::getCounterValue) ?: return true
-                    val to = resolvePosition(subAction.to, subAction.toCounters, processingState::getCounterValue) ?: return true
-                    if (subAction.swipeDuration != null) {
-                        val path = subAction.path?.toGesturePath(random)
-                            ?: Path().apply { line(from, to, random) }
-                        builder.addStroke(
-                            path = path,
-                            durationMs = subAction.swipeDuration!!,
-                            startTime = subAction.waitBeforeMs ?: 0L,
-                            random = random,
-                        )
-                        hasValidStroke = true
-                    }
+                    val from = resolvePosition(subAction.from, subAction.fromCounters, processingState::getCounterValue)
+                        ?: return true
+                    val to = resolvePosition(subAction.to, subAction.toCounters, processingState::getCounterValue)
+                        ?: return true
+                    val path = subAction.path?.toGesturePath(random) ?: Path().apply { line(from, to, random) }
+                    builder.addStroke(path, subAction.swipeDuration!!, subAction.waitBeforeMs, subAction.waitAfterMs)
                 }
                 is Click -> {
-                    if (subAction.pressDuration != null) {
-                        val path = when (subAction.positionType) {
-                            Click.PositionType.USER_SELECTED -> resolvePosition(subAction.position, subAction.positionCounters, processingState::getCounterValue)?.let { position ->
-                                Path().apply { moveTo(position, random) }
-                            }
-                            Click.PositionType.ON_DETECTED_CONDITION -> getOnConditionClickPath(event, subAction, results)
-                        } ?: return true
-                        builder.addStroke(
-                            path = path,
-                            durationMs = subAction.pressDuration!!,
-                            startTime = subAction.waitBeforeMs ?: 0L,
-                            random = random,
-                        )
-                        hasValidStroke = true
-                    }
+                    val path = when (subAction.positionType) {
+                        Click.PositionType.USER_SELECTED ->
+                            resolvePosition(subAction.position, subAction.positionCounters, processingState::getCounterValue)
+                                ?.let { position -> Path().apply { moveTo(position, random) } }
+                        Click.PositionType.ON_DETECTED_CONDITION -> getOnConditionClickPath(event, subAction, results)
+                    } ?: return true
+                    builder.addStroke(path, subAction.pressDuration!!, subAction.waitBeforeMs, subAction.waitAfterMs)
                 }
                 else -> Unit
             }
         }
 
-        if (hasValidStroke) {
-            val gesture = builder.build()
-            if (!dispatchGesture(gesture)) return false
-            val maxWaitAfter = combinedTouchTailDelay(
-                (0 until gesture.strokeCount).map { gesture.getStroke(it).let { stroke -> stroke.startTime + stroke.duration } },
-                splitAction.subActions.map {
-                when (it) {
-                    is Swipe -> it.waitAfterMs ?: 0L
-                    is Click -> it.waitAfterMs ?: 0L
-                    else -> 0L
-                }
-                },
-            )
-            if (maxWaitAfter > 0L) {
-                delay(maxWaitAfter)
-            }
-        }
+        val gesture = builder.build()
+        if (!dispatchGesture(gesture.description)) return false
+        if (gesture.tailDelayMs > 0L) delay(gesture.tailDelayMs)
         return true
     }
 

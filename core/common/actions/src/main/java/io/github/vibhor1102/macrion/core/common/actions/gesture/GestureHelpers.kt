@@ -67,33 +67,55 @@ private fun Path.lineTo(position: Point, random: Random?) {
     )
 }
 
-fun GestureDescription.Builder.addStroke(
+private fun GestureDescription.Builder.addTimedStroke(
     path: Path,
     durationMs: Long,
     startTime: Long = 0,
     random: Random?,
-): GestureDescription.Builder {
+): GestureDescription.StrokeDescription {
     val actualDurationMs = random
         ?.nextLongInOffset(durationMs, RANDOMIZATION_DURATION_MAX_OFFSET_MS)
         ?: durationMs
 
     try {
-        addStroke(
-            GestureDescription.StrokeDescription(
-                path,
-                startTime.toNormalizedStrokeStartTime(),
-                actualDurationMs.toNormalizedStrokeDurationMs().coerceAtMost(
-                    MAXIMUM_STROKE_DURATION_MS - startTime.toNormalizedStrokeStartTime(),
-                ),
-            )
+        val normalizedStart = startTime.toNormalizedStrokeStartTime()
+        val stroke = GestureDescription.StrokeDescription(
+            path,
+            normalizedStart,
+            actualDurationMs.toNormalizedStrokeDurationMs().coerceAtMost(
+                MAXIMUM_STROKE_DURATION_MS - normalizedStart,
+            ),
         )
+        addStroke(stroke)
+        return stroke
     } catch (ex: IllegalStateException) {
         throw IllegalStateException("Invalid gesture; Duration=$durationMs", ex)
     } catch (ex: IllegalArgumentException) {
         throw IllegalArgumentException("Invalid gesture; Duration=$durationMs", ex)
     }
+}
 
-    return this
+/** The delay remaining after Android finishes dispatching the combined gesture. */
+data class CombinedGesture(val description: GestureDescription, val tailDelayMs: Long)
+
+class CombinedGestureBuilder(private val random: Random?) {
+    private data class StrokeTiming(val endTimeMs: Long, val waitAfterMs: Long)
+
+    private val builder = GestureDescription.Builder()
+    private val timings = mutableListOf<StrokeTiming>()
+
+    fun addStroke(path: Path, durationMs: Long, waitBeforeMs: Long?, waitAfterMs: Long?) {
+        val stroke = builder.addTimedStroke(path, durationMs, waitBeforeMs ?: 0L, random)
+        timings.add(StrokeTiming(stroke.startTime + stroke.duration, waitAfterMs ?: 0L))
+    }
+
+    fun build(): CombinedGesture {
+        val description = builder.build()
+        val gestureEnd = timings.maxOf { it.endTimeMs }
+        // Each wait starts when its own finger lifts, while other fingers may still be down.
+        val tailDelay = timings.maxOf { it.waitAfterMs - (gestureEnd - it.endTimeMs) }.coerceAtLeast(0L)
+        return CombinedGesture(description, tailDelay)
+    }
 }
 
 fun GestureDescription.Builder.buildSingleStroke(
@@ -102,7 +124,7 @@ fun GestureDescription.Builder.buildSingleStroke(
     startTime: Long = 0,
     random: Random?,
 ): GestureDescription {
-    addStroke(path, durationMs, startTime, random)
+    addTimedStroke(path, durationMs, startTime, random)
     return build()
 }
 

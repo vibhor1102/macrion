@@ -17,14 +17,13 @@
 package io.github.vibhor1102.macrion.core.dumb.engine
 
 import android.accessibilityservice.GestureDescription
-import io.github.vibhor1102.macrion.core.base.gesture.combinedTouchTailDelay
-import io.github.vibhor1102.macrion.core.common.actions.gesture.addStroke
 import android.graphics.Path
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureScheduler
 import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.gesture.CombinedGestureBuilder
 import io.github.vibhor1102.macrion.core.common.actions.gesture.buildSingleStroke
 import io.github.vibhor1102.macrion.core.common.actions.gesture.line
 import io.github.vibhor1102.macrion.core.common.actions.gesture.moveTo
@@ -104,45 +103,27 @@ class DumbActionExecutor @Inject constructor(
     private suspend fun executeDumbSplitAction(splitAction: DumbAction.DumbSplitAction, random: Random?) {
         if (!splitAction.isValid()) return
         splitAction.waitBeforeMs?.takeIf { it > 0 }?.let { delay(it) }
-        val builder = GestureDescription.Builder()
+        val builder = CombinedGestureBuilder(random)
         for (sub in splitAction.subActions) {
-            val startOffset = when (sub) {
-                is DumbAction.DumbClick -> sub.waitBeforeMs ?: 0L
-                is DumbAction.DumbSwipe -> sub.waitBeforeMs ?: 0L
-                else -> 0L
-            }
-            val path = Path()
-            val duration: Long
             when (sub) {
                 is DumbAction.DumbClick -> {
-                    path.moveTo(sub.position, random)
-                    duration = sub.pressDurationMs
+                    val path = Path().apply { moveTo(sub.position, random) }
+                    builder.addStroke(path, sub.pressDurationMs, sub.waitBeforeMs, sub.waitAfterMs)
                 }
                 is DumbAction.DumbSwipe -> {
-                    path.addPath(sub.path?.toGesturePath(random) ?: Path().apply {
-                        line(from = sub.fromPosition, to = sub.toPosition, random = random)
-                    })
-                    duration = sub.swipeDurationMs
+                    val path = Path().apply {
+                        addPath(sub.path?.toGesturePath(random) ?: Path().apply {
+                            line(from = sub.fromPosition, to = sub.toPosition, random = random)
+                        })
+                    }
+                    builder.addStroke(path, sub.swipeDurationMs, sub.waitBeforeMs, sub.waitAfterMs)
                 }
-                else -> continue
+                else -> Unit
             }
-            builder.addStroke(
-                path = path, startTime = startOffset, durationMs = duration, random = random
-            )
         }
 
         val gesture = builder.build()
-        val tailDelay = combinedTouchTailDelay(
-            (0 until gesture.strokeCount).map { gesture.getStroke(it).let { stroke -> stroke.startTime + stroke.duration } },
-            splitAction.subActions.map {
-                when (it) {
-                    is DumbAction.DumbClick -> it.waitAfterMs ?: 0L
-                    is DumbAction.DumbSwipe -> it.waitAfterMs ?: 0L
-                    else -> 0L
-                }
-            },
-        )
-        executeRepeatableGesture(gesture, splitAction, tailDelay)
+        executeRepeatableGesture(gesture.description, splitAction, gesture.tailDelayMs)
         splitAction.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
     }
 

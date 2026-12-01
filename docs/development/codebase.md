@@ -89,6 +89,8 @@ An export holds the condition images from its scenario snapshot through review a
 
 Simple playback checks cancellation at both repeat and action boundaries. Even imported waits with zero duration can stop without depending on an Android gesture or timer to suspend. [Repeat handling](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/engine/Repeat.kt)
 
+Simple and Smart playback build multi-touch actions with the same gesture builder. Each stroke's wait starts at its actual lift time after randomization and normalization. Only the portion that extends past the final lift delays the next action or Simple repetition. [Gesture builder](../../core/common/actions/src/main/java/io/github/vibhor1102/macrion/core/common/actions/gesture/GestureHelpers.kt)
+
 Simple Wait, Smart Wait, and Smart timer editors keep the typed text and selected unit in their view models. The shared duration input converts edits to milliseconds and handles overflow. Changing units updates the display while preserving the stored milliseconds. [Duration input](../../core/common/ui/src/main/java/io/github/vibhor1102/macrion/core/ui/bindings/dropdown/DurationInput.kt)
 
 Smart playback holds the condition images from its scenario snapshot until the detector stops using them. Rejected starts release immediately, while accepted starts transfer the hold to the engine. A display change can restart frame processing within the same detection session, so it keeps the existing hold. DetectorEngine waits for the current frame to finish and lets only the latest geometry request resume processing or stop capture. [Smart processing repository](../../core/smart/processing/src/main/java/io/github/vibhor1102/macrion/core/processing/domain/SmartProcessingRepositoryImpl.kt)
