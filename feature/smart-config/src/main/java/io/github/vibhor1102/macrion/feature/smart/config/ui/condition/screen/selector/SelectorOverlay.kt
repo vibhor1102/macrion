@@ -8,8 +8,6 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selector
 
-import android.graphics.Bitmap
-import android.graphics.Rect
 import android.graphics.RectF
 
 import androidx.annotation.DrawableRes
@@ -28,12 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -57,231 +50,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 import io.github.vibhor1102.macrion.feature.smart.config.R
 
-/**
- * The state and coordinate conversion shared by the image and existing-area selectors.
- * Coordinates deliberately remain physical screen pixels: that is the contract used by the
- * accessibility capture API and by the pre-Compose selector implementation.
- */
-class SelectorController(
-    val hasCapture: Boolean,
-    private val onValidityChanged: ((Boolean) -> Unit)? = null,
-) {
-    var selectedArea by mutableStateOf(RectF())
-        private set
-    var captureArea by mutableStateOf(RectF())
-        private set
-    var zoomLevel by mutableFloatStateOf(1f)
-        private set
-    var screenshot by mutableStateOf<Bitmap?>(null)
-        private set
-    var visible by mutableStateOf(!hasCapture)
-        private set
-    var initialised by mutableStateOf(false)
-        private set
-    var interactionVersion by mutableIntStateOf(0)
-        private set
-    var revealVersion by mutableIntStateOf(0)
-        private set
-    var hintGesture by mutableStateOf<SelectorGesture?>(null)
-        private set
-    var captureInputEnabled by mutableStateOf(!hasCapture)
-        private set
-
-    private var minimumWidth = 0f
-    private var minimumHeight = 0f
-    private var screenSize = Size.Zero
-    var isValid = false
-        private set
-
-    fun setShown(value: Boolean) {
-        visible = value
-        hintGesture = null
-        if (!value && hasCapture) {
-            screenshot = null
-            captureArea = RectF()
-            initialised = false
-            if (isValid) {
-                isValid = false
-                onValidityChanged?.invoke(false)
-            }
-        }
-    }
-
-    fun setAreaSelection(initialArea: Rect, minimalArea: Rect) {
-        selectedArea = RectF(initialArea)
-        minimumWidth = minimalArea.width().toFloat()
-        minimumHeight = minimalArea.height().toFloat()
-        initialised = true
-        interactionVersion++
-        hintGesture = null
-        validate()
-        revealVersion++
-    }
-
-    fun showCapture(bitmap: Bitmap) {
-        screenshot = bitmap
-        visible = true
-        initialised = false
-        zoomLevel = 1f
-        captureInputEnabled = false
-        captureArea = RectF(0f, 0f, screenSize.width, screenSize.height)
-        hintGesture = null
-        initializeDefaultSelection()
-        validate()
-        interactionVersion++
-        revealVersion++
-    }
-
-    fun enableCaptureInput() { captureInputEnabled = true }
-
-    /** Mirrors CaptureComponent.setZoomLevel() during the selector reveal animation. */
-    fun setRevealZoom(level: Float) {
-        if (!hasCapture || screenSize == Size.Zero || level == zoomLevel) return
-        val nextZoom = level.coerceIn(.8f, 3f)
-        val pivot = Offset(screenSize.width / 2f, screenSize.height / 2f)
-        val ratio = nextZoom / zoomLevel
-        captureArea = RectF(captureArea).also { area ->
-            area.left = pivot.x + (area.left - pivot.x) * ratio
-            area.top = pivot.y + (area.top - pivot.y) * ratio
-            area.right = pivot.x + (area.right - pivot.x) * ratio
-            area.bottom = pivot.y + (area.bottom - pivot.y) * ratio
-        }
-        zoomLevel = nextZoom
-        validate()
-    }
-
-    fun onCanvasSizeChanged(size: Size) {
-        if (size == screenSize || size == Size.Zero) return
-        screenSize = size
-        if (captureArea.isEmpty) captureArea = RectF(0f, 0f, size.width, size.height)
-        initializeDefaultSelection()
-        selectedArea = constrain(selectedArea)
-        validate()
-    }
-
-    /** Initialize independently of layout changes: a new screenshot normally keeps the same canvas size. */
-    private fun initializeDefaultSelection() {
-        if (initialised || screenSize == Size.Zero) return
-        // SelectorComponent received 230dp × 130dp for its *outer* border. Its exported
-        // selection was inset by half the 4dp stroke, which is important for both the visible
-        // crop and its persisted coordinates.
-        val inset = selectorBorderInsetPx
-        val width = 230.dpPx - inset * 2f
-        val height = 130.dpPx - inset * 2f
-        selectedArea = RectF(
-            screenSize.width / 2f - width / 2f,
-            screenSize.height / 2f - height / 2f,
-            screenSize.width / 2f + width / 2f,
-            screenSize.height / 2f + height / 2f,
-        )
-        minimumWidth = screenSize.width * .10f
-        minimumHeight = screenSize.height * .05f
-        initialised = true
-    }
-
-    internal fun moveOrResize(kind: SelectorGesture, delta: Offset) {
-        val value = RectF(selectedArea)
-        when (kind) {
-            SelectorGesture.Left -> value.left = min(value.left + delta.x, value.right - minimumWidth)
-            SelectorGesture.Top -> value.top = min(value.top + delta.y, value.bottom - minimumHeight)
-            SelectorGesture.Right -> value.right = max(value.right + delta.x, value.left + minimumWidth)
-            SelectorGesture.Bottom -> value.bottom = max(value.bottom + delta.y, value.top + minimumHeight)
-            SelectorGesture.Move -> value.offset(delta.x, delta.y)
-            SelectorGesture.Capture -> return
-        }
-        selectedArea = constrain(value)
-        interactionVersion++
-        hintGesture = kind
-        validate()
-    }
-
-    fun transformCapture(pan: Offset, zoomChange: Float, pivot: Offset) {
-        if (!hasCapture || screenSize == Size.Zero) return
-        val nextZoom = (zoomLevel * zoomChange).coerceIn(.8f, 3f)
-        val ratio = nextZoom / zoomLevel
-        val area = RectF(captureArea)
-        area.left = pivot.x + (area.left - pivot.x) * ratio + pan.x
-        area.top = pivot.y + (area.top - pivot.y) * ratio + pan.y
-        area.right = pivot.x + (area.right - pivot.x) * ratio + pan.x
-        area.bottom = pivot.y + (area.bottom - pivot.y) * ratio + pan.y
-        val horizontalMargin = screenSize.width * .2f
-        val verticalMargin = screenSize.height * .2f
-        val dx = when {
-            area.left > screenSize.width - horizontalMargin -> screenSize.width - horizontalMargin - area.left
-            area.right < horizontalMargin -> horizontalMargin - area.right
-            else -> 0f
-        }
-        val dy = when {
-            area.top > screenSize.height - verticalMargin -> screenSize.height - verticalMargin - area.top
-            area.bottom < verticalMargin -> verticalMargin - area.bottom
-            else -> 0f
-        }
-        area.offset(dx, dy)
-        captureArea = area
-        zoomLevel = nextZoom
-        interactionVersion++
-        hintGesture = SelectorGesture.Capture
-        validate()
-    }
-
-    fun getCaptureSelection(): Pair<Rect, Bitmap> {
-        val bitmap = checkNotNull(screenshot) { "There is no screen capture." }
-        check(isValid) { "Can't get a selection, selector is invalid." }
-        val result = RectF(selectedArea)
-        check(result.intersect(captureArea)) { "The selection is outside the capture." }
-        val inverseZoom = 1f / zoomLevel
-        result.set(
-            (result.left - captureArea.left) * inverseZoom,
-            (result.top - captureArea.top) * inverseZoom,
-            (result.right - captureArea.left) * inverseZoom,
-            (result.bottom - captureArea.top) * inverseZoom,
-        )
-        result.intersect(0f, 0f, screenSize.width, screenSize.height)
-        val area = result.toRect()
-        val bounds = Rect(0, 0, bitmap.width, bitmap.height)
-        check(bounds.intersect(area)) { "The selection is outside the screenshot." }
-        return bounds to Bitmap.createBitmap(bitmap, bounds.left, bounds.top, bounds.width(), bounds.height())
-    }
-
-    fun getAreaSelection(): Rect = selectedArea.toRect()
-
-    private fun constrain(value: RectF): RectF {
-        if (screenSize == Size.Zero) return value
-        if (value.width() > screenSize.width) { value.left = 0f; value.right = screenSize.width }
-        if (value.height() > screenSize.height) { value.top = 0f; value.bottom = screenSize.height }
-        if (value.left < 0f) value.offset(-value.left, 0f)
-        if (value.top < 0f) value.offset(0f, -value.top)
-        if (value.right > screenSize.width) value.offset(screenSize.width - value.right, 0f)
-        if (value.bottom > screenSize.height) value.offset(0f, screenSize.height - value.bottom)
-        return value
-    }
-
-    private fun validate() {
-        if (!hasCapture) return
-        val intersection = RectF(selectedArea)
-        val newValidity = intersection.intersect(captureArea) &&
-            intersection.width() >= 50f && intersection.height() >= 50f
-        if (newValidity != isValid) {
-            isValid = newValidity
-            onValidityChanged?.invoke(newValidity)
-        }
-    }
-
-    private fun RectF.toRect() = Rect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
-    private val Int.dpPx: Float get() = this * android.content.res.Resources.getSystem().displayMetrics.density
-    private val selectorBorderInsetPx: Float get() = ceil(4.dpPx / 2f)
-}
-
-enum class SelectorGesture { Left, Top, Right, Bottom, Move, Capture }
-
 @Composable
-fun SelectorOverlay(controller: SelectorController, modifier: Modifier = Modifier) {
+internal fun SelectorOverlay(controller: SelectorController, modifier: Modifier = Modifier) {
     val outline = Color.White
     // These are the exact legacy resource dimensions, converted to the physical coordinate
     // space used by screen captures. Do not replace them with literal pixels.
@@ -336,13 +110,13 @@ fun SelectorOverlay(controller: SelectorController, modifier: Modifier = Modifie
         Canvas(Modifier.fillMaxSize()) {
             if (controller.visible && controller.hasCapture) drawRect(Color.Black)
             controller.screenshot?.let { image ->
-                val area = controller.captureArea
+                val area = controller.captureDrawBounds()
                 drawImage(
                     image = image.asImageBitmap(),
                     srcOffset = IntOffset.Zero,
                     srcSize = IntSize(image.width, image.height),
-                    dstOffset = IntOffset(area.left.roundToInt(), area.top.roundToInt()),
-                    dstSize = IntSize(area.width().roundToInt(), area.height().roundToInt()),
+                    dstOffset = IntOffset(area.left, area.top),
+                    dstSize = IntSize(area.width(), area.height()),
                     filterQuality = FilterQuality.None,
                 )
             }
