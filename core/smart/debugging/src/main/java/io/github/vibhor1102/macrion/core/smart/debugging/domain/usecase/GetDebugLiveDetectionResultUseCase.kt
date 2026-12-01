@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.transformLatest
 import javax.inject.Inject
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -70,38 +71,35 @@ class GetDebugLiveDetectionResultUseCase @Inject constructor(
                 }
 
                 emit(results)
-                delay(results.getDisplayDurationMs(minDisplayDuration))
+                delay(results.displayDuration(minDisplayDuration))
                 emit(null)
             }
 
-    private fun DebugLiveEventOccurrence.getDisplayDurationMs(minDisplayDuration: Duration): Long =
-        (processingDurationMs + event.actions.getDurationMs())
-            .coerceAtLeast(minDisplayDuration.inWholeMilliseconds)
+    private fun DebugLiveEventOccurrence.displayDuration(minimum: Duration): Duration =
+        event.actions.fold(processingDurationMs.milliseconds) { elapsed, action ->
+            elapsed + action.estimatedDuration()
+        }.coerceAtLeast(minimum)
 
+    private fun Action.estimatedDuration(): Duration = when (this) {
+        is SplitAction -> subActions.maxOfOrNull { it.singleActionDuration() } ?: Duration.ZERO
+        else -> singleActionDuration()
+    }
 
-    private fun List<Action>.getDurationMs(): Long =
-        fold(initial = 0) { acc, action ->
-            acc + when (action) {
-                is Click -> (action.waitBeforeMs ?: 0) + (action.pressDuration ?: 0) + (action.waitAfterMs ?: 0)
-                is Swipe -> (action.waitBeforeMs ?: 0) + (action.swipeDuration ?: 0) + (action.waitAfterMs ?: 0)
-                is Pause -> action.pauseDuration ?: 0
-                is SplitAction -> action.subActions.maxOfOrNull { sub ->
-                    when (sub) {
-                        is Swipe -> (sub.waitBeforeMs ?: 0) + (sub.swipeDuration ?: 0) + (sub.waitAfterMs ?: 0)
-                        is Click -> (sub.waitBeforeMs ?: 0) + (sub.pressDuration ?: 0) + (sub.waitAfterMs ?: 0)
-                        is Pause -> sub.pauseDuration ?: 0L
-                        else -> 0L
-                    }
-                } ?: 0L
-                is CaptureScreenshot,
-                is ChangeCounter,
-                is ExternalAction,
-                is Intent,
-                is Notification,
-                is PlaySound,
-                is SetText,
-                is SystemAction,
-                is ToggleEvent -> 0
-            }
-        }
+    private fun Action.singleActionDuration(): Duration = when (this) {
+        is Click -> waitBeforeMs.asDuration() + pressDuration.asDuration() + waitAfterMs.asDuration()
+        is Swipe -> waitBeforeMs.asDuration() + swipeDuration.asDuration() + waitAfterMs.asDuration()
+        is Pause -> pauseDuration.asDuration()
+        is CaptureScreenshot,
+        is ChangeCounter,
+        is ExternalAction,
+        is Intent,
+        is Notification,
+        is PlaySound,
+        is SetText,
+        is SplitAction,
+        is SystemAction,
+        is ToggleEvent -> Duration.ZERO
+    }
+
+    private fun Long?.asDuration(): Duration = (this ?: 0L).coerceAtLeast(0L).milliseconds
 }
