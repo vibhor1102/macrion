@@ -421,5 +421,7 @@ internal class PositionSelectorViews(
         isInstructionsVisible = false
     }
 
-    fun dispose() = Unit
+    fun dispose() {
+        onGestureRecorded = null
+    }
 }

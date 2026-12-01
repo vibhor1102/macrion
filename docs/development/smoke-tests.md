@@ -37,6 +37,7 @@ Use these only when they help diagnose a failure in the main paths or fit a late
 - If the Smart event already has two inert actions, reorder them, save from the event and root scenario editors, then reopen and verify the order.
 - If the pass already opens a disposable multi-touch gesture, add a third stroke and verify it is selected. Delete it and confirm the adjacent stroke is selected. Edit a stroke's position, return from the picker, and confirm the other stroke kept its position. Discard the test edit before playback.
 - If checking multi-touch playback, put two strokes with different end times on inert areas of a disposable screen. Give the earlier stroke a wait that ends after the second stroke lifts. Verify one combined dispatch and that the next action starts only after the remaining wait.
+- If checking gesture recording on a disposable scenario, rotate or resize the display during an unfinished recording. Verify the editor returns to its controls without adding an action, then record a new gesture.
 
 - If the source has two disposable events linked by a Toggle Event action, copy both at once and verify the action targets the corresponding event in the destination.
 - Copy an image-based event or condition from one disposable Smart scenario into another. Confirm Copy is enabled after selecting an item. Reopen the destination and verify its thumbnail has pixels. Delete the copied event, save, and confirm the source scenario still displays and matches its image.

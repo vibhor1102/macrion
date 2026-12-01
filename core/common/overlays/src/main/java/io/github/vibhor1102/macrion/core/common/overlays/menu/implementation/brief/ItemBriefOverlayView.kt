@@ -441,6 +441,7 @@ class ItemBriefOverlayView private constructor(
     }
 
     fun dispose() {
+        viewRecorder.clearAndHide()
         panelTimerTrigger.intValue = 0
         instructionsTimerTrigger.intValue = 0
         undoNotice.value = null
