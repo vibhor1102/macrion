@@ -12,4 +12,6 @@
 
 ## Device verification
 
-The `d1919e8ed` smoke pass covered Toggle Event copy and repair, Smart playback through rotation, and Simple playback to idle. The Smart overlay displayed a positive event in both portrait screenshots. The matching count and timing leave a fresh post-rotation match unverified. The reopened Toggle Event target name, the completed Smart report, and persistence of a changed Simple Wait duration also remain to be verified. The preceding `24219dc6e` pass verified a native ZIP export and restore. The next Hydrogen pass is eligible after 2026-12-01 01:01:35.360 UTC. [Smoke queue and run history](smoke-tests.md)
+The `bccdb1e72` smoke pass verified Simple Wait editing, persistence, and playback. Smart playback stayed active through rotation and produced a report with 4,905 frames. The reused image condition recorded zero matches at detection quality 936. Confirm detection before and after rotation with a fresh capture made at the playback quality. The `d1919e8ed` pass reached Toggle Event repair and the edited action card, but the expected fixture was absent in the later run. Verify the repaired target after saving from the root editor and reopening from the scenario list. The `24219dc6e` pass verified native ZIP export and restore.
+
+The next Hydrogen pass is eligible after 2026-12-01 09:40:05.402 UTC. [Smoke queue and run history](smoke-tests.md)
