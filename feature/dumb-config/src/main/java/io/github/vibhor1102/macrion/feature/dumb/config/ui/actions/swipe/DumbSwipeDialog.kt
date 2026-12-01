@@ -40,7 +40,7 @@ class DumbSwipeDialog(
     )
 
     override fun onCreateView(): ViewGroup {
-        viewModel.setEditedDumbSwipe(dumbSwipe)
+        viewModel.initializeDraft(dumbSwipe)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@DumbSwipeDialog.Content() } }

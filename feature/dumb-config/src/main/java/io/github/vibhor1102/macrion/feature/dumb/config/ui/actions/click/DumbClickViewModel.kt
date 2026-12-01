@@ -111,8 +111,8 @@ class DumbClickViewModel @Inject constructor(
         _editedDumbClick.value = _editedDumbClick.value?.copy(waitAfterMs = waitAfter)
     }
 
-    fun setEditedDumbClick(click: DumbAction.DumbClick) {
-        _editedDumbClick.value = click.copy()
+    fun initializeDraft(click: DumbAction.DumbClick) {
+        _editedDumbClick.compareAndSet(null, click.copy())
     }
 
     fun getEditedDumbClick(): DumbAction.DumbClick? =

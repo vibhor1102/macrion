@@ -114,8 +114,8 @@ class DumbSwipeViewModel @Inject constructor(
         _editedDumbSwipe.value = _editedDumbSwipe.value?.copy(waitAfterMs = waitAfter)
     }
 
-    fun setEditedDumbSwipe(swipe: DumbAction.DumbSwipe) {
-        _editedDumbSwipe.value = swipe.copy()
+    fun initializeDraft(swipe: DumbAction.DumbSwipe) {
+        _editedDumbSwipe.compareAndSet(null, swipe.copy())
     }
 
     fun getEditedDumbSwipe(): DumbAction.DumbSwipe? =

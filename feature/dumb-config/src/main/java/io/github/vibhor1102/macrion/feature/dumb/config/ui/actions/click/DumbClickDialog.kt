@@ -40,7 +40,7 @@ class DumbClickDialog(
     )
 
     override fun onCreateView(): ViewGroup {
-        viewModel.setEditedDumbClick(dumbClick)
+        viewModel.initializeDraft(dumbClick)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@DumbClickDialog.Content() } }
