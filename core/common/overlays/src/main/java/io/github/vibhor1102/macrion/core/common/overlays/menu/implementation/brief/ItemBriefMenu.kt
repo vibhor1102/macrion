@@ -161,6 +161,11 @@ abstract class ItemBriefMenu(
         }
     }
 
+    override fun onDisplaySizeChanged() {
+        super.onDisplaySizeChanged()
+        if (this::briefViewBinding.isInitialized) briefViewBinding.updateDisplayConfig(displayConfigManager.displayConfig)
+    }
+
     @CallSuper
     protected open fun onFocusedItemChanged(index: Int) {
         updateBriefButtons(briefItems.size)

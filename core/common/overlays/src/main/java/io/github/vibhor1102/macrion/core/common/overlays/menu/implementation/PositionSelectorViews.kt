@@ -83,7 +83,7 @@ private fun Offset.toClampedPoint(width: Float, height: Float): PointF =
 
 internal class PositionSelectorViews(
     context: Context,
-    private val displayConfig: DisplayConfig,
+    displayConfig: DisplayConfig,
 ) {
     val root: ComposeView = ComposeView(context)
 
@@ -94,6 +94,7 @@ internal class PositionSelectorViews(
     var onSwipeMultiTouch: (() -> Unit)? = null
     var onGestureRecorded: ((gesture: RecordedGesture?, isFinished: Boolean) -> Unit)? = null
 
+    private var displayConfig by mutableStateOf(displayConfig)
     private var currentDescription by mutableStateOf<ItemBriefDescription?>(null)
     private var isSwipeEditing by mutableStateOf(false)
     private var isRecordingSwipe by mutableStateOf(false)
@@ -102,15 +103,23 @@ internal class PositionSelectorViews(
     private var isInstructionsVisible by mutableStateOf(true)
     private var instructionsTimerTrigger by mutableIntStateOf(0)
 
+    private val swipeDrag = SwipeDragState(
+        restore = { onSwipeDragCancelled?.invoke(it) },
+        onDraggingChanged = { dragging ->
+            isDraggingSwipe = dragging
+            onSwipeDragStateChanged?.invoke(dragging)
+        },
+    )
+
     companion object {
         private const val AUTO_HIDE_DELAY_MS = 3_000L
     }
 
     init {
-        val safeInsetTopDp = (displayConfig.safeInsetTopPx / context.resources.displayMetrics.density).dp
-
         root.setContent {
+            val display = this.displayConfig
             val density = LocalDensity.current
+            val safeInsetTopDp = (display.safeInsetTopPx / context.resources.displayMetrics.density).dp
             val handleHitRadiusPx = with(density) { 32.dp.toPx() }
             val coordinateStepPx = with(density) { 24.dp.toPx() }
             LaunchedEffect(instructionsTimerTrigger) {
@@ -124,7 +133,7 @@ internal class PositionSelectorViews(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(isSwipeEditing, isRecordingSwipe, handleHitRadiusPx) {
+                        .pointerInput(isSwipeEditing, isRecordingSwipe, handleHitRadiusPx, display) {
                             if (isRecordingSwipe) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -135,6 +144,7 @@ internal class PositionSelectorViews(
                                     onTouchListener?.invoke(down.position.toClampedPoint(width, height))
                                     while (true) {
                                         val event = awaitPointerEvent()
+                                        if (display != this@PositionSelectorViews.displayConfig) break
                                         val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                                         if (!change.pressed) break
                                         onTouchListener?.invoke(change.position.toClampedPoint(width, height))
@@ -164,24 +174,29 @@ internal class PositionSelectorViews(
                                         return@awaitEachGesture
                                     }
                                     val original = points[nodeIndex]
-                                    var dragging = false
+                                    var drag: SwipeDragState.Drag? = null
+                                    var released = false
+                                    var multiTouch = false
                                     down.consume()
                                     try {
                                         while (true) {
                                             val event = awaitPointerEvent()
+                                            if (display != this@PositionSelectorViews.displayConfig) break
                                             if (event.changes.any { it.id != pointerId && it.pressed }) {
-                                                onSwipeDragCancelled?.invoke(swipe)
+                                                multiTouch = true
                                                 break
                                             }
                                             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                            if (!change.pressed) break
-                                            val delta = change.position - down.position
-                                            if (!dragging && delta.getDistance() >= viewConfiguration.touchSlop) {
-                                                dragging = true
-                                                isDraggingSwipe = true
-                                                onSwipeDragStateChanged?.invoke(true)
+                                            if (change.isConsumed) break
+                                            if (!change.pressed) {
+                                                released = true
+                                                break
                                             }
-                                            if (dragging) {
+                                            val delta = change.position - down.position
+                                            if (drag == null && delta.getDistance() >= viewConfiguration.touchSlop) {
+                                                drag = swipeDrag.start(swipe)
+                                            }
+                                            if (drag?.let(swipeDrag::owns) == true) {
                                                 onSwipeNodeDragged?.invoke(
                                                     nodeIndex,
                                                     PointF(
@@ -193,8 +208,8 @@ internal class PositionSelectorViews(
                                             change.consume()
                                         }
                                     } finally {
-                                        isDraggingSwipe = false
-                                        if (dragging) onSwipeDragStateChanged?.invoke(false)
+                                        drag?.let { swipeDrag.finish(it, released) }
+                                        if (multiTouch) onSwipeMultiTouch?.invoke()
                                     }
                                 }
                             }
@@ -202,7 +217,7 @@ internal class PositionSelectorViews(
                 ) {
                     ItemBriefCanvas(
                         description = currentDescription,
-                        displayConfig = displayConfig,
+                        displayConfig = display,
                         modifier = Modifier.fillMaxSize(),
                         animate = !isDraggingSwipe && !isRecordingSwipe,
                     )
@@ -216,7 +231,7 @@ internal class PositionSelectorViews(
                                     above = true,
                                     maxWidthPx = constraints.maxWidth,
                                     maxHeightPx = constraints.maxHeight,
-                                    safeInsetTopPx = displayConfig.safeInsetTopPx,
+                                    safeInsetTopPx = display.safeInsetTopPx,
                                     coordinateStepPx = coordinateStepPx,
                                     onMove = { point -> onSwipeNodeDragged?.invoke(0, point) },
                                 )
@@ -238,7 +253,7 @@ internal class PositionSelectorViews(
                                     above = false,
                                     maxWidthPx = constraints.maxWidth,
                                     maxHeightPx = constraints.maxHeight,
-                                    safeInsetTopPx = displayConfig.safeInsetTopPx,
+                                    safeInsetTopPx = display.safeInsetTopPx,
                                     coordinateStepPx = coordinateStepPx,
                                     onMove = { point -> onSwipeNodeDragged?.invoke(swipe.path?.nodes?.lastIndex ?: 1, point) },
                                 )
@@ -248,7 +263,7 @@ internal class PositionSelectorViews(
 
                     if (isRecordingSwipe) {
                         GestureRecordOverlay(
-                            displayConfig = displayConfig,
+                            displayConfig = display,
                             isRecording = true,
                             swipeMinDistancePx = with(density) { 8.dp.toPx() },
                             onGestureCaptured = { gesture, finished -> onGestureRecorded?.invoke(gesture, finished) },
@@ -421,7 +436,21 @@ internal class PositionSelectorViews(
         isInstructionsVisible = false
     }
 
+    fun updateDisplayConfig(newConfig: DisplayConfig) {
+        if (displayConfig == newConfig) return
+        swipeDrag.cancel()
+        displayConfig = newConfig
+    }
+
+    fun cancelSwipeDrag() = swipeDrag.cancel()
+
     fun dispose() {
+        swipeDrag.cancel()
+        onTouchListener = null
+        onSwipeNodeDragged = null
+        onSwipeDragCancelled = null
+        onSwipeDragStateChanged = null
+        onSwipeMultiTouch = null
         onGestureRecorded = null
     }
 }

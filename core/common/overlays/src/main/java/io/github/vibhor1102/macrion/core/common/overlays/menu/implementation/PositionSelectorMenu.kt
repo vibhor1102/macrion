@@ -97,8 +97,15 @@ class PositionSelectorMenu(
         super.onDestroy()
     }
 
+    override fun onDisplaySizeChanged() {
+        super.onDisplaySizeChanged()
+        if (this::selectorViews.isInitialized) selectorViews.updateDisplayConfig(displayConfigManager.displayConfig)
+    }
+
     override fun onScreenOverlayVisibilityChanged(isVisible: Boolean) {
-        if (isVisible && this::selectorViews.isInitialized) selectorViews.showOrResetInstructionsTimer()
+        if (!this::selectorViews.isInitialized) return
+        if (isVisible) selectorViews.showOrResetInstructionsTimer()
+        else selectorViews.cancelSwipeDrag()
     }
 
     override fun onMenuItemClicked(viewId: Int) {
@@ -172,10 +179,7 @@ class PositionSelectorMenu(
                 ))
             }
         }
-        selectorViews.onSwipeDragCancelled = { original ->
-            updateSwipeDescription(original)
-            selectorViews.showInstruction(R.string.swipe_position_multi_touch)
-        }
+        selectorViews.onSwipeDragCancelled = ::updateSwipeDescription
         selectorViews.onSwipeMultiTouch = {
             selectorViews.showInstruction(R.string.swipe_position_multi_touch)
         }
