@@ -12,8 +12,6 @@
 
 ## Device verification
 
-The `e62698ec7` pass verified a fresh Smart image match in portrait and a debug report with 39 matches in 88 frames. The live count was identical in the two portrait screenshots. The follow-up fix preserves the session count across rotation while clearing stale results. Verify the count advances after returning to portrait on the next build.
+The `b22e46664` pass verified Destination target with Enable selected in the reopened Toggle Event action. Smart detection produced fresh matches after returning to portrait, with the live count increasing from 2 to 13. The debug report showed 23 matches in 85 frames and displayed the matched events and Wait actions in its Timeline.
 
-Hydrogen repaired a copied Toggle Event action to point to Destination target. The named trigger and action card persisted after reopening. Taps on the reopened action card did not open its detail dialog, so the saved target name still needs direct verification. The `bccdb1e72` pass verified Simple Wait editing, persistence, and playback. The `24219dc6e` pass verified native ZIP export and restore.
-
-The `b22e46664` smoke pass began at 2026-12-01 15:34:30.427 UTC. The following pass is eligible after 20:34:30.427 UTC. [Smoke queue and run history](smoke-tests.md)
+The `bccdb1e72` pass verified Simple Wait editing, persistence, and playback. The `24219dc6e` pass verified native ZIP export and restore. The new Smart image selector and interrupted swipe picker still need a device check. The next pass is eligible after 2026-12-01 20:34:38 UTC. [Smoke queue and run history](smoke-tests.md)
