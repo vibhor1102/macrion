@@ -18,31 +18,27 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.counter
 
 import android.graphics.Rect
 import android.os.Build
-
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
-import io.github.vibhor1102.macrion.core.domain.model.action.PositionCounters
+import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
+import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.Notification
+import io.github.vibhor1102.macrion.core.domain.model.action.PositionCounters
 import io.github.vibhor1102.macrion.core.domain.model.action.SetText
-import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
+import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
-import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionState
-
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import io.mockk.verifyOrder
-
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -51,229 +47,101 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class ReplaceCounterUseCaseTest {
-
-    private val mockEditionState: IEditionState = mockk(relaxed = true)
-    private val mockEditionRepository: EditionRepository = mockk(relaxed = true) {
-        every { editionState } returns mockEditionState
+    private val editionState = mockk<IEditionState>()
+    private val repository = mockk<EditionRepository>(relaxed = true) {
+        every { editionState } returns this@ReplaceCounterUseCaseTest.editionState
     }
-
-    private lateinit var useCase: ReplaceCounterUseCase
-
-    @Before
-    fun setUp() {
-        useCase = ReplaceCounterUseCase(mockEditionRepository)
-    }
-
-    @Test fun `replacing counter rewrites axes inside combined gestures`() {
-        val child = Click(Identifier(databaseId = 2), Identifier(databaseId = 1), "Remembered", 0, 100,
-            Click.PositionType.USER_SELECTED, positionCounters = PositionCounters(FROM_COUNTER_NAME, "Other"))
-        val group = SplitAction(Identifier(databaseId = 3), child.eventId, "Group", 0, listOf(child, child.copy(id = Identifier(databaseId = 4))))
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(group)))
-        useCase(FROM_COUNTER, TO_COUNTER)
-        val expected = group.copy(subActions = group.subActions.map { (it as Click).copy(positionCounters = PositionCounters(TO_COUNTER_NAME, "Other")) })
-        verify { mockEditionRepository.updateEditedAction(expected) }
-    }
+    private val useCase = ReplaceCounterUseCase(repository)
 
     @Test
-    fun `no events does nothing`() {
-        every { mockEditionState.getAllEditedEvents() } returns emptyList()
+    fun replacesAllActionReferencesInOneEventUpdate() {
+        val oldValue = CounterOperationValue.Counter(FROM_COUNTER_NAME)
+        val newValue = CounterOperationValue.Counter(TO_COUNTER_NAME)
+        val write = changeCounterAction(FROM_COUNTER_NAME)
+        val read = changeCounterAction("other", oldValue).copy(id = Identifier(databaseId = 10))
+        val readAndWrite = changeCounterAction(FROM_COUNTER_NAME, oldValue).copy(id = Identifier(databaseId = 11))
+        val notification = notificationAction("Score: {$FROM_COUNTER_NAME}")
+        val text = setTextAction("Value: {$FROM_COUNTER_NAME} {$FROM_COUNTER_NAME}")
+        val source = trigger(actions = listOf(write, read, readAndWrite, notification, text))
+        every { editionState.getAllEditedEvents() } returns listOf(source)
 
         useCase(FROM_COUNTER, TO_COUNTER)
 
-        verify(exactly = 0) { mockEditionRepository.startEventEdition(any()) }
+        val expected = source.copy(actions = listOf(
+            write.copy(counterName = TO_COUNTER_NAME),
+            read.copy(operationValue = newValue),
+            readAndWrite.copy(counterName = TO_COUNTER_NAME, operationValue = newValue),
+            notification.copy(messageText = "Score: {$TO_COUNTER_NAME}"),
+            text.copy(text = "Value: {$TO_COUNTER_NAME} {$TO_COUNTER_NAME}"),
+        ))
+        verify(exactly = 1) { repository.replaceEventReferences(listOf(expected)) }
+        verify(exactly = 0) { repository.startEventEdition(any()) }
     }
 
     @Test
-    fun `event with no matching conditions or actions wraps event edition only`() {
-        val event = event(
-            conditions = listOf(mockk<TriggerCondition.OnTimerReached>(relaxed = true)),
-            actions = listOf(mockk<Action>(relaxed = true)),
+    fun rewritesTheMatchingConditionsInBothEventTypes() {
+        val oldValue = CounterOperationValue.Counter(FROM_COUNTER_NAME)
+        val newValue = CounterOperationValue.Counter(TO_COUNTER_NAME)
+        val threshold = counterReachedCondition("other", oldValue)
+        val reached = counterReachedCondition(FROM_COUNTER_NAME).copy(id = Identifier(databaseId = 10))
+        val number = numberCondition(oldValue)
+        val screen = ScreenEvent(
+            id = Identifier(databaseId = 3), scenarioId = FROM_COUNTER.scenarioId, name = "Screen",
+            conditionOperator = AND, priority = 4, keepDetecting = false, cooldownMs = 0,
+            conditions = listOf(number),
         )
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event)
+        val trigger = trigger(conditions = listOf(reached, threshold))
+        every { editionState.getAllEditedEvents() } returns listOf(screen, trigger)
 
         useCase(FROM_COUNTER, TO_COUNTER)
 
-        verify(exactly = 1) { mockEditionRepository.startEventEdition(event) }
-        verify(exactly = 1) { mockEditionRepository.upsertEditedEvent() }
-        verify(exactly = 0) { mockEditionRepository.startConditionEdition(any()) }
-        verify(exactly = 0) { mockEditionRepository.startActionEdition(any()) }
-    }
-
-    @Test
-    fun `ChangeCounter with matching counterName is updated`() {
-        val action = changeCounterAction(counterName = FROM_COUNTER_NAME)
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(action)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verifyOrder {
-            mockEditionRepository.startActionEdition(action)
-            mockEditionRepository.updateEditedAction(action.copy(counterName = TO_COUNTER_NAME))
-            mockEditionRepository.upsertEditedAction()
+        verify(exactly = 1) {
+            repository.replaceEventReferences(listOf(
+                screen.copy(conditions = listOf(number.copy(counterValue = newValue))),
+                trigger.copy(conditions = listOf(
+                    reached.copy(counterName = TO_COUNTER_NAME),
+                    threshold.copy(counterValue = newValue),
+                )),
+            ))
         }
     }
 
     @Test
-    fun `ChangeCounter with matching Counter operationValue is updated`() {
-        val action = changeCounterAction(
-            counterName = "other",
-            operationValue = CounterOperationValue.Counter(FROM_COUNTER_NAME),
+    fun rewritesAxesInsideCombinedGestures() {
+        val child = Click(
+            Identifier(databaseId = 2), Identifier(databaseId = 1), "Remembered", 0, 100,
+            Click.PositionType.USER_SELECTED, positionCounters = PositionCounters(FROM_COUNTER_NAME, "Other"),
         )
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(action)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verifyOrder {
-            mockEditionRepository.startActionEdition(action)
-            mockEditionRepository.updateEditedAction(
-                action.copy(operationValue = CounterOperationValue.Counter(TO_COUNTER_NAME))
-            )
-            mockEditionRepository.upsertEditedAction()
-        }
-    }
-
-    @Test
-    fun `ChangeCounter with both counterName and operationValue matching is updated in one call`() {
-        val action = changeCounterAction(
-            counterName = FROM_COUNTER_NAME,
-            operationValue = CounterOperationValue.Counter(FROM_COUNTER_NAME),
+        val group = SplitAction(
+            Identifier(databaseId = 3), child.eventId, "Group", 0,
+            listOf(child, child.copy(id = Identifier(databaseId = 4))),
         )
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(action)))
+        val source = trigger(actions = listOf(group))
+        every { editionState.getAllEditedEvents() } returns listOf(source)
 
         useCase(FROM_COUNTER, TO_COUNTER)
 
-        verifyOrder {
-            mockEditionRepository.startActionEdition(action)
-            mockEditionRepository.updateEditedAction(
-                action.copy(
-                    counterName = TO_COUNTER_NAME,
-                    operationValue = CounterOperationValue.Counter(TO_COUNTER_NAME),
-                )
-            )
-            mockEditionRepository.upsertEditedAction()
-        }
+        val newChildren = group.subActions.map { (it as Click).copy(positionCounters = PositionCounters(TO_COUNTER_NAME, "Other")) }
+        verify { repository.replaceEventReferences(listOf(source.copy(actions = listOf(group.copy(subActions = newChildren))))) }
     }
 
     @Test
-    fun `ChangeCounter with no match is not updated`() {
-        val action = changeCounterAction(counterName = "otherCounter")
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(action)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verify(exactly = 0) { mockEditionRepository.startActionEdition(any()) }
-    }
-
-    @Test
-    fun `TriggerCondition OnCounterCountReached with matching counterName is updated`() {
-        val condition = counterReachedCondition(counterName = FROM_COUNTER_NAME)
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(conditions = listOf(condition)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verifyOrder {
-            mockEditionRepository.startConditionEdition(condition)
-            mockEditionRepository.updateEditedCondition(condition.copy(counterName = TO_COUNTER_NAME))
-            mockEditionRepository.upsertEditedCondition()
-        }
-    }
-
-    @Test
-    fun `TriggerCondition OnCounterCountReached with matching Counter counterValue is updated`() {
-        val condition = counterReachedCondition(
-            counterName = "other",
-            counterValue = CounterOperationValue.Counter(FROM_COUNTER_NAME),
+    fun leavesUnrelatedEventsAndEmptyScenariosAlone() {
+        val unrelated = trigger(
+            actions = listOf(changeCounterAction("other"), notificationAction("No counter here")),
+            conditions = listOf(counterReachedCondition("other")),
         )
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(conditions = listOf(condition)))
+        every { editionState.getAllEditedEvents() } returns listOf(unrelated) andThen emptyList()
 
-        useCase(FROM_COUNTER, TO_COUNTER)
+        repeat(2) { useCase(FROM_COUNTER, TO_COUNTER) }
 
-        verifyOrder {
-            mockEditionRepository.startConditionEdition(condition)
-            mockEditionRepository.updateEditedCondition(
-                condition.copy(counterValue = CounterOperationValue.Counter(TO_COUNTER_NAME))
-            )
-            mockEditionRepository.upsertEditedCondition()
-        }
+        verify(exactly = 0) { repository.replaceEventReferences(any()) }
     }
 
-    @Test
-    fun `ScreenCondition Number with matching Counter counterValue is updated`() {
-        val condition = numberCondition(counterValue = CounterOperationValue.Counter(FROM_COUNTER_NAME))
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(conditions = listOf(condition)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verifyOrder {
-            mockEditionRepository.startConditionEdition(condition)
-            mockEditionRepository.updateEditedCondition(
-                condition.copy(counterValue = CounterOperationValue.Counter(TO_COUNTER_NAME))
-            )
-            mockEditionRepository.upsertEditedCondition()
-        }
-    }
-
-    @Test
-    fun `ScreenCondition Number with Number counterValue is not updated`() {
-        val condition = numberCondition(counterValue = CounterOperationValue.Number(5.0))
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(conditions = listOf(condition)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verify(exactly = 0) { mockEditionRepository.startConditionEdition(any()) }
-    }
-
-    @Test
-    fun `Notification with counter reference in messageText is updated`() {
-        val action = notificationAction(messageText = "Score: {$FROM_COUNTER_NAME}")
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(action)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verifyOrder {
-            mockEditionRepository.startActionEdition(action)
-            mockEditionRepository.updateEditedAction(
-                action.copy(messageText = "Score: {$TO_COUNTER_NAME}")
-            )
-            mockEditionRepository.upsertEditedAction()
-        }
-    }
-
-    @Test
-    fun `Notification without counter reference is not updated`() {
-        val action = notificationAction(messageText = "No counter here")
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(action)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verify(exactly = 0) { mockEditionRepository.startActionEdition(any()) }
-    }
-
-    @Test
-    fun `SetText with counter reference in text is updated`() {
-        val action = setTextAction(text = "Value: {$FROM_COUNTER_NAME}")
-        every { mockEditionState.getAllEditedEvents() } returns listOf(event(actions = listOf(action)))
-
-        useCase(FROM_COUNTER, TO_COUNTER)
-
-        verifyOrder {
-            mockEditionRepository.startActionEdition(action)
-            mockEditionRepository.updateEditedAction(
-                action.copy(text = "Value: {$TO_COUNTER_NAME}")
-            )
-            mockEditionRepository.upsertEditedAction()
-        }
-    }
-
-    // region helpers
-
-    private fun event(
+    private fun trigger(
         actions: List<Action> = emptyList(),
-        conditions: List<Condition> = emptyList(),
-    ): Event = mockk(relaxed = true) {
-        every { this@mockk.actions } returns actions
-        every { this@mockk.conditions } returns conditions
-    }
+        conditions: List<TriggerCondition> = emptyList(),
+    ) = TriggerEvent(Identifier(databaseId = 1), FROM_COUNTER.scenarioId, "Trigger", AND, actions, conditions)
 
     private fun counterReachedCondition(
         counterName: String,

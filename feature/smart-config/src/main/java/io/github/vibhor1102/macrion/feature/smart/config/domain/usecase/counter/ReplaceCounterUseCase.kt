@@ -17,133 +17,25 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.counter
 
-import io.github.vibhor1102.macrion.core.common.actions.text.findCounterReferences
-import io.github.vibhor1102.macrion.core.domain.model.action.renamePositionCounter
-import io.github.vibhor1102.macrion.core.domain.model.action.Action
-import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
-import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.Intent
-import io.github.vibhor1102.macrion.core.domain.model.action.Notification
-import io.github.vibhor1102.macrion.core.domain.model.action.Pause
-import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
-import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
-import io.github.vibhor1102.macrion.core.domain.model.action.SetText
-import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
-import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
-import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
-import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
-import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
-import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
-import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
-import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import javax.inject.Inject
 
 class ReplaceCounterUseCase @Inject constructor(
     private val editionRepository: EditionRepository,
 ) {
-
     operator fun invoke(from: Counter, to: Counter) {
-        editionRepository.editionState.getAllEditedEvents().forEach { event ->
-            editionRepository.startEventEdition(event)
-            event.conditions.forEach { condition -> condition.replaceCounter(from, to) }
-            event.actions.forEach { action -> action.replaceCounter(from, to) }
-            editionRepository.upsertEditedEvent()
+        val oldName = from.counterName
+        val newName = to.counterName
+        if (oldName == newName) return
+
+        val updatedEvents = editionRepository.editionState.getAllEditedEvents().mapNotNull { event ->
+            val actions = event.actions.map { it.replaceCounterReference(oldName, newName) }
+            val conditions = event.conditions.map { it.replaceCounterReference(oldName, newName) }
+
+            if (actions == event.actions && conditions == event.conditions) null
+            else event.copyBase(actions = actions, conditions = conditions)
         }
-    }
-
-    private fun Condition.replaceCounter(from: Counter, to: Counter) {
-        when (this) {
-            is ScreenCondition.Number -> {
-                if (counterValue is CounterOperationValue.Counter && counterValue.value == from.counterName) {
-                    editionRepository.startConditionEdition(this)
-                    editionRepository.updateEditedCondition(
-                        this.copy(counterValue = CounterOperationValue.Counter(to.counterName))
-                    )
-                    editionRepository.upsertEditedCondition()
-                }
-            }
-
-            is TriggerCondition.OnCounterCountReached -> {
-                var newCondition: Condition = this
-                if (counterName == from.counterName) {
-                    newCondition = newCondition.copy(counterName = to.counterName)
-                }
-                if (counterValue is CounterOperationValue.Counter && counterValue.value == from.counterName) {
-                    newCondition = newCondition.copy(counterValue = CounterOperationValue.Counter(to.counterName))
-                }
-
-                if (newCondition != this) {
-                    editionRepository.startConditionEdition(this)
-                    editionRepository.updateEditedCondition(newCondition)
-                    editionRepository.upsertEditedCondition()
-                }
-            }
-
-            is ScreenCondition.Color,
-            is ScreenCondition.Image,
-            is ScreenCondition.Text,
-            is TriggerCondition.OnBroadcastReceived,
-            is TriggerCondition.OnTimerReached -> Unit
-        }
-    }
-
-    private fun Action.replaceCounter(from: Counter, to: Counter) {
-        val withPositions = renamePositionCounter(from.counterName, to.counterName)
-        if (withPositions != this) {
-            editionRepository.startActionEdition(this)
-            editionRepository.updateEditedAction(withPositions)
-            editionRepository.upsertEditedAction()
-        }
-        when (this) {
-            is ChangeCounter -> {
-                var newAction: Action = this
-                if (counterName == from.counterName) {
-                    newAction = newAction.copy(counterName = to.counterName)
-                }
-                if (operationValue is CounterOperationValue.Counter && operationValue.value == from.counterName) {
-                    newAction = newAction.copy(operationValue = CounterOperationValue.Counter(to.counterName))
-                }
-
-                if (newAction != this) {
-                    editionRepository.startActionEdition(this)
-                    editionRepository.updateEditedAction(newAction)
-                    editionRepository.upsertEditedAction()
-                }
-            }
-
-            is Notification -> {
-                if (messageText.findCounterReferences().contains(from.counterName)) {
-                    editionRepository.startActionEdition(this)
-                    editionRepository.updateEditedAction(
-                        this.copy(messageText = messageText.replace("{${from.counterName}}", "{${to.counterName}}"))
-                    )
-                    editionRepository.upsertEditedAction()
-                }
-            }
-
-            is SetText -> {
-                if (text.findCounterReferences().contains(from.counterName)) {
-                    editionRepository.startActionEdition(this)
-                    editionRepository.updateEditedAction(
-                        this.copy(text = text.replace("{${from.counterName}}", "{${to.counterName}}"))
-                    )
-                    editionRepository.upsertEditedAction()
-                }
-            }
-
-            is Click,
-            is ExternalAction,
-            is Intent,
-            is Pause,
-            is PlaySound,
-            is CaptureScreenshot,
-            is SystemAction,
-            is Swipe,
-            is SplitAction,
-            is ToggleEvent -> Unit
-        }
+        if (updatedEvents.isNotEmpty()) editionRepository.replaceEventReferences(updatedEvents)
     }
 }

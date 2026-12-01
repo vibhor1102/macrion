@@ -244,6 +244,8 @@ class EditionRepository @Inject constructor(
         scenarioEditor.startEventEdition(event)
     fun updateEditedEvent(event: Event) =
         scenarioEditor.updateEditedEvent(event)
+    internal fun replaceEventReferences(events: List<Event>) =
+        scenarioEditor.replaceEventReferences(events)
     internal fun applyReviewedEventChildren(review: Event): Boolean =
         scenarioEditor.applyReviewedEventChildren(review)
 

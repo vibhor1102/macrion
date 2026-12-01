@@ -29,11 +29,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ItemWithMissingReferences
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.MissingCopyReference
 
-import android.util.Log
-
-import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
 
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -45,8 +41,6 @@ class ReplaceMissingCounterReferenceUseCaseTest {
 
     @Before
     fun setUp() {
-        mockkStatic(Log::class)
-        every { Log.e(any(), any()) } returns 0
         useCase = ReplaceMissingCounterReferenceUseCase()
     }
 
@@ -88,6 +82,21 @@ class ReplaceMissingCounterReferenceUseCaseTest {
         val updatedAction = result.actions[0] as ChangeCounter
         assertEquals(NEW_COUNTER, updatedAction.counterName)
         assertEquals(CounterOperationValue.Counter(NEW_COUNTER), updatedAction.operationValue)
+    }
+
+    @Test
+    fun `repeated repairs use the latest action even when the picker item is stale`() {
+        val action = changeCounter(OLD_COUNTER, CounterOperationValue.Counter("other"))
+        val event = triggerEventWithActions(listOf(action))
+        val item = ItemWithMissingReferences.ActionItem(item = action, missingReferences = emptyList())
+
+        val first = useCase(event, item, MissingCopyReference.CounterReference(OLD_COUNTER), NEW_COUNTER)
+        val second = useCase(first, item, MissingCopyReference.CounterReference("other"), "newOperand")
+
+        assertEquals(
+            action.copy(counterName = NEW_COUNTER, operationValue = CounterOperationValue.Counter("newOperand")),
+            second.actions.single(),
+        )
     }
 
     // endregion
@@ -144,7 +153,7 @@ class ReplaceMissingCounterReferenceUseCaseTest {
     @Test
     fun `action not found in event actions returns unchanged event`() {
         val action = changeCounter(counterName = OLD_COUNTER, operationValue = CounterOperationValue.Number(1.0))
-        val otherAction = changeCounter(counterName = "other", operationValue = CounterOperationValue.Number(2.0))
+        val otherAction = action.copy(id = Identifier(tempId = ACTION_ID.databaseId))
         val event = triggerEventWithActions(listOf(otherAction))
         val item = ItemWithMissingReferences.ActionItem(item = action, missingReferences = emptyList())
         val missingRef = MissingCopyReference.CounterReference(OLD_COUNTER)
@@ -210,7 +219,7 @@ class ReplaceMissingCounterReferenceUseCaseTest {
     @Test
     fun `condition not found in event conditions returns unchanged event`() {
         val condition = counterReachedCondition(counterName = OLD_COUNTER, counterValue = CounterOperationValue.Number(1.0))
-        val otherCondition = counterReachedCondition(counterName = "other", counterValue = CounterOperationValue.Number(2.0))
+        val otherCondition = condition.copy(id = Identifier(tempId = CONDITION_ID.databaseId))
         val event = triggerEventWithConditions(listOf(otherCondition))
         val item = ItemWithMissingReferences.ConditionItem(item = condition, missingReferences = emptyList())
         val missingRef = MissingCopyReference.CounterReference(OLD_COUNTER)

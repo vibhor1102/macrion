@@ -163,6 +163,18 @@ internal open class ListEditor<Item , Parent>(
         onListUpdated?.invoke(newList)
     }
 
+    /** Replace existing items by ID while preserving list order and priority values. */
+    fun replaceItems(updated: List<Item>) {
+        if (updated.isEmpty()) return
+        val current = _editedList.value ?: return
+        val byId = updated.associateBy { it.id }
+        val newList = current.map { byId[it.id] ?: it }
+        if (newList == current) return
+
+        _editedList.value = newList
+        onListUpdated?.invoke(newList)
+    }
+
     open fun itemCanBeSaved(item: Item?, parent: Parent?): Boolean =
         item?.isComplete() ?: false
 

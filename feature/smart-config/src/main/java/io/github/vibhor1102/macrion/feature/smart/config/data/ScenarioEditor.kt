@@ -106,6 +106,11 @@ internal class ScenarioEditor {
     fun updateEditedEvent(event: Event) =
         currentEventEditor.value?.updateEditedItem(event)
 
+    fun replaceEventReferences(events: List<Event>) {
+        imageEventsEditor.replaceItems(events.filterIsInstance<ScreenEvent>())
+        triggerEventsEditor.replaceItems(events.filterIsInstance<TriggerEvent>())
+    }
+
     /** Apply the reviewed child lists without replacing the parent's draft fields. */
     fun applyReviewedEventChildren(review: Event): Boolean {
         val editor = currentEventEditor.value ?: return false

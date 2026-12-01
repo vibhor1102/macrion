@@ -41,7 +41,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 
@@ -129,14 +128,15 @@ class CountersConfigViewModel @Inject constructor(
 
     fun replaceAndDelete(replacedBy: CounterUiItem) {
         val toDelete = selectedForReplacement.value ?: return
-        viewModelScope.launch {
-            if (toDelete.setByButtonIsEmpty && toDelete.readByButtonIsEmpty) return@launch
+        if (toDelete.counterName == replacedBy.counterName) return
+        if (toDelete.setByButtonIsEmpty && toDelete.readByButtonIsEmpty) return
+        val source = editionRepository.editionState.getCounter(toDelete.counterName) ?: return
+        val target = editionRepository.editionState.getCounter(replacedBy.counterName) ?: return
 
-            replaceCounterUseCase(toDelete.counter, replacedBy.counter)
-            editionRepository.deleteCounter(toDelete.counter)
-            numberInputs.remove(toDelete.counterName)
-            selectedForReplacement.update { null }
-        }
+        replaceCounterUseCase(source, target)
+        editionRepository.deleteCounter(source)
+        numberInputs.remove(toDelete.counterName)
+        selectedForReplacement.value = null
     }
 
     fun deleteCounter(item: CounterUiItem) {

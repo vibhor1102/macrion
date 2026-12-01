@@ -10,6 +10,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioFolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -100,5 +101,24 @@ class ScenarioEventDraftTest {
         assertEquals(9, originalEvent.actions.single().priority)
         editor.stopEventEdition()
         assertEquals(9, editor.getScreenEvents().single().actions.single().priority)
+    }
+
+    @Test
+    fun rewritingEventReferencesKeepsExistingPrioritiesAndFolderPositions() {
+        val original = screen.copy(priority = 4, folder = "Folder")
+        val scenarioWithFolder = scenario.copy(folders = listOf(ScenarioFolder("Folder", 0)))
+        val editor = ScenarioEditor().apply {
+            startEdition(scenarioWithFolder, listOf(original), listOf(trigger), emptyList())
+        }
+        val updated = original.copy(actions = listOf(
+            Pause(Identifier(databaseId = 8), screen.id, "Wait", priority = 7, pauseDuration = 1),
+        ))
+
+        editor.replaceEventReferences(listOf(updated, trigger.copy(id = Identifier(tempId = 20))))
+
+        assertEquals(listOf(updated, trigger), editor.getAllEditedEvents())
+        assertEquals(4, editor.getScreenEvents().single().priority)
+        assertEquals(scenarioWithFolder.folders, editor.editedScenario.value?.folders)
+        assertNull(editor.currentEventEditor.value)
     }
 }
