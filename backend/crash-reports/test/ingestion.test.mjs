@@ -219,11 +219,14 @@ test('v2 preserves bounded UI and execution diagnostics while accepting v1', asy
   r.crash.message = 'Composition stack: ' + 'at $$compose.m$123(SourceFile:1)\n'.repeat(100);
   r.recentOperations = Array.from({length: 128}, () => ({event: 'DROPDOWN_OPENED',
     component: 'io.github.vibhor1102.macrion.Editor', count: 3, state: 3, attached: false, millisecondsBeforeCrash: 2}));
+  const actionEvents = ['PLAY_SOUND', 'CAPTURE_SCREENSHOT', 'SPLIT_ACTION'];
+  actionEvents.forEach((event, index) => { r.recentOperations[index].event = event; });
   r.recentErrors = [{type: 'java.lang.IllegalArgumentException', message: 'token=private-value index 5',
     frames: r.crash.frames, millisecondsBeforeCrash: 12}];
   assert.equal((await send(h.mf, r)).status, 201);
   const stored = JSON.parse((await h.db.prepare('SELECT payload FROM crash_reports').first()).payload);
   assert.equal(stored.recentOperations.length, 128);
+  assert.deepEqual(stored.recentOperations.slice(0, actionEvents.length).map(entry => entry.event), actionEvents);
   assert(stored.crash.message.includes('$$compose.m$123'));
   assert(!stored.recentErrors[0].message.includes('private-value'));
   assert.equal((await send(h.mf, fixture())).status, 201);
