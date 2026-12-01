@@ -41,7 +41,7 @@ class KlickrLegacySchemaTests {
                     numberCounterOperationValueType = CounterOperationValueType.CONDITION)),
             )), emptyList(),
         )
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(source)
+        val projection = projectSmartScenario(source)
         assertEquals(listOf("Group"), projection.losses.single().componentNames)
         val wire = serialize(ScenarioBackup(null, 23, 1080, 2400, projection.value!!))
         val old = Json.decodeFromString<LegacyBackup>(wire)

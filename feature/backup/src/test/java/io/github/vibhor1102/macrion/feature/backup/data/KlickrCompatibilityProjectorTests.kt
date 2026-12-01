@@ -74,7 +74,7 @@ class KlickrCompatibilityProjectorTests {
             counters = emptyList(),
         )
 
-        val projected = KlickrCompatibilityProjector.projectSmartScenario(original).value!!
+        val projected = projectSmartScenario(original).value!!
 
         assertEquals(original, projected)
         assertNotSame(original, projected)
@@ -88,7 +88,7 @@ class KlickrCompatibilityProjectorTests {
             completeEvent(ActionType.PAUSE, ActionType.EXTERNAL_ACTION),
         )
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(original)
+        val projection = projectSmartScenario(original)
 
         assertEquals(listOf(ActionType.PAUSE), projection.value!!.events.single().actions.map { it.action.type })
         assertEquals(
@@ -112,7 +112,7 @@ class KlickrCompatibilityProjectorTests {
             event.actions[0], swipe.copy(action = swipe.action.copy(swipePath = curvedPath)),
         )))
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(original)
+        val projection = projectSmartScenario(original)
 
         assertEquals(listOf(ActionType.PAUSE), projection.value!!.events.single().actions.map { it.action.type })
         assertEquals(curvedPath, original.events.single().actions[1].action.swipePath)
@@ -133,7 +133,7 @@ class KlickrCompatibilityProjectorTests {
             )),
         )
 
-        val projected = KlickrCompatibilityProjector.projectDumbScenario(original).value!!
+        val projected = projectSimpleScenario(original).value!!
 
         assertEquals(listOf(DumbActionType.PAUSE), projected.dumbActions.map { it.type })
         assertTrue(projected.dumbActionsWithSubActions.isEmpty())
@@ -158,7 +158,7 @@ class KlickrCompatibilityProjectorTests {
             stats = null,
         )
 
-        val projection = KlickrCompatibilityProjector.projectDumbScenario(original)
+        val projection = projectSimpleScenario(original)
 
         assertEquals(listOf(DumbActionType.PAUSE), projection.value!!.dumbActions.map { it.type })
         assertEquals(path, original.dumbActions.first().swipePath)
@@ -167,7 +167,7 @@ class KlickrCompatibilityProjectorTests {
 
     @Test
     fun scenarioWithOnlyExternalActionsIsExcludedAsMeaningless() {
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(
+        val projection = projectSmartScenario(
             completeScenario(completeEvent(ActionType.EXTERNAL_ACTION)),
         )
 
@@ -188,7 +188,7 @@ class KlickrCompatibilityProjectorTests {
             completeEvent(ActionType.PAUSE, ActionType.PLAY_SOUND),
         )
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(original)
+        val projection = projectSmartScenario(original)
 
         assertEquals(listOf(ActionType.PAUSE), projection.value!!.events.single().actions.map { it.action.type })
         assertEquals(
@@ -205,7 +205,7 @@ class KlickrCompatibilityProjectorTests {
             completeEvent(ActionType.PAUSE, ActionType.CAPTURE_SCREENSHOT),
         )
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(original)
+        val projection = projectSmartScenario(original)
 
         assertEquals(listOf(ActionType.PAUSE), projection.value!!.events.single().actions.map { it.action.type })
         assertEquals(
@@ -260,7 +260,7 @@ class KlickrCompatibilityProjectorTests {
             counters = emptyList(),
         )
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario)
+        val projection = projectSmartScenario(scenario)
 
         assertTrue(projection.isExportable)
         val projected = projection.value!!
@@ -312,7 +312,7 @@ class KlickrCompatibilityProjectorTests {
             counters = emptyList(),
         )
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario)
+        val projection = projectSmartScenario(scenario)
 
         assertEquals(null, projection.value)
         assertTrue(projection.losses.any { it.reason == KlickrCompatibilityLossReason.MEANINGLESS_SCENARIO })
@@ -367,7 +367,7 @@ class KlickrCompatibilityProjectorTests {
             counters = emptyList(),
         )
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario)
+        val projection = projectSmartScenario(scenario)
 
         assertTrue(projection.isExportable)
         val projected = projection.value!!
@@ -440,7 +440,7 @@ class KlickrCompatibilityProjectorTests {
             counters = emptyList(),
         )
 
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(original)
+        val projection = projectSmartScenario(original)
 
         assertTrue(projection.isExportable)
         val projected = projection.value!!
@@ -453,7 +453,7 @@ class KlickrCompatibilityProjectorTests {
     }
 
     private fun verifyKlickrImportCompatibility(completeScenario: CompleteScenario) {
-        val violations = KlickrCompatibilityProjector.validateReferentialIntegrity(completeScenario)
+        val violations = validateKlickrSmartReferences(completeScenario)
         assertTrue("Referential integrity violations: $violations", violations.isEmpty())
 
         val eventIds = completeScenario.events.map { it.event.id }.toSet()
@@ -490,7 +490,7 @@ class KlickrCompatibilityProjectorTests {
             id = -1, waitBeforeMs = 120, waitAfterMs = 230,
         ))
         val original = completeScenario(event.copy(actions = listOf(click, event.actions[1])))
-        val projected = KlickrCompatibilityProjector.projectSmartScenario(original).value!!
+        val projected = projectSmartScenario(original).value!!
         val actions = projected.events.single().actions.map { it.action }
         assertEquals(listOf(ActionType.PAUSE, ActionType.CLICK, ActionType.PAUSE, ActionType.PAUSE), actions.map { it.type })
         assertEquals(listOf(120L, null, 230L, 100L), actions.map { it.pauseDuration })

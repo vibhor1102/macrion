@@ -43,7 +43,7 @@ class SuppliedBackupRegressionTests {
                 val source = backup.scenario.let { s -> s.copy(events = s.events.map { e ->
                     e.copy(conditions = e.conditions.map { c -> c.copy(path = c.path?.replace(".macrion.png", ".png")) })
                 }) }
-                val projection = KlickrCompatibilityProjector.projectSmartScenario(source)
+                val projection = projectSmartScenario(source)
                 val projected = projection.value!!
                 val originalClicks = source.events.flatMap { it.actions }.filter { it.action.type == ActionType.CLICK }
                 val projectedActions = projected.events.flatMap { it.actions }

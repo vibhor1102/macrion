@@ -22,7 +22,7 @@ class KlickrReferenceRegressionTests {
         for (target in listOf(null, 100L, 200L, 999L)) {
             val click = click(1, target).copy(clickOffsetX = -199, clickOffsetY = -20)
             val source = scenario(event(10, 2, listOf(CompleteActionEntity(click))), event(20, 1, listOf(pause(2, 20))))
-            val projection = KlickrCompatibilityProjector.projectSmartScenario(source)
+            val projection = projectSmartScenario(source)
             assertTrue(projection.losses.toString(), projection.losses.isEmpty())
             val retained = projection.value!!.events.first().actions.single().action
             assertEquals(1L, retained.id)
@@ -35,7 +35,7 @@ class KlickrReferenceRegressionTests {
             assertEquals(-199, retained.clickOffsetX)
             assertEquals(-20, retained.clickOffsetY)
             assertEquals(target, source.events.first().actions.single().action.clickOnConditionId)
-            assertTrue(KlickrCompatibilityProjector.validateReferentialIntegrity(projection.value!!).isEmpty())
+            assertTrue(validateKlickrSmartReferences(projection.value!!).isEmpty())
         }
     }
 
@@ -44,17 +44,17 @@ class KlickrReferenceRegressionTests {
             CompleteActionEntity(click(index + 1L, target))
         } + pause(9, 10)).let { it.copy(conditions = it.conditions + image(101, 10).copy(shouldBeDetected = false)) }
         val source = scenario(owner, event(20, 1, listOf(pause(10, 20))))
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(source)
+        val projection = projectSmartScenario(source)
         assertEquals(listOf(1L, 9L), projection.value!!.events.first().actions.map { it.action.id })
         assertEquals(3, projection.losses.sumOf { it.componentCount })
         // The validator must also reject sibling-event references before projection repairs them.
-        assertTrue(KlickrCompatibilityProjector.validateReferentialIntegrity(source).any { "3" in it })
+        assertTrue(validateKlickrSmartReferences(source).any { "3" in it })
     }
 
     @Test fun omittedDetectionPolarityUsesTheExistingPositiveDefault() {
         val owner = event(10, 1, listOf(CompleteActionEntity(click(1, 100))))
             .let { e -> e.copy(conditions = e.conditions.map { it.copy(shouldBeDetected = null) }) }
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario(owner))
+        val projection = projectSmartScenario(scenario(owner))
         assertTrue(projection.losses.toString(), projection.losses.isEmpty())
         val result = analyze(scenario(owner))
         assertTrue(result.issues.toString(), result.issues.isEmpty())
@@ -99,7 +99,7 @@ class KlickrReferenceRegressionTests {
             positionCounters = unused, fromCounters = unused, toCounters = unused,
             counterOperationValueType = CounterOperationValueType.CONDITION, counterOperationConditionId = 999,
         )), CompleteActionEntity(click(2, 100).copy(fromCounters = unused, toCounters = unused)))))
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(source)
+        val projection = projectSmartScenario(source)
         assertTrue(projection.losses.toString(), projection.losses.isEmpty())
         assertEquals(2, projection.value!!.events.single().actions.size)
         assertTrue(projection.value!!.events.single().actions.all { it.action.fromCounters == null && it.action.positionCounters == null })
@@ -111,7 +111,7 @@ class KlickrReferenceRegressionTests {
     @Test fun emptyCounterSelectionsRemainLiteralButActiveDynamicAxesAreReported() {
         val fixed = click(1, 100).copy(positionCounters = PositionCountersEntity())
         val dynamic = click(2, 100).copy(positionCounters = PositionCountersEntity(x = "X"))
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario(event(10, 1,
+        val projection = projectSmartScenario(scenario(event(10, 1,
             listOf(CompleteActionEntity(fixed), CompleteActionEntity(dynamic)))))
         assertEquals(listOf(1L), projection.value!!.events.single().actions.map { it.action.id })
         assertEquals(1, projection.losses.sumOf { it.componentCount })
@@ -121,7 +121,7 @@ class KlickrReferenceRegressionTests {
         val toggle = CompleteActionEntity(ActionEntity(1, 10, name = "Disable all", type = ActionType.TOGGLE_EVENT,
             toggleAll = true, toggleAllType = EventToggleType.DISABLE),
             eventsToggle = listOf(EventToggleEntity(5, 1, EventToggleType.ENABLE, 999)))
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario(event(10, 1, listOf(toggle))))
+        val projection = projectSmartScenario(scenario(event(10, 1, listOf(toggle))))
         assertTrue(projection.losses.toString(), projection.losses.isEmpty())
         assertTrue(projection.value!!.events.single().actions.single().eventsToggle.isEmpty())
         assertEquals(EventToggleType.DISABLE, projection.value!!.events.single().actions.single().action.toggleAllType)
@@ -135,7 +135,7 @@ class KlickrReferenceRegressionTests {
             fromX = 10, fromY = 20, toX = 30, toY = 40, swipeDuration = 200,
             swipePath = SwipePath(listOf(SwipeNode(SwipePoint(10f, 20f)), SwipeNode(SwipePoint(30f, 40f))))))
         val sound = CompleteActionEntity(ActionEntity(2, 10, name = "Omitted sound", type = ActionType.PLAY_SOUND))
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario(event(10, 1, listOf(swipe, sound))))
+        val projection = projectSmartScenario(scenario(event(10, 1, listOf(swipe, sound))))
         assertEquals(1, projection.losses.single().componentCount)
         assertEquals(listOf("Event 10 → Omitted sound"), projection.losses.single().componentNames)
         assertEquals(1L, projection.value!!.events.single().actions.single().action.id)
@@ -144,7 +144,7 @@ class KlickrReferenceRegressionTests {
     @Test fun unsupportedConditionRatesOmitTheWholeEventRatherThanChangingItsTriggerTiming() {
         val limited = event(10, 1, listOf(pause(1, 10))).let { e -> e.copy(conditions = e.conditions.map { it.copy(computeRate = 0.5) }) }
         val other = event(20, 1, listOf(pause(2, 20)))
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario(limited, other))
+        val projection = projectSmartScenario(scenario(limited, other))
         assertEquals(listOf(20L), projection.value!!.events.map { it.event.id })
         assertTrue(projection.losses.any { it.reason == KlickrCompatibilityLossReason.UNSUPPORTED_COMPONENT && it.componentNames == listOf("Event 10 → Image 100") })
         val result = analyze(scenario(limited, other))

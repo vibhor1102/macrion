@@ -267,7 +267,7 @@ class BackupImportAnalyzerTests {
         assertTrue(result.issues.toString(), result.issues.isEmpty())
         val scenario = Json.decodeFromJsonElement<ScenarioBackup>(result.json!!).scenario
         assertEquals(CounterOperationValueType.CONDITION, scenario.events.single().actions.first().action.counterOperationValueType)
-        val projection = KlickrCompatibilityProjector.projectSmartScenario(scenario)
+        val projection = projectSmartScenario(scenario)
         assertEquals(listOf(2L), projection.value!!.events.single().actions.map { it.action.id })
         assertTrue(projection.losses.any { it.componentNames.any { name -> name.endsWith("Remember X") } })
     }

@@ -27,7 +27,7 @@ class KlickrLegacyExportTests {
                 fromX = 10, fromY = 20, toX = 100, toY = 200, swipeDuration = 500,
                 repeatCount = 2, isRepeatInfinite = false, repeatDelay = 40),
         ))
-        val projected = KlickrCompatibilityProjector.projectDumbScenario(source).value!!
+        val projected = projectSimpleScenario(source).value!!
         val output = ByteArrayOutputStream()
         DumbScenarioSerializer().serialize(DumbScenarioBackup(version = 1, screenWidth = 1080,
             screenHeight = 1920, dumbScenario = projected), output)
