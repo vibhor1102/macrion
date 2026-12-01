@@ -71,8 +71,8 @@ data class ScenarioListUiState(
 
         data object Search : Menu()
 
-        data class Export(private val canExport: Boolean) : Menu(
-            selectAllItemState = Item(true),
+        data class Export(private val canExport: Boolean, private val canSelectAll: Boolean) : Menu(
+            selectAllItemState = Item(visible = true, enabled = canSelectAll),
             cancelItemState = Item(true),
             importExportItemState = Item(
                 visible = true,

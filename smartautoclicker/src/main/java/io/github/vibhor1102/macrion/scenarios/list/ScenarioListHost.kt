@@ -187,7 +187,7 @@ class ScenarioListHost(
             }
             ActiveScenarioDialog.ImportExport -> {
                 ScenarioBackupActionsDialog(
-                    onImport = { showBackupDialog(isImport = true) },
+                    onImport = { showBackupDialog(BackupRequest.Import) },
                     onExport = {
                         dismissActiveDialog()
                         scenarioListViewModel.setUiState(ScenarioListUiState.Type.EXPORT)
@@ -243,13 +243,9 @@ class ScenarioListHost(
     private fun onImportExportClicked() {
         val uiState = scenarioListViewModel.uiState.value ?: return
         if (uiState.type == ScenarioListUiState.Type.EXPORT) {
-            showBackupDialog(
-                isImport = false,
-                smartScenariosToBackup = scenarioListViewModel.getSmartScenariosSelectedForBackup(),
-                dumbScenariosToBackup = scenarioListViewModel.getDumbScenariosSelectedForBackup(),
-            )
+            scenarioListViewModel.createExportRequest()?.let(::showBackupDialog)
         }
-        else if (scenarioListViewModel.getScenarioValidForBackupCount() == 0) showBackupDialog(isImport = true)
+        else if (scenarioListViewModel.getScenarioValidForBackupCount() == 0) showBackupDialog(BackupRequest.Import)
         else showImportExportDialog()
     }
 
@@ -297,22 +293,7 @@ class ScenarioListHost(
         activeDialog = ActiveScenarioDialog.ImportExport
     }
 
-    /**
-     * Shows the backup dialog.
-     *
-     * @param isImport true to display in import mode, false for export.
-     * @param smartScenariosToBackup the list of identifiers for the smart scenarios to export. Null if isImport = true.
-     * @param dumbScenariosToBackup the list of identifiers for the dumb scenarios to export. Null if isImport = true.
-     */
-    private fun showBackupDialog(
-        isImport: Boolean,
-        smartScenariosToBackup: Collection<Long>? = null,
-        dumbScenariosToBackup: Collection<Long>? = null,
-    ) {
-        val request = if (isImport) BackupRequest.Import else BackupRequest.Export(
-            dumbScenarioIds = dumbScenariosToBackup?.toList().orEmpty(),
-            smartScenarioIds = smartScenariosToBackup?.toList().orEmpty(),
-        )
+    private fun showBackupDialog(request: BackupRequest) {
         backupViewModel.openRequest(activity, request)
         activeDialog = ActiveScenarioDialog.Backup
         scenarioListViewModel.setUiState(ScenarioListUiState.Type.SELECTION)

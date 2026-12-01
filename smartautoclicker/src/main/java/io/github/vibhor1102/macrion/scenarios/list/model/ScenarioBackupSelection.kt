@@ -16,73 +16,45 @@
  */
 package io.github.vibhor1102.macrion.scenarios.list.model
 
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
-
-data class ScenarioBackupSelection(
+internal data class ScenarioBackupSelection(
     val dumbSelection: Set<Long> = emptySet(),
     val smartSelection: Set<Long> = emptySet(),
-)
+) {
+    fun isEmpty(): Boolean = dumbSelection.isEmpty() && smartSelection.isEmpty()
 
-fun ScenarioBackupSelection.isEmpty(): Boolean =
-    dumbSelection.isEmpty() && smartSelection.isEmpty()
+    fun restrictedTo(eligible: ScenarioBackupSelection): ScenarioBackupSelection =
+        ScenarioBackupSelection(
+            dumbSelection = dumbSelection intersect eligible.dumbSelection,
+            smartSelection = smartSelection intersect eligible.smartSelection,
+        )
 
-/**
- * Toggle the selected for backup state of a smart scenario.
- * @param item the smart scenario to be toggled.
- */
-fun ScenarioBackupSelection.toggleScenarioSelectionForBackup(item: ScenarioListUiState.Item): ScenarioBackupSelection? =
-    when (item) {
-        is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> toggleDumbScenarioSelectionForBackup(item.scenario)
-        is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> toggleSmartScenarioSelectionForBackup(item.scenario)
-        else -> null
-    }
-
-fun ScenarioBackupSelection.toggleAllScenarioSelectionForBackup(allItems: List<ScenarioListUiState.Item>): ScenarioBackupSelection =
-    if (dumbSelection.isNotEmpty() || smartSelection.isNotEmpty()) {
-        copy(dumbSelection = emptySet(), smartSelection = emptySet())
-    } else {
-        val dumbIds = mutableSetOf<Long>()
-        val smartIds = mutableSetOf<Long>()
-
-        allItems.forEach { item ->
-            when (item) {
-                is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> dumbIds.add(item.scenario.id.databaseId)
-                is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> smartIds.add(item.scenario.id.databaseId)
-                else -> Unit
-            }
+    fun toggle(item: ScenarioListUiState.Item, eligible: ScenarioBackupSelection): ScenarioBackupSelection =
+        when (item) {
+            is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb ->
+                copy(dumbSelection = dumbSelection.toggleIfEligible(item.getScenarioId(), eligible.dumbSelection))
+            is ScenarioListUiState.Item.ScenarioItem.Valid.Smart ->
+                copy(smartSelection = smartSelection.toggleIfEligible(item.getScenarioId(), eligible.smartSelection))
+            else -> this
         }
 
-        copy(dumbSelection = dumbIds, smartSelection = smartIds)
+    companion object {
+        fun eligibleItems(items: List<ScenarioListUiState.Item>): ScenarioBackupSelection {
+            val dumbIds = mutableSetOf<Long>()
+            val smartIds = mutableSetOf<Long>()
+            items.forEach { item ->
+                when (item) {
+                    is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> dumbIds += item.getScenarioId()
+                    is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> smartIds += item.getScenarioId()
+                    else -> Unit
+                }
+            }
+            return ScenarioBackupSelection(dumbIds, smartIds)
+        }
     }
-
-/**
- * Toggle the selected for backup state of a dumb scenario.
- * @param scenario the dumb scenario to be toggled.
- */
-private fun ScenarioBackupSelection.toggleDumbScenarioSelectionForBackup(scenario: DumbScenario): ScenarioBackupSelection? {
-    if (scenario.dumbActions.isEmpty()) return null
-
-    val newSelection = dumbSelection.toMutableSet().apply {
-        if (contains(scenario.id.databaseId)) remove(scenario.id.databaseId)
-        else add(scenario.id.databaseId)
-    }
-
-    return copy(dumbSelection = newSelection)
 }
 
-/**
- * Toggle the selected for backup state of a smart scenario.
- * @param scenario the smart scenario to be toggled.
- */
-private fun ScenarioBackupSelection.toggleSmartScenarioSelectionForBackup(scenario: Scenario): ScenarioBackupSelection? {
-    if (scenario.eventCount == 0) return null
-
-    val newSelection = smartSelection.toMutableSet().apply {
-        if (contains(scenario.id.databaseId)) remove(scenario.id.databaseId)
-        else add(scenario.id.databaseId)
-    }
-
-    return copy(smartSelection = newSelection)
+private fun Set<Long>.toggleIfEligible(id: Long, eligibleIds: Set<Long>): Set<Long> = when {
+    id !in eligibleIds -> this
+    id in this -> this - id
+    else -> this + id
 }
-

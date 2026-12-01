@@ -23,9 +23,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioBackupSelection
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
-import io.github.vibhor1102.macrion.scenarios.list.model.isEmpty
-import io.github.vibhor1102.macrion.scenarios.list.model.toggleAllScenarioSelectionForBackup
-import io.github.vibhor1102.macrion.scenarios.list.model.toggleScenarioSelectionForBackup
+import io.github.vibhor1102.macrion.feature.backup.ui.BackupRequest
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -76,13 +74,15 @@ class ScenarioListViewModel @Inject constructor(
         filteredScenarioListUseCase(searchQuery),
         selectedForBackup,
         expandedItems,
-    ) { stateType, items, backupSelection, expanded,  ->
+    ) { stateType, items, backupSelection, expanded ->
+        val eligible = ScenarioBackupSelection.eligibleItems(items)
+        val visibleSelection = backupSelection.restrictedTo(eligible)
         ScenarioListUiState(
             type = stateType,
-            menuUiState = stateType.toMenuUiState(items, backupSelection),
+            menuUiState = stateType.toMenuUiState(items, eligible, visibleSelection),
             listContent =
                 if (stateType != ScenarioListUiState.Type.EXPORT) items.updateExpanded(expanded)
-                else items.filterForBackupSelection(backupSelection),
+                else items.filterForBackupSelection(visibleSelection),
         )
     }.stateIn(
         viewModelScope,
@@ -99,10 +99,7 @@ class ScenarioListViewModel @Inject constructor(
      */
     fun setUiState(state: ScenarioListUiState.Type) {
         uiStateType.value = state
-        selectedForBackup.value = selectedForBackup.value.copy(
-            dumbSelection = emptySet(),
-            smartSelection = emptySet(),
-        )
+        selectedForBackup.value = ScenarioBackupSelection()
     }
 
     /**
@@ -135,29 +132,29 @@ class ScenarioListViewModel @Inject constructor(
             else acc
         } ?: 0
 
-    /** @return the list of selected dumb scenario identifiers. */
-    fun getDumbScenariosSelectedForBackup(): Collection<Long> =
-        selectedForBackup.value.dumbSelection.toList()
-
-    /** @return the list of selected smart scenario identifiers. */
-    fun getSmartScenariosSelectedForBackup(): Collection<Long> =
-        selectedForBackup.value.smartSelection.toList()
-
-    /**
-     * Toggle the selected for backup state of a scenario.
-     * @param scenario the scenario to be toggled.
-     */
-    fun toggleScenarioSelectionForBackup(scenario: ScenarioListUiState.Item) {
-        selectedForBackup.value.toggleScenarioSelectionForBackup(scenario)?.let {
-            selectedForBackup.value = it
-        }
+    internal fun createExportRequest(): BackupRequest.Export? {
+        val eligible = currentExportCandidates() ?: return null
+        val selection = selectedForBackup.value.restrictedTo(eligible)
+        if (selection.isEmpty()) return null
+        return BackupRequest.Export(selection.dumbSelection.toList(), selection.smartSelection.toList())
     }
 
-    /** Toggle the selected for backup state value for all scenario. */
+    fun toggleScenarioSelectionForBackup(scenario: ScenarioListUiState.Item) {
+        val eligible = currentExportCandidates() ?: return
+        selectedForBackup.value = selectedForBackup.value.toggle(scenario, eligible)
+    }
+
     fun toggleAllScenarioSelectionForBackup() {
-        selectedForBackup.value = selectedForBackup.value.toggleAllScenarioSelectionForBackup(
-            uiState.value?.listContent ?: emptyList()
-        )
+        val eligible = currentExportCandidates() ?: return
+        if (eligible.isEmpty()) return
+        selectedForBackup.value = if (selectedForBackup.value.restrictedTo(eligible).isEmpty()) eligible
+            else ScenarioBackupSelection()
+    }
+
+    private fun currentExportCandidates(): ScenarioBackupSelection? {
+        if (uiStateType.value != ScenarioListUiState.Type.EXPORT) return null
+        val current = uiState.value?.takeIf { it.type == ScenarioListUiState.Type.EXPORT } ?: return null
+        return ScenarioBackupSelection.eligibleItems(current.listContent)
     }
 
     fun expandCollapseItem(item: ScenarioListUiState.Item) {
@@ -205,11 +202,13 @@ class ScenarioListViewModel @Inject constructor(
 
     private fun ScenarioListUiState.Type.toMenuUiState(
         scenarioItems: List<ScenarioListUiState.Item>,
+        eligible: ScenarioBackupSelection,
         backupSelection: ScenarioBackupSelection,
     ): ScenarioListUiState.Menu = when (this) {
         ScenarioListUiState.Type.SEARCH -> ScenarioListUiState.Menu.Search
         ScenarioListUiState.Type.EXPORT -> ScenarioListUiState.Menu.Export(
             canExport = !backupSelection.isEmpty(),
+            canSelectAll = !eligible.isEmpty(),
         )
         ScenarioListUiState.Type.SELECTION -> ScenarioListUiState.Menu.Selection(
             searchEnabled = scenarioItems.isNotEmpty(),
