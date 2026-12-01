@@ -25,6 +25,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [29])
 class DumbScenarioBriefPlaybackTest {
     private val action = DumbAction.DumbPause(Identifier(databaseId = 2), Identifier(databaseId = 1), "Pause", pauseDurationMs = 100)
+    private lateinit var draft: MutableStateFlow<DumbScenario?>
     private lateinit var engine: DumbEngine
     private lateinit var viewModel: DumbScenarioBriefViewModel
     private lateinit var store: ViewModelStore
@@ -34,8 +35,9 @@ class DumbScenarioBriefPlaybackTest {
         Dispatchers.setMain(dispatcher)
         engine = mock { on { isRunning } doReturn MutableStateFlow(false) }
         val scenario = DumbScenario(Identifier(databaseId = 1), "Test", listOf(action), 1, false, 1, true, false)
+        draft = MutableStateFlow(scenario)
         val edition = mock<DumbEditionRepository> {
-            on { editedDumbScenario } doReturn MutableStateFlow(scenario)
+            on { editedDumbScenario } doReturn draft
         }
         viewModel = DumbScenarioBriefViewModel(mock<Context>(), dispatcher, edition, engine)
         store = ViewModelStore().apply { put("test", viewModel) }
@@ -45,7 +47,7 @@ class DumbScenarioBriefPlaybackTest {
 
     @Test fun volumeStopDuringPreparationCancelsPendingTryAndResetsUi() = runTest {
         var completed = 0
-        viewModel.playAction(0) { completed++ }
+        viewModel.playAction(action) { completed++ }
         advanceTimeBy(200)
         assertTrue(viewModel.stopAction())
         advanceTimeBy(1_000)
@@ -56,7 +58,7 @@ class DumbScenarioBriefPlaybackTest {
     }
 
     @Test fun destroyingMenuCancelsDelayedTry() = runTest {
-        viewModel.playAction(0) {}
+        viewModel.playAction(action) {}
         advanceTimeBy(200)
         store.clear()
         advanceTimeBy(1_000)
@@ -67,18 +69,45 @@ class DumbScenarioBriefPlaybackTest {
     @Test fun staleCompletionCannotFinishNewTry() = runTest {
         whenever(engine.tryDumbAction(any(), any())).thenReturn(true)
         var completed = 0
-        viewModel.playAction(0) { completed++ }
+        viewModel.playAction(action) { completed++ }
         advanceTimeBy(501)
         runCurrent()
         val callback = argumentCaptor<() -> Unit>()
         verify(engine).tryDumbAction(eq(action), callback.capture())
         val oldCallback = callback.firstValue
         viewModel.stopAction()
-        viewModel.playAction(0) { completed++ }
+        viewModel.playAction(action) { completed++ }
         oldCallback()
         runCurrent()
         assertEquals(1, completed)
         assertTrue(viewModel.stopAction())
         assertEquals(2, completed)
+    }
+
+    @Test fun reorderDuringPreparationUsesTheLatestVersionOfTheSelectedAction() = runTest {
+        val scenario = checkNotNull(draft.value)
+        val other = action.copy(id = Identifier(databaseId = 3))
+        val changed = action.copy(pauseDurationMs = 200)
+        var completed = false
+
+        assertTrue(viewModel.playAction(action) { completed = true })
+        draft.value = scenario.copy(dumbActions = listOf(other, changed))
+        advanceTimeBy(501)
+
+        verify(engine).tryDumbAction(eq(changed), any())
+        assertTrue(completed)
+    }
+
+    @Test fun removalDuringPreparationReleasesReplayControlsWithoutDispatching() = runTest {
+        val scenario = checkNotNull(draft.value)
+        var completed = false
+
+        assertTrue(viewModel.playAction(action) { completed = true })
+        draft.value = scenario.copy(dumbActions = emptyList())
+        advanceTimeBy(501)
+
+        assertTrue(completed)
+        verify(engine, never()).tryDumbAction(any(), any())
+        assertFalse(viewModel.playAction(action) { error("Rejected requests have no completion callback") })
     }
 }

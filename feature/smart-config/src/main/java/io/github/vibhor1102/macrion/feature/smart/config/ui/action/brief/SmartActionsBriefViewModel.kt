@@ -283,10 +283,10 @@ class SmartActionsBriefViewModel @Inject constructor(
         editionRepository.stopActionEdition()
     }
 
-    fun playAction(context: Context, index: Int) {
-        val scenario = editionRepository.editionState.getScenario()
-        val actions = editionRepository.editionState.getEditedEventActions<Action>()?.toMutableList()
-        if (scenario == null || actions == null || index !in actions.indices) return
+    fun playAction(context: Context, target: Action) {
+        val state = editionRepository.editionState
+        val scenario = state.getScenario() ?: return
+        if (findCurrentAction(target) == null) return
 
         actionTestJob?.cancel()
         val generation = ++actionTestGeneration
@@ -294,7 +294,9 @@ class SmartActionsBriefViewModel @Inject constructor(
         actionTestJob = viewModelScope.launch {
             try {
                 delay(500)
-                smartProcessingRepository.tryAction(context, scenario, actions[index])
+                if (state.getScenario()?.id != scenario.id) return@launch
+                val action = findCurrentAction(target) ?: return@launch
+                smartProcessingRepository.tryAction(context, scenario, action)
             } finally {
                 if (actionTestGeneration == generation) actionTestPending.value = false
             }
@@ -317,10 +319,14 @@ class SmartActionsBriefViewModel @Inject constructor(
         current.reorderedByIds(order)?.let(editionRepository::updateActionsOrder)
     }
 
-    fun deleteAction(target: Action) {
+    private fun findCurrentAction(target: Action): Action? {
         val state = editionRepository.editionState
-        if (state.getEditedEvent()?.id != target.eventId) return
-        val action = state.getEditedEventActions<Action>()?.firstOrNull { it.id == target.id } ?: return
+        if (state.getEditedEvent()?.id != target.eventId) return null
+        return state.getEditedEventActions<Action>()?.firstOrNull { it.id == target.id }
+    }
+
+    fun deleteAction(target: Action) {
+        val action = findCurrentAction(target) ?: return
 
         editionRepository.apply {
             startActionEdition(action)

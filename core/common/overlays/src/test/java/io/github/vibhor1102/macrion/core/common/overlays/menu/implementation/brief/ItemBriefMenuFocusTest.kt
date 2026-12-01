@@ -216,7 +216,7 @@ class ItemBriefMenuFocusTest {
         }
         @Composable override fun ItemBriefContent(item: ItemBrief, orientation: Int, onClick: () -> Unit) = Unit
         override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup = error("No menu view needed")
-        override fun onPlayItemClicked(index: Int) = Unit
+        override fun onPlayItemClicked(item: ItemBrief) = Unit
         override fun onDeleteItemClicked(item: ItemBrief) = Unit
         override fun onItemBriefClicked(item: ItemBrief) { openedItems.add(item) }
     }

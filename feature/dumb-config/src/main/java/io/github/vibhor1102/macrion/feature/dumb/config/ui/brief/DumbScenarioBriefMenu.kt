@@ -217,11 +217,9 @@ class DumbScenarioBriefMenu(
     override fun onHandleMoved(move: BriefHandleMove): (() -> Boolean)? =
         viewModel.moveHandle(move)
 
-    override fun onPlayItemClicked(index: Int) {
-        updateReplayingState(true)
-        viewModel.playAction(index) {
-            updateReplayingState(false)
-        }
+    override fun onPlayItemClicked(item: ItemBrief) {
+        val action = (item.data as DumbActionDetails).action
+        if (viewModel.playAction(action) { updateReplayingState(false) }) updateReplayingState(true)
     }
 
     override fun onItemPositionCardClicked(index: Int, itemCount: Int) {

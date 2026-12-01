@@ -143,23 +143,28 @@ class DumbScenarioBriefViewModel @Inject constructor(
         )
     }
 
-    fun playAction(index: Int, onCompleted: () -> Unit) {
-        val actions = dumbEditionRepository.editedDumbScenario.value?.dumbActions
-        if (actions.isNullOrEmpty() || index !in actions.indices) return
+    fun playAction(target: DumbAction, onCompleted: () -> Unit): Boolean {
+        if (onActionTestCompleted != null || findCurrentAction(target) == null) return false
 
-        if (onActionTestCompleted != null) return
         val generation = ++actionTestGeneration
         onActionTestCompleted = onCompleted
         actionTestJob = viewModelScope.launch {
             delay(500)
-            val started = dumbEngine.tryDumbAction(actions[index]) {
+            val action = findCurrentAction(target)
+            val started = action != null && dumbEngine.tryDumbAction(action) {
                 viewModelScope.launch(mainDispatcher) {
                     if (generation == actionTestGeneration) finishActionTest()
                 }
             }
             if (!started && generation == actionTestGeneration) finishActionTest()
         }
+        return true
     }
+
+    private fun findCurrentAction(target: DumbAction): DumbAction? =
+        dumbEditionRepository.editedDumbScenario.value
+            ?.takeIf { it.id == target.scenarioId }
+            ?.dumbActions?.firstOrNull { it.id == target.id }
 
     fun stopAction(): Boolean {
         if (onActionTestCompleted == null && !dumbEngine.isRunning.value) return false

@@ -71,7 +71,7 @@ abstract class ItemBriefMenu(
     protected open fun onHandleMoved(move: BriefHandleMove): (() -> Boolean)? = null
     protected open fun onReorderClicked(): Unit = Unit
     protected open fun onMoveItemClicked(from: Int, to: Int) = Unit
-    protected abstract fun onPlayItemClicked(index: Int)
+    protected abstract fun onPlayItemClicked(item: ItemBrief)
     protected abstract fun onDeleteItemClicked(item: ItemBrief)
 
     override fun onCreateOverlayView(): View {
@@ -122,9 +122,11 @@ abstract class ItemBriefMenu(
                 onPosition = { debounceUserInteraction {
                     onItemPositionCardClicked(getFocusedItemIndex(), briefItems.size)
                 } },
-                onPlay = { debounceUserInteraction {
-                    onPlayItemClicked(focusedItemIndex)
-                } },
+                onPlay = {
+                    getFocusedItemBrief()?.let { item ->
+                        debounceUserInteraction { onPlayItemClicked(item) }
+                    }
+                },
                 onReorder = { debounceUserInteraction {
                     showOrResetPanelTimer()
                     onReorderClicked()

@@ -230,8 +230,8 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
     override fun onHandleMoved(move: BriefHandleMove): (() -> Boolean)? =
         viewModel.moveHandle(move)
 
-    override fun onPlayItemClicked(index: Int) {
-        viewModel.playAction(context, index)
+    override fun onPlayItemClicked(item: ItemBrief) {
+        viewModel.playAction(context, (item.data as UiAction).action)
     }
 
     override fun onItemPositionCardClicked(index: Int, itemCount: Int) {

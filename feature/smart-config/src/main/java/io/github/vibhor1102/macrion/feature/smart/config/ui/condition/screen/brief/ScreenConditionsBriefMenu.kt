@@ -198,8 +198,8 @@ class ScreenConditionsBriefMenu(
         }
     }
 
-    override fun onPlayItemClicked(index: Int) {
-        showTryConditionOverlay()
+    override fun onPlayItemClicked(item: ItemBrief) {
+        showTryConditionOverlay((item.data as UiScreenCondition).condition)
     }
 
     override fun onFocusedItemChanged(index: Int) {
@@ -215,10 +215,7 @@ class ScreenConditionsBriefMenu(
         setBriefPanelAutoHide(!isTutorialEnabled)
     }
 
-    private fun showTryConditionOverlay() {
-        val focusedItem = getFocusedItemBrief() ?: return
-        val condition = (focusedItem.data as? UiScreenCondition)?.condition ?: return
-
+    private fun showTryConditionOverlay(condition: ScreenCondition) {
         viewModel.getEditedScenario()?.let { scenario ->
             overlayManager.navigateTo(
                 context = context,
