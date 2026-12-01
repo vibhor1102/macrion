@@ -12,6 +12,8 @@
 
 ## Device verification
 
-The `bccdb1e72` smoke pass verified Simple Wait editing, persistence, and playback. Smart playback stayed active through rotation and produced a report with 4,905 frames. The reused image condition recorded zero matches at detection quality 936. Confirm detection before and after rotation with a fresh capture made at the playback quality. The `d1919e8ed` pass reached Toggle Event repair and the edited action card, but the expected fixture was absent in the later run. Verify the repaired target after saving from the root editor and reopening from the scenario list. The `24219dc6e` pass verified native ZIP export and restore.
+The `e62698ec7` pass verified a fresh Smart image match in portrait and a debug report with 39 matches in 88 frames. The live count was identical in the two portrait screenshots. The follow-up fix preserves the session count across rotation while clearing stale results. Verify the count advances after returning to portrait on the next build.
 
-The `e62698ec7` Hydrogen pass started at 2026-12-01 10:34:09.216 UTC. The following pass is eligible after 15:34:09.216 UTC. [Smoke queue and run history](smoke-tests.md)
+Hydrogen repaired a copied Toggle Event action to point to Destination target. The named trigger and action card persisted after reopening. Taps on the reopened action card did not open its detail dialog, so the saved target name still needs direct verification. The `bccdb1e72` pass verified Simple Wait editing, persistence, and playback. The `24219dc6e` pass verified native ZIP export and restore.
+
+The next smoke pass is eligible after 2026-12-01 15:34:16 UTC. [Smoke queue and run history](smoke-tests.md)
