@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.feature.dumb.config.domain
 
+import android.graphics.Point
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
@@ -48,9 +49,61 @@ class DumbEditionRepositoryTest {
         edition.reorderDumbActions(order)
         assertEquals(listOf(second, changed.copy(priority = 1)), edition.editedDumbScenario.value?.dumbActions)
 
+        val confirmed = changed.copy(pauseDurationMs = 4_000)
+        edition.updateDumbAction(confirmed)
+        assertEquals(listOf(second, confirmed.copy(priority = 1)), edition.editedDumbScenario.value?.dumbActions)
+
         edition.deleteDumbAction(second)
         edition.reorderDumbActions(order)
-        assertEquals(listOf(changed), edition.editedDumbScenario.value?.dumbActions)
+        assertEquals(listOf(confirmed), edition.editedDumbScenario.value?.dumbActions)
+    }
+
+    @Test
+    fun lateActionAndSettingsEditsCannotChangeAReplacementScenario() = runTest {
+        val actionId = Identifier(tempId = 1)
+        val lateAction = DumbAction.DumbPause(actionId, original.id, "Old action", pauseDurationMs = 1_000)
+        val replacementId = Identifier(databaseId = 2)
+        val replacement = original.copy(
+            id = replacementId, name = "Replacement",
+            dumbActions = listOf(lateAction.copy(scenarioId = replacementId, name = "Current action")),
+        )
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(original)
+        whenever(repository.getDumbScenario(2)).thenReturn(replacement)
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+        assertTrue(edition.startEdition(2))
+
+        edition.updateDumbAction(lateAction)
+        edition.addNewDumbAction(lateAction.copy(id = Identifier(tempId = 9)))
+        edition.updateDumbScenario(original.copy(name = "Late settings edit"))
+
+        assertEquals(replacement, edition.editedDumbScenario.value)
+    }
+
+    @Test
+    fun aCombinationCannotBringBackAnActionRemovedWhileItWasOpen() = runTest {
+        val first = DumbAction.DumbClick(
+            Identifier(databaseId = 11), original.id, "First",
+            repeatCount = 1, isRepeatInfinite = false, repeatDelayMs = 0,
+            position = Point(1, 2), pressDurationMs = 100,
+        )
+        val second = first.copy(id = Identifier(databaseId = 12), name = "Second", priority = 1)
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(original.copy(dumbActions = listOf(first, second)))
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+        val split = checkNotNull(edition.combineActions(first, second))
+        assertTrue(split.isValid())
+        val sourceIds = setOf(first.id, second.id)
+
+        edition.deleteDumbAction(second)
+        edition.saveCombination(split, sourceIds)
+        assertEquals(listOf(first), edition.editedDumbScenario.value?.dumbActions)
+
+        edition.addNewDumbAction(second)
+        edition.saveCombination(split, sourceIds)
+        assertEquals(listOf(split), edition.editedDumbScenario.value?.dumbActions)
     }
 
     @Test

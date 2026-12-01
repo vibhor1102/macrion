@@ -122,12 +122,13 @@ class DumbEditionRepository @Inject constructor(
     }
 
     fun updateDumbScenario(dumbScenario: DumbScenario) {
+        if (draftFor(dumbScenario.id) == null) return
         Log.d(TAG, "Updating dumb scenario with $dumbScenario")
         _editedDumbScenario.value = dumbScenario
     }
 
     fun addNewDumbAction(dumbAction: DumbAction, insertionIndex: Int? = null) {
-        val editedScenario = _editedDumbScenario.value ?: return
+        val editedScenario = draftFor(dumbAction.scenarioId) ?: return
 
         Log.d(TAG, "Add dumb action to edited scenario $dumbAction at position $insertionIndex")
         val previousActions = editedScenario.dumbActions
@@ -150,7 +151,7 @@ class DumbEditionRepository @Inject constructor(
     }
 
     fun updateDumbAction(dumbAction: DumbAction) {
-        val editedScenario = _editedDumbScenario.value ?: return
+        val editedScenario = draftFor(dumbAction.scenarioId) ?: return
         val actionIndex = editedScenario.dumbActions.indexOfFirst { it.id == dumbAction.id }
         if (actionIndex == -1) {
             Log.w(TAG, "Can't update action, it is not in the edited scenario.")
@@ -159,13 +160,13 @@ class DumbEditionRepository @Inject constructor(
 
         _editedDumbScenario.value = editedScenario.copy(
             dumbActions = editedScenario.dumbActions.toMutableList().apply {
-                set(actionIndex, dumbAction)
+                set(actionIndex, dumbAction.copyWithNewPriority(get(actionIndex).priority))
             }
         )
     }
 
     fun deleteDumbAction(dumbAction: DumbAction) {
-        val editedScenario = _editedDumbScenario.value?.takeIf { it.id == dumbAction.scenarioId } ?: return
+        val editedScenario = draftFor(dumbAction.scenarioId) ?: return
         val deleteIndex = editedScenario.dumbActions.indexOfFirst { it.id == dumbAction.id }
         if (deleteIndex < 0) return
 
@@ -199,7 +200,7 @@ class DumbEditionRepository @Inject constructor(
     }
 
     fun unsplitAction(splitAction: DumbAction.DumbSplitAction) {
-        val editedScenario = _editedDumbScenario.value ?: return
+        val editedScenario = draftFor(splitAction.scenarioId) ?: return
         val currentActions = editedScenario.dumbActions.toMutableList()
         val index = currentActions.indexOfFirst { it.id == splitAction.id }
         if (index == -1) return
@@ -236,16 +237,18 @@ class DumbEditionRepository @Inject constructor(
 
     /** Apply a combination only after its parent editor is saved. */
     fun saveCombination(split: DumbAction.DumbSplitAction, sourceIds: Set<Identifier>) {
-        val actions = _editedDumbScenario.value?.dumbActions ?: return
+        val actions = draftFor(split.scenarioId)?.dumbActions ?: return
         val index = actions.indexOfFirst { it.id in sourceIds }
         if (index < 0 || !split.isValid()) return
+        if (!actions.mapTo(mutableSetOf()) { it.id }.containsAll(sourceIds)) return
         val updated = actions.filterNot { it.id in sourceIds }.toMutableList()
         updated.add(index, split)
         updateDumbActions(updated)
     }
 
     fun combineActions(actionA: DumbAction, actionB: DumbAction): DumbAction.DumbSplitAction? {
-        val editedScenario = _editedDumbScenario.value ?: return null
+        val editedScenario = draftFor(actionA.scenarioId) ?: return null
+        if (actionB.scenarioId != editedScenario.id) return null
         val currentList = editedScenario.dumbActions.toMutableList()
         val idxA = currentList.indexOfFirst { it.id == actionA.id }
         val idxB = currentList.indexOfFirst { it.id == actionB.id }
@@ -276,7 +279,8 @@ class DumbEditionRepository @Inject constructor(
     }
 
     fun combineActionWithNew(action: DumbAction, newSubAction: DumbAction): DumbAction.DumbSplitAction? {
-        val editedScenario = _editedDumbScenario.value ?: return null
+        val editedScenario = draftFor(action.scenarioId) ?: return null
+        if (newSubAction.scenarioId != editedScenario.id) return null
         val currentList = editedScenario.dumbActions.toMutableList()
         val idx = currentList.indexOfFirst { it.id == action.id }
         if (idx == -1) return null
@@ -305,6 +309,9 @@ class DumbEditionRepository @Inject constructor(
         is DumbAction.DumbSplitAction -> subActions
         else -> emptyList()
     }
+
+    private fun draftFor(scenarioId: Identifier): DumbScenario? =
+        _editedDumbScenario.value?.takeIf { it.id == scenarioId }
 
     private fun DumbAction.copyWithNewPriority(priority: Int): DumbAction =
         when (this) {
