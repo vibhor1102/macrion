@@ -163,6 +163,10 @@ internal class ConditionsVerifier(
         val width = scaling.imageArea.width()
         val height = scaling.imageArea.height()
         if (width <= 0 || height <= 0) return condition.toInvalidConditionResult()
+        if (width > scaling.detectionArea.width() || height > scaling.detectionArea.height()) {
+            // A display change can temporarily clip a search area. Keep the normal no-match semantics.
+            return DetectionResult().toConditionResult(condition)
+        }
         val bitmap = bitmapSupplier(condition.path, width, height) ?: return condition.toInvalidConditionResult()
 
         return imageDetector.detectImage(

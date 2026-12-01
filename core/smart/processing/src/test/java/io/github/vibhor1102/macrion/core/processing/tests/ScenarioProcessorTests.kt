@@ -297,6 +297,50 @@ class ScenarioProcessorTests {
     }
 
     @Test
+    fun clippedImageSearchSkipsLoadingAndResumesWhenTheTemplateFitsAgain() = runTest {
+        val condition = createTestCondition(
+            TEST_CONDITION_PATH_1, TEST_CONDITION_AREA_1, TEST_CONDITION_THRESHOLD_1,
+            EXACT, shouldBeOnScreen = true, isDetected = true,
+        )
+        val event = newEvent(conditions = listOf(condition), actions = listOf(newDefaultClickAction()))
+        val clippedArea = Rect(0, 0, condition.area.width(), condition.area.height() - 1)
+        mockWhen(mockScalingManager.getScreenConditionScalingInfo(condition)).thenReturn(
+            ScreenConditionScalingInfo.Image(
+                screenCondition = condition, detectionArea = clippedArea, imageArea = condition.area,
+            ),
+            ScreenConditionScalingInfo.Image(
+                screenCondition = condition, detectionArea = condition.area, imageArea = condition.area,
+            ),
+        )
+        scenarioProcessor = createNewScenarioProcessor(listOf(event), emptyList())
+
+        scenarioProcessor.process(mockScreenBitmap)
+        verifyNoInteractions(mockBitmapSupplier, mockAndroidExecutor)
+
+        scenarioProcessor.onCaptureGeometryChanged()
+        scenarioProcessor.process(mockScreenBitmap)
+        verify(mockBitmapSupplier).getBitmap(condition.path, condition.area.width(), condition.area.height())
+        assertActionGesture(expectedDuration = 1)
+    }
+
+    @Test
+    fun clippedImageSearchStillFulfillsAnImageAbsenceCondition() = runTest {
+        val condition = newCondition(TEST_CONDITION_PATH_1, TEST_CONDITION_AREA_1, 4, EXACT, shouldBeDetected = false)
+        val event = newEvent(conditions = listOf(condition), actions = listOf(newDefaultClickAction()))
+        mockWhen(mockScalingManager.getScreenConditionScalingInfo(condition)).thenReturn(
+            ScreenConditionScalingInfo.Image(
+                screenCondition = condition, detectionArea = Rect(), imageArea = condition.area,
+            ),
+        )
+        scenarioProcessor = createNewScenarioProcessor(listOf(event), emptyList())
+
+        scenarioProcessor.process(mockScreenBitmap)
+
+        verifyNoInteractions(mockBitmapSupplier)
+        assertActionGesture(expectedDuration = 1)
+    }
+
+    @Test
     fun oneCondition_exact_noMatch_shouldBeDetected() = runTest {
         val condition = createTestCondition(
             TEST_CONDITION_PATH_1,
