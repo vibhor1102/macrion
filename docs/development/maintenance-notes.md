@@ -15,4 +15,4 @@
 
 The `b22e46664` pass verified Destination target with Enable selected in the reopened Toggle Event action. Smart detection produced fresh matches after returning to portrait, with the live count increasing from 2 to 13. The debug report showed 23 matches in 85 frames and displayed the matched events and Wait actions in its Timeline.
 
-The `bccdb1e72` pass verified Simple Wait editing, persistence, and playback. The `24219dc6e` pass verified native ZIP export and restore. The new Smart image selector and interrupted swipe picker still need a device check. The next pass is eligible after 2026-12-01 20:34:38 UTC. [Smoke queue and run history](smoke-tests.md)
+The `bccdb1e72` pass verified Simple Wait editing, persistence, and playback. The `24219dc6e` pass verified native ZIP export and restore. The new Smart image selector and interrupted swipe picker still need a device check. The `d486a6384` smoke pass started at 2026-12-01 20:39:16.322 UTC. The following pass is eligible after 2026-12-02 01:39:16.322 UTC. [Smoke queue and run history](smoke-tests.md)
