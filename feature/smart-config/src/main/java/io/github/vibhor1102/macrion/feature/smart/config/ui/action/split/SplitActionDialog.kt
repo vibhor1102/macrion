@@ -177,8 +177,8 @@ class SplitActionDialog(
                         canDeleteChild = ui.canDeleteSubAction,
                         addClickLabel = stringResource(R.string.split_action_add_click),
                         addSwipeLabel = stringResource(R.string.split_action_add_swipe),
-                        onAddClick = viewModel::addClick,
-                        onAddSwipe = viewModel::addSwipe,
+                        onAddClick = { viewModel.addClick()?.toString() },
+                        onAddSwipe = { viewModel.addSwipe()?.toString() },
                         onDeleteChild = { viewModel.removeSubActionByKey(ui.id, it) },
                         modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
                     ) { index ->

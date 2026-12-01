@@ -23,6 +23,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.util.Log
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
@@ -292,7 +293,7 @@ class EditionRepository @Inject constructor(
         scenarioEditor.currentEventEditor.value?.actionsEditor?.deleteEditedItem()
     fun stopActionEdition() =
         scenarioEditor.currentEventEditor.value?.actionsEditor?.stopItemEdition()
-    fun addSubAction(newSubAction: Action) =
+    fun addSubAction(newSubAction: Action): Identifier? =
         scenarioEditor.currentEventEditor.value?.actionsEditor?.addSubAction(newSubAction)
     fun removeSubAction(subIndex: Int) =
         scenarioEditor.currentEventEditor.value?.actionsEditor?.removeSubAction(subIndex)

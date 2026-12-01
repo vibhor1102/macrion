@@ -130,6 +130,23 @@ class CombinedActionEditingTest {
         assertNull(editor.editedList.value)
     }
 
+    @Test fun additionReturnsTheNewStrokeIdOnlyWhenTheDraftAcceptsIt() {
+        val original = split()
+        val editor = editor(listOf(original))
+        val added = swipe(3)
+        assertNull(editor.addSubAction(added))
+
+        editor.startItemEdition(original)
+        assertEquals(added.id, editor.addSubAction(added))
+        val editing = editor.editedItem.value as SplitAction
+        assertEquals(added.id, editing.subActions.last().id)
+
+        val full = editing.copy(subActions = (1L..10L).map(::swipe))
+        editor.updateEditedItem(full)
+        assertNull(editor.addSubAction(swipe(11)))
+        assertEquals(full, editor.editedItem.value)
+    }
+
     @Test fun rejectSelfCombinationAndMoreThanTenTouches() {
         val group = split().copy(subActions = (1L..10L).map(::swipe))
         val extra = swipe(11)

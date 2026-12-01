@@ -91,7 +91,7 @@ class DumbSplitActionViewModel @Inject constructor(
         _editedDumbSplit.value = _editedDumbSplit.value?.copy(waitAfterMs = waitAfter)
     }
 
-    fun addSwipe(): Int? {
+    fun addSwipe(): Identifier? {
         val current = _editedDumbSplit.value ?: return null
         if (current.subActions.size >= MAX_TOUCH_STROKES) return null
         val subIndex = current.subActions.size
@@ -106,10 +106,10 @@ class DumbSplitActionViewModel @Inject constructor(
         _editedDumbSplit.value = current.copy(
             subActions = current.subActions + newSwipe
         )
-        return subIndex
+        return newSwipe.id
     }
 
-    fun addClick(): Int? {
+    fun addClick(): Identifier? {
         val current = _editedDumbSplit.value ?: return null
         if (current.subActions.size >= MAX_TOUCH_STROKES) return null
         val subIndex = current.subActions.size
@@ -123,7 +123,7 @@ class DumbSplitActionViewModel @Inject constructor(
         _editedDumbSplit.value = current.copy(
             subActions = current.subActions + newClick
         )
-        return subIndex
+        return newClick.id
     }
 
     private fun removeSubAction(index: Int) {

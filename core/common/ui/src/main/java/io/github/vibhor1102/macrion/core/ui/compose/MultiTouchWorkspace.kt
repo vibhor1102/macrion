@@ -132,15 +132,15 @@ fun MultiTouchWorkspace(
     canDeleteChild: Boolean,
     addClickLabel: String,
     addSwipeLabel: String,
-    onAddClick: () -> Int?,
-    onAddSwipe: () -> Int?,
+    onAddClick: () -> String?,
+    onAddSwipe: () -> String?,
     onDeleteChild: (String) -> Unit,
     modifier: Modifier = Modifier,
     childContent: @Composable (index: Int) -> Unit,
 ) {
     if (items.isEmpty()) return
-    var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
-    var pendingNewIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var selectedKey by rememberSaveable { mutableStateOf(items.first().key) }
+    var pendingNewKey by rememberSaveable { mutableStateOf<String?>(null) }
     val stateHolder = rememberSaveableStateHolder()
     val listState = rememberLazyListState()
     val editorScrollState = rememberScrollState()
@@ -149,8 +149,9 @@ fun MultiTouchWorkspace(
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val nameMaxWidth = minOf(200.dp, maxOf(96.dp, maxWidth - 156.dp))
-        val currentSelection = (pendingNewIndex.takeIf { it in items.indices } ?: selectedIndex)
-            .coerceIn(items.indices)
+        val currentSelection = items.indexOfFirst { it.key == pendingNewKey }.takeIf { it >= 0 }
+            ?: items.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
+        val selectedItem = items[currentSelection]
         val names = items.map { item ->
             val numberedDefault = item.name.removePrefix("${item.typeLabel} ")
                 .takeIf { item.name.startsWith("${item.typeLabel} ") }
@@ -158,45 +159,39 @@ fun MultiTouchWorkspace(
             item.name.takeIf { it.isNotBlank() && !numberedDefault } ?: item.typeLabel
         }
 
-        LaunchedEffect(items.map { it.key }, selectedIndex, pendingNewIndex) {
-            if (selectedIndex != currentSelection) selectedIndex = currentSelection
-            if (pendingNewIndex in items.indices) pendingNewIndex = -1
+        LaunchedEffect(selectedItem.key, pendingNewKey) {
+            selectedKey = selectedItem.key
+            if (pendingNewKey == selectedItem.key) pendingNewKey = null
         }
         LaunchedEffect(currentSelection) {
             listState.animateScrollToItem(currentSelection)
         }
-        LaunchedEffect(currentSelection, items[currentSelection].key) {
+        LaunchedEffect(currentSelection, selectedItem.key) {
             editorScrollState.scrollTo(0)
         }
 
-        fun select(index: Int) {
-            pendingNewIndex = -1
-            if (index != currentSelection) {
+        fun select(key: String) {
+            pendingNewKey = null
+            if (key != selectedItem.key) {
                 focusManager.clearFocus()
                 keyboardController?.hide()
             }
-            selectedIndex = index
+            selectedKey = key
         }
 
-        fun add(onAdd: () -> Int?) {
+        fun add(onAdd: () -> String?) {
             focusManager.clearFocus()
             keyboardController?.hide()
-            onAdd()?.let { newIndex ->
-                pendingNewIndex = newIndex
-                selectedIndex = newIndex
-            }
+            onAdd()?.let { pendingNewKey = it }
         }
 
-        fun delete(index: Int) {
+        fun deleteSelected() {
             focusManager.clearFocus()
             keyboardController?.hide()
-            pendingNewIndex = -1
-            selectedIndex = when {
-                currentSelection > index -> currentSelection - 1
-                currentSelection == index -> index.coerceAtMost(items.lastIndex - 1)
-                else -> currentSelection
-            }
-            onDeleteChild(items[index].key)
+            pendingNewKey = null
+            val replacement = items.getOrNull(currentSelection + 1) ?: items.getOrNull(currentSelection - 1)
+            if (replacement != null) selectedKey = replacement.key
+            onDeleteChild(selectedItem.key)
         }
 
         Column(Modifier.fillMaxSize().verticalScroll(editorScrollState)) {
@@ -214,7 +209,7 @@ fun MultiTouchWorkspace(
                                 item = item, name = names[index], index = index, count = items.size,
                                 selected = index == currentSelection,
                                 nameMaxWidth = nameMaxWidth,
-                                onSelect = { select(index) },
+                                onSelect = { select(item.key) },
                             )
                         }
                     }
@@ -229,18 +224,17 @@ fun MultiTouchWorkspace(
 
             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 contentAlignment = Alignment.TopCenter) {
-                val item = items[currentSelection]
-                stateHolder.SaveableStateProvider(item.key) {
+                stateHolder.SaveableStateProvider(selectedItem.key) {
                     Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(bottom = 16.dp)) {
                         childContent(currentSelection)
                         if (canDeleteChild) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = { delete(currentSelection) },
+                                TextButton(onClick = ::deleteSelected,
                                     colors = ButtonDefaults.textButtonColors(
                                         contentColor = MaterialTheme.colorScheme.error)) {
                                     Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(18.dp))
                                     Spacer(Modifier.size(8.dp))
-                                    Text(stringResource(item.deleteLabelRes))
+                                    Text(stringResource(selectedItem.deleteLabelRes))
                                 }
                             }
                         }

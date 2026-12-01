@@ -148,12 +148,12 @@ internal class ActionsEditor<Parent>(
         super.deleteEditedItem()
     }
 
-    fun addSubAction(newSubAction: Action) {
-        val current = editedItem.value as? SplitAction ?: return
-        if (current.subActions.size >= MAX_TOUCH_STROKES || (newSubAction !is Click && newSubAction !is Swipe)) return
+    fun addSubAction(newSubAction: Action): Identifier? {
+        val current = editedItem.value as? SplitAction ?: return null
+        if (current.subActions.size >= MAX_TOUCH_STROKES || (newSubAction !is Click && newSubAction !is Swipe)) return null
         val updatedSubActions = current.subActions + newSubAction.copyBase(priority = current.subActions.size)
-        val updated = current.copy(subActions = updatedSubActions)
-        updateEditedItem(updated)
+        updateEditedItem(current.copy(subActions = updatedSubActions))
+        return newSubAction.id
     }
 
     fun removeSubAction(subIndex: Int) {

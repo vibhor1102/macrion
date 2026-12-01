@@ -88,7 +88,7 @@ class SplitActionViewModel @Inject constructor(
         }
     }
 
-    fun addSwipe(): Int? {
+    fun addSwipe(): Identifier? {
         getEditedSplit()?.let { split ->
             if (split.subActions.size >= MAX_TOUCH_STROKES) return null
             val eventId = split.eventId
@@ -103,13 +103,12 @@ class SplitActionViewModel @Inject constructor(
                 swipeDuration = duration,
                 priority = subIndex,
             )
-            editionRepository.addSubAction(newSwipe)
-            return subIndex
+            return editionRepository.addSubAction(newSwipe)
         }
         return null
     }
 
-    fun addClick(): Int? {
+    fun addClick(): Identifier? {
         getEditedSplit()?.let { split ->
             if (split.subActions.size >= MAX_TOUCH_STROKES) return null
             val eventId = split.eventId
@@ -124,8 +123,7 @@ class SplitActionViewModel @Inject constructor(
                 position = null,
                 priority = subIndex,
             )
-            editionRepository.addSubAction(newClick)
-            return subIndex
+            return editionRepository.addSubAction(newClick)
         }
         return null
     }
