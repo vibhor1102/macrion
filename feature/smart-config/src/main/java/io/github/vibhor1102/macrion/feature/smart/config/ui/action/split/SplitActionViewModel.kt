@@ -13,6 +13,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
@@ -89,7 +90,7 @@ class SplitActionViewModel @Inject constructor(
 
     fun addSwipe(): Int? {
         getEditedSplit()?.let { split ->
-            if (split.subActions.size >= 10) return null
+            if (split.subActions.size >= MAX_TOUCH_STROKES) return null
             val eventId = split.eventId
             val subIndex = split.subActions.size
             val duration = editionRepository.editedItemsBuilder.defaultValues.swipeDuration(context)
@@ -110,7 +111,7 @@ class SplitActionViewModel @Inject constructor(
 
     fun addClick(): Int? {
         getEditedSplit()?.let { split ->
-            if (split.subActions.size >= 10) return null
+            if (split.subActions.size >= MAX_TOUCH_STROKES) return null
             val eventId = split.eventId
             val subIndex = split.subActions.size
             val duration = editionRepository.editedItemsBuilder.defaultValues.clickPressDuration(context)

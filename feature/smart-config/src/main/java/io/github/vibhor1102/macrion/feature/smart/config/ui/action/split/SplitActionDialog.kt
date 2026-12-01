@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Vibhor Goel — GPLv3 */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.split
 
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.isPositionConfigured
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.PositionCountersEditor
@@ -12,7 +13,6 @@ import android.view.ViewGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,7 +32,6 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toPoint
 import androidx.core.graphics.toPointF
@@ -40,7 +39,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import io.github.vibhor1102.macrion.core.common.actions.GESTURE_DURATION_MAX_VALUE
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_DURATION_MS
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
@@ -54,6 +52,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.ExistingActionPicker
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchEditorFrame
+import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchEditorTopBar
 import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchWorkspace
 import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchWorkspaceItem
 import io.github.vibhor1102.macrion.core.ui.compose.PositionGestureFields
@@ -108,7 +107,7 @@ class SplitActionDialog(
         var showingName by rememberSaveable { mutableStateOf(false) }
         val workspaceState = rememberSaveableStateHolder()
         val existing = combinationOptions?.existingActions.orEmpty().filter {
-            ui.subActions.size + ((it as? SplitAction)?.subActions?.size ?: 1) <= 10
+            ui.subActions.size + ((it as? SplitAction)?.subActions?.size ?: 1) <= MAX_TOUCH_STROKES
         }
         if (showingExistingPicker) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -120,7 +119,7 @@ class SplitActionDialog(
             return
         }
         MultiTouchEditorFrame(expanded = !showingName) {
-            TopBar(
+            MultiTouchEditorTopBar(
                 title = if (showingName) stringResource(R.string.split_action_rename)
                     else ui.name.ifBlank { stringResource(R.string.dialog_title_split_action) },
                 saveEnabled = ui.canBeSaved,
@@ -245,7 +244,7 @@ class SplitActionDialog(
                     maxWaitBeforeMs = (MAX_TOUCH_DURATION_MS - (action.swipeDuration ?: 0L)).coerceAtLeast(0L),
                     onNameChanged = { name -> viewModel.updateSubAction(parentId, action.id) { (it as Swipe).copy(name = name) } },
                     onDurationChanged = { input ->
-                        if (input.isBlank() || input.toLongOrNull()?.let { it <= GESTURE_DURATION_MAX_VALUE } == true)
+                        if (input.isBlank() || input.toLongOrNull()?.let { it <= MAX_TOUCH_DURATION_MS } == true)
                             viewModel.updateSubAction(parentId, action.id) { (it as Swipe).copy(swipeDuration = input.toLongOrNull()) }
                     },
                     onPositionClicked = { showSwipePositionSelector(parentId, action.id) },
@@ -273,7 +272,7 @@ class SplitActionDialog(
                     maxWaitBeforeMs = (MAX_TOUCH_DURATION_MS - (action.pressDuration ?: 0L)).coerceAtLeast(0L),
                     onNameChanged = { name -> viewModel.updateSubAction(parentId, action.id) { (it as Click).copy(name = name) } },
                     onDurationChanged = { input ->
-                        if (input.isBlank() || input.toLongOrNull()?.let { it <= GESTURE_DURATION_MAX_VALUE } == true)
+                        if (input.isBlank() || input.toLongOrNull()?.let { it <= MAX_TOUCH_DURATION_MS } == true)
                             viewModel.updateSubAction(parentId, action.id) { (it as Click).copy(pressDuration = input.toLongOrNull()) }
                     },
                     onTypeSelected = { type -> viewModel.updateSubAction(parentId, action.id) { (it as Click).copy(positionType = type, positionCounters = null) } },
@@ -294,34 +293,6 @@ class SplitActionDialog(
                     if (index >= 0) onConfigureSubAction?.invoke(parent, index)
                 }
             }) { Text(item.name) }
-        }
-    }
-
-    @Composable
-    private fun TopBar(
-        title: String,
-        saveEnabled: Boolean,
-        onDismiss: () -> Unit,
-        onDelete: () -> Unit,
-        onSave: () -> Unit,
-        headerActions: @Composable () -> Unit,
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onDismiss) {
-                Icon(painterResource(UiR.drawable.ic_cancel), stringResource(UiR.string.action_editor_close_multi_touch))
-            }
-            Text(title, Modifier.weight(1f).padding(horizontal = 8.dp),
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            headerActions()
-            FilledTonalIconButton(onClick = onDelete) {
-                Icon(painterResource(UiR.drawable.ic_delete), stringResource(UiR.string.action_editor_delete_multi_touch))
-            }
-            Spacer(Modifier.width(8.dp))
-            FilledIconButton(onClick = onSave, enabled = saveEnabled) {
-                Icon(painterResource(UiR.drawable.ic_save_filled), stringResource(UiR.string.action_editor_save_multi_touch))
-            }
         }
     }
 

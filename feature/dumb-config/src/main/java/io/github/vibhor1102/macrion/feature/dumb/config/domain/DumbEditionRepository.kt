@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.dumb.config.domain
 
 import android.util.Log
 
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
@@ -253,7 +254,7 @@ class DumbEditionRepository @Inject constructor(
             val stored = currentList[index]
             if (stored.id == actionA.id) actionA else actionB
         }.flatMap { it.touchActions() }
-        if (children.size !in 2..10) return null
+        if (children.size !in 2..MAX_TOUCH_STROKES) return null
 
         val insertIndex = minOf(idxA, idxB)
 
@@ -280,7 +281,7 @@ class DumbEditionRepository @Inject constructor(
         val idx = currentList.indexOfFirst { it.id == action.id }
         if (idx == -1) return null
         val children = action.touchActions() + newSubAction.touchActions()
-        if (children.size !in 2..10) return null
+        if (children.size !in 2..MAX_TOUCH_STROKES) return null
 
         val existingParent = action as? DumbAction.DumbSplitAction
         val splitAction = DumbAction.DumbSplitAction(

@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.click
 
 import android.graphics.Point
 
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_DURATION_MS
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 
 import android.util.Log
@@ -27,7 +28,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import android.app.Dialog
-import io.github.vibhor1102.macrion.core.common.actions.GESTURE_DURATION_MAX_VALUE
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.PositionSelectorMenu
@@ -103,7 +103,7 @@ class ClickDialog(
                             waitBefore = state.waitBeforeMs.orEmpty(), waitAfter = state.waitAfterMs.orEmpty(),
                             onNameChanged = { name = it; viewModel.setName(it) },
                             onDurationChanged = { input ->
-                                if (input.isEmpty() || (input.toLongOrNull() ?: Long.MAX_VALUE) <= GESTURE_DURATION_MAX_VALUE) {
+                                if (input.isEmpty() || (input.toLongOrNull() ?: Long.MAX_VALUE) <= MAX_TOUCH_DURATION_MS) {
                                     duration = input; viewModel.setPressDuration(input.toLongOrNull())
                                 }
                             },

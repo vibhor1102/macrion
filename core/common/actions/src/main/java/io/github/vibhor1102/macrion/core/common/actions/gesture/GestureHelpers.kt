@@ -19,17 +19,14 @@ package io.github.vibhor1102.macrion.core.common.actions.gesture
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Point
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_DURATION_MS
 import io.github.vibhor1102.macrion.core.base.extensions.nextIntInOffset
 import io.github.vibhor1102.macrion.core.base.extensions.nextLongInOffset
 import io.github.vibhor1102.macrion.core.base.extensions.safeLineTo
 import io.github.vibhor1102.macrion.core.base.extensions.safeMoveTo
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePath
-import io.github.vibhor1102.macrion.core.common.actions.utils.MAXIMUM_STROKE_DURATION_MS
-import io.github.vibhor1102.macrion.core.common.actions.utils.MINIMUM_STROKE_DURATION_MS
 import io.github.vibhor1102.macrion.core.common.actions.utils.RANDOMIZATION_DURATION_MAX_OFFSET_MS
 import io.github.vibhor1102.macrion.core.common.actions.utils.RANDOMIZATION_POSITION_MAX_OFFSET_PX
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.random.Random
 
 /** Randomize a curved swipe as one shape, rather than distorting each of its nodes. */
@@ -82,9 +79,7 @@ private fun GestureDescription.Builder.addTimedStroke(
         val stroke = GestureDescription.StrokeDescription(
             path,
             normalizedStart,
-            actualDurationMs.toNormalizedStrokeDurationMs().coerceAtMost(
-                MAXIMUM_STROKE_DURATION_MS - normalizedStart,
-            ),
+            actualDurationMs.coerceIn(1L, MAX_TOUCH_DURATION_MS - normalizedStart),
         )
         addStroke(stroke)
         return stroke
@@ -129,7 +124,4 @@ fun GestureDescription.Builder.buildSingleStroke(
 }
 
 private fun Long.toNormalizedStrokeStartTime(): Long =
-    coerceIn(0, MAXIMUM_STROKE_DURATION_MS - 1)
-
-private fun Long.toNormalizedStrokeDurationMs(): Long =
-    max(MINIMUM_STROKE_DURATION_MS, min(MAXIMUM_STROKE_DURATION_MS, this))
+    coerceIn(0, MAX_TOUCH_DURATION_MS - 1)

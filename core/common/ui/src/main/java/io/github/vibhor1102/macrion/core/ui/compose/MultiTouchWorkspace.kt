@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -28,6 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.ui.R
 
 data class MultiTouchWorkspaceItem(
@@ -93,6 +97,34 @@ fun MultiTouchEditorFrame(
     }
 }
 
+@Composable
+fun MultiTouchEditorTopBar(
+    title: String,
+    saveEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: () -> Unit,
+    headerActions: @Composable () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onDismiss) {
+            Icon(painterResource(R.drawable.ic_cancel), stringResource(R.string.action_editor_close_multi_touch))
+        }
+        Text(title, Modifier.weight(1f).padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        headerActions()
+        FilledTonalIconButton(onClick = onDelete) {
+            Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.action_editor_delete_multi_touch))
+        }
+        Spacer(Modifier.width(8.dp))
+        FilledIconButton(onClick = onSave, enabled = saveEnabled) {
+            Icon(painterResource(R.drawable.ic_save_filled), stringResource(R.string.action_editor_save_multi_touch))
+        }
+    }
+}
+
 /** Child navigation scrolls with the selected editor; the action header stays fixed. */
 @Composable
 fun MultiTouchWorkspace(
@@ -122,7 +154,7 @@ fun MultiTouchWorkspace(
         val names = items.map { item ->
             val numberedDefault = item.name.removePrefix("${item.typeLabel} ")
                 .takeIf { item.name.startsWith("${item.typeLabel} ") }
-                ?.toIntOrNull()?.let { it in 1..10 } == true
+                ?.toIntOrNull()?.let { it in 1..MAX_TOUCH_STROKES } == true
             item.name.takeIf { it.isNotBlank() && !numberedDefault } ?: item.typeLabel
         }
 
@@ -187,7 +219,7 @@ fun MultiTouchWorkspace(
                         }
                     }
                 AddTouchMenu(
-                    enabled = items.size < 10,
+                    enabled = items.size < MAX_TOUCH_STROKES,
                     addClickLabel = addClickLabel,
                     addSwipeLabel = addSwipeLabel,
                     onAddClick = { add(onAddClick) },

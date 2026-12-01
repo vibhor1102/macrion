@@ -16,9 +16,5 @@
  */
 package io.github.vibhor1102.macrion.core.common.actions.utils
 
-import io.github.vibhor1102.macrion.core.common.actions.GESTURE_DURATION_MAX_VALUE
-
-internal const val MINIMUM_STROKE_DURATION_MS = 1L
-internal const val MAXIMUM_STROKE_DURATION_MS = GESTURE_DURATION_MAX_VALUE
 internal const val RANDOMIZATION_POSITION_MAX_OFFSET_PX = 5
 internal const val RANDOMIZATION_DURATION_MAX_OFFSET_MS = 5L

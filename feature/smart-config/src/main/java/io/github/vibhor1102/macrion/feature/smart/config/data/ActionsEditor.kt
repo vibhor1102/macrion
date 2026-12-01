@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.data
 
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
@@ -149,7 +150,7 @@ internal class ActionsEditor<Parent>(
 
     fun addSubAction(newSubAction: Action) {
         val current = editedItem.value as? SplitAction ?: return
-        if (current.subActions.size >= 10 || (newSubAction !is Click && newSubAction !is Swipe)) return
+        if (current.subActions.size >= MAX_TOUCH_STROKES || (newSubAction !is Click && newSubAction !is Swipe)) return
         val updatedSubActions = current.subActions + newSubAction.copyBase(priority = current.subActions.size)
         val updated = current.copy(subActions = updatedSubActions)
         updateEditedItem(updated)
@@ -194,7 +195,7 @@ internal class ActionsEditor<Parent>(
             val stored = currentList[index]
             if (stored.id == actionA.id) actionA else if (stored.id == actionB.id) actionB else stored
         }.flatMap { it.touchActions() }
-        if (children.size !in 2..10) return null
+        if (children.size !in 2..MAX_TOUCH_STROKES) return null
 
         val insertIndex = minOf(idxA, idxB)
 
@@ -218,7 +219,7 @@ internal class ActionsEditor<Parent>(
         val idx = currentList.indexOfFirst { it.id == action.id }
         if (idx == -1) return null
         val children = action.touchActions() + newSubAction.touchActions()
-        if (children.size !in 2..10) return null
+        if (children.size !in 2..MAX_TOUCH_STROKES) return null
 
         val splitAction = SplitAction(
             id = newId,

@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 
 import android.content.Context
 import android.graphics.Bitmap
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
@@ -400,7 +401,7 @@ class SmartActionsBriefViewModel @Inject constructor(
         return editionRepository.editionState.getEditedEventActions<Action>().orEmpty()
             .filter { other ->
                 other.id != source.id && (other is Click || other is Swipe || other is SplitAction) &&
-                    currentCount + ((other as? SplitAction)?.subActions?.size ?: 1) <= 10
+                    currentCount + ((other as? SplitAction)?.subActions?.size ?: 1) <= MAX_TOUCH_STROKES
             }
     }
 

@@ -112,7 +112,7 @@ $$\Delta t \in [-5, +5]\text{ ms}$$
 - **Pause Intervals**: A configured 500 ms pause sleeps between 495 ms and 505 ms.
 
 > [!NOTE]
-> Duration values are strictly normalized after randomization. Press durations cannot fall below `MINIMUM_STROKE_DURATION_MS` (1 ms) or exceed `MAXIMUM_STROKE_DURATION_MS` (65,000 ms).
+> After randomization, each stroke lasts at least 1 ms. A stroke and its start offset must fit within 59,999 ms.
 
 ---
 

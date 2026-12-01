@@ -14,6 +14,7 @@ import android.graphics.Point
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.feature.dumb.config.R
@@ -92,7 +93,7 @@ class DumbSplitActionViewModel @Inject constructor(
 
     fun addSwipe(): Int? {
         val current = _editedDumbSplit.value ?: return null
-        if (current.subActions.size >= 10) return null
+        if (current.subActions.size >= MAX_TOUCH_STROKES) return null
         val subIndex = current.subActions.size
         val newSwipe = dumbEditionRepository.dumbActionBuilder.createNewDumbSwipe(
             context = context,
@@ -110,7 +111,7 @@ class DumbSplitActionViewModel @Inject constructor(
 
     fun addClick(): Int? {
         val current = _editedDumbSplit.value ?: return null
-        if (current.subActions.size >= 10) return null
+        if (current.subActions.size >= MAX_TOUCH_STROKES) return null
         val subIndex = current.subActions.size
         val newClick = dumbEditionRepository.dumbActionBuilder.createNewDumbClick(
             context = context,
