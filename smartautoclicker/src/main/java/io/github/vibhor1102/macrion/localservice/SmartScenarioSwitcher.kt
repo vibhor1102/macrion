@@ -25,20 +25,16 @@ import kotlinx.coroutines.CancellationException
 internal class SmartScenarioSwitcher(
     private val smartProcessingRepository: SmartProcessingRepository,
     private val smartRepository: IRepository,
-    private val isServiceAvailable: () -> Boolean,
-    private val serviceSessionId: () -> Long?,
+    private val activeSmartSessionId: () -> Long?,
     private val scenarioTransitionMutex: Mutex,
     private val onScenarioChanged: (Scenario) -> Unit,
 ) {
 
-    private val switchMutex = Mutex()
+    suspend fun switchTo(scenario: Scenario): ScenarioSwitchResult {
+        val switchingSessionId = activeSmartSessionId() ?: return ScenarioSwitchResult.ServiceUnavailable
 
-    suspend fun switchTo(scenario: Scenario): ScenarioSwitchResult = switchMutex.withLock switcherLock@{
-        val switchingSessionId = serviceSessionId()
-            ?: return@switcherLock ScenarioSwitchResult.ServiceUnavailable
-
-        scenarioTransitionMutex.withLock transitionLock@{
-            if (!isServiceAvailable() || serviceSessionId() != switchingSessionId) {
+        return scenarioTransitionMutex.withLock transitionLock@{
+            if (activeSmartSessionId() != switchingSessionId) {
                 return@transitionLock ScenarioSwitchResult.ServiceUnavailable
             }
             validatePausedRecordingState()?.let { return@transitionLock it }
@@ -65,7 +61,7 @@ internal class SmartScenarioSwitcher(
 
             // The database lookup above suspends. Revalidate both the session and projection afterwards so neither a
             // quick service restart nor a projection loss can install a scenario into an unrelated session.
-            if (!isServiceAvailable() || serviceSessionId() != switchingSessionId) {
+            if (activeSmartSessionId() != switchingSessionId) {
                 return@transitionLock ScenarioSwitchResult.ServiceUnavailable
             }
             validatePausedRecordingState()?.let { return@transitionLock it }
@@ -74,7 +70,7 @@ internal class SmartScenarioSwitcher(
                 // This is the only usage-marking call for a switch. It completes before Success is returned and
                 // leaves the active screen projection untouched.
                 if (!smartProcessingRepository.setScenarioIdAndMarkAsUsed(currentScenarioId, storedScenario.id)) {
-                    return@transitionLock if (!isServiceAvailable() || serviceSessionId() != switchingSessionId) {
+                    return@transitionLock if (activeSmartSessionId() != switchingSessionId) {
                         ScenarioSwitchResult.ServiceUnavailable
                     } else {
                         validatePausedRecordingState() ?: ScenarioSwitchResult.InvalidProcessingState
@@ -87,7 +83,7 @@ internal class SmartScenarioSwitcher(
             }
 
             // The switch committed while the recording was current. The service may have stopped since then.
-            if (isServiceAvailable() && serviceSessionId() == switchingSessionId) {
+            if (activeSmartSessionId() == switchingSessionId) {
                 try {
                     onScenarioChanged(storedScenario)
                 } catch (error: Exception) {

@@ -98,8 +98,7 @@ class LocalService(
         SmartScenarioSwitcher(
             smartProcessingRepository = smartProcessingRepository,
             smartRepository = smartRepository,
-            isServiceAvailable = { state.isStarted && state.isSmartLoaded },
-            serviceSessionId = { state.takeIf { it.isStarted && it.isSmartLoaded }?.sessionId },
+            activeSmartSessionId = { state.takeIf { it.isStarted && it.isSmartLoaded }?.sessionId },
             scenarioTransitionMutex = smartScenarioTransitionMutex,
             onScenarioChanged = ::synchronizeScenarioChanged,
         )
@@ -334,12 +333,15 @@ class LocalService(
     }
 
     override fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario) {
+        val sessionId = state.sessionId
         serviceScope.launch {
             scenarioChangeMutex.withLock {
-                if (!isSmartScreenRecordActive()) return@withLock
+                if (state.sessionId != sessionId || !isSmartScreenRecordActive()) return@withLock
                 smartProcessingRepository.stopDetection()
                 smartScenarioSwitcher.switchTo(scenario)
-                if (overlayManager.isStackHidden.value) overlayManager.restoreVisibility()
+                if (state.sessionId == sessionId && overlayManager.isStackHidden.value) {
+                    overlayManager.restoreVisibility()
+                }
             }
         }
     }

@@ -70,8 +70,7 @@ class SmartScenarioSwitcherTest {
         switcher = SmartScenarioSwitcher(
             smartProcessingRepository = processingRepository,
             smartRepository = scenarioRepository,
-            isServiceAvailable = { serviceAvailable },
-            serviceSessionId = { serviceSessionId.takeIf { serviceAvailable } },
+            activeSmartSessionId = { serviceSessionId.takeIf { serviceAvailable } },
             scenarioTransitionMutex = Mutex(),
             onScenarioChanged = { onScenarioChanged(it) },
         )
@@ -108,6 +107,31 @@ class SmartScenarioSwitcherTest {
         assertEquals(1, results.count { it == ScenarioSwitchResult.Success })
         assertEquals(1, results.count { it == ScenarioSwitchResult.CurrentScenario })
         assertEquals(listOf(targetScenario.id), processingRepository.markedAsUsed)
+    }
+
+    @Test
+    fun `a queued switch cannot act on the replacement service session`() = runTest {
+        val lookupStarted = CompletableDeferred<Unit>()
+        val releaseLookup = CompletableDeferred<Unit>()
+        scenarioRepository.onGetScenario = {
+            lookupStarted.complete(Unit)
+            releaseLookup.await()
+            targetScenario
+        }
+
+        val firstRequest = async { switcher.switchTo(targetScenario) }
+        lookupStarted.await()
+        val queuedRequest = async { switcher.switchTo(targetScenario) }
+        runCurrent()
+        assertFalse(queuedRequest.isCompleted)
+
+        serviceSessionId++
+        releaseLookup.complete(Unit)
+
+        assertEquals(ScenarioSwitchResult.ServiceUnavailable, firstRequest.await())
+        assertEquals(ScenarioSwitchResult.ServiceUnavailable, queuedRequest.await())
+        assertEquals(currentScenarioId, processingRepository.scenarioId.value)
+        assertEquals(emptyList<Identifier>(), processingRepository.markedAsUsed)
     }
 
     @Test
