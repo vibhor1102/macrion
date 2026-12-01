@@ -38,6 +38,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepositor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ItemWithMissingReferences
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.MissingCopyReference
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.unreachable.IsActionRelatedToUnreachableItemUseCase
 
 import io.mockk.coEvery
 import io.mockk.every
@@ -383,9 +384,10 @@ class GetActionMissingReferencesUseCaseTest {
     }
 
     @Test
-    fun `toggle event with null targetEventId has no missing references`() = runTest {
+    fun `preflight and review both flag a toggle with an unset target`() = runTest {
         val action = toggleEvent(listOf(eventToggle(targetEventId = null)))
-        assertActionItem(references(action), expectedMissingCount = 0)
+        assertEquals(true, IsActionRelatedToUnreachableItemUseCase(mockEditionRepository)(action))
+        assertEquals(listOf(MissingCopyReference.EventToggleReference("Unknown")), references(action).missingReferences)
     }
 
     // endregion

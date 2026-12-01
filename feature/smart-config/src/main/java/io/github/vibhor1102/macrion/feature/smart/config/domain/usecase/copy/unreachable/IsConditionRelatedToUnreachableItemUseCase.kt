@@ -21,40 +21,19 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
-
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.missingCounterNames
 import javax.inject.Inject
 
 class IsConditionRelatedToUnreachableItemUseCase @Inject constructor(
     private val editionRepository: EditionRepository,
 ) {
-
-    operator fun invoke(condition: Condition): Boolean =
-        when (condition) {
-            is ScreenCondition.Number -> condition.isRelatedToUnreachableItem()
-            is TriggerCondition.OnCounterCountReached -> condition.isRelatedToUnreachableItem()
-
-            // Nothing is referenced in those actions
-            is ScreenCondition.Color,
-            is ScreenCondition.Image,
-            is ScreenCondition.Text,
-            is TriggerCondition.OnBroadcastReceived,
-            is TriggerCondition.OnTimerReached -> false
+    operator fun invoke(condition: Condition): Boolean {
+        // Numeric conditions cannot read the position of another condition.
+        val invalidOperand = when (condition) {
+            is ScreenCondition.Number -> condition.counterValue is CounterOperationValue.ConditionPosition
+            is TriggerCondition.OnCounterCountReached -> condition.counterValue is CounterOperationValue.ConditionPosition
+            else -> false
         }
-
-    private fun ScreenCondition.Number.isRelatedToUnreachableItem(): Boolean =
-        when (val ctnValue = counterValue) {
-            is CounterOperationValue.Counter -> editionRepository.editionState.getCounter(ctnValue.value) == null
-            is CounterOperationValue.ConditionPosition -> true
-            is CounterOperationValue.Number -> false
-        }
-
-    private fun TriggerCondition.OnCounterCountReached.isRelatedToUnreachableItem(): Boolean {
-        if (editionRepository.editionState.getCounter(counterName) == null) return true
-
-        return when (val ctnValue = counterValue) {
-            is CounterOperationValue.Counter -> editionRepository.editionState.getCounter(ctnValue.value) == null
-            is CounterOperationValue.ConditionPosition -> true
-            is CounterOperationValue.Number -> false
-        }
+        return invalidOperand || condition.missingCounterNames(editionRepository.editionState).any()
     }
 }
