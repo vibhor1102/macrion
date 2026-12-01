@@ -4,6 +4,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.click
 import android.graphics.Point
 
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_DURATION_MS
+import io.github.vibhor1102.macrion.core.ui.compose.toOptionalTouchDelayMs
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 
 import android.util.Log
@@ -111,8 +112,8 @@ class ClickDialog(
                             onPositionSelected = ::showPositionSelector,
                             onConditionSelected = ::showConditionSelector,
                             onOffsetSelected = ::showClickOffsetDialog,
-                            onWaitBeforeChanged = { viewModel.setWaitBeforeMs(it.takeIf(String::isNotBlank)?.toLongOrNull() ?: if (it.isBlank()) null else -1L) },
-                            onWaitAfterChanged = { viewModel.setWaitAfterMs(it.takeIf(String::isNotBlank)?.toLongOrNull() ?: if (it.isBlank()) null else -1L) },
+                            onWaitBeforeChanged = { viewModel.setWaitBeforeMs(it.toOptionalTouchDelayMs()) },
+                            onWaitAfterChanged = { viewModel.setWaitAfterMs(it.toOptionalTouchDelayMs()) },
                             typeModifier = { type -> if (type == Click.PositionType.ON_DETECTED_CONDITION)
                                 Modifier.tutorialAnchor(MonitoredViewType.CLICK_DIALOG_FIELD_POSITION_TYPE_ITEM_ON_CONDITION,
                                     onClick = { viewModel.setClickOnCondition(type) }) else Modifier },

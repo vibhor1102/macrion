@@ -248,6 +248,9 @@ fun NumericField(
     )
 }
 
+/** Blank means no wait. Keep malformed or overflowing edits invalid until the user corrects them. */
+fun String.toOptionalTouchDelayMs(): Long? = if (isBlank()) null else toLongOrNull() ?: -1L
+
 @Composable
 fun ActionDelaysCard(
     waitBefore: String,
@@ -288,10 +291,8 @@ fun ActionDelaysCard(
             bottomRequester.bringIntoView()
         }
     }
-    val beforeError = beforeText.isNotBlank() && beforeText.toLongOrNull()?.let {
-        it >= 0L && (maxWaitBeforeMs == null || it <= maxWaitBeforeMs)
-    } != true
-    val afterError = afterText.isNotBlank() && afterText.toLongOrNull()?.let { it >= 0L } != true
+    val beforeError = beforeText.toOptionalTouchDelayMs()?.let { it < 0L || it > (maxWaitBeforeMs ?: Long.MAX_VALUE) } ?: false
+    val afterError = (afterText.toOptionalTouchDelayMs() ?: 0L) < 0L
     val hasError = beforeError || afterError
     val expandedState = stringResource(if (expanded) R.string.field_delays_expanded else R.string.field_delays_collapsed)
     val beforeSummary = beforeText.takeIf(String::isNotBlank)?.let {

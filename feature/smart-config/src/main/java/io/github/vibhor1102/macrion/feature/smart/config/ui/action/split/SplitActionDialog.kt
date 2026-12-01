@@ -48,6 +48,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
 import io.github.vibhor1102.macrion.core.ui.R as UiR
+import io.github.vibhor1102.macrion.core.ui.compose.toOptionalTouchDelayMs
 import io.github.vibhor1102.macrion.core.ui.compose.ExistingActionPicker
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -209,7 +210,7 @@ class SplitActionDialog(
         var after by rememberSaveable(key) { mutableStateOf(initialAfter?.toString().orEmpty()) }
         val onBefore: (String) -> Unit = { input ->
             before = input
-            val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
+            val value = input.toOptionalTouchDelayMs()
             viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                 is Click -> child.copy(waitBeforeMs = value)
                 is Swipe -> child.copy(waitBeforeMs = value)
@@ -218,7 +219,7 @@ class SplitActionDialog(
         }
         val onAfter: (String) -> Unit = { input ->
             after = input
-            val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
+            val value = input.toOptionalTouchDelayMs()
             viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                 is Click -> child.copy(waitAfterMs = value)
                 is Swipe -> child.copy(waitAfterMs = value)

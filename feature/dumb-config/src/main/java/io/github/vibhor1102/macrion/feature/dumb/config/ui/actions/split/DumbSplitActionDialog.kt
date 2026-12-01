@@ -43,6 +43,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayMessageDi
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.PositionSelectorMenu
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.ui.R as UiR
+import io.github.vibhor1102.macrion.core.ui.compose.toOptionalTouchDelayMs
 import io.github.vibhor1102.macrion.core.ui.compose.ActionDelaysCard
 import io.github.vibhor1102.macrion.core.ui.compose.ExistingActionPicker
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
@@ -208,13 +209,11 @@ class DumbSplitActionDialog(
             ActionDelaysCard(before, after,
                 onWaitBeforeChanged = { input ->
                     before = input
-                    viewModel.setWaitBeforeMs(input.takeIf(String::isNotBlank)?.toLongOrNull()
-                        ?: if (input.isBlank()) null else -1L)
+                    viewModel.setWaitBeforeMs(input.toOptionalTouchDelayMs())
                 },
                 onWaitAfterChanged = { input ->
                     after = input
-                    viewModel.setWaitAfterMs(input.takeIf(String::isNotBlank)?.toLongOrNull()
-                        ?: if (input.isBlank()) null else -1L)
+                    viewModel.setWaitAfterMs(input.toOptionalTouchDelayMs())
                 })
         }
     }
@@ -295,7 +294,7 @@ class DumbSplitActionDialog(
                     else showSwipePositionSelector(parentId, action.id) },
                 onWaitBeforeChanged = { input ->
                     before = input
-                    val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
+                    val value = input.toOptionalTouchDelayMs()
                     viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                         is DumbAction.DumbClick -> child.copy(waitBeforeMs = value)
                         is DumbAction.DumbSwipe -> child.copy(waitBeforeMs = value)
@@ -304,7 +303,7 @@ class DumbSplitActionDialog(
                 },
                 onWaitAfterChanged = { input ->
                     after = input
-                    val value = input.toLongOrNull() ?: if (input.isBlank()) null else -1L
+                    val value = input.toOptionalTouchDelayMs()
                     viewModel.updateSubAction(parentId, action.id) { child -> when (child) {
                         is DumbAction.DumbClick -> child.copy(waitAfterMs = value)
                         is DumbAction.DumbSwipe -> child.copy(waitAfterMs = value)

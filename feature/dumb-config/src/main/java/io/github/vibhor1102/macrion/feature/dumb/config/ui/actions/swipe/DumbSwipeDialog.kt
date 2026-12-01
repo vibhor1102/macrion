@@ -14,6 +14,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.PositionSelectorMenu
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
+import io.github.vibhor1102.macrion.core.ui.compose.toOptionalTouchDelayMs
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionGestureEditor
 import io.github.vibhor1102.macrion.core.ui.compose.ExistingActionPicker
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -110,8 +111,8 @@ class DumbSwipeDialog(
             onRepeatCountChanged = { count = it; viewModel.setRepeatCount(it.toIntOrNull() ?: 0) },
             onRepeatDelayChanged = { delay = it; viewModel.setRepeatDelay(it.toLongOrNull() ?: 0) },
             onInfiniteRepeatChanged = viewModel::toggleInfiniteRepeat,
-            onWaitBeforeChanged = { waitBefore = it; viewModel.setWaitBeforeMs(it.takeIf { it.isNotBlank() }?.let { it.toLongOrNull() ?: -1L }) },
-            onWaitAfterChanged = { waitAfter = it; viewModel.setWaitAfterMs(it.takeIf { it.isNotBlank() }?.let { it.toLongOrNull() ?: -1L }) },
+            onWaitBeforeChanged = { waitBefore = it; viewModel.setWaitBeforeMs(it.toOptionalTouchDelayMs()) },
+            onWaitAfterChanged = { waitAfter = it; viewModel.setWaitAfterMs(it.toOptionalTouchDelayMs()) },
             onPositionClicked = ::onPositionCardClicked,
             onDismiss = { onDismissClicked(); back() },
             onDelete = { viewModel.getEditedDumbSwipe()?.let(onDeleteClicked); back() },

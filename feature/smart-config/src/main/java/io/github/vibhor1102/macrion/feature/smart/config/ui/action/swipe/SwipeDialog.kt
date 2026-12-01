@@ -21,6 +21,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.PositionSelectorMenu
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
+import io.github.vibhor1102.macrion.core.ui.compose.toOptionalTouchDelayMs
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionPositionGestureEditor
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SwipeDescription
@@ -95,8 +96,8 @@ class SwipeDialog(
             onNameChanged = viewModel::setName,
             onDurationChanged = { viewModel.setSwipeDuration(it.toLongOrNull()) },
             onPositionClicked = ::showPositionSelector,
-            onWaitBeforeChanged = { viewModel.setWaitBeforeMs(it.takeIf { it.isNotBlank() }?.let { it.toLongOrNull() ?: -1L }) },
-            onWaitAfterChanged = { viewModel.setWaitAfterMs(it.takeIf { it.isNotBlank() }?.let { it.toLongOrNull() ?: -1L }) },
+            onWaitBeforeChanged = { viewModel.setWaitBeforeMs(it.toOptionalTouchDelayMs()) },
+            onWaitAfterChanged = { viewModel.setWaitAfterMs(it.toOptionalTouchDelayMs()) },
             onDismiss = ::back,
             onDelete = ::onDeleteButtonClicked,
             onSave = ::onSaveButtonClicked,
