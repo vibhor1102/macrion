@@ -32,9 +32,13 @@ internal class EventOccurrencesRecorder @Inject constructor() {
         eventOccurrences[eventId] = getEventOccurrences(eventId) + 1
     }
 
+    fun discardCurrentTiming() {
+        eventDurationRecorder.reset()
+    }
+
     fun reset() {
         eventOccurrences.clear()
-        eventDurationRecorder.reset()
+        discardCurrentTiming()
     }
 
     fun getEventOccurrences(id: Identifier): Int = eventOccurrences[id] ?: 0

@@ -269,10 +269,8 @@ internal class DebugEngine @Inject constructor(
         val writeReport = isReportEnabled
         record {
             _lastEventProcessed.value = null
-            if (writeReport) {
-                screenConditionOccurrenceRecorder.reset()
-                eventOccurrencesRecorder.reset()
-            }
+            eventOccurrencesRecorder.discardCurrentTiming()
+            if (writeReport) screenConditionOccurrenceRecorder.reset()
         }
     }
 

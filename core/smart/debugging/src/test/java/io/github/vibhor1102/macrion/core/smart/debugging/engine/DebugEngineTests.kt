@@ -224,6 +224,42 @@ class DebugEngineTests {
         coVerify(exactly = 0) { dataSource.startReportWrite() }
     }
 
+    @Test
+    fun captureChangeClearsTheMatchButKeepsTheSessionCountDuringReportRecording() = runTest {
+        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val config = mockk<DebugConfigurationLocalDataSource> {
+            every { isDebugReportEnabled() } returns true
+        }
+        val engine = engine(StandardTestDispatcher(testScheduler), dataSource, config)
+        val scenario = Scenario(Identifier(databaseId = 1), "Rotate", 600)
+        val event = ScreenEvent(
+            id = Identifier(databaseId = 2), scenarioId = scenario.id, name = "Match", conditionOperator = AND,
+            priority = 0, keepDetecting = false, cooldownMs = 0,
+        )
+        engine.onSessionStarted(scenario, emptyList(), true, true, emptyList())
+        engine.onEventProcessingStarted(event)
+        engine.onEventProcessingCompleted(event, true, emptyList())
+        runCurrent()
+        assertEquals(1, checkNotNull(engine.lastEventProcessed.value).fulfilledCount)
+
+        engine.onEventsProcessingCancelled()
+        runCurrent()
+        assertNull(engine.lastEventProcessed.value)
+
+        engine.onEventProcessingStarted(event)
+        engine.onEventProcessingCompleted(event, true, emptyList())
+        runCurrent()
+        assertEquals(2, checkNotNull(engine.lastEventProcessed.value).fulfilledCount)
+
+        engine.onSessionEnded()
+        runCurrent()
+        engine.onSessionStarted(scenario, emptyList(), true, true, emptyList())
+        engine.onEventProcessingStarted(event)
+        engine.onEventProcessingCompleted(event, true, emptyList())
+        runCurrent()
+        assertEquals(1, checkNotNull(engine.lastEventProcessed.value).fulfilledCount)
+    }
+
     private fun engine(
         dispatcher: CoroutineDispatcher,
         dataSource: DebugReportLocalDataSource,
