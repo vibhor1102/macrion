@@ -16,4 +16,4 @@ The `e62698ec7` pass verified a fresh Smart image match in portrait and a debug 
 
 Hydrogen repaired a copied Toggle Event action to point to Destination target. The named trigger and action card persisted after reopening. Taps on the reopened action card did not open its detail dialog, so the saved target name still needs direct verification. The `bccdb1e72` pass verified Simple Wait editing, persistence, and playback. The `24219dc6e` pass verified native ZIP export and restore.
 
-The next smoke pass is eligible after 2026-12-01 15:34:16 UTC. [Smoke queue and run history](smoke-tests.md)
+The `b22e46664` smoke pass began at 2026-12-01 15:34:30.427 UTC. The following pass is eligible after 20:34:30.427 UTC. [Smoke queue and run history](smoke-tests.md)
