@@ -164,6 +164,57 @@ class LocalServiceStopDuringStartupTest {
     }
 
     @Test
+    fun aFailedOverlayCloseStillStopsScreenCaptureAndReleasesTheService() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val overlays = mockk<OverlayManager>(relaxed = true) {
+            every { isEmpty() } returns true
+            every { isStackHidden } returns MutableStateFlow(false)
+            every { backStackTopFlow } returns flowOf(null)
+            every { closeAll(any()) } throws IllegalStateException("Could not detach overlay")
+        }
+        val smart = mockk<SmartProcessingRepository>(relaxed = true) {
+            every { isFullyStopped() } returns true
+            every { scenarioId } returns MutableStateFlow<Identifier?>(null)
+            every { detectionState } returns flowOf(DetectionState.INACTIVE)
+        }
+        val dumb = mockk<DumbEngine>(relaxed = true) {
+            every { isRunning } returns MutableStateFlow(false)
+        }
+        val scenario = mockk<DumbScenario> {
+            every { id } returns Identifier(databaseId = 1L)
+        }
+        var stopped = false
+        val service = LocalService(
+            context = ApplicationProvider.getApplicationContext<Application>(),
+            overlayManager = overlays,
+            appComponentsProvider = mockk(),
+            settingsRepository = mockk(),
+            smartRepository = mockk(),
+            smartProcessingRepository = smart,
+            dumbEngine = dumb,
+            tutorialRepository = mockk(),
+            debuggingRepository = mockk(),
+            onStart = { _, _, _ -> },
+            onScenarioChanged = { _, _ -> },
+            onScenarioStateChanged = {},
+            onStop = { stopped = true },
+            onAccessibilityLoss = {},
+        )
+        try {
+            assertTrue(service.launchDumbScenario(scenario))
+            service.stopScenario()
+            runCurrent()
+
+            verify(exactly = 1) { smart.stopScreenRecord() }
+            assertTrue(stopped)
+            assertFalse(service.isStarted)
+        } finally {
+            service.release()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun notificationPauseCancelsAutoPlayWhileCaptureIsStarting() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val context = ApplicationProvider.getApplicationContext<Application>()

@@ -51,13 +51,16 @@ class ExternalLaunchRepository @Inject constructor(
         val status = readScenarioStatus()
         if (status == lastPublishedScenarioStatus) return
         Log.d(TAG, "Scenario status changed: $lastPublishedScenarioStatus -> $status; requesting requery")
-        lastPublishedScenarioStatus = status
-
-        context.sendBroadcast(
-            LocalePluginContract.createRequestQueryIntent(
-                ScenarioStatePluginContract.CONFIGURATION_ACTIVITY_CLASS_NAME,
-            ),
-        )
+        try {
+            context.sendBroadcast(
+                LocalePluginContract.createRequestQueryIntent(
+                    ScenarioStatePluginContract.CONFIGURATION_ACTIVITY_CLASS_NAME,
+                ),
+            )
+            lastPublishedScenarioStatus = status
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not request a Tasker scenario state query", error)
+        }
     }
 
     internal fun readScenarioStatus(): PublishedScenarioStatus {

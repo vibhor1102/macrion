@@ -43,6 +43,22 @@ class ScenarioStatusTests {
     }
 
     @Test
+    fun statePublicationCanBeRetriedAfterAndroidRefusesTheBroadcast() {
+        val repository = ExternalLaunchRepository(context)
+        repository.setActionHandler(handler(smartId = 5))
+        var attempts = 0
+        every { context.sendBroadcast(any()) } answers {
+            if (++attempts == 1) throw SecurityException("Broadcast unavailable")
+        }
+
+        repository.notifyScenarioStateChanged()
+        repository.notifyScenarioStateChanged()
+        repository.notifyScenarioStateChanged()
+
+        verify(exactly = 2) { context.sendBroadcast(any()) }
+    }
+
+    @Test
     fun queryKeepsTheStateFromBeforeTheNameLookup() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val repository = ExternalLaunchRepository(context)

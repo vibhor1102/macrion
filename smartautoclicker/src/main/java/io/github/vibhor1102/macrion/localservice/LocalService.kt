@@ -369,18 +369,15 @@ class LocalService(
             state = state.copy(loadedScenario = null)
             scenarioSwitcherOpeningJob?.cancel()
             scenarioSwitcherOpeningJob = null
-            onScenarioStateChanged()
+            cleanupStep("publish stopped scenario state", onScenarioStateChanged)
 
             startJob?.cancelAndJoin()
             startJob = null
             cancelSmartPlaybackStart()
 
-            dumbEngine.release()
-            overlayManager.closeAll(context)
-            smartProcessingRepository.stopScreenRecord()
-
-            onStop()
-            notificationController.destroyNotification()
+            releaseScenarioEnginesAndOverlay()
+            cleanupStep("release service resources", onStop)
+            cleanupStep("release foreground notification") { notificationController.destroyNotification() }
 
             return withTimeoutOrNull(SCENARIO_STOP_TIMEOUT_MS) {
                 combine(
@@ -416,13 +413,30 @@ class LocalService(
         scenarioSwitcherOpeningJob?.cancel()
         scenarioSwitcherOpeningJob = null
 
-        dumbEngine.release()
-        overlayManager.closeAll(context)
-        smartProcessingRepository.stopScreenRecord()
-        notificationController.destroyNotification()
-        if (hadSession) onAccessibilityLoss()
-        onScenarioStateChanged()
-        serviceScope.cancel()
+        try {
+            releaseScenarioEnginesAndOverlay()
+            cleanupStep("release foreground notification") { notificationController.destroyNotification() }
+            if (hadSession) cleanupStep("release service resources", onAccessibilityLoss)
+            cleanupStep("publish stopped scenario state", onScenarioStateChanged)
+        } finally {
+            serviceScope.cancel()
+        }
+    }
+
+    private fun releaseScenarioEnginesAndOverlay() {
+        cleanupStep("release Simple processing", dumbEngine::release)
+        cleanupStep("close scenario overlays") { overlayManager.closeAll(context) }
+        cleanupStep("stop screen capture", smartProcessingRepository::stopScreenRecord)
+    }
+
+    private inline fun cleanupStep(description: String, cleanup: () -> Unit) {
+        try {
+            cleanup()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not $description", error)
+        }
     }
 
     internal fun onKeyEvent(event: KeyEvent?): Boolean {
