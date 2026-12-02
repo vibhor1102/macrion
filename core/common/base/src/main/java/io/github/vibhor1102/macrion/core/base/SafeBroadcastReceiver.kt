@@ -28,7 +28,9 @@ abstract class SafeBroadcastReceiver(private val intentFilter: IntentFilter) : B
     protected val isRegistered: Boolean
         get() = registrationContext != null
 
+    /** Transfer this receiver's single registration to the supplied context. */
     fun register(context: Context, exported: Boolean = true) {
+        if (isRegistered) unregister()
         ContextCompat.registerReceiver(
             context,
             this,

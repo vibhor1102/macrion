@@ -63,4 +63,42 @@ class SafeBroadcastReceiverTests {
         assertFalse(receiver.registered)
         assertEquals(1, receiver.unregisteredCount)
     }
+    @Test
+    fun reRegisteringUnregistersTheOriginalContextBeforeTakingOwnershipOfTheNewOne() {
+        val events = mutableListOf<String>()
+        val first = RecordingContext("first", events)
+        val second = RecordingContext("second", events)
+        val receiver = TestReceiver()
+
+        receiver.register(first)
+        receiver.register(second)
+        receiver.unregister()
+
+        assertEquals(
+            listOf("register first", "unregister first", "register second", "unregister second"),
+            events,
+        )
+        assertFalse(receiver.registered)
+    }
+
+    private class RecordingContext(
+        private val name: String,
+        private val events: MutableList<String>,
+    ) : ContextWrapper(ApplicationProvider.getApplicationContext()) {
+        override fun registerReceiver(
+            receiver: BroadcastReceiver?,
+            filter: IntentFilter?,
+            broadcastPermission: String?,
+            scheduler: Handler?,
+            flags: Int,
+        ): Intent? {
+            events.add("register $name")
+            return null
+        }
+
+        override fun unregisterReceiver(receiver: BroadcastReceiver?) {
+            events.add("unregister $name")
+        }
+    }
+
 }
