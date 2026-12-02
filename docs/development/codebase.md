@@ -96,6 +96,8 @@ Copying a saved Smart scenario reads the source and writes the copy in the same 
 
 Copying a saved Simple scenario also reads and writes in one Room transaction. The copy assigns new IDs to the scenario, actions, and multi-touch strokes. If Room skips any insert, the transaction rolls back the copy. ZIP restore uses the same insertion path with a scenario already read from the archive. [Simple scenario data source](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/DumbScenarioDataSource.kt)
 
+The Smart and Simple editors check Room's insert results before using new IDs or removing existing rows. If a parent or child insert is skipped, the existing transaction rolls back the scenario write. [Database list updates](../../core/common/base/src/main/java/io/github/vibhor1102/macrion/core/base/DatabaseListUpdate.kt)
+
 Legacy image conversion publishes the PNG, updates Room to use it, and then checks the raw source for cleanup. A failed update preserves the original for retry. An open reader can retain the original until it finishes. [Smart scenario repository](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/Repository.kt)
 
 The Room schemas, preference keys, and ZIP entry names and versions describe data users already have. Treat changes to any of them as compatibility work. The backup tests generate Macrion and Klick’r archives and check them against independent readers. [Historical fixture coverage](maintenance-notes.md) lists the released-app archives still needed. The Smart deserializer selects rules by stored version. Legacy scenario assembly lives in `CompatDeserializer`. The action and condition readers own their fields, and version-specific classes contain their exceptions.

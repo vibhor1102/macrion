@@ -59,6 +59,20 @@ class DumbScenarioTransactionsTests {
     }
 
     @Test
+    fun anIgnoredEmptyScenarioInsertDoesNotReportSuccess() = runTest {
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER ignore_simple_insert BEFORE INSERT ON dumb_scenario_table BEGIN SELECT RAISE(IGNORE); END",
+        )
+
+        val failure = runCatching {
+            dataSource.addDumbScenario(newScenario().copy(dumbActions = emptyList()))
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertTrue(dataSource.getAllDumbScenarios.first().isEmpty())
+    }
+
+    @Test
     fun editRollsBackScenarioFieldsWhenActionInsertFails() = runTest {
         dataSource.addDumbScenario(newScenario())
         val saved = dataSource.getAllDumbScenarios.first().single()

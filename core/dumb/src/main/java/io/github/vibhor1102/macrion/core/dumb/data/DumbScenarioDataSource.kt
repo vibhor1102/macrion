@@ -69,10 +69,9 @@ class DumbScenarioDataSource @Inject constructor(
         Log.d(TAG, "Add dumb scenario $scenario")
 
         database.withTransaction {
-            updateDumbScenarioActions(
-                scenarioDbId = dumbScenarioDao.addDumbScenario(scenario.toEntity()),
-                actions = scenario.dumbActions,
-            )
+            val scenarioId = dumbScenarioDao.addDumbScenario(scenario.toEntity())
+            check(scenarioId > 0) { "Simple scenario was not inserted" }
+            updateDumbScenarioActions(scenarioId, scenario.dumbActions)
         }
     }
 

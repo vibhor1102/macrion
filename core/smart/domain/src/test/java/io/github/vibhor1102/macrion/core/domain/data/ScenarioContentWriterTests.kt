@@ -132,6 +132,49 @@ class ScenarioContentWriterTests {
     }
 
     @Test
+    fun anIgnoredParentInsertCannotReturnASuccessfulCopyId() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val source = Scenario(Identifier(tempId = 1), "Source", 600)
+            val sourceId = requireNotNull(dataSource.addCompleteScenario(source, emptyList(), emptyList()))
+            database.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER ignore_scenario_insert BEFORE INSERT ON scenario_table BEGIN SELECT RAISE(IGNORE); END",
+            )
+
+            assertNull(dataSource.copyScenario(sourceId, "Rejected copy"))
+            assertEquals(sourceId, database.scenarioDao().getScenariosWithEvents().first().single().scenario.id)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun anIgnoredActionInsertRollsBackTheWholeSmartCopy() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val source = Scenario(Identifier(tempId = 1), "Source", 600)
+            val sourceId = requireNotNull(dataSource.addCompleteScenario(
+                source, listOf(event(source.id, Identifier(tempId = 2), "source.png")), emptyList(),
+            ))
+            database.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER ignore_action_insert BEFORE INSERT ON action_table BEGIN SELECT RAISE(IGNORE); END",
+            )
+
+            assertNull(dataSource.copyScenario(sourceId, "Incomplete copy"))
+            assertEquals(sourceId, database.scenarioDao().getScenariosWithEvents().first().single().scenario.id)
+            assertEquals(1, dataSource.getScenarioContent(sourceId)?.screenEvents?.single()?.actions?.size)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun saveResolvesCurrentConditionIdsAndReportsRemovedPathsAfterCommit() = runTest {
         val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
             .allowMainThreadQueries()

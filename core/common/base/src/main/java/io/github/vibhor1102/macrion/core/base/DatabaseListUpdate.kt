@@ -35,8 +35,13 @@ class DatabaseListUpdate<Item : Identifiable, Entity : EntityWithId> internal co
         removeList: suspend (List<Entity>) -> Unit,
         onSuccess: (suspend (newIds: Map<Long, Long>, added: List<Item>, updated: List<Item>, removed: List<Entity>) -> Unit)? = null,
     ) {
+        val insertedIds = addList(toBeAdded.map { it.second })
+        check(insertedIds.size == toBeAdded.size && insertedIds.all { it > 0 }) {
+            "Room did not insert every new item"
+        }
+
         val newIdsMapping = mutableMapOf<Long, Long>()
-        addList(toBeAdded.map { it.second }).forEachIndexed { index, dbId ->
+        insertedIds.forEachIndexed { index, dbId ->
             toBeAdded[index].first.getDomainId()?.let { domainId -> newIdsMapping[domainId] = dbId }
         }
 
