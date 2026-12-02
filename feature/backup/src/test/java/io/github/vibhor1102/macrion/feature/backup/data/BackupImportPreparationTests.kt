@@ -30,6 +30,8 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -42,10 +44,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.OutputStream
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
@@ -153,6 +157,55 @@ class BackupImportPreparationTests {
             assertEquals(listOf(destination), directory.listFiles().orEmpty().toList())
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test fun cancellingDuringPublicationStillFinishesTheDocument() = runTest {
+        val resolver = mockk<ContentResolver>()
+        val cache = Files.createTempDirectory("backup-publication").toFile()
+        val uri = Uri.parse("content://backup.test/destination")
+        try {
+            val image = cache.resolve("Condition_3").apply { writeBytes(Random(42).nextBytes(48_000)) }
+            val destination = cache.resolve("cancelled.zip")
+            lateinit var exportJob: Job
+            var chunks = 0
+            every { resolver.openOutputStream(uri, "wt") } answers {
+                val destinationStream = destination.outputStream()
+                object : OutputStream() {
+                    override fun write(value: Int) = destinationStream.write(value)
+                    override fun write(bytes: ByteArray, offset: Int, count: Int) {
+                        destinationStream.write(bytes, offset, count)
+                        if (++chunks == 1) exportJob.cancel()
+                    }
+                    override fun close() = destinationStream.close()
+                }
+            }
+            val exporter = BackupArchiveWriter(cache, cache, resolver)
+            exportJob = launch(start = CoroutineStart.LAZY) {
+                exporter.write(
+                    uri,
+                    BackupExportPlan(
+                        emptyList(), listOf(smartScenario(image.name)), BackupArchiveFormat.MACRION_NATIVE,
+                    ),
+                    Point(1080, 1920),
+                    BackupProgress(
+                        onProgressChanged = { _, _ -> },
+                        onCompleted = { _, _, _, _, _ -> fail("Cancelled dialog received a completion") },
+                        onError = { fail("Publication failed: $it") },
+                    ),
+                )
+            }
+            exportJob.join()
+
+            assertTrue(exportJob.isCancelled)
+            assertTrue(chunks > 1)
+            ZipFile(destination).use { zip ->
+                val entry = zip.getEntry("1/Condition_3.macrion")
+                assertArrayEquals(image.readBytes(), zip.getInputStream(entry).use { it.readBytes() })
+            }
+            assertEquals(setOf(image, destination), cache.listFiles().orEmpty().toSet())
+        } finally {
+            cache.deleteRecursively()
         }
     }
 

@@ -9,10 +9,10 @@ import io.github.vibhor1102.macrion.core.database.DATABASE_VERSION
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FILE_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbBackupDataSource
-import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
 import io.github.vibhor1102.macrion.feature.backup.data.smart.SmartBackupDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -41,10 +41,14 @@ internal class BackupArchiveWriter(
             }
 
             coroutineContext.ensureActive()
-            archive.inputStream().use { input ->
-                val output = contentResolver.openOutputStream(zipFileUri, "wt")
-                    ?: throw IOException("The backup provider did not open an output stream")
-                output.checkingCancellation(coroutineContext).use { input.copyTo(it) }
+            // Once the provider opens the document for writing, cancellation cannot roll it back.
+            // Finish publishing the staged archive even if the dialog closes during the copy.
+            withContext(NonCancellable) {
+                archive.inputStream().use { input ->
+                    val output = contentResolver.openOutputStream(zipFileUri, "wt")
+                        ?: throw IOException("The backup provider did not open an output stream")
+                    output.use { input.copyTo(it) }
+                }
             }
             coroutineContext.ensureActive()
         } catch (cancelled: CancellationException) {
