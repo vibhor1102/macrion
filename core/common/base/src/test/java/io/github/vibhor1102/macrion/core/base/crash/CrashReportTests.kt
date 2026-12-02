@@ -13,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -86,6 +87,20 @@ class CrashReportTests {
         File(dir, "$id.tmp").writeText("interrupted")
         assertTrue(store.pending().isEmpty())
         assertTrue(dir.listFiles()!!.isEmpty())
+    }
+
+    @Test fun `a stale marker that cannot be deleted does not hide other reports`() {
+        val directory = temporary.newFolder()
+        val store = CrashReportStore(directory)
+        val validId = store.save(CrashReportFactory().create(RuntimeException("valid"), environment, true))
+        val corruptId = UUID.randomUUID().toString()
+        val invalidReport = File(directory, "$corruptId.json").apply { writeText("invalid JSON") }
+        val blockedMarker = File(directory, "$corruptId.seen").apply { mkdir() }
+        File(blockedMarker, "entry").writeText("cannot remove directory with content")
+
+        assertEquals(validId, store.pending().single().id)
+        assertFalse(invalidReport.exists())
+        assertTrue(blockedMarker.isDirectory)
     }
 
     @Test fun `storage preserves pending v1 and v2 reports together`() {

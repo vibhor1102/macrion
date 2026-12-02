@@ -9,12 +9,14 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.annotation.SuppressLint
+import android.util.AtomicFile
 import androidx.annotation.RequiresApi
 import io.github.vibhor1102.macrion.core.base.crash.CrashReportFactory
 import io.github.vibhor1102.macrion.core.base.crash.NativeExitData
 import io.github.vibhor1102.macrion.core.base.crash.NativeTraceParser
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 
 data class HistoricalExit(
     val timestamp: Long,
@@ -47,8 +49,13 @@ fun Context.captureHistoricalNativeCrash() {
 
 @RequiresApi(Build.VERSION_CODES.R)
 private fun Context.captureHistoricalNativeCrashApi30() {
-    val checkpointFile = File(noBackupFilesDir, "native-exit-checkpoint")
-    val previous = checkpointFile.takeIf { it.isFile }?.readText()?.toLongOrNull()
+    val checkpoint = AtomicFile(File(noBackupFilesDir, "native-exit-checkpoint"))
+    val previous = try {
+        checkpoint.readFully().toString(Charsets.US_ASCII).toLongOrNull()
+    } catch (missing: FileNotFoundException) {
+        if (checkpoint.baseFile.exists()) throw missing
+        null
+    }
     val manager = getSystemService(ActivityManager::class.java) ?: return
     val rawExits = manager.getHistoricalProcessExitReasons(null, 0, MAX_EXITS)
     val exits = rawExits.map {
@@ -73,20 +80,17 @@ private fun Context.captureHistoricalNativeCrashApi30() {
             ))
         }
     }
-    writeCheckpoint(checkpointFile, selection.checkpoint)
+    writeCheckpoint(checkpoint, selection.checkpoint)
 }
 
-private fun writeCheckpoint(target: File, value: Long) {
-    val temporary = File(target.parentFile, "${target.name}.tmp")
+private fun writeCheckpoint(target: AtomicFile, value: Long) {
+    val output = target.startWrite()
     try {
-        temporary.outputStream().use { output ->
-            output.write(value.toString().toByteArray(Charsets.US_ASCII))
-            output.fd.sync()
-        }
-        if (target.exists()) check(target.delete())
-        check(temporary.renameTo(target))
-    } finally {
-        temporary.delete()
+        output.write(value.toString().toByteArray(Charsets.US_ASCII))
+        target.finishWrite(output)
+    } catch (error: Throwable) {
+        target.failWrite(output)
+        throw error
     }
 }
 

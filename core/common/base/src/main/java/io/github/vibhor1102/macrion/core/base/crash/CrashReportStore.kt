@@ -4,8 +4,10 @@
  */
 package io.github.vibhor1102.macrion.core.base.crash
 
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /** Caller supplies a dedicated directory under Context.noBackupFilesDir. No upload/approval state exists. */
@@ -35,24 +37,48 @@ class CrashReportStore(private val directory: File, private val now: () -> Long 
     }
 
     fun pending(): List<Report> = synchronized(LOCK) {
-        val reports = directory.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull { file ->
+        val reports = directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.mapNotNull { file ->
             val id = file.nameWithoutExtension
             if (!validId(id)) return@mapNotNull null
-            val report = runCatching {
-                require(file.length() <= MAX_BYTES && now() - file.lastModified() <= MAX_AGE_MS)
-                val body = file.readText()
-                val json = JSONObject(body)
-                require(json.getString("reportId") == id && json.getInt("schemaVersion") in 1..2)
-                Report(id, file.lastModified(), body, File(directory, "$id.seen").exists())
-            }.getOrNull()
-            if (report == null) delete(id)
-            report
+            readReport(file, id)
         }.sortedByDescending { it.createdAt }
-        reports.drop(3).forEach { delete(it.id) }
+        reports.drop(3).forEach { prune(it.id) }
         directory.listFiles().orEmpty().filter { it.extension == "tmp" ||
             (it.extension == "seen" && !File(directory, "${it.nameWithoutExtension}.json").exists())
         }.forEach { it.delete() }
         reports.take(3)
+    }
+
+    private fun readReport(file: File, id: String): Report? {
+        val createdAt = file.lastModified()
+        if (file.length() > MAX_BYTES || now() - createdAt > MAX_AGE_MS) {
+            prune(id)
+            return null
+        }
+
+        val body = try {
+            file.readText()
+        } catch (_: IOException) {
+            // Keep an unreadable report for a later attempt.
+            return null
+        }
+        val json = try {
+            JSONObject(body)
+        } catch (_: JSONException) {
+            prune(id)
+            return null
+        }
+        if (json.optString("reportId") != id || json.optInt("schemaVersion") !in 1..2) {
+            prune(id)
+            return null
+        }
+
+        return Report(id, createdAt, body, File(directory, "$id.seen").exists())
+    }
+
+    private fun prune(id: String) {
+        File(directory, "$id.json").delete()
+        File(directory, "$id.seen").delete()
     }
 
     fun markPrompted(id: String) = synchronized(LOCK) {
