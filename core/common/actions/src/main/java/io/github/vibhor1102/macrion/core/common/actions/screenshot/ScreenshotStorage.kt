@@ -12,14 +12,18 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.net.toUri
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import javax.inject.Inject
 
-internal class ScreenshotStorage(private val context: Context) {
+internal class ScreenshotStorage @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) {
     private val resolver get() = context.contentResolver
 
     fun save(bitmap: Bitmap, folderUri: String?) {

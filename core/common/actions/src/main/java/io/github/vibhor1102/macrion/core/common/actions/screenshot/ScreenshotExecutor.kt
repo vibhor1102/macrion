@@ -16,28 +16,31 @@
  */
 package io.github.vibhor1102.macrion.core.common.actions.screenshot
 
-import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.vibhor1102.macrion.core.base.di.Dispatcher
+import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 internal class ScreenshotExecutor @Inject constructor(
-    @param:ApplicationContext context: Context,
+    private val storage: ScreenshotStorage,
+    @param:Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
     private val displayRecorder: DisplayRecorder,
     private val settingsRepository: SettingsRepository,
 ) {
-    private val storage = ScreenshotStorage(context)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    // Reserve capacity before taking a bitmap. Keep accepted captures even if playback stops.
+    private val captureSlots = Semaphore(MAX_IN_FLIGHT_CAPTURES)
     private val captureTimestamps = ArrayDeque<Long>()
 
     fun resetState() {
@@ -47,43 +50,59 @@ internal class ScreenshotExecutor @Inject constructor(
     }
 
     suspend fun captureScreenshot(folderUri: String?): Boolean {
+        captureSlots.acquire()
+        var saving = false
+        try {
+            if (!reserveCapture()) return false
+            val screenshot = try {
+                displayRecorder.takeScreenshot()
+            } catch (error: ScreenCaptureException) {
+                Log.w(TAG, "Cannot capture screenshot: display frame could not be read", error)
+                return true
+            }
+            if (screenshot == null) {
+                Log.w(TAG, "Cannot capture screenshot: DisplayRecorder returned null frame")
+                return true
+            }
+
+            scope.launch {
+                try {
+                    storage.save(screenshot, folderUri)
+                } catch (error: Exception) {
+                    Log.e(TAG, "Failed to save screenshot", error)
+                } finally {
+                    try {
+                        screenshot.recycle()
+                    } finally {
+                        captureSlots.release()
+                    }
+                }
+            }
+            saving = true
+            return true
+        } finally {
+            if (!saving) captureSlots.release()
+        }
+    }
+
+    private fun reserveCapture(): Boolean {
         val limit = settingsRepository.getScreenshotRateLimitPerMinute()
-        if (limit > 0) {
+        if (limit <= 0) return true
+
+        return synchronized(captureTimestamps) {
             val now = SystemClock.elapsedRealtime()
-            synchronized(captureTimestamps) {
-                while (captureTimestamps.isNotEmpty() && (now - captureTimestamps.first()) > 60_000L) {
-                    captureTimestamps.removeFirst()
-                }
-                if (captureTimestamps.size >= limit) {
-                    Log.w(TAG, "Screenshot rate limit ($limit/min) reached. Cannot capture screenshot.")
-                    return false
-                }
-                captureTimestamps.addLast(now)
+            while (captureTimestamps.isNotEmpty() && (now - captureTimestamps.first()) > 60_000L) {
+                captureTimestamps.removeFirst()
             }
-        }
-
-        val screenshot = try {
-            displayRecorder.takeScreenshot()
-        } catch (error: ScreenCaptureException) {
-            Log.w(TAG, "Cannot capture screenshot: display frame could not be read", error)
-            return true
-        }
-        if (screenshot == null) {
-            Log.w(TAG, "Cannot capture screenshot: DisplayRecorder returned null frame")
-            return true
-        }
-
-        scope.launch {
-            try {
-                storage.save(screenshot, folderUri)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to save screenshot", e)
-            } finally {
-                screenshot.recycle()
+            if (captureTimestamps.size >= limit) {
+                Log.w(TAG, "Screenshot rate limit ($limit/min) reached. Cannot capture screenshot.")
+                return@synchronized false
             }
+            captureTimestamps.addLast(now)
+            true
         }
-        return true
     }
 }
 
+private const val MAX_IN_FLIGHT_CAPTURES = 2
 private const val TAG = "ScreenshotExecutor"

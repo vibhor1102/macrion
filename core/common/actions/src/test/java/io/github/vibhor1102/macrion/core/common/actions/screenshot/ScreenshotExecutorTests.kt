@@ -8,17 +8,21 @@
  */
 package io.github.vibhor1102.macrion.core.common.actions.screenshot
 
-import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
-import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.`when` as mockWhen
@@ -31,19 +35,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [Build.VERSION_CODES.Q])
 class ScreenshotExecutorTests {
 
-    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val storage: ScreenshotStorage = mock(ScreenshotStorage::class.java)
     private val mockDisplayRecorder: DisplayRecorder = mock(DisplayRecorder::class.java)
     private val mockSettingsRepository: SettingsRepository = mock(SettingsRepository::class.java)
 
-    private lateinit var executor: ScreenshotExecutor
-
-    @Before
-    fun setUp() {
-        executor = ScreenshotExecutor(context, mockDisplayRecorder, mockSettingsRepository)
-    }
+    private fun TestScope.executor() = ScreenshotExecutor(
+        storage, StandardTestDispatcher(testScheduler), mockDisplayRecorder, mockSettingsRepository,
+    )
 
     @Test
     fun captureScreenshot_underLimit_returnsTrue() = runTest {
+        val executor = executor()
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(3)
 
         assertTrue(executor.captureScreenshot(null))
@@ -53,6 +55,7 @@ class ScreenshotExecutorTests {
 
     @Test
     fun captureScreenshot_exceedsLimit_returnsFalse() = runTest {
+        val executor = executor()
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(2)
 
         assertTrue(executor.captureScreenshot(null))
@@ -62,6 +65,7 @@ class ScreenshotExecutorTests {
 
     @Test
     fun captureScreenshot_afterReset_allowsNewCaptures() = runTest {
+        val executor = executor()
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(2)
 
         assertTrue(executor.captureScreenshot(null))
@@ -75,6 +79,7 @@ class ScreenshotExecutorTests {
 
     @Test
     fun captureScreenshot_limitZero_disablesLimit() = runTest {
+        val executor = executor()
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(0)
 
         for (i in 1..25) {
@@ -84,6 +89,7 @@ class ScreenshotExecutorTests {
 
     @Test
     fun captureReadFailureDoesNotStopPlaybackAndStillCountsTowardTheRateLimit() = runTest {
+        val executor = executor()
         mockWhen(mockSettingsRepository.getScreenshotRateLimitPerMinute()).thenReturn(1)
         mockWhen(mockDisplayRecorder.takeScreenshot()).thenAnswer {
             throw ScreenCaptureException(IllegalStateException("Cannot lock frame buffer"))
@@ -91,5 +97,26 @@ class ScreenshotExecutorTests {
 
         assertTrue(executor.captureScreenshot(null))
         assertFalse(executor.captureScreenshot(null))
+    }
+
+    @Test
+    fun aWaitingCaptureDoesNotAllocateABitmapUntilAnEarlierWriteFinishes() = runTest {
+        val executor = executor()
+        val captured = mutableListOf<Bitmap>()
+        mockWhen(mockDisplayRecorder.takeScreenshot()).thenAnswer {
+            Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).also { captured += it }
+        }
+
+        assertTrue(executor.captureScreenshot(null))
+        assertTrue(executor.captureScreenshot(null))
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { executor.captureScreenshot(null) }
+
+        assertFalse(waiting.isCompleted)
+        assertEquals(2, captured.size)
+        runCurrent()
+
+        assertTrue(waiting.await())
+        assertEquals(3, captured.size)
+        assertTrue(captured.all(Bitmap::isRecycled))
     }
 }

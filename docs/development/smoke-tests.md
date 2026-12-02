@@ -9,7 +9,7 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 The next pass is eligible at 2026-12-02 20:22:38 UTC, five hours after the reported start of the last pass. The emulator is off.
 
 - Use a uniquely named disposable Smart scenario. Capture a distinct patch on Android Settings, confirm the saved thumbnail, and verify an actual image match. Export the disposable scenario to a Macrion-native ZIP. Delete that disposable source after export, then import the ZIP and verify pixels on the restored card. Keep any existing fixtures.
-- Use a uniquely named disposable Simple scenario with an inert Wait or Swipe. Start, pause, and restart it from the toolbar. Confirm the toolbar returns to idle, then stop the scenario. If the Macrion Quick Settings tile is already present, use it to reopen the last Simple scenario. Stop it and open the Smart fixture. Verify the Simple toolbar has closed.
+- Use a uniquely named disposable Simple scenario with an inert Swipe followed by a Wait. Start, pause, and restart playback from the toolbar. Confirm the toolbar returns to idle, then stop the scenario. If the Macrion Quick Settings tile is already present, use it to reopen the last Simple scenario. Stop it and open the Smart fixture. Verify the Simple toolbar has closed.
 - Where the test AVD already has a configured Tasker-compatible host, use disposable scenarios to send Launch followed by Stop. Verify no overlay remains, then send another Launch and verify that only the new request can open a scenario.
 
 ### Prepare the Toggle Event and Simple Wait fixtures
