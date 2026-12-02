@@ -17,4 +17,6 @@ The `b22e46664` pass verified Destination target with Enable selected in the reo
 
 The `d486a6384` pass exported only the visible Smart scenario after a selected Simple scenario was filtered out. It restored the ZIP with visible thumbnail pixels, saved the expected crop after panning, and verified Simple Wait pause and immediate replay. [Report](../../.gradle/emulator-qa/tech-debt-d486a6384/REPORT.md)
 
-The `a3122c62e` pass confirmed Simple recording cancellation with toolbar Back and a positive Smart match on Android Settings. The Simple reopen attempt used an empty duplicate, and the notification tap landed just outside the visible Pause button. The next pass can run after 2026-12-02 10:19:21 UTC. [Report](../../.gradle/emulator-qa/tech-debt-a3122c62e/REPORT.md) · [Smoke queue](smoke-tests.md)
+The `a3122c62e` pass confirmed Simple recording cancellation with toolbar Back and a positive Smart match on Android Settings. The Simple reopen attempt used an empty duplicate, and the notification tap landed just outside the visible Pause button. [Report](../../.gradle/emulator-qa/tech-debt-a3122c62e/REPORT.md) · [Smoke queue](smoke-tests.md)
+
+The `35831b319` pass confirmed fresh Smart matches on Android Settings. The Simple toolbar and notification Pause taps missed their visible targets in the captured native screenshots. Those checks remain queued with the corrected coordinates from this run. Hydrogen shut down the emulator. [Report](../../.gradle/emulator-qa/tech-debt-35831b319/REPORT.md) · [Smoke queue](smoke-tests.md)
