@@ -411,6 +411,35 @@ class DetectorEngineLifecycleTests {
     }
 
     @Test
+    fun `projection stop interrupts startup and releases the partially opened capture`() = runTest {
+        var validationCancelled = false
+        coEvery { mockDisplayRecorder.validateScreenCapture() } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                validationCancelled = true
+            }
+        }
+        val (engine, _) = startRecordingAndCaptureOrientationListener()
+        coVerify(exactly = 1) { mockDisplayRecorder.validateScreenCapture() }
+        assertEquals(DetectorState.TRANSITIONING, engine.state.value)
+
+        engine.stopScreenRecord()
+        advanceTimeBy(1)
+
+        assertTrue(validationCancelled)
+        coVerify(exactly = 1) { mockDisplayRecorder.stopProjection() }
+        assertEquals(DetectorState.CREATED, engine.state.value)
+
+        coEvery { mockDisplayRecorder.validateScreenCapture() } returns true
+        engine.startScreenRecord(0, mockIntent)
+        advanceTimeBy(1)
+        assertEquals(DetectorState.RECORDING, engine.state.value)
+        engine.stopScreenRecord()
+        advanceTimeBy(1)
+    }
+
+    @Test
     fun `projection stop waits for cleanup already requested by pause`() = runTest {
         val (engine, _) = startDetectionAndCaptureOrientationListener()
         clearMocks(mockDisplayRecorder, answers = false)

@@ -496,7 +496,8 @@ class DetectorEngine @Inject constructor(
 
     private suspend fun finishRecordingStop() {
         try {
-            recordingStartJob?.join()
+            // Do not wait for projection permission retries or for a validation frame after Stop.
+            recordingStartJob?.cancelAndJoin()
             recordingStartJob = null
             processingShutdownJob?.join()
             releaseProcessingResources()
