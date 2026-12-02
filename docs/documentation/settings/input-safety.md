@@ -1,6 +1,6 @@
 # Device Workarounds & Input Safety
 
-Automating user input on Android involves deep interaction with the operating system's input pipeline. This page documents Macrion's input safety mechanisms, hardware kill-switches, and OEM-specific workarounds designed to keep your device responsive and protected against software deadlocks.
+Macrion provides a physical shortcut for pausing playback and an optional confirmation when closing the floating toolbar. Some Pixel devices can also use a touchscreen workaround.
 
 ---
 
@@ -35,26 +35,9 @@ When **Unblock touch screen** is enabled, Macrion activates the `UnblockGestureS
 
 ---
 
-## Hardware Emergency Stop (Volume Down)
+## Pause playback with Volume Down
 
-When an aggressive auto-click scenario is tapping the screen dozens of times per second, attempting to touch an on-screen "Stop" button can be nearly impossible because synthetic gestures continuously consume touch focus.
-
-### The Physical Kill-Switch
-
-Macrion binds an OS-level key interceptor in `KeyBinding.kt`:
-
-```kotlin
-fun KeyEvent.isStopScenarioKey(): Boolean =
-    keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-```
-
-Whenever a scenario is running—whether it is a Simple coordinate clicker or an advanced Vision automation—**pressing the physical Volume Down key instantly halts execution and dismisses the overlay.**
-
-::: tip No Root or Setup Needed
-This hardware key interceptor is handled directly by Macrion's Accessibility Service. It operates globally across all games and apps without needing any special key remapper.
-:::
-
----
+Press **Volume Down** while a Smart or Simple scenario is playing from its floating toolbar. Playback pauses and the toolbar stays open so you can resume with Play or close the scenario with Stop. The shortcut can also end a preview while its controls are open.
 
 ## Accidental Stop Protection
 

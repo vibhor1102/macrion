@@ -8,7 +8,7 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 The next pass can start at or after 2026-12-03 01:24:25 UTC, five hours after the confirmed start of the `9c33e41e0` pass.
 
-- In a uniquely named Simple scenario, save a Wait and a two-stroke multi-touch group. Reopen the scenario and check their order. Export that scenario only to a Macrion-native ZIP, delete the disposable original, and restore it. Confirm both actions are present in order and the group still has two strokes.
+- In a uniquely named Simple scenario, save a Wait and a two-stroke multi-touch group. Reopen the scenario and check their order. Export that scenario only to a Macrion-native ZIP, delete the disposable original, and restore it. Confirm both actions are present in order and the group still has two strokes. If the Wait is long enough to pause during playback, press Volume Down and confirm the toolbar returns to Play and stays open.
 - Open a disposable Smart scenario, start screen sharing, and stop the scenario from its toolbar as soon as it appears. Confirm the toolbar closes and a new Smart launch can use a fresh grant and match an image from Android Settings. If the toolbar switcher is enabled, switch while paused to a disposable scenario whose events all start disabled and verify Play becomes unavailable.
 - If the Macrion Quick Settings tile is already present, use it to reopen the last disposable scenario and then stop it. If a configured Tasker-compatible host is already installed, use disposable scenarios to send Launch followed by Stop, then verify that only a subsequent Launch opens a scenario.
 

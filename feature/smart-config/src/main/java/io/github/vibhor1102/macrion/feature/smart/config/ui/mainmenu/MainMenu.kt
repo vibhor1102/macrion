@@ -31,7 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
-import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
+import io.github.vibhor1102.macrion.core.base.StopPlaybackKeyHandler
 import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
@@ -143,7 +143,7 @@ class MainMenu(
      * Tells if this service has handled onKeyEvent with ACTION_DOWN for a key in order to return
      * the correct value when ACTION_UP is received.
      */
-    private var keyDownHandled: Boolean = false
+    private val stopPlaybackKeyHandler = StopPlaybackKeyHandler()
 
     override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
         viewBinding = createMainOverlayMenu(
@@ -244,27 +244,8 @@ class MainMenu(
         }
     }
 
-    override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
-        if (!keyEvent.isStopScenarioKey()) return false
-
-        when (keyEvent.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (viewModel.stopDetection()) {
-                    keyDownHandled = true
-                    return true
-                }
-            }
-
-            KeyEvent.ACTION_UP -> {
-                if (keyDownHandled) {
-                    keyDownHandled = false
-                    return true
-                }
-            }
-        }
-
-        return false
-    }
+    override fun onKeyEvent(keyEvent: KeyEvent): Boolean =
+        stopPlaybackKeyHandler.handle(keyEvent) { viewModel.stopDetection() }
 
     override fun onMenuItemClicked(viewId: Int) {
         resetAutoHideTimer()

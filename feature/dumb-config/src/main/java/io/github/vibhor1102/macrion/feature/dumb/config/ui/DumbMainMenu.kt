@@ -39,7 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
+import io.github.vibhor1102.macrion.core.base.StopPlaybackKeyHandler
 import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
@@ -93,7 +93,7 @@ class DumbMainMenu(
      * Tells if this service has handled onKeyEvent with ACTION_DOWN for a key in order to return
      * the correct value when ACTION_UP is received.
      */
-    private var keyDownHandled: Boolean = false
+    private val stopPlaybackKeyHandler = StopPlaybackKeyHandler()
 
     override fun onCreate() {
         super.onCreate()
@@ -137,27 +137,8 @@ class DumbMainMenu(
         super.onDestroy()
     }
 
-    override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
-        if (!keyEvent.isStopScenarioKey()) return false
-
-        when (keyEvent.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (viewModel.stopScenarioPlay()) {
-                    keyDownHandled = true
-                    return true
-                }
-            }
-
-            KeyEvent.ACTION_UP -> {
-                if (keyDownHandled) {
-                    keyDownHandled = false
-                    return true
-                }
-            }
-        }
-
-        return false
-    }
+    override fun onKeyEvent(keyEvent: KeyEvent): Boolean =
+        stopPlaybackKeyHandler.handle(keyEvent) { viewModel.stopScenarioPlay() }
 
     /** Refresh the play menu item according to the scenario state. */
     private fun updatePlayPauseButtonEnabledState(canStartDetection: Boolean) {

@@ -87,4 +87,4 @@ When troubleshooting deep system interactions, these dumps provide clear, transp
 
 - **[Settings Catalog](/documentation/settings/overview)** — Reference table of all configuration options and DataStore keys.
 - **[Screen Capture & Display Modes](/documentation/settings/screen-capture)** — In-depth breakdown of `MediaProjection` and display permissions.
-- **[Device Workarounds & Input Safety](/documentation/settings/input-safety)** — Details on input unblocking, Volume Down emergency stop, and accidental stop confirmation.
+- **[Device Workarounds & Input Safety](/documentation/settings/input-safety)** — Details on input unblocking, the Volume Down playback shortcut, and accidental stop confirmation.

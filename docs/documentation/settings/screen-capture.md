@@ -66,5 +66,5 @@ If your device runs Android 15 or newer and you notice image detection freezing 
 ## Related Documentation
 
 - **[Settings Catalog](/documentation/settings/overview)** — Complete reference table of all settings and persistence keys.
-- **[Device Workarounds & Input Safety](/documentation/settings/input-safety)** — Details on the Android 15 Pixel touch freeze issue and emergency stop mechanisms.
+- **[Device Workarounds & Input Safety](/documentation/settings/input-safety)** — Details on the Android 15 Pixel touch freeze issue and playback controls.
 - **[Conditions Overview](/documentation/conditions/)** — How captured bitmaps are evaluated by OpenCV and neural OCR engines.

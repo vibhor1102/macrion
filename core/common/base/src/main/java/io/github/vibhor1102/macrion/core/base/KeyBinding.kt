@@ -18,6 +18,29 @@ package io.github.vibhor1102.macrion.core.base
 
 import android.view.KeyEvent
 
-/** Physical key that will stops the running scenario or element try. */
+/** Physical shortcut for pausing playback or ending a preview. */
 fun KeyEvent.isStopScenarioKey(): Boolean =
     keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+
+/** Consumes the release only when this overlay handled the corresponding stop press. */
+class StopPlaybackKeyHandler {
+    private var handledPress = false
+
+    fun handle(event: KeyEvent, stopPlayback: () -> Boolean): Boolean {
+        if (!event.isStopScenarioKey()) return false
+
+        return when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val stopped = stopPlayback()
+                if (stopped) handledPress = true
+                stopped
+            }
+            KeyEvent.ACTION_UP -> {
+                val consume = handledPress
+                handledPress = false
+                consume
+            }
+            else -> false
+        }
+    }
+}
