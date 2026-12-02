@@ -115,6 +115,12 @@ Manual Gradle commands do not acquire this lock: do not launch them during a
 deployment. The helper does not delete caches, retry failed builds, stop all
 daemons, or kill other projects' processes.
 
+An operating-system JDK update can replace the Java executable while Gradle is
+still running. On Linux the helper checks whether an idle daemon still uses the
+replaced executable. If it does, run `./gradlew --stop` once Gradle work is idle
+and rerun the helper. This also resolves the `Failed to exec spawn helper`
+error when the updated JDK and daemon are out of sync.
+
 One compatible Gradle daemon is the target, not a guaranteed global process
 count. Gradle legitimately replaces expired/crashed daemons or starts another
 for incompatible JVM settings. Kotlin daemon fallback is disabled in both the

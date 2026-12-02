@@ -365,6 +365,15 @@ def options():
     return args
 
 
+def gradle_daemon_uses_replaced_java(pid):
+    try:
+        executable = Path(f"/proc/{pid}/exe").readlink()
+    except OSError:
+        # Process inspection is optional on hosts without procfs.
+        return False
+    return executable.name == "java (deleted)"
+
+
 def gradle_command(args, build_abi, is_test_only, runner):
     java_path = shutil.which("java")
     java_home = os.environ.get("JAVA_HOME")
@@ -388,8 +397,13 @@ def gradle_command(args, build_abi, is_test_only, runner):
         command.append("-PmacrionIncludeComposeSourceInfo=true")
     # Do not silently create an extra daemon if an unmanaged build is busy.
     _, status = runner.run("daemon-status", [*command, "--status"], timeout=30)
-    if re.search(r"^\s*\d+\s+BUSY\b", status.read_text(), re.MULTILINE):
+    daemon_status = status.read_text()
+    if re.search(r"^\s*\d+\s+BUSY\b", daemon_status, re.MULTILINE):
         raise Failure("A Gradle daemon for this wrapper is busy; wait for that build to finish")
+    idle_daemons = re.findall(r"^\s*(\d+)\s+IDLE\b", daemon_status, re.MULTILINE)
+    if any(gradle_daemon_uses_replaced_java(pid) for pid in idle_daemons):
+        raise Failure("An idle Gradle daemon is using a Java executable that was replaced. "
+                      "Run ./gradlew --stop when Gradle builds are idle, then rerun this helper.")
 
     tasks = {}
     for task, pattern in args.test:
