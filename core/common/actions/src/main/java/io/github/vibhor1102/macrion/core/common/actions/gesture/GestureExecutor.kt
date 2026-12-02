@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.common.actions.gesture
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
+import android.os.SystemClock
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.Dumpable
@@ -37,7 +38,6 @@ import kotlinx.coroutines.sync.withLock
 import java.io.PrintWriter
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration.Companion.milliseconds
 
 
 @Singleton
@@ -50,7 +50,8 @@ internal class GestureExecutor @Inject constructor(
     private var inFlight: InFlightGesture? = null
     private var connectionGeneration = 0L
 
-    private class InFlightGesture(val timeoutMs: Long) {
+    private class InFlightGesture(timeoutMs: Long) {
+        val deadlineMs = SystemClock.uptimeMillis() + timeoutMs
         val result = CompletableDeferred<GestureDispatchResult>()
         var unresolvedFailure: GestureDispatchResult? = null
     }
@@ -148,9 +149,12 @@ internal class GestureExecutor @Inject constructor(
         return result
     }
 
-    private suspend fun awaitResult(pending: InFlightGesture): GestureDispatchResult =
-        withTimeoutOrNull(pending.timeoutMs.milliseconds) { pending.result.await() }
+    private suspend fun awaitResult(pending: InFlightGesture): GestureDispatchResult {
+        if (pending.result.isCompleted) return pending.result.await()
+        val remainingMs = pending.deadlineMs - SystemClock.uptimeMillis()
+        return withTimeoutOrNull(remainingMs) { pending.result.await() }
             ?: GestureDispatchResult.TIMED_OUT.also { pending.unresolvedFailure = it }
+    }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {
         val contentPrefix = "${prefix.addDumpTabulationLvl()}- "

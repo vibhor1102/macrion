@@ -274,6 +274,24 @@ class GestureExecutorTests {
         verify(service, times(1)).dispatchGesture(any(), any(), any())
     }
 
+    @Test fun restartingWhileAPlatformGestureIsPendingWaitsOnlyUntilItsOriginalDeadline() = runTest {
+        val first = async { executor.dispatchGesture(service, gesture()) }
+        runCurrent()
+        first.cancel()
+        first.join()
+
+        // A 100 ms gesture gets up to 600 ms for Android's callback.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(450))
+        val next = async { executor.dispatchGesture(service, gesture()) }
+        advanceTimeBy(149)
+        assertFalse(next.isCompleted)
+        advanceTimeBy(2)
+
+        assertTrue(next.isCompleted)
+        assertEquals(GestureDispatchResult.TIMED_OUT, next.await())
+        verify(service, times(1)).dispatchGesture(any(), any(), any())
+    }
+
     @Test fun reconnectRecoversUnknownOutcomeAndOldCallbackCannotReleaseNewGesture() = runTest {
         val first = async { executor.dispatchGesture(service, gesture()) }
         runCurrent()
