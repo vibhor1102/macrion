@@ -6,16 +6,11 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 ## Next pass
 
-The `9c33e41e0` pass is running on `emulator-5554`. T3 recorded its start at 2026-12-02 20:24:18.681 UTC. Confirm the next eligible time from the report.
-
-- Use a uniquely named disposable Smart scenario. Capture a distinct patch on Android Settings, confirm the saved thumbnail, and verify an actual image match. Export the disposable scenario to a Macrion-native ZIP. Delete that disposable source after export, then import the ZIP and verify pixels on the restored card. Keep any existing fixtures.
-- Use a uniquely named disposable Simple scenario with an inert Swipe followed by a Wait. Start, pause, and restart playback from the toolbar. Confirm the toolbar returns to idle, then stop the scenario. If the Macrion Quick Settings tile is already present, use it to reopen the last Simple scenario. Stop it and open the Smart fixture. Verify the Simple toolbar has closed.
-- Where the test AVD already has a configured Tasker-compatible host, use disposable scenarios to send Launch followed by Stop. Verify no overlay remains, then send another Launch and verify that only the new request can open a scenario.
-
-### Queued after `9c33e41e0`
+The next pass can start at or after 2026-12-03 01:24:25 UTC, five hours after the confirmed start of the `9c33e41e0` pass.
 
 - In a uniquely named Simple scenario, save a Wait and a two-stroke multi-touch group. Reopen the scenario and check their order. Export that scenario only to a Macrion-native ZIP, delete the disposable original, and restore it. Confirm both actions are present in order and the group still has two strokes.
-- Open a disposable Smart scenario, start screen sharing, and stop the scenario from its toolbar as soon as it appears. Confirm the toolbar closes and a new Smart launch can use a fresh grant and match an image from Android Settings.
+- Open a disposable Smart scenario, start screen sharing, and stop the scenario from its toolbar as soon as it appears. Confirm the toolbar closes and a new Smart launch can use a fresh grant and match an image from Android Settings. If the toolbar switcher is enabled, switch while paused to a disposable scenario whose events all start disabled and verify Play becomes unavailable.
+- If the Macrion Quick Settings tile is already present, use it to reopen the last disposable scenario and then stop it. If a configured Tasker-compatible host is already installed, use disposable scenarios to send Launch followed by Stop, then verify that only a subsequent Launch opens a scenario.
 
 ### Prepare the Toggle Event and Simple Wait fixtures
 
@@ -85,4 +80,4 @@ Use these only when they help diagnose a failure in the main paths or fit a late
 | 2026-12-02 05:19:21 | `a3122c62e` | Simple toolbar Back canceled recording with zero actions. A new Swipe and Wait were reordered in the Actions sheet. The reopen attempt displayed an empty duplicate, so the saved order remains unverified. Smart detection on Android Settings advanced from 2 to 24 matches. The notification tap was just outside the visible Pause button and playback continued. Hydrogen shut down `emulator-5554` and the main thread verified it disconnected. See the [report](../../.gradle/emulator-qa/tech-debt-a3122c62e/REPORT.md). |
 | 2026-12-02 10:19:55 | `35831b319` | Smart detection advanced from 1 to 14 matches on Android Settings. The Simple toolbar and notification Pause tap coordinates missed the visible controls in the native screenshots, so Simple reorder and notification Pause remain unverified. Smart capture and copy and native ZIP restore were unexercised. Hydrogen shut down `emulator-5554` and the main thread confirmed it disconnected. See the [report](../../.gradle/emulator-qa/tech-debt-35831b319/REPORT.md). |
 | 2026-12-02 15:22:38 | `b89a9afcb` | Confirmed Smart matching and notification Pause, including the engine transition from running to paused. Reopened the Simple scenario with the three-second Wait above the 300 ms Swipe. Native ZIP export and import completed with one scenario imported. The visible Smart thumbnail was on a card with existing usage history, so verification of pixels on the newly restored card remains queued. Hydrogen shut down `emulator-5554` and the main thread confirmed it disconnected. See the [report](../../.gradle/emulator-qa/tech-debt-b89a9afcb/REPORT.md). |
-| 2026-12-02 20:24:18.681 | `9c33e41e0` | In progress on `emulator-5554`. Covers positive Smart matching, native ZIP restore to a uniquely named scenario, and Simple pause and replay. Tasker checks depend on an already configured host. |
+| 2026-12-02 20:24:25 | `9c33e41e0` | Confirmed a Smart image match on Android Settings. Exported only `Smoke9c33`, deleted its original, then imported one scenario and confirmed visible thumbnail pixels on the restored card with no prior uses. Passed Simple Wait start, pause, immediate replay to idle, and toolbar stop. A Tasker-compatible host was absent. Hydrogen shut down `emulator-5554` and the main thread confirmed the disconnect. See the [report](../../.gradle/emulator-qa/tech-debt-9c33e41e0/REPORT.md). |
