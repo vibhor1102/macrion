@@ -304,6 +304,30 @@ class OverlayMenuTests {
     }
 
     @Test
+    fun defaultPositionWaitsForBothDimensionsAndIsAppliedOnlyOnce() {
+        val menuView = mock(ComposeOverlayMenuHost::class.java)
+        mockViewsFromImpl(menuView)
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        menu.create(mockContext)
+        val params = captureWindowManagerAddedMenuView(mockWindowManager).params
+        val listener = ArgumentCaptor.forClass(View.OnLayoutChangeListener::class.java)
+        verify(menuView).addOnLayoutChangeListener(listener.capture())
+
+        mockWhen(menuView.width).thenReturn(100)
+        listener.value.onLayoutChange(menuView, 0, 0, 100, 0, 0, 0, 0, 0)
+        assertEquals(Point(0, 0), Point(params.x, params.y))
+
+        mockWhen(menuView.height).thenReturn(60)
+        listener.value.onLayoutChange(menuView, 0, 0, 100, 60, 0, 0, 100, 0)
+        val default = expandedMenuPosition(DEFAULT_DISPLAY_CONFIG.sizePx, Point(100, 60), savedPosition = null)
+        assertEquals(default, Point(params.x, params.y))
+
+        mockWhen(menuView.width).thenReturn(150)
+        listener.value.onLayoutChange(menuView, 0, 0, 150, 60, 0, 0, 100, 60)
+        assertEquals(default, Point(params.x, params.y))
+    }
+
+    @Test
     fun restoreMenuPositionOnLeftEdge() {
         mockWhen(mockOverlayMenuPositionDataSource.loadMenuPosition(anyInt()))
             .thenReturn(Point(0, 42))

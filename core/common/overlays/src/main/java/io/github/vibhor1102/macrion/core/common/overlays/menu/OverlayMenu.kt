@@ -39,7 +39,6 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.extensions.disableMoveAnimations
-import io.github.vibhor1102.macrion.core.base.extensions.doWhenMeasured
 import io.github.vibhor1102.macrion.core.base.extensions.enableMoveAnimations
 import io.github.vibhor1102.macrion.core.base.extensions.safeAddView
 import io.github.vibhor1102.macrion.core.base.extensions.safeRemoveView
@@ -261,6 +260,8 @@ abstract class OverlayMenu(
             }
         }
 
+        menuLayout.addOnLayoutChangeListener(onMenuLayoutChangeListener)
+
         // Add the menu view to the window manager, but hidden
         // Keep the background measurable while attaching. Compose content needs a window in order
         // to obtain its recomposer during the maximum-size measurement below.
@@ -272,13 +273,15 @@ abstract class OverlayMenu(
 
         // Compose measures and animates the content; WindowManager follows its wrap-content size.
         if (animateOverlayView()) menuBackground.visibility = View.GONE
-
-        menuLayout.addOnLayoutChangeListener(onMenuLayoutChangeListener)
     }
+
+    private var awaitingDefaultPosition = false
 
     private val onMenuLayoutChangeListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (isMenuTucked) return@OnLayoutChangeListener
-        if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+        if (awaitingDefaultPosition) {
+            placeMenuAtDefaultPositionIfMeasured()
+        } else if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
             updateMenuPosition(Point(menuLayoutParams.x, menuLayoutParams.y))
         }
     }
@@ -785,6 +788,7 @@ abstract class OverlayMenu(
         val isLeft = (menuLayoutParams.x + menuLayout.width / 2) < (displaySize.x / 2)
 
         // Save current full toolbar position before tucking
+        awaitingDefaultPosition = false
         saveMenuPosition(displayConfigManager.displayConfig.orientation)
 
         wasTuckedBeforeStop = false
@@ -878,19 +882,20 @@ abstract class OverlayMenu(
 
     private fun loadMenuPosition(orientation: Int) {
         val savedPosition = positionDataSource.loadMenuPosition(orientation)
-        if (savedPosition != null) {
-            updateMenuPosition(savedPosition)
-        } else {
-            menuLayout.doWhenMeasured {
-                updateMenuPosition(
-                    expandedMenuPosition(
-                        displayConfigManager.displayConfig.sizePx,
-                        Point(menuLayout.width, menuLayout.height),
-                        savedPosition = null,
-                    )
-                )
-            }
-        }
+        awaitingDefaultPosition = savedPosition == null
+        if (savedPosition == null) placeMenuAtDefaultPositionIfMeasured()
+        else updateMenuPosition(savedPosition)
+    }
+
+    private fun placeMenuAtDefaultPositionIfMeasured() {
+        val width = menuLayout.width
+        val height = menuLayout.height
+        if (width <= 0 || height <= 0) return
+
+        awaitingDefaultPosition = false
+        updateMenuPosition(
+            expandedMenuPosition(displayConfigManager.displayConfig.sizePx, Point(width, height), savedPosition = null),
+        )
     }
 
     private fun saveMenuPosition(orientation: Int) {
@@ -902,6 +907,7 @@ abstract class OverlayMenu(
 
     private fun onLockedPositionChanged(lockedPosition: Point?) {
         if (lockedPosition != null) {
+            awaitingDefaultPosition = false
             Log.d(TAG, "Locking menu position of overlay ${hashCode()}")
             moveButton?.let { setMenuItemVisibility(it, false) }
             saveMenuPosition(displayConfigManager.displayConfig.orientation)
