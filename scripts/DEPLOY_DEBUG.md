@@ -116,8 +116,8 @@ deployment. The helper does not delete caches, retry failed builds, stop all
 daemons, or kill other projects' processes.
 
 An operating-system JDK update can replace the Java executable while Gradle is
-still running. On Linux the helper checks whether an idle daemon still uses the
-replaced executable. If it does, run `./gradlew --stop` once Gradle work is idle
+still running. On Linux the helper checks whether an idle daemon still uses a
+replaced executable from the selected JDK. If it does, run `./gradlew --stop` once Gradle work is idle
 and rerun the helper. This also resolves the `Failed to exec spawn helper`
 error when the updated JDK and daemon are out of sync.
 

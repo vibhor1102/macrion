@@ -365,13 +365,13 @@ def options():
     return args
 
 
-def gradle_daemon_uses_replaced_java(pid):
+def gradle_daemon_uses_replaced_java(pid, java_executable):
     try:
         executable = Path(f"/proc/{pid}/exe").readlink()
     except OSError:
         # Process inspection is optional on hosts without procfs.
         return False
-    return executable.name == "java (deleted)"
+    return str(executable) == f"{java_executable} (deleted)"
 
 
 def gradle_command(args, build_abi, is_test_only, runner):
@@ -401,7 +401,8 @@ def gradle_command(args, build_abi, is_test_only, runner):
     if re.search(r"^\s*\d+\s+BUSY\b", daemon_status, re.MULTILINE):
         raise Failure("A Gradle daemon for this wrapper is busy; wait for that build to finish")
     idle_daemons = re.findall(r"^\s*(\d+)\s+IDLE\b", daemon_status, re.MULTILINE)
-    if any(gradle_daemon_uses_replaced_java(pid) for pid in idle_daemons):
+    java_executable = java.resolve() / "bin/java"
+    if any(gradle_daemon_uses_replaced_java(pid, java_executable) for pid in idle_daemons):
         raise Failure("An idle Gradle daemon is using a Java executable that was replaced. "
                       "Run ./gradlew --stop when Gradle builds are idle, then rerun this helper.")
 
