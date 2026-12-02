@@ -16,14 +16,12 @@
  */
 package io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data
 
-import android.content.Context
 import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,15 +39,12 @@ import kotlin.coroutines.CoroutineContext
 
 @Singleton
 internal class DirectDownloadModelRemoteDataSource @Inject constructor(
-    @ApplicationContext context: Context,
+    private val storage: OCRModelStorage,
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
 ): RecognitionModelsRemoteDataSource {
 
     private val _currentlyDownloading: MutableStateFlow<Map<OCRAlphabet, Int>> = MutableStateFlow(emptyMap())
     override val currentlyDownloading: StateFlow<Map<OCRAlphabet, Int>> = _currentlyDownloading
-
-    private val recognitionModelsDataDir: File = context.recognitionModelsDataDir()
-    private val cacheDir: File = context.cacheDir
 
     override suspend fun downloadRecognitionModel(alphabet: OCRAlphabet, onSuccess: () -> Unit) {
         val previous = _currentlyDownloading.getAndUpdate { downloading ->
@@ -66,9 +61,10 @@ internal class DirectDownloadModelRemoteDataSource @Inject constructor(
 
         try {
             withContext(ioDispatcher) {
-                val destDir = recognitionModelsDataDir.recognitionModelDataDir(alphabet)
+                storage.awaitStagingCleanup()
+                val destDir = storage.recognitionDir(alphabet)
                 destDir.installModel(RECOGNITION_MODEL_FILES) { staging ->
-                    val zip = File.createTempFile("ocr-model-", ".zip", cacheDir)
+                    val zip = File.createTempFile(OCR_DOWNLOAD_ARCHIVE_PREFIX, ".zip", storage.cacheDir)
                     try {
                         download(alphabet.getRecognitionModelUrl(), zip, coroutineContext) {
                             updateProgress(it * 85 / 100)

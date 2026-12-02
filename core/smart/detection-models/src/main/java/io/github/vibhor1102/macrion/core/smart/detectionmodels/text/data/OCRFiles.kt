@@ -25,6 +25,8 @@ import java.util.UUID
 
 internal const val OCR_MODELS_ASSET_DIR = "models/text"
 internal const val OCR_MODELS_DATA_DIR = "models/text"
+internal const val OCR_STAGING_DIR_PREFIX = ".model-"
+internal const val OCR_DOWNLOAD_ARCHIVE_PREFIX = "ocr-model-"
 
 internal const val OCR_DETECTION_MODEL_DIR = "detect"
 internal const val OCR_DETECTION_MODEL_FILE = "det.ncnn.bin"
@@ -66,7 +68,7 @@ internal fun File.installModel(requiredFiles: List<String>, populate: (File) -> 
     if (containsModel(requiredFiles)) return
     val parent = checkNotNull(parentFile)
     if (!parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create model storage at $parent")
-    val staging = parent.resolve(".model-${UUID.randomUUID()}")
+    val staging = parent.resolve("$OCR_STAGING_DIR_PREFIX${UUID.randomUUID()}")
     if (!staging.mkdir()) throw IOException("Could not create staging storage at $staging")
     try {
         populate(staging)

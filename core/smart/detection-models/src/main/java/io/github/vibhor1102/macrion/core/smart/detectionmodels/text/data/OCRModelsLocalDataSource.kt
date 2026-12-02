@@ -42,13 +42,11 @@ import javax.inject.Singleton
 internal class OCRModelLocalDataSource @Inject constructor(
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
     @ApplicationContext context: Context,
+    private val storage: OCRModelStorage,
 ) {
 
     private val coroutineScopeIo: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val refresh: MutableSharedFlow<Unit> = MutableSharedFlow(replay = 1)
-
-    private val detectionModelDataDir: File = context.detectionModelDataDir()
-    private val recognitionModelsDataDir: File = context.recognitionModelsDataDir()
 
     val recognitionModelsFiles: Flow<Map<OCRAlphabet, String>> = refresh
         .onStart { emit(Unit) }
@@ -57,6 +55,7 @@ internal class OCRModelLocalDataSource @Inject constructor(
 
 
     private val defaultModelsInstallation = coroutineScopeIo.launch {
+        storage.awaitStagingCleanup()
         ensureDefaultModelsExtracted(context)
         refresh.emit(Unit)
     }
@@ -71,13 +70,13 @@ internal class OCRModelLocalDataSource @Inject constructor(
     }
 
     fun getDetectionModelDir(): File =
-        detectionModelDataDir
+        storage.detectionDir
 
     fun isDetectionModelAvailable(): Boolean =
-        detectionModelDataDir.containsModel(DETECTION_MODEL_FILES)
+        storage.detectionDir.containsModel(DETECTION_MODEL_FILES)
 
     fun getRecognitionModelDir(alphabet: OCRAlphabet): File =
-        recognitionModelsDataDir.recognitionModelDataDir(alphabet)
+        storage.recognitionDir(alphabet)
 
     fun isRecognitionModelAvailable(alphabet: OCRAlphabet): Boolean =
         getRecognitionModelDir(alphabet).containsModel(RECOGNITION_MODEL_FILES)
@@ -96,20 +95,10 @@ internal class OCRModelLocalDataSource @Inject constructor(
         )
     }
 
-    private fun listRecognitionModels(): Map<OCRAlphabet, String> {
-        if (!recognitionModelsDataDir.exists()) return emptyMap()
-
-        return buildMap {
-            recognitionModelsDataDir.listFiles()?.forEach { file ->
-                if (!file.isDirectory) return@forEach
-                try {
-                    val alphabet = OCRAlphabet.valueOf(file.name.uppercase())
-                    if (isRecognitionModelAvailable(alphabet)) {
-                        Log.d(TAG, "Recognition model found: $alphabet ${file.path}")
-                        put(alphabet, file.path)
-                    }
-                } catch (_ : IllegalArgumentException) {}
-            }
+    private fun listRecognitionModels(): Map<OCRAlphabet, String> = buildMap {
+        for (alphabet in OCRAlphabet.entries) {
+            val model = getRecognitionModelDir(alphabet)
+            if (model.containsModel(RECOGNITION_MODEL_FILES)) put(alphabet, model.path)
         }
     }
 }

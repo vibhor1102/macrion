@@ -18,6 +18,8 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 
 Release builds prepare OpenCV and ncnn sources through [the source-download Gradle plugin](../../build-logic/source-download). Gradle tracks the archive contents and generated source directory. The plugin stages each download and extraction before publishing it to the paths read by CMake. The [deployment guide](../../scripts/DEPLOY_DEBUG.md) shows how to test the plugin with local ZIPs.
 
+Bundled OCR extraction and downloaded OCR models share a startup cleanup. It removes abandoned staging files before either installer starts. Model directories become available after every required file has been written. [OCR model storage](../../core/smart/detection-models/src/main/java/io/github/vibhor1102/macrion/core/smart/detectionmodels/text/data/OCRModelStorage.kt)
+
 ## Follow a scenario through the code
 
 1. The scenario list uses [`ScenarioOverviewRow`](../../core/smart/database/src/main/java/io/github/vibhor1102/macrion/core/database/entity/ScenarioOverviewRow.kt) for Smart event counts and previews. On launch, the screen requests permissions and asks the active service to load the scenario. Android starts `SmartAutoClickerService` when the accessibility service connects. It exposes `LocalService` through `core:scenario-session`.
