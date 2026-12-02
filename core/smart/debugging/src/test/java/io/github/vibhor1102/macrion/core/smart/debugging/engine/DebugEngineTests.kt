@@ -30,6 +30,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -49,6 +50,38 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class DebugEngineTests {
+    @Test
+    fun aSlowReportWriterPausesNewFramesWithoutDroppingQueuedRecords() = runTest {
+        val writer = CompletableDeferred<Unit>()
+        val storage = mockk<DebugReportLocalDataSource>(relaxed = true)
+        coEvery { storage.startReportWrite() } coAnswers { writer.await() }
+        val reports = mutableListOf<DebugReportOverview>()
+        coEvery { storage.stopReportWrite(any()) } coAnswers {
+            reports += firstArg<DebugReportOverview>()
+        }
+        val config = mockk<DebugConfigurationLocalDataSource> {
+            every { isDebugReportEnabled() } returns true
+        }
+        val engine = engine(StandardTestDispatcher(testScheduler), storage, config)
+        engine.onSessionStarted(Scenario(Identifier(databaseId = 1), "Slow writer", 600), emptyList(), false, true, emptyList())
+        val frameCount = MAX_PENDING_DEBUG_OPERATIONS / 2
+        repeat(frameCount) {
+            engine.onFrameProcessingStarted()
+            engine.onFrameProcessingCompleted()
+        }
+
+        val nextFrame = async { engine.awaitNextFrameCapacity() }
+        runCurrent()
+        assertFalse(nextFrame.isCompleted)
+
+        writer.complete(Unit)
+        nextFrame.await()
+        engine.onSessionEnded()
+        runCurrent()
+
+        assertEquals(frameCount.toLong(), reports.single().frameCount)
+    }
+
     @Test
     fun aDelayedReportWriteCannotResetTheNextSessionsRecorders() = runTest {
         val firstWriteReached = CompletableDeferred<Unit>()

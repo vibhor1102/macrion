@@ -28,6 +28,9 @@ import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedCondit
 /** Listener upon smart scenario processing.*/
 interface SmartProcessingListener {
 
+    /** Let asynchronous listeners catch up between frames without dropping partial results. */
+    suspend fun awaitNextFrameCapacity() = Unit
+
     /**
      * The processing session have started.
      *

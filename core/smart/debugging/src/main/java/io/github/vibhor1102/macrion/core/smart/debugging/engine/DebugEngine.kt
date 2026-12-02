@@ -57,6 +57,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -84,6 +85,7 @@ internal class DebugEngine @Inject constructor(
 
     // A report operation may suspend on file access. Complete it before running the next callback.
     private val recordingWork = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val pendingOperations = MutableStateFlow(0)
 
     private var isReportEnabled: Boolean = false
     // Accessed only by the recording queue.
@@ -99,20 +101,38 @@ internal class DebugEngine @Inject constructor(
 
     init {
         CoroutineScope(ioDispatcher).launch {
-            for (operation in recordingWork) {
-                try {
-                    operation()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Log.e(TAG, "Cannot record Smart debugging data", error)
+            try {
+                for (operation in recordingWork) {
+                    try {
+                        operation()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.e(TAG, "Cannot record Smart debugging data", error)
+                    } finally {
+                        finishOperation()
+                    }
                 }
+            } finally {
+                recordingWork.cancel()
+                pendingOperations.value = 0
             }
         }
     }
 
     private fun record(operation: suspend () -> Unit) {
-        recordingWork.trySend(operation)
+        pendingOperations.update { it + 1 }
+        if (recordingWork.trySend(operation).isFailure) finishOperation()
+    }
+
+    private fun finishOperation() {
+        pendingOperations.update { (it - 1).coerceAtLeast(0) }
+    }
+
+    override suspend fun awaitNextFrameCapacity() {
+        if (pendingOperations.value >= MAX_PENDING_DEBUG_OPERATIONS) {
+            pendingOperations.first { it < MAX_PENDING_DEBUG_OPERATIONS }
+        }
     }
 
     fun discardReport() {
@@ -445,6 +465,7 @@ internal class DebugEngine @Inject constructor(
 }
 
 private const val NANOSECONDS_PER_MILLISECOND = 1_000_000L
+internal const val MAX_PENDING_DEBUG_OPERATIONS = 4_096
 
 private fun ProcessedConditionResult.Screen.getDetectionArea(): Rect? {
     val pos = position ?: return null

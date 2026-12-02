@@ -578,6 +578,10 @@ class DetectorEngine @Inject constructor(
         val minimumLoopDurationNs = limiterInterval ?: DEFAULT_MIN_PROCESSING_DURATION_NS
         val frameGeometryRevision = appliedGeometryRevision
         while (currentCoroutineContext().isActive && geometryRevision.get() == frameGeometryRevision) {
+            if (debugSessionStarted) {
+                debuggingListener.awaitNextFrameCapacity()
+                if (geometryRevision.get() != frameGeometryRevision) break
+            }
             if (!isReadyToProcessFrame()) {
                 delay(NO_IMAGE_DELAY_MS.milliseconds)
                 continue
