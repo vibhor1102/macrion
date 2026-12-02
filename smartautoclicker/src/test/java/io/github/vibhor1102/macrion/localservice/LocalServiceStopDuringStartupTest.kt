@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
+import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
@@ -228,6 +229,56 @@ class LocalServiceStopDuringStartupTest {
             assertFalse(service.isStarted)
         } finally {
             service.release()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun aFailedSmartOverlayReportsTheClosedScenarioBeforeProcessingStarts() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val scenario = Scenario(Identifier(databaseId = 42), "Tutorial", 600)
+        val overlays = mockk<OverlayManager>(relaxed = true) {
+            every { isEmpty() } returns true
+            every { isStackHidden } returns MutableStateFlow(false)
+            every { backStackTopFlow } returns flowOf(null)
+            every { navigateToRoot(any(), any()) } returns false
+        }
+        val smart = mockk<SmartProcessingRepository>(relaxed = true) {
+            every { isFullyStopped() } returns true
+            every { scenarioId } returns MutableStateFlow<Identifier?>(null)
+            every { detectionState } returns flowOf(DetectionState.INACTIVE)
+        }
+        val tutorial = mockk<TutorialRepository>(relaxed = true)
+        val service = LocalService(
+            context = context,
+            overlayManager = overlays,
+            appComponentsProvider = mockk {
+                every { scenarioActivityComponentName } returns ComponentName(context.packageName, "ScenarioActivity")
+            },
+            settingsRepository = mockk(relaxed = true),
+            smartRepository = mockk(),
+            smartProcessingRepository = smart,
+            dumbEngine = mockk<DumbEngine>(relaxed = true) {
+                every { isRunning } returns MutableStateFlow(false)
+            },
+            tutorialRepository = tutorial,
+            debuggingRepository = mockk(relaxed = true),
+            onStart = { _, _, _ -> },
+            onScenarioChanged = { _, _ -> },
+            onScenarioStateChanged = {},
+            onStop = {},
+            onAccessibilityLoss = {},
+        )
+        try {
+            assertTrue(service.launchSmartScenario(Activity.RESULT_OK, Intent(), scenario))
+            runCurrent()
+
+            assertFalse(service.isStarted)
+            verify(exactly = 0) { smart.startScreenRecord(any(), any()) }
+            verify(exactly = 1) { tutorial.onSmartScenarioClosed(42) }
+        } finally {
+            service.shutdownForAccessibilityLoss()
             Dispatchers.resetMain()
         }
     }

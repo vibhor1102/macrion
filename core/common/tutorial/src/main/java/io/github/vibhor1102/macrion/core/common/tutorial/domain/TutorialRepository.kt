@@ -52,6 +52,9 @@ interface TutorialRepository {
 
     fun stopTutorial()
 
+    /** Finish an active tutorial when accessibility closes or replaces its Smart scenario. */
+    fun onSmartScenarioClosed(scenarioId: Long)
+
     fun isTutorialStarted(): Boolean
 
     fun nextTutorialStep()

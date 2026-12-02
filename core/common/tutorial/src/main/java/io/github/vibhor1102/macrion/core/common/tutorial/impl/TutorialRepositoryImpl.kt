@@ -151,6 +151,15 @@ internal class TutorialRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun onSmartScenarioClosed(scenarioId: Long) {
+        sessionScope.launch {
+            sessionMutex.withLock {
+                val active = session ?: return@withLock
+                if (active.scenarioId.databaseId == scenarioId) finish(active, stopService = false)
+            }
+        }
+    }
+
     private suspend fun finish(active: Session, stopService: Boolean) {
         session = null
         try {

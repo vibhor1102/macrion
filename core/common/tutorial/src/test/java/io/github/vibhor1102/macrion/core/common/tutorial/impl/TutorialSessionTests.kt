@@ -80,6 +80,29 @@ class TutorialSessionTests {
     }
 
     @Test
+    fun closingTheTutorialScenarioClearsItsSessionWithoutStoppingAccessibilityAgain() = runTest {
+        val repository = repository()
+        coEvery { smartRepository.addScenario(any()) } returns savedId.databaseId
+        every { service.launchSmartScenario(any(), any(), any(), any()) } returns true
+
+        repository.startTutorial(tutorial, Activity.RESULT_OK, permissionData)
+        runCurrent()
+        repository.onSmartScenarioClosed(savedId.databaseId + 1)
+        runCurrent()
+
+        coVerify(exactly = 0) { smartRepository.deleteScenario(any()) }
+
+        repository.onSmartScenarioClosed(savedId.databaseId)
+        repository.onSmartScenarioClosed(savedId.databaseId)
+        runCurrent()
+
+        verify(exactly = 1) { engine.stopTutorial() }
+        verify(exactly = 1) { monitoredViews.setViewMonitoringState(false) }
+        verify(exactly = 0) { service.stopScenario() }
+        coVerify(exactly = 1) { smartRepository.deleteScenario(savedId) }
+    }
+
+    @Test
     fun disconnectDuringInsertionPreventsLaunchOnTheOldService() = runTest {
         val repository = repository()
         val inserted = CompletableDeferred<Long>()

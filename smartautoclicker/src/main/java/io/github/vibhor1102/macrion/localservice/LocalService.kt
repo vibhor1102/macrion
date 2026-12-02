@@ -250,7 +250,7 @@ class LocalService(
         // Publish the selection before either engine starts, including during delayed Simple setup.
         state = LocalServiceState(
             sessionId = sessionId,
-            loadedScenario = if (isSmart) LoadedScenario.Smart else LoadedScenario.Simple(scenarioId),
+            loadedScenario = if (isSmart) LoadedScenario.Smart(scenarioId) else LoadedScenario.Simple(scenarioId),
         )
         try {
             onStart(scenarioId, isSmart, notification())
@@ -369,6 +369,7 @@ class LocalService(
         if (isCleanForFreshLaunch()) return true
         isStopping = true
         try {
+            val closedScenario = state.loadedScenario
             state = state.copy(loadedScenario = null)
             scenarioSwitcherOpeningJob?.cancel()
             scenarioSwitcherOpeningJob = null
@@ -379,6 +380,7 @@ class LocalService(
             cancelSmartPlaybackStart()
 
             releaseScenarioEnginesAndOverlay()
+            if (closedScenario is LoadedScenario.Smart) notifySmartScenarioClosed(closedScenario.scenarioId)
             cleanupStep("release service resources", onStop)
             cleanupStep("release foreground notification") { notificationController.destroyNotification() }
 
@@ -541,6 +543,11 @@ class LocalService(
     }
 
     private fun synchronizeScenarioChanged(scenario: Scenario) {
+        val previous = state.loadedScenario as? LoadedScenario.Smart ?: return
+        val scenarioId = scenario.id.databaseId
+        state = state.copy(loadedScenario = LoadedScenario.Smart(scenarioId))
+        if (previous.scenarioId != scenarioId) notifySmartScenarioClosed(previous.scenarioId)
+
         try {
             notificationController.updateScenarioName(context, scenario.name)
         } catch (error: Exception) {
@@ -553,6 +560,12 @@ class LocalService(
         } catch (error: Exception) {
             if (error !is kotlinx.coroutines.CancellationException) CrashDiagnostics.recordFailure(error)
             Log.w(TAG, "Unable to update the quick-settings tile after switching scenario", error)
+        }
+    }
+
+    private fun notifySmartScenarioClosed(scenarioId: Long) {
+        cleanupStep("close the tutorial for the previous scenario") {
+            tutorialRepository.onSmartScenarioClosed(scenarioId)
         }
     }
 
@@ -677,10 +690,10 @@ private data class LocalServiceState(
     val loadedScenario: LoadedScenario? = null,
 ) {
     val isStarted: Boolean get() = loadedScenario != null
-    val isSmartLoaded: Boolean get() = loadedScenario == LoadedScenario.Smart
+    val isSmartLoaded: Boolean get() = loadedScenario is LoadedScenario.Smart
 }
 
 private sealed interface LoadedScenario {
-    data object Smart : LoadedScenario
+    data class Smart(val scenarioId: Long) : LoadedScenario
     data class Simple(val scenarioId: Long) : LoadedScenario
 }
