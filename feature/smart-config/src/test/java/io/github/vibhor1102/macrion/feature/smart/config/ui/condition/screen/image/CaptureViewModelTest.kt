@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 
 import io.mockk.coEvery
@@ -59,13 +60,13 @@ import java.io.IOException
 @Config(sdk = [Build.VERSION_CODES.Q])
 class CaptureViewModelTest {
 
-    // Set main to unconfined so withContext(Dispatchers.Main) in the viewmodel runs
-    // directly on the IO thread instead of posting to the blocked test thread.
+    // Unconfined main lets the screenshot callback run while the test waits on its latch.
     private val testDispatcher = UnconfinedTestDispatcher()
 
     private val mockDisplayRecorder: DisplayRecorder = mockk()
     private val mockEditionRepository: EditionRepository = mockk()
     private val mockMonitoredViewsManager: MonitoredViewsManager = mockk(relaxed = true)
+    private val eventDraft = ScenarioEditor.EventDraft()
 
     private lateinit var viewModel: CaptureViewModel
 
@@ -171,11 +172,11 @@ class CaptureViewModelTest {
         val area = mockk<Rect>()
         val bitmap = mockk<Bitmap>()
         val condition = mockk<ScreenCondition.Image>()
-        coEvery { mockEditionRepository.createImageCondition(context, area, bitmap) } returns condition
+        coEvery { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) } returns condition
         val latch = CountDownLatch(1)
         var capturedCondition: ScreenCondition.Image? = null
 
-        viewModel.createImageCondition(context, area, bitmap) {
+        viewModel.createImageCondition(eventDraft, context, area, bitmap) {
             capturedCondition = it
             latch.countDown()
         }
@@ -190,13 +191,13 @@ class CaptureViewModelTest {
         val area = mockk<Rect>()
         val bitmap = mockk<Bitmap>()
         val condition = mockk<ScreenCondition.Image>()
-        coEvery { mockEditionRepository.createImageCondition(context, area, bitmap) } returns condition
+        coEvery { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) } returns condition
         val latch = CountDownLatch(1)
 
-        viewModel.createImageCondition(context, area, bitmap) { latch.countDown() }
+        viewModel.createImageCondition(eventDraft, context, area, bitmap) { latch.countDown() }
 
         assertTrue("Completed callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        io.mockk.coVerify { mockEditionRepository.createImageCondition(context, area, bitmap) }
+        io.mockk.coVerify { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) }
     }
 
     @Test
@@ -204,11 +205,11 @@ class CaptureViewModelTest {
         val context = mockk<Context>()
         val area = mockk<Rect>()
         val bitmap = mockk<Bitmap>()
-        coEvery { mockEditionRepository.createImageCondition(context, area, bitmap) } throws IOException("write failed")
+        coEvery { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) } throws IOException("write failed")
         val latch = CountDownLatch(1)
         var result: ScreenCondition.Image? = mockk()
 
-        viewModel.createImageCondition(context, area, bitmap) {
+        viewModel.createImageCondition(eventDraft, context, area, bitmap) {
             result = it
             latch.countDown()
         }
@@ -222,7 +223,7 @@ class CaptureViewModelTest {
         val started = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
         val callback = CountDownLatch(1)
-        coEvery { mockEditionRepository.createImageCondition(any(), any(), any()) } coAnswers {
+        coEvery { mockEditionRepository.createImageCondition(eventDraft, any(), any(), any()) } coAnswers {
             started.countDown()
             try {
                 awaitCancellation()
@@ -231,7 +232,7 @@ class CaptureViewModelTest {
             }
         }
 
-        viewModel.createImageCondition(mockk(), mockk(), mockk()) { callback.countDown() }
+        viewModel.createImageCondition(eventDraft, mockk(), mockk(), mockk()) { callback.countDown() }
         assertTrue(started.await(1, TimeUnit.SECONDS))
         viewModel.cancelCapture()
 

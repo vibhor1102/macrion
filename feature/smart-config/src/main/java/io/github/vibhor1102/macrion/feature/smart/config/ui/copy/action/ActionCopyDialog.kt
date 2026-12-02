@@ -72,13 +72,14 @@ class ActionCopyDialog(
     }
 
     private fun onCopyClicked() {
+        val draft = viewModel.currentEventDraft ?: return
         val actions = viewModel.getActionsCopy()
         if (actions.isEmpty()) return
         if (viewModel.actionCopyShouldWarnUser(actions)) {
             val args = viewModel.getFixEventDialogArgument(actions) ?: return
             val copiedIds = actions.mapTo(mutableSetOf()) { it.id }
             val review = FixEventChildrenCopyDialog(args) { reviewed ->
-                if (viewModel.applyReviewedEventChildren(reviewed)) {
+                if (viewModel.applyReviewedEventChildren(draft, reviewed)) {
                     finishCopy(reviewed.actions.filter { it.id in copiedIds })
                 }
             }

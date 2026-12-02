@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetActionsForCopyUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ActionsForCopy
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.unreachable.IsActionRelatedToUnreachableItemUseCase
@@ -113,6 +114,8 @@ class ActionCopyViewModel @Inject constructor(
         }
     }
 
+    internal val currentEventDraft: ScenarioEditor.EventDraft? get() = editionRepository.currentEventDraft
+
     fun getActionsCopy(): List<Action> =
         uiState.value?.items?.mapNotNull { item ->
             if (item !is ActionCopyItem.ActionItem || !item.checked) return@mapNotNull null
@@ -133,8 +136,8 @@ class ActionCopyViewModel @Inject constructor(
         )
     }
 
-    fun applyReviewedEventChildren(review: Event): Boolean =
-        editionRepository.applyReviewedEventChildren(review)
+    internal fun applyReviewedEventChildren(draft: ScenarioEditor.EventDraft, review: Event): Boolean =
+        editionRepository.applyReviewedEventChildren(draft, review)
 
     fun saveCopyActions(actionCopies: List<Action>) {
         actionCopies.forEach { action ->

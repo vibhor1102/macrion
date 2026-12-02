@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 
 import kotlinx.coroutines.CancellationException
@@ -85,22 +86,29 @@ class CaptureViewModel @Inject constructor(
     /**
      * Create a new condition with the default values from configuration.
      *
+     * @param draft the event draft that opened the capture menu.
      * @param context the Android Context.
      * @param area the area of the condition to create.
      * @param bitmap the image for the condition to create.
      */
-    fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap, completed: (ScreenCondition.Image?) -> Unit) {
+    internal fun createImageCondition(
+        draft: ScenarioEditor.EventDraft,
+        context: Context,
+        area: Rect,
+        bitmap: Bitmap,
+        completed: (ScreenCondition.Image?) -> Unit,
+    ) {
         conditionSaveJob?.cancel()
-        conditionSaveJob = viewModelScope.launch(Dispatchers.IO) {
+        conditionSaveJob = viewModelScope.launch {
             val condition = try {
-                editionRepository.createImageCondition(context, area, bitmap)
+                editionRepository.createImageCondition(draft, context, area, bitmap)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e(TAG, "Could not save the captured image condition", error)
                 null
             }
-            withContext(Dispatchers.Main) { completed(condition) }
+            completed(condition)
         }
     }
 }

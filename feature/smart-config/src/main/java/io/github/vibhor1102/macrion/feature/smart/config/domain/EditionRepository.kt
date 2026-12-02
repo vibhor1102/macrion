@@ -69,6 +69,7 @@ class EditionRepository @Inject constructor(
 
     /** Keep tracks of all changes in the currently edited scenario. */
     private val scenarioEditor: ScenarioEditor = ScenarioEditor()
+    internal val currentScenarioDraft: ScenarioEditor.ScenarioDraft? get() = scenarioEditor.currentScenarioDraft
     internal val currentEventDraft: ScenarioEditor.EventDraft? get() = scenarioEditor.currentEventDraft
     private val draftOperationMutex = Mutex()
     private val retainedImages = mutableListOf<ConditionImageWrites.Retained<*>>()
@@ -179,8 +180,14 @@ class EditionRepository @Inject constructor(
         if (paths.isNotEmpty()) repository.discardUnreferencedConditionImages(paths.distinct())
     }
 
-    internal suspend fun createImageCondition(context: Context, area: Rect, bitmap: Bitmap): ScreenCondition.Image =
+    internal suspend fun createImageCondition(
+        draft: ScenarioEditor.EventDraft,
+        context: Context,
+        area: Rect,
+        bitmap: Bitmap,
+    ): ScreenCondition.Image? =
         draftOperationMutex.withLock {
+            if (currentEventDraft !== draft) return@withLock null
             // Once an image is written, the draft must own its path even if the capture caller has closed.
             val condition = withContext(NonCancellable) {
                 val retained = conditionImageWrites.retainForRead(paths = { listOf(it.path) }) {
@@ -190,13 +197,17 @@ class EditionRepository @Inject constructor(
                 retained.value.also { retainedPaths.add(it.path) }
             }
             currentCoroutineContext().ensureActive()
-            condition
+            condition.takeIf { currentEventDraft === draft }
         }
 
     /** Retain the selected images through copy review and until the draft closes. */
-    internal suspend fun <T> prepareCopy(conditions: List<Condition>, buildCopy: () -> T): T? =
+    internal suspend fun <T> prepareCopy(
+        conditions: List<Condition>,
+        destinationIsOpen: () -> Boolean,
+        buildCopy: () -> T,
+    ): T? =
         draftOperationMutex.withLock {
-            if (scenarioEditor.editedScenario.value == null) return@withLock null
+            if (!destinationIsOpen()) return@withLock null
             val paths = conditions.imagePaths()
             if (paths.isEmpty()) return@withLock buildCopy()
             val retained = conditionImageWrites.retainForRead(paths = { it.orEmpty() }) {
@@ -207,7 +218,7 @@ class EditionRepository @Inject constructor(
                 retainedImages.add(retained)
                 retainedPaths.addAll(newPaths)
             }
-            buildCopy()
+            if (destinationIsOpen()) buildCopy() else null
         }
 
     private fun List<Condition>.imagePaths(): Set<String> =
@@ -248,8 +259,8 @@ class EditionRepository @Inject constructor(
         scenarioEditor.updateEditedEvent(event)
     internal fun replaceEventReferences(events: List<Event>) =
         scenarioEditor.replaceEventReferences(events)
-    internal fun applyReviewedEventChildren(review: Event): Boolean =
-        scenarioEditor.applyReviewedEventChildren(review)
+    internal fun applyReviewedEventChildren(draft: ScenarioEditor.EventDraft, review: Event): Boolean =
+        currentEventDraft === draft && scenarioEditor.applyReviewedEventChildren(review)
 
     internal fun reorderActions(draft: ScenarioEditor.EventDraft, order: List<Identifier>) =
         scenarioEditor.reorderActions(draft, order)

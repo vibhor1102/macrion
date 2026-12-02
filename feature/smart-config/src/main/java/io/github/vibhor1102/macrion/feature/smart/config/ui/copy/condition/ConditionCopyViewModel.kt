@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetScreenConditionsForCopyUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetTriggerConditionsForCopyUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ConditionsForCopy
@@ -129,12 +130,16 @@ class ConditionCopyViewModel @Inject constructor(
     suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
         bitmapRepository.getConditionBitmap(condition)
 
-    suspend fun getConditionsCopy(): List<Condition>? {
+    internal val currentEventDraft: ScenarioEditor.EventDraft? get() = editionRepository.currentEventDraft
+
+    internal suspend fun getConditionsCopy(draft: ScenarioEditor.EventDraft): List<Condition>? {
         val selected = uiState.value?.items?.mapNotNull { item ->
             if (item !is ConditionCopyItem.ConditionItem || !item.isChecked) return@mapNotNull null
             item.uiCondition.condition
         }.orEmpty()
-        return editionRepository.prepareCopy(selected) { selected.map(editionRepository.editedItemsBuilder::copyCondition) }
+        return editionRepository.prepareCopy(selected, { currentEventDraft === draft }) {
+            selected.map(editionRepository.editedItemsBuilder::copyCondition)
+        }
     }
 
 
@@ -155,8 +160,8 @@ class ConditionCopyViewModel @Inject constructor(
         )
     }
 
-    fun applyReviewedEventChildren(review: Event): Boolean =
-        editionRepository.applyReviewedEventChildren(review)
+    internal fun applyReviewedEventChildren(draft: ScenarioEditor.EventDraft, review: Event): Boolean =
+        editionRepository.applyReviewedEventChildren(draft, review)
 
     fun saveCopyConditions(conditionCopies: List<Condition>) {
         conditionCopies.forEach { condition ->

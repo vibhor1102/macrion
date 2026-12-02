@@ -80,12 +80,18 @@ class EditionRepositoryTests {
             shouldBeDetected = true, priority = 0, color = 0, detectionArea = Rect(0, 0, 1, 1),
         )
         val review = parent.copy(actions = listOf(action), conditions = listOf(condition))
+        val draft = checkNotNull(edition.currentEventDraft)
 
-        assertFalse(edition.applyReviewedEventChildren(review.copy(id = Identifier(tempId = 99))))
-        assertTrue(edition.applyReviewedEventChildren(review))
+        assertFalse(edition.applyReviewedEventChildren(draft, review.copy(id = Identifier(tempId = 99))))
+        assertTrue(edition.applyReviewedEventChildren(draft, review))
         assertEquals("Unsaved draft name", edition.editionState.getEditedEvent()?.name)
         assertEquals(listOf(action), edition.editionState.getEditedEventActions<Pause>())
         assertEquals(listOf(condition), edition.editionState.getEditedEventConditions<ScreenCondition.Color>())
+
+        edition.stopEventEdition()
+        edition.startEventEdition(parent)
+        assertFalse(edition.applyReviewedEventChildren(draft, review))
+        assertTrue(edition.editionState.getEditedEventActions<Pause>().orEmpty().isEmpty())
     }
 
     @Test
@@ -107,7 +113,8 @@ class EditionRepositoryTests {
         val edition = EditionRepository(repository, bitmaps, ConditionImageWrites())
         assertTrue(edition.startEdition(3))
         edition.startEventEdition(edition.editedItemsBuilder.createNewImageEvent(context))
-        val capture = async { edition.createImageCondition(context, Rect(0, 0, 1, 1), mockk<Bitmap>()) }
+        val draft = checkNotNull(edition.currentEventDraft)
+        val capture = async { edition.createImageCondition(draft, context, Rect(0, 0, 1, 1), mockk<Bitmap>()) }
         writeStarted.await()
 
         capture.cancel()
@@ -117,6 +124,44 @@ class EditionRepositoryTests {
 
         assertTrue(capture.isCancelled)
         coVerify(exactly = 1) { repository.discardUnreferencedConditionImages(listOf("Condition_42.png")) }
+    }
+
+    @Test
+    fun imageCaptureCannotPublishIntoAReopenedEvent() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val path = "Condition_42.png"
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+            coEvery { discardUnreferencedConditionImages(listOf(path)) } returns Unit
+        }
+        val writeStarted = CompletableDeferred<Unit>()
+        val finishWrite = CompletableDeferred<String>()
+        val bitmaps = mockk<BitmapRepository>(relaxed = true) {
+            coEvery { createImageConditionBitmap(any()) } coAnswers {
+                writeStarted.complete(Unit)
+                finishWrite.await()
+            }
+        }
+        val edition = EditionRepository(repository, bitmaps, ConditionImageWrites())
+        assertTrue(edition.startEdition(3))
+        val event = edition.editedItemsBuilder.createNewImageEvent(context)
+        edition.startEventEdition(event)
+        val draft = checkNotNull(edition.currentEventDraft)
+        val area = Rect(0, 0, 1, 1)
+        val bitmap = mockk<Bitmap>()
+        val capture = async { edition.createImageCondition(draft, context, area, bitmap) }
+        writeStarted.await()
+
+        edition.stopEventEdition()
+        edition.startEventEdition(event)
+        finishWrite.complete(path)
+
+        assertNull(capture.await())
+        assertNull(edition.createImageCondition(draft, context, area, bitmap))
+        coVerify(exactly = 1) { bitmaps.createImageConditionBitmap(bitmap) }
+        edition.stopEdition()
+        coVerify(exactly = 1) { repository.discardUnreferencedConditionImages(listOf(path)) }
     }
 
     @Test
@@ -134,10 +179,12 @@ class EditionRepositoryTests {
         }
         val edition = EditionRepository(repository, bitmaps, imageWrites)
         assertTrue(edition.startEdition(3))
+        val draft = checkNotNull(edition.currentScenarioDraft)
+        val stillOpen = { edition.currentScenarioDraft === draft }
 
         val copying = imageWrites.withLock {
             val pending = async {
-                edition.prepareCopy(listOf(source)) { error("Cannot build a copy with a deleted image") }
+                edition.prepareCopy(listOf(source), stillOpen) { error("Cannot build a copy with a deleted image") }
             }
             runCurrent()
             assertFalse(pending.isCompleted)
@@ -147,7 +194,42 @@ class EditionRepositoryTests {
 
         assertNull(copying.await())
         imageExists = true
-        assertEquals("copied", edition.prepareCopy(listOf(source)) { "copied" })
+        assertEquals("copied", edition.prepareCopy(listOf(source), stillOpen) { "copied" })
+    }
+
+    @Test
+    fun copyCannotBuildWhenItsEventClosesWhileWaitingForTheImages() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+        }
+        val imageWrites = ConditionImageWrites()
+        val path = "Condition_42.png"
+        val source = mockk<ScreenCondition.Image>().also { image -> every { image.path } returns path }
+        val bitmaps = mockk<BitmapRepository> {
+            coEvery { conditionImageFilesExist(setOf(path)) } returns true
+        }
+        val edition = EditionRepository(repository, bitmaps, imageWrites)
+        assertTrue(edition.startEdition(3))
+        val event = edition.editedItemsBuilder.createNewImageEvent(context)
+        edition.startEventEdition(event)
+        val draft = checkNotNull(edition.currentEventDraft)
+
+        val copying = imageWrites.withLock {
+            val pending = async {
+                edition.prepareCopy(listOf(source), { edition.currentEventDraft === draft }) {
+                    error("Cannot copy into a reopened event")
+                }
+            }
+            runCurrent()
+            assertFalse(pending.isCompleted)
+            edition.stopEventEdition()
+            edition.startEventEdition(event)
+            pending
+        }
+        assertNull(copying.await())
+        edition.stopEdition()
     }
 
     @Test
@@ -166,7 +248,7 @@ class EditionRepositoryTests {
         val edition = EditionRepository(repository, bitmaps, ConditionImageWrites())
         assertTrue(edition.startEdition(3))
         edition.startEventEdition(edition.editedItemsBuilder.createNewImageEvent(context))
-        edition.createImageCondition(context, Rect(0, 0, 1, 1), mockk<Bitmap>())
+        edition.createImageCondition(checkNotNull(edition.currentEventDraft), context, Rect(0, 0, 1, 1), mockk<Bitmap>())
 
         assertFalse(edition.saveEditions())
         assertEquals(scenario, edition.editionState.getScenario())

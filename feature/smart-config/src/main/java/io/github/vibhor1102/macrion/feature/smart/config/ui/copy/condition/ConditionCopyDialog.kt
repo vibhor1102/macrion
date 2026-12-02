@@ -164,9 +164,11 @@ class ConditionCopyDialog(
 
     private fun onCopyClicked() {
         if (prepareCopyJob?.isActive == true) return
+        val draft = viewModel.currentEventDraft ?: return
         prepareCopyJob = lifecycleScope.launch {
-            val conditions = viewModel.getConditionsCopy()
+            val conditions = viewModel.getConditionsCopy(draft)
             if (!overlayManager.isCurrentOverlay(this@ConditionCopyDialog)) return@launch
+            if (viewModel.currentEventDraft !== draft) return@launch
             if (conditions == null) {
                 context.showCopyImageUnavailable()
                 return@launch
@@ -176,7 +178,7 @@ class ConditionCopyDialog(
                 val args = viewModel.getFixEventDialogArgument(conditions) ?: return@launch
                 val copiedIds = conditions.mapTo(mutableSetOf()) { it.id }
                 val review = FixEventChildrenCopyDialog(args) { reviewed ->
-                    if (viewModel.applyReviewedEventChildren(reviewed)) {
+                    if (viewModel.applyReviewedEventChildren(draft, reviewed)) {
                         finishCopy(reviewed.conditions.filter { it.id in copiedIds })
                     }
                 }

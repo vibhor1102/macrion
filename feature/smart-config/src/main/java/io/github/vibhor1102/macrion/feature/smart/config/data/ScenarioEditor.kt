@@ -41,6 +41,11 @@ internal class ScenarioEditor {
     /** Identity of one open event draft, including when the same saved event is reopened. */
     class EventDraft
 
+    class ScenarioDraft
+
+    var currentScenarioDraft: ScenarioDraft? = null
+        private set
+
     var currentEventDraft: EventDraft? = null
         private set
 
@@ -85,6 +90,7 @@ internal class ScenarioEditor {
 
 
     fun startEdition(scenario: Scenario, screenEvents: List<ScreenEvent>, triggerEvents: List<TriggerEvent>, counters: List<Counter>) {
+        currentScenarioDraft = ScenarioDraft()
         referenceScenario.value = scenario
         _editedScenario.value = scenario
 
@@ -179,6 +185,7 @@ internal class ScenarioEditor {
 
     fun stopEdition() {
         currentEventDraft = null
+        currentScenarioDraft = null
         imageEventsEditor.stopEdition()
         triggerEventsEditor.stopEdition()
         counterListEditor.stopEdition()

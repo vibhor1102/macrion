@@ -269,20 +269,24 @@ class ScreenConditionsBriefMenu(
     }
 
     private fun showNewColorCaptureOverlay() {
+        val draft = viewModel.currentEventDraft ?: return
         overlayManager.navigateTo(
             context = context,
             newOverlay = ColorCaptureMenu { position, color ->
-                viewModel.createColorCondition(context, position, color)?.let(::showScreenConditionConfigDialog)
+                if (viewModel.currentEventDraft === draft) {
+                    viewModel.createColorCondition(context, position, color)?.let(::showScreenConditionConfigDialog)
+                }
             },
             hideCurrent = true,
         )
     }
 
     private fun showNewImageCaptureOverlay() {
+        val draft = viewModel.currentEventDraft ?: return
         overlayManager.navigateTo(
             context = context,
-            newOverlay = CaptureMenu { capturedCondition ->
-                showScreenConditionConfigDialog(capturedCondition)
+            newOverlay = CaptureMenu(draft) { capturedCondition ->
+                if (viewModel.currentEventDraft === draft) showScreenConditionConfigDialog(capturedCondition)
             },
             hideCurrent = true,
         )

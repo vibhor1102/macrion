@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetScreenEventsForCopyUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetTriggerEventsForCopyUseCase
@@ -104,14 +105,16 @@ class EventCopyViewModel @Inject constructor(
         searchQuery.update { query }
     }
 
-    suspend fun getEventsCopy(): List<Event>? {
+    internal val currentScenarioDraft: ScenarioEditor.ScenarioDraft? get() = editionRepository.currentScenarioDraft
+
+    internal suspend fun getEventsCopy(draft: ScenarioEditor.ScenarioDraft): List<Event>? {
         val selected = uiState.value?.mapNotNull { item ->
             if (item !is EventCopyItem.EventItem || !item.checked) return@mapNotNull null
             item.uiEvent.event
         }.orEmpty()
         if (selected.isEmpty()) return emptyList()
 
-        return editionRepository.prepareCopy(selected.flatMap { it.conditions }) {
+        return editionRepository.prepareCopy(selected.flatMap { it.conditions }, { currentScenarioDraft === draft }) {
             editionRepository.editedItemsBuilder.copyEvents(selected)
         }
     }
@@ -125,10 +128,12 @@ class EventCopyViewModel @Inject constructor(
         return false
     }
 
-    fun saveCopyEvents(eventCopies: List<Event>) {
+    internal fun saveCopyEvents(draft: ScenarioEditor.ScenarioDraft, eventCopies: List<Event>): Boolean {
+        if (currentScenarioDraft !== draft) return false
         eventCopies.forEach { event ->
             if (editionRepository.startEventEdition(event)) editionRepository.upsertEditedEvent()
         }
+        return true
     }
 
     private fun List<Event>.toCopyItems(checked: Set<Identifier>): List<EventCopyItem.EventItem> = map { event ->

@@ -23,6 +23,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCopyImageUnavailable
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.CopyPickerContent
@@ -127,22 +128,25 @@ class EventCopyDialog(
 
     private fun onCopyClicked() {
         if (prepareCopyJob?.isActive == true) return
+        val draft = viewModel.currentScenarioDraft ?: return
         prepareCopyJob = lifecycleScope.launch {
-            val events = viewModel.getEventsCopy()
+            val events = viewModel.getEventsCopy(draft)
             if (!overlayManager.isCurrentOverlay(this@EventCopyDialog)) return@launch
+            if (viewModel.currentScenarioDraft !== draft) return@launch
             if (events == null) {
                 context.showCopyImageUnavailable()
                 return@launch
             }
             if (events.isEmpty()) return@launch
             if (viewModel.eventsCopyShouldWarnUser(events)) {
-                overlayManager.navigateTo(context, FixEventsCopyDialog(events, ::notifySelectionAndDestroy), false)
-            } else notifySelectionAndDestroy(events)
+                val review = FixEventsCopyDialog(events) { reviewed -> finishCopy(draft, reviewed) }
+                overlayManager.navigateTo(context, review, false)
+            } else finishCopy(draft, events)
         }
     }
 
-    private fun notifySelectionAndDestroy(events: List<Event>) {
-        viewModel.saveCopyEvents(events)
+    private fun finishCopy(draft: ScenarioEditor.ScenarioDraft, events: List<Event>) {
+        if (!viewModel.saveCopyEvents(draft, events)) return
         back()
         onEventsSelected(events)
     }

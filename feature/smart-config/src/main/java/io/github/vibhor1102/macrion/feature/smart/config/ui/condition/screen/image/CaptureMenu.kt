@@ -36,6 +36,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.requestScreenCapture
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.createValidationOverlayToolbar
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
@@ -46,9 +47,11 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.sel
  * [OverlayMenu] implementation for displaying the area selection menu and the area to be captured in order
  * to create a new event condition.
  *
+ * @param draft the event draft that opened this menu.
  * @param onConditionSelected listener upon confirmation of the area to be capture to create the event condition.
  */
-class CaptureMenu(
+internal class CaptureMenu(
+    private val draft: ScenarioEditor.EventDraft,
     private val onConditionSelected: (ScreenCondition.Image) -> Unit
 ) : OverlayMenu(theme = R.style.ScenarioConfigTheme) {
 
@@ -176,7 +179,7 @@ class CaptureMenu(
                 state = CaptureStep.SAVING
                 try {
                     val selection = selectorController.getCaptureSelection()
-                    viewModel.createImageCondition(context, selection.first, selection.second) { imageCondition ->
+                    viewModel.createImageCondition(draft, context, selection.first, selection.second) { imageCondition ->
                         if (imageCondition == null) {
                             state = CaptureStep.ADJUST_SELECTION
                             Toast.makeText(context, R.string.toast_condition_image_save_failed, Toast.LENGTH_SHORT).show()
