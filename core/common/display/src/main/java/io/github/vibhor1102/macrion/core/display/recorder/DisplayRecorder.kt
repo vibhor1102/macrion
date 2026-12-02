@@ -26,6 +26,8 @@ import android.os.Build
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -227,16 +229,31 @@ class DisplayRecorder @Inject internal constructor(
     }
 
     /** Returns a bitmap owned by the caller, independent of subsequent screen frames. */
-    suspend fun takeScreenshot(): Bitmap? =
-        waitForFrame(SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS, SCREENSHOT_RETRY_DELAY_MS) {
-            mutex.withLock {
-                // The next acquisition can overwrite the reader's source bitmap.
-                if (!isScreenshotGeometryReady()) return@withLock null
-                val frame = imageReaderProxy.getLastFrameForScreenshot() ?: return@withLock null
-                frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false)
-                    ?.takeIf { isScreenshotGeometryReady() }
+    suspend fun takeScreenshot(): Bitmap? {
+        var unclaimedCopy: Bitmap? = null
+        try {
+            val screenshot = waitForFrame(SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS, SCREENSHOT_RETRY_DELAY_MS) {
+                mutex.withLock { copyScreenshotFrameLocked().also { unclaimedCopy = it } }
             }
+            currentCoroutineContext().ensureActive()
+            if (screenshot != null) unclaimedCopy = null
+            return screenshot
+        } finally {
+            // A timeout or cancellation can win before the polling scope returns its copy.
+            unclaimedCopy?.recycle()
         }
+    }
+
+    private fun copyScreenshotFrameLocked(): Bitmap? {
+        // The next acquisition can overwrite the reader's source bitmap.
+        if (!isScreenshotGeometryReady()) return null
+        val frame = imageReaderProxy.getLastFrameForScreenshot() ?: return null
+        val copy = frame.copy(frame.config ?: Bitmap.Config.ARGB_8888, false) ?: return null
+        if (isScreenshotGeometryReady()) return copy
+
+        copy.recycle()
+        return null
+    }
 
     private fun isScreenshotGeometryReady(): Boolean =
         isCaptureGeometryReady() && displayConfigManager.isDisplayRotationCurrent()

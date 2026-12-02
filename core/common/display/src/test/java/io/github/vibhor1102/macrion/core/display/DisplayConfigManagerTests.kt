@@ -344,6 +344,27 @@ class DisplayConfigManagerTests {
     }
 
     @Test
+    fun aFailingListenerDoesNotBlockOtherOwnersFromSeeingRotation() {
+        mockCurrentWindowMetrics()
+        displayConfigManager = DisplayConfigManager(mockContext)
+        displayConfigManager.startMonitoring(mockContext)
+        var removedListenerCalls = 0
+        val removedListener: (Context) -> Unit = { removedListenerCalls++ }
+        displayConfigManager.addDisplayGeometryListener {
+            displayConfigManager.removeDisplayGeometryListener(removedListener)
+            error("Overlay closed during rotation")
+        }
+        displayConfigManager.addDisplayGeometryListener(removedListener)
+        displayConfigManager.addDisplayGeometryListener { mockOrientationListener.onOrientationChanged() }
+
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_90)
+        getBroadcastOrientationReceiver().onReceive(mockContext, Intent())
+
+        assertEquals(0, removedListenerCalls)
+        verify(mockOrientationListener).onOrientationChanged()
+    }
+
+    @Test
     fun orientationChanged_viaDisplayListener() {
         mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
         mockWhen(mockDisplay.displayId).thenReturn(0)

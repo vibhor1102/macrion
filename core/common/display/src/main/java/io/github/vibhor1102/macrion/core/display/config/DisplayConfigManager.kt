@@ -98,9 +98,15 @@ class DisplayConfigManager @Inject constructor(
 
     /** Stop the monitoring of the screen metrics. All listeners will be unregistered. */
     fun stopMonitoring() {
-        configChangedReceiver.unregister()
-        displayManager?.unregisterDisplayListener(displayListener)
-        geometryListeners.clear()
+        try {
+            configChangedReceiver.unregister()
+        } finally {
+            try {
+                displayManager.unregisterDisplayListener(displayListener)
+            } finally {
+                geometryListeners.clear()
+            }
+        }
     }
 
     /**
@@ -136,7 +142,16 @@ class DisplayConfigManager @Inject constructor(
             displayConfig.sizePx != newConfigPatched.sizePx
         displayConfig = newConfigPatched
 
-        if (geometryChanged) geometryListeners.forEach { it.invoke(context) }
+        if (geometryChanged) {
+            geometryListeners.forEach { listener ->
+                if (listener !in geometryListeners) return@forEach
+                try {
+                    listener(context)
+                } catch (error: RuntimeException) {
+                    Log.e(TAG, "Display geometry listener failed", error)
+                }
+            }
+        }
     }
 
     private fun getCurrentDisplayConfig(): DisplayConfig {

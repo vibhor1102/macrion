@@ -44,6 +44,8 @@ import io.github.vibhor1102.macrion.core.display.recorder.VIRTUAL_DISPLAY_NAME
 import io.github.vibhor1102.macrion.core.display.shadows.ShadowImageReader
 import io.github.vibhor1102.macrion.core.display.utils.anyNotNull
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 
@@ -286,6 +288,45 @@ class DisplayRecorderTests {
 
         verify(imageReader, never()).getLastFrameForScreenshot()
         assertEquals(2_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun screenshotDiscardsTheCopyIfRotationChangesDuringCapture() = runTest {
+        val (recorder, source, copy) = screenshotWithControlledCopy()
+        mockWhen(source.copy(Bitmap.Config.ARGB_8888, false)).thenAnswer {
+            mockWhen(mockDisplayConfigManager.isDisplayRotationCurrent()).thenReturn(false)
+            copy
+        }
+
+        assertEquals(null, recorder.takeScreenshot())
+        assertTrue(copy.isRecycled)
+    }
+
+    @Test
+    fun cancellingCaptureWhileCopyingReleasesTheBitmap() = runTest {
+        val (recorder, source, copy) = screenshotWithControlledCopy()
+        val screenshot = launch(start = CoroutineStart.LAZY) { recorder.takeScreenshot() }
+        mockWhen(source.copy(Bitmap.Config.ARGB_8888, false)).thenAnswer {
+            screenshot.cancel()
+            copy
+        }
+
+        screenshot.join()
+
+        assertTrue(screenshot.isCancelled)
+        assertTrue(copy.isRecycled)
+    }
+
+    private suspend fun screenshotWithControlledCopy(): Triple<DisplayRecorder, Bitmap, Bitmap> {
+        val imageReader = mock(ImageReaderProxy::class.java)
+        mockWhen(imageReader.surface).thenReturn(mockSurface)
+        val source = mock(Bitmap::class.java)
+        val copy = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        mockWhen(imageReader.getLastFrameForScreenshot()).thenReturn(source)
+        val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), imageReader, mockDisplayConfigManager)
+        recorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped)
+        recorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        return Triple(recorder, source, copy)
     }
 
     @Test
