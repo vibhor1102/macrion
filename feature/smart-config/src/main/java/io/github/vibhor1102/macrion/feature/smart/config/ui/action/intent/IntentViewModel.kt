@@ -29,8 +29,8 @@ import android.graphics.drawable.Drawable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
-import io.github.vibhor1102.macrion.core.android.application.AndroidApplicationInfo
-import io.github.vibhor1102.macrion.core.android.application.getAndroidApplicationInfo
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.AndroidApplicationInfo
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.getAndroidApplicationInfo
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.DropdownItem

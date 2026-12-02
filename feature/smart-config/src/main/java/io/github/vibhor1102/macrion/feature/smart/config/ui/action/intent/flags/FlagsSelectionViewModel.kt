@@ -18,9 +18,9 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.flags
 
 import androidx.lifecycle.ViewModel
 
-import io.github.vibhor1102.macrion.core.android.intent.AndroidIntentApi
-import io.github.vibhor1102.macrion.core.android.intent.getBroadcastIntentFlags
-import io.github.vibhor1102.macrion.core.android.intent.getStartActivityIntentFlags
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.AndroidIntentApi
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.getBroadcastIntentFlags
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.getStartActivityIntentFlags
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow

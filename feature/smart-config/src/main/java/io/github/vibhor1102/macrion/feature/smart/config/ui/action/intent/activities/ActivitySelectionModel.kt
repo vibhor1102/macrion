@@ -20,8 +20,8 @@ import android.content.Context
 
 import androidx.lifecycle.ViewModel
 
-import io.github.vibhor1102.macrion.core.android.application.AndroidApplicationInfo
-import io.github.vibhor1102.macrion.core.android.application.getAllAndroidApplicationsInfo
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.AndroidApplicationInfo
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.getAllAndroidApplicationsInfo
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 

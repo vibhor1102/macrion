@@ -14,10 +14,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.android.intent.actions
+package io.github.vibhor1102.macrion.feature.smart.config.data.intent.actions
 
 import android.net.Uri
-import io.github.vibhor1102.macrion.core.android.intent.AndroidIntentApi
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.AndroidIntentApi
 import kotlin.reflect.KProperty0
 
 internal fun List<KProperty0<String>>.toAndroidIntentActions(): List<AndroidIntentApi<String>> =

@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.android.application
+package io.github.vibhor1102.macrion.feature.smart.config.data.intent
 
 import android.content.ComponentName
 import android.content.Intent

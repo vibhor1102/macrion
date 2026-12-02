@@ -18,9 +18,9 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.inte
 
 import androidx.lifecycle.ViewModel
 
-import io.github.vibhor1102.macrion.core.android.intent.AndroidIntentApi
-import io.github.vibhor1102.macrion.core.android.intent.getBroadcastReceptionIntentActions
-import io.github.vibhor1102.macrion.core.android.intent.getStartActivityIntentActions
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.AndroidIntentApi
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.getBroadcastReceptionIntentActions
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.getStartActivityIntentActions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 import kotlinx.coroutines.flow.Flow

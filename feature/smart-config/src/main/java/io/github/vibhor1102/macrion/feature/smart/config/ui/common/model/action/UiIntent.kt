@@ -21,7 +21,7 @@ import android.content.Intent as AndroidIntent
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 
-import io.github.vibhor1102.macrion.core.android.application.getApplicationLabel
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.getApplicationLabel
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent
 import io.github.vibhor1102.macrion.feature.smart.config.R
 

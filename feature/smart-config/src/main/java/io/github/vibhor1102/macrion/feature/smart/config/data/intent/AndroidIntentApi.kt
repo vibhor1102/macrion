@@ -14,16 +14,16 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.android.intent
+package io.github.vibhor1102.macrion.feature.smart.config.data.intent
 
 import android.net.Uri
-import io.github.vibhor1102.macrion.core.android.intent.actions.getAllBroadcastActions
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.actions.getAllBroadcastActions
 
-import io.github.vibhor1102.macrion.core.android.intent.actions.getAndroidAPIStartActivityIntentActions
-import io.github.vibhor1102.macrion.core.android.intent.actions.toAndroidIntentActions
-import io.github.vibhor1102.macrion.core.android.intent.flags.getAndroidAPIBroadcastIntentFlags
-import io.github.vibhor1102.macrion.core.android.intent.flags.getAndroidAPIStartActivityIntentFlags
-import io.github.vibhor1102.macrion.core.android.intent.flags.toAndroidIntentFlags
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.actions.getAndroidAPIStartActivityIntentActions
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.actions.toAndroidIntentActions
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.flags.getAndroidAPIBroadcastIntentFlags
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.flags.getAndroidAPIStartActivityIntentFlags
+import io.github.vibhor1102.macrion.feature.smart.config.data.intent.flags.toAndroidIntentFlags
 
 data class AndroidIntentApi<Value>(
     val value: Value,
