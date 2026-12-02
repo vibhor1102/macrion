@@ -273,6 +273,24 @@ class OverlayMenuTests {
     }
 
     @Test
+    fun aMenuDestroyedDuringStartDoesNotShowItsOldWindow() {
+        val menuView = mock(ComposeOverlayMenuHost::class.java)
+        mockViewsFromImpl(menuView)
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        menu.create(mockContext)
+        clearInvocations(menuView)
+        doAnswer {
+            menu.destroy()
+            null
+        }.`when`(overlayMenuControllerImpl).onShow()
+
+        menu.start()
+
+        assertEquals(Lifecycle.State.DESTROYED, menu.lifecycle.currentState)
+        verify(menuView, never()).visibility = View.VISIBLE
+    }
+
+    @Test
     fun getInitialMenuPositionFirstTime() {
         overlayMenuController = OverlayMenuTestImpl(overlayMenuControllerImpl)
         mockViewsFromImpl()

@@ -392,7 +392,9 @@ abstract class OverlayMenu(
             if (lifecycle.currentState != Lifecycle.State.CREATED || deferStartUntilMenuAttaches()) return
         }
 
+        val startingLifecycle = lifecycle
         super.start()
+        if (lifecycle !== startingLifecycle || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         if (!isMenuTucked) loadMenuPosition(currentOrientation)
 
         showMenuViews()
@@ -473,7 +475,11 @@ abstract class OverlayMenu(
         if (animations.hideAnimationIsRunning) return
         val wasTucked = isMenuTucked
         wasTuckedBeforeStop = wasTucked
+        val stoppingLifecycle = lifecycle
         if (lifecycle.currentState == Lifecycle.State.RESUMED) pause()
+        if (lifecycle !== stoppingLifecycle || lifecycle.currentState != Lifecycle.State.STARTED ||
+            animations.hideAnimationIsRunning
+        ) return
 
         if (!wasTucked) {
             saveMenuPosition(displayConfigManager.displayConfig.orientation)
