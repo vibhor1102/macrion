@@ -111,12 +111,13 @@ internal class BackupImportAnalyzer {
                 ("scenario" to cleanBody)).toString().byteInputStream(), format)?.scenario ?: return null
         } else Json.decodeFromJsonElement<CompleteScenario>(cleanBody)
         val canonical = parsed.copy(events = parsed.events.map(CompleteEventEntity::normalizeIgnoredClickTargets))
+        val originalEventsById = cleanEvents.indexFirstById { it.obj("event").long("id") }
+        val parsedEventIds = canonical.events.mapTo(mutableSetOf()) { it.event.id }
         if (version < 20) {
             // Historical adapters deliberately create counters, aggregate toggles, and add a stop event.
             // Inspect the migrated native shape, rather than mistaking those migrations for data loss.
-            val originalIds = cleanEvents.map { it.obj("event").long("id") }.toSet()
             val kept = canonical.events.filter { event ->
-                val original = cleanEvents.firstOrNull { it.obj("event").long("id") == event.event.id }
+                val original = originalEventsById[event.event.id]
                 if (original == null) true else {
                     val requiredConditions = original.array("conditions").map { it.jsonObject.long("id") }.toSet()
                     val valid = event.conditions.map { it.id }.toSet().containsAll(requiredConditions)
@@ -129,11 +130,11 @@ internal class BackupImportAnalyzer {
                     valid
                 }
             }
-            cleanEvents.filter { it.obj("event").long("id") !in canonical.events.map { event -> event.event.id }.toSet() }
+            cleanEvents.filter { it.obj("event").long("id") !in parsedEventIds }
                 .forEach { omittedEvent(it.obj("event").text("name"), "legacy conversion") }
             if (version < 13) {
                 val retainedIds = kept.map { it.event.id }.toSet()
-                require((body["endConditions"] as? JsonArray).orEmpty().all { it.jsonObject.long("eventId") in retainedIds && it.jsonObject.long("eventId") in originalIds }) { "endConditions.eventId" }
+                require((body["endConditions"] as? JsonArray).orEmpty().all { it.jsonObject.long("eventId") in retainedIds && it.jsonObject.long("eventId") in originalEventsById }) { "endConditions.eventId" }
             }
             val native = Json.encodeToJsonElement(ScenarioBackup(MACRION_FORMAT_NAME, DATABASE_VERSION,
                 source["screenWidth"]?.jsonPrimitive?.int ?: 0, source["screenHeight"]?.jsonPrimitive?.int ?: 0,
@@ -143,11 +144,10 @@ internal class BackupImportAnalyzer {
             return checked.json?.let { NormalizedContent(it, checked.conditionImageNames) }
         }
         require(canonical.counters.size == ((body["counters"] as? JsonArray)?.size ?: 0)) { "counter definitions" }
-        val parsedEventIds = canonical.events.map { it.event.id }.toSet()
         cleanEvents.filter { it.obj("event").long("id") !in parsedEventIds }.forEach { omittedEvent(it.obj("event").text("name"), "legacy conversion") }
-        var events = canonical.events.mapNotNull { event ->
+        val verifiedEvents = canonical.events.mapNotNull { event ->
             val name = event.event.name
-            val raw = cleanEvents.first { it.obj("event").long("id") == event.event.id }
+            val raw = originalEventsById.getValue(event.event.id)
             if (raw.array("conditions").size != event.conditions.size ||
                 raw.array("conditions").map { it.jsonObject.long("id") }.toSet() != event.conditions.map { it.id }.toSet()) {
                 return@mapNotNull omittedEvent(name, "conditions")
@@ -157,11 +157,13 @@ internal class BackupImportAnalyzer {
                     ((it.type in screenConditionTypes) != (event.event.type == EventType.IMAGE_EVENT))
             }) return@mapNotNull omittedEvent(name, "conditions")
             val parsedIds = event.actions.map { it.action.id }.toSet()
-            raw.array("actions").filter { it.jsonObject.obj("action").long("id") !in parsedIds }.forEach {
+            val rawActions = raw.array("actions")
+            rawActions.filter { it.jsonObject.obj("action").long("id") !in parsedIds }.forEach {
                 issue(it.jsonObject.obj("action").text("name"), ImportIssueKind.ACTION, "legacy conversion")
             }
+            val rawActionsById = rawActions.indexFirstById { it.jsonObject.obj("action").long("id") }
             val actions = event.actions.filter { action ->
-                val rawAction = raw.array("actions").first { it.jsonObject.obj("action").long("id") == action.action.id }.jsonObject
+                val rawAction = rawActionsById.getValue(action.action.id).jsonObject
                 val relationsPreserved = listOf("intentExtras" to action.intentExtras.size, "eventsToggle" to action.eventsToggle.size,
                     "splitItems" to action.splitItems.size).all { (key, count) -> ((rawAction[key] as? JsonArray)?.size ?: 0) == count }
                 val valid = relationsPreserved && action.action.eventId == event.event.id && action.isUsableInBackup() &&
@@ -175,29 +177,8 @@ internal class BackupImportAnalyzer {
             }
             if (actions.isEmpty()) omittedEvent(name, "") else event.copy(actions = actions)
         }
-        // Removing an event can invalidate another event's toggles. Repeat until the graph is stable.
-        while (true) {
-            val eventIds = events.map { it.event.id }.toSet()
-            val next = events.mapNotNull { event ->
-                val actions = event.actions.filter { complete ->
-                    val action = complete.action
-                    val counterNames = canonical.counters.map { it.name }.toSet()
-                    val positionNames = action.positionCounterNames() + complete.splitItems.flatMap { it.positionCounterNames() }
-                    val valid = positionNames.all { it in counterNames } &&
-                        (action.type != ActionType.CHANGE_COUNTER || action.counterOperationValueType != CounterOperationValueType.CONDITION ||
-                            (event.event.type == EventType.IMAGE_EVENT && event.conditions.any {
-                                it.id == action.counterOperationConditionId && it.shouldBeDetected != false
-                            })) && (action.type != ActionType.CLICK || event.hasValidClickTarget(action.clickPositionType, action.clickOnConditionId)) &&
-                        complete.splitItems.all { it.type != ActionType.CLICK || event.hasValidClickTarget(it.clickPositionType, it.clickOnConditionId) } &&
-                        (action.type != ActionType.TOGGLE_EVENT || action.toggleAll == true || complete.eventsToggle.all { it.toggleEventId in eventIds })
-                    if (!valid) issue(action.name, ImportIssueKind.REFERENCE, "")
-                    valid
-                }
-                if (actions.isEmpty()) omittedEvent(event.event.name, "") else event.copy(actions = actions)
-            }
-            if (next == events) break
-            events = next
-        }
+        val counterNames = canonical.counters.mapTo(mutableSetOf()) { it.name }
+        val events = removeBrokenReferences(verifiedEvents, counterNames)
         if (events.isEmpty()) return null
         requireUnique(events.map { it.event.id })
         requireUnique(events.flatMap { it.conditions }.map { it.id })
@@ -211,6 +192,48 @@ internal class BackupImportAnalyzer {
         // Restore always deserializes normalized JSON as the native format.
         val imageNames = normalized.exportedConditionImagePaths().map(String::withoutMacrionSubExtension).toSet()
         return NormalizedContent(json, imageNames)
+    }
+
+    /** Removing an event can invalidate another event's toggles. Repeat until its graph is stable. */
+    private fun removeBrokenReferences(
+        verifiedEvents: List<CompleteEventEntity>,
+        counterNames: Set<String>,
+    ): List<CompleteEventEntity> {
+        var events = verifiedEvents
+        while (true) {
+            val eventIds = events.mapTo(mutableSetOf()) { it.event.id }
+            val next = events.mapNotNull { event ->
+                val actions = event.actions.filter { complete ->
+                    val valid = complete.hasValidReferences(event, counterNames, eventIds)
+                    if (!valid) issue(complete.action.name, ImportIssueKind.REFERENCE, "")
+                    valid
+                }
+                if (actions.isEmpty()) omittedEvent(event.event.name, "") else event.copy(actions = actions)
+            }
+            if (next == events) return events
+            events = next
+        }
+    }
+
+    private fun CompleteActionEntity.hasValidReferences(
+        event: CompleteEventEntity,
+        counterNames: Set<String>,
+        eventIds: Set<Long>,
+    ): Boolean {
+        val positionNames = action.positionCounterNames() + splitItems.flatMap { it.positionCounterNames() }
+        if (!positionNames.all { it in counterNames } || splitItems.any {
+            it.type == ActionType.CLICK && !event.hasValidClickTarget(it.clickPositionType, it.clickOnConditionId)
+        }) return false
+
+        return when (action.type) {
+            ActionType.CHANGE_COUNTER -> action.counterOperationValueType != CounterOperationValueType.CONDITION ||
+                (event.event.type == EventType.IMAGE_EVENT && event.conditions.any {
+                    it.id == action.counterOperationConditionId && it.shouldBeDetected != false
+                })
+            ActionType.CLICK -> event.hasValidClickTarget(action.clickPositionType, action.clickOnConditionId)
+            ActionType.TOGGLE_EVENT -> action.toggleAll == true || eventsToggle.all { it.toggleEventId in eventIds }
+            else -> true
+        }
     }
 
     private fun normalizeDumb(source: JsonObject, format: BackupArchiveFormat, version: Int): JsonObject? {
@@ -345,6 +368,10 @@ private fun unknownFields(value: JsonElement, descriptor: SerialDescriptor, path
         }
         else -> emptyList()
     }
+}
+
+private fun <T> Iterable<T>.indexFirstById(id: (T) -> Long): Map<Long, T> = buildMap {
+    for (item in this@indexFirstById) putIfAbsent(id(item), item)
 }
 
 private val screenConditionTypes = setOf(ConditionType.ON_IMAGE_DETECTED, ConditionType.ON_COLOR_DETECTED,
