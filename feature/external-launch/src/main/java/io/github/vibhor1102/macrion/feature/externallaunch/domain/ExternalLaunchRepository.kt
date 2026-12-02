@@ -38,13 +38,9 @@ import javax.inject.Singleton
 @Singleton
 class ExternalLaunchRepository @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val actionHandler: ExternalLaunchActionHandler,
 ) {
-    @Volatile private var actionHandler: ExternalLaunchActionHandler? = null
     private var lastPublishedScenarioStatus: PublishedScenarioStatus? = null
-
-    fun setActionHandler(actionHandler: ExternalLaunchActionHandler) {
-        this.actionHandler = actionHandler
-    }
 
     /** Ask every active Locale/Tasker host to query the current scenario condition again. */
     @MainThread
@@ -67,54 +63,53 @@ class ExternalLaunchRepository @Inject constructor(
 
     @MainThread
     internal fun readScenarioStatus(): PublishedScenarioStatus {
-        val handler = actionHandler
-        val smartId = handler?.getSmartScenarioId()
+        val smartId = actionHandler.getSmartScenarioId()
         val scenario = if (smartId != null) {
             OpenScenario(smartId, isSmart = true)
         } else {
-            handler?.getDumbScenarioId()?.let { OpenScenario(it, isSmart = false) }
+            actionHandler.getDumbScenarioId()?.let { OpenScenario(it, isSmart = false) }
         }
         return PublishedScenarioStatus(
             scenario = scenario,
             state = ScenarioState.from(
                 isScenarioOpen = scenario != null,
-                isRunning = handler?.isScenarioRunning() == true,
-                isOverlayHidden = handler?.isOverlayHidden() == true,
-                isSettingsOpen = handler?.isScenarioConfigurationOpen() == true,
+                isRunning = actionHandler.isScenarioRunning(),
+                isOverlayHidden = actionHandler.isOverlayHidden(),
+                isSettingsOpen = actionHandler.isScenarioConfigurationOpen(),
             ),
         )
     }
 
     internal fun isAccessibilityServiceStarted(): Boolean =
-        actionHandler?.isRunning() ?: false
+        actionHandler.isRunning()
 
     /** True while the user is editing the currently loaded scenario. */
     internal fun isScenarioConfigurationOpen(): Boolean =
-        actionHandler?.isScenarioConfigurationOpen() ?: false
+        actionHandler.isScenarioConfigurationOpen()
 
     internal fun isDumbScenarioLoaded(scenarioId: Long): Boolean =
-        actionHandler?.let { it.isRunning() && it.getDumbScenarioId() == scenarioId } ?: false
+        actionHandler.isRunning() && actionHandler.getDumbScenarioId() == scenarioId
 
     internal fun launchDumbScenario(scenario: DumbScenario) =
-        actionHandler?.launchDumbScenario(scenario)
+        actionHandler.launchDumbScenario(scenario)
 
     internal fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario) =
-        actionHandler?.launchSmartScenario(resultCode, data, scenario)
+        actionHandler.launchSmartScenario(resultCode, data, scenario)
 
     internal fun replaceDumbScenario(scenario: DumbScenario) =
-        actionHandler?.replaceDumbScenario(scenario)
+        actionHandler.replaceDumbScenario(scenario)
 
     internal fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job? =
-        actionHandler?.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)
+        actionHandler.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)
 
     internal suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean =
-        actionHandler?.replaceSmartScenarioWithCurrentProjection(scenario) ?: false
+        actionHandler.replaceSmartScenarioWithCurrentProjection(scenario)
 
     internal fun runCurrentScenario() =
-        actionHandler?.runCurrentScenario()
+        actionHandler.runCurrentScenario()
 
     internal fun stopScenarios() =
-        actionHandler?.stop()
+        actionHandler.stop()
 }
 
 internal data class OpenScenario(val id: Long, val isSmart: Boolean)

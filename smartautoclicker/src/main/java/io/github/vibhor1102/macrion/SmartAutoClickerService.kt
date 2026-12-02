@@ -44,7 +44,6 @@ import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.localservice.LocalService
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.localservice.LocalServiceExternalActions
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 
@@ -109,8 +108,6 @@ class SmartAutoClickerService : AccessibilityService() {
             // Do not retain this service through the singleton executor's failure callback.
             (service as SmartAutoClickerService).onGestureExecutionFailed()
         }
-
-        externalLaunchRepository.setActionHandler(LocalServiceExternalActions(localServiceConnection, overlayManager))
 
         localServiceConnection.onAccessibilityServiceStarted(
             LocalService(

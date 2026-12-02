@@ -5,14 +5,19 @@
 package io.github.vibhor1102.macrion.localservice
 
 import android.content.Intent
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchActionHandler
+import javax.inject.Inject
 
 /** Resolve the current accessibility session for each call without keeping the Android service alive. */
-internal class LocalServiceExternalActions(
+internal class LocalServiceExternalActions @Inject constructor(
     private val localServiceConnection: LocalAccessibilityServiceConnection,
     private val overlayManager: OverlayManager,
 ) : ExternalLaunchActionHandler {
@@ -45,4 +50,11 @@ internal class LocalServiceExternalActions(
     override fun stop() {
         localServiceConnection.getLocalService()?.stopScenarioAfterPendingChanges()
     }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+internal interface ExternalLaunchBindings {
+    @Binds
+    fun bindExternalLaunchActionHandler(actions: LocalServiceExternalActions): ExternalLaunchActionHandler
 }

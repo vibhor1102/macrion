@@ -30,10 +30,11 @@ class ScenarioStatusTests {
 
     @Test
     fun changingScenarioTypeWithTheSameIdRequestsARequery() {
-        val repository = ExternalLaunchRepository(context)
-        repository.setActionHandler(handler(smartId = 5))
+        val actions = handler(smartId = 5)
+        val repository = ExternalLaunchRepository(context, actions)
         repository.notifyScenarioStateChanged()
-        repository.setActionHandler(handler(simpleId = 5))
+        every { actions.getSmartScenarioId() } returns null
+        every { actions.getDumbScenarioId() } returns 5L
         repository.notifyScenarioStateChanged()
         repository.notifyScenarioStateChanged()
 
@@ -42,8 +43,8 @@ class ScenarioStatusTests {
 
     @Test
     fun statePublicationCanBeRetriedAfterAndroidRefusesTheBroadcast() {
-        val repository = ExternalLaunchRepository(context)
-        repository.setActionHandler(handler(smartId = 5))
+        val actions = handler(smartId = 5)
+        val repository = ExternalLaunchRepository(context, actions)
         var attempts = 0
         every { context.sendBroadcast(any()) } answers {
             if (++attempts == 1) throw SecurityException("Broadcast unavailable")
@@ -59,25 +60,27 @@ class ScenarioStatusTests {
     @Test
     fun queryKeepsTheStateFromBeforeTheNameLookup() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val repository = ExternalLaunchRepository(context)
-        repository.setActionHandler(handler(smartId = 5))
+        val actions = handler(smartId = 5)
+        val repository = ExternalLaunchRepository(context, actions)
         val nameLookup = CompletableDeferred<String>()
         every { smart.observeScenarioName(5) } returns flow { emit(nameLookup.await()) }
         val provider = ScenarioStateProvider(dispatcher, dispatcher, smart, mockk(), repository)
 
         val snapshot = async { provider.getSnapshot() }
         runCurrent()
-        repository.setActionHandler(handler(simpleId = 5, running = true))
+        every { actions.getSmartScenarioId() } returns null
+        every { actions.getDumbScenarioId() } returns 5L
+        every { actions.isScenarioRunning() } returns true
         nameLookup.complete("Original")
 
         assertEquals(ScenarioStateSnapshot("Original", ScenarioState.PAUSED), snapshot.await())
     }
 
-    private fun handler(smartId: Long? = null, simpleId: Long? = null, running: Boolean = false) =
+    private fun handler(smartId: Long) =
         mockk<ExternalLaunchActionHandler> {
             every { getSmartScenarioId() } returns smartId
-            every { getDumbScenarioId() } returns simpleId
-            every { isScenarioRunning() } returns running
+            every { getDumbScenarioId() } returns null
+            every { isScenarioRunning() } returns false
             every { isOverlayHidden() } returns false
             every { isScenarioConfigurationOpen() } returns false
         }
