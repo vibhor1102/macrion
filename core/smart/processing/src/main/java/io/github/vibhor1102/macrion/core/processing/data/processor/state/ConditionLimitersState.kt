@@ -17,9 +17,8 @@
 package io.github.vibhor1102.macrion.core.processing.data.processor.state
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.processing.data.executionIntervalNs
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
-
-private const val ONE_SECOND_IN_NANOS = 1_000_000_000.0
 
 interface IConditionLimitersState {
 
@@ -40,9 +39,7 @@ internal class ConditionLimitersState : IConditionLimitersState {
     private val conditionCachedResults: MutableMap<Identifier, ProcessedConditionResult> = mutableMapOf()
 
     override fun isConditionEligible(conditionId: Identifier, computeRate: Double, currentTsNs: Long): Boolean {
-        if (computeRate <= 0.0) return true
-
-        val minIntervalNs = (ONE_SECOND_IN_NANOS / computeRate).toLong()
+        val minIntervalNs = executionIntervalNs(computeRate) ?: return true
         val lastRun = conditionLastRunNs[conditionId] ?: return true
 
         return (currentTsNs - lastRun) >= minIntervalNs

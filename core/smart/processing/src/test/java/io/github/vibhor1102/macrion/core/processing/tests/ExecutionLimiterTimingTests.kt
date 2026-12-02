@@ -17,10 +17,13 @@
 package io.github.vibhor1102.macrion.core.processing.tests
 
 import io.github.vibhor1102.macrion.core.processing.data.delayProcessingLoop
+import io.github.vibhor1102.macrion.core.processing.data.executionIntervalNs
+import io.github.vibhor1102.macrion.core.processing.data.remainingLoopDelayMs
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.fail
 import org.junit.Test
 import org.mockito.kotlin.mock
@@ -28,6 +31,24 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 
 class ExecutionLimiterTimingTests {
+
+    @Test
+    fun `fractional intervals round up to the next possible wake time`() {
+        val interval = checkNotNull(executionIntervalNs(120.0))
+        assertEquals(8_333_334L, interval)
+        assertEquals(9L, remainingLoopDelayMs(interval, 300_000L))
+        assertEquals(8L, remainingLoopDelayMs(interval, 333_334L))
+        assertEquals(0L, remainingLoopDelayMs(interval, interval))
+    }
+
+    @Test
+    fun `fractional rates and invalid saved limits produce defined intervals`() {
+        assertEquals(2_000_000_000L, checkNotNull(executionIntervalNs(0.5)))
+        assertEquals(Long.MAX_VALUE, checkNotNull(executionIntervalNs(Double.MIN_VALUE)))
+        listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY).forEach { rate ->
+            assertNull(executionIntervalNs(rate))
+        }
+    }
 
     @Test
     fun `unlimited mode safety delay is not reported as limiter time`() = runTest {

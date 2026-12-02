@@ -69,7 +69,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.max
 import kotlin.system.measureNanoTime
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -142,7 +141,7 @@ class DetectorEngine @Inject constructor(
     internal val state: StateFlow<DetectorState> = _state
 
     /** Scenario currently processed. Null if not detecting. */
-    private var minProcessingDurationNs: Long = DEFAULT_MIN_PROCESSING_DURATION_NS
+    private var executionLimiterIntervalNs: Long? = null
     /** Report timing receiver for the current detection session, or null when report generation is disabled. */
     private var activeDebugReportTimingListener: DebugReportTimingListener? = null
     private var debugSessionStarted = false
@@ -151,7 +150,6 @@ class DetectorEngine @Inject constructor(
     /** Monotonic origin shared by all timestamps in the current generated report. */
     private var debugReportSessionStartNs: Long? = null
     /** True only for the user-configured rate limit; the unlimited-mode safety delay is not reported as limiter time. */
-    private var isExecutionLimiterEnabled: Boolean = false
 
     internal fun withPausedRecording(action: () -> Unit): Boolean = synchronized(recordingLock) {
         if (_state.value != DetectorState.RECORDING || isRecordingStopPending) return@synchronized false
@@ -303,15 +301,10 @@ class DetectorEngine @Inject constructor(
                 bitmapRepository.resizeCacheForDetection(computeDetectionBitmapsBytes(scaledScreenSize, screenEvents))
                 currentCoroutineContext().ensureActive()
 
-                // Compute minimal processing duration
-                val frameLimit = scenario.computeRate
-                isExecutionLimiterEnabled = frameLimit > 0.0
-                minProcessingDurationNs =
-                    if (frameLimit <= 0.0) DEFAULT_MIN_PROCESSING_DURATION_NS
-                    else (ONE_SECOND_IN_NANO / frameLimit).toLong()
-
-                Log.i(TAG, "Process scenario at ${if (frameLimit == 0.0) "unlimited" else frameLimit} FPS " +
-                        "(${minProcessingDurationNs}ns per loop)")
+                val interval = executionIntervalNs(scenario.computeRate)
+                executionLimiterIntervalNs = interval
+                val rateLabel = if (interval == null) "unlimited" else "${scenario.computeRate} FPS"
+                Log.i(TAG, "Process scenario at $rateLabel (${interval ?: DEFAULT_MIN_PROCESSING_DURATION_NS}ns per loop)")
 
                 // Capture the report origin synchronously, before any processing callbacks can be queued.
                 debugReportSessionStartNs = SystemClock.elapsedRealtimeNanos().takeIf { generateReport }
@@ -556,8 +549,7 @@ class DetectorEngine @Inject constructor(
         activeDebugReportTimingListener = null
         debugReportSessionStartNs = null
         attemptCaptureStep("reset capture scaling") { scalingManager.stopScaling() }
-        minProcessingDurationNs = DEFAULT_MIN_PROCESSING_DURATION_NS
-        isExecutionLimiterEnabled = false
+        executionLimiterIntervalNs = null
         releaseProcessingOwner()
     }
 
@@ -592,7 +584,8 @@ class DetectorEngine @Inject constructor(
             !_state.compareAndSet(DetectorState.STARTING_DETECTION, DetectorState.DETECTING)) return
         if (_state.value != DetectorState.DETECTING) return
 
-        var processingDurationNs: Long
+        val limiterInterval = executionLimiterIntervalNs
+        val minimumLoopDurationNs = limiterInterval ?: DEFAULT_MIN_PROCESSING_DURATION_NS
         while (currentCoroutineContext().isActive && !orientationChangeRequested) {
             if (!isReadyToProcessFrame()) {
                 delay(NO_IMAGE_DELAY_MS.milliseconds)
@@ -600,21 +593,17 @@ class DetectorEngine @Inject constructor(
             }
             displayRecorder.acquireLatestBitmap()?.let { screenFrame ->
                 if (!isReadyToProcessFrame()) return@let
-                processingDurationNs = measureNanoTime {
+                val processingDurationNs = measureNanoTime {
                     scenarioProcessor?.process(screenFrame)
                 }
                 activeDebugReportTimingListener?.onDetectionLoopProcessed(processingDurationNs)
 
-                // Avoid looping infinitely to quickly for nothing.
-                if (processingDurationNs < minProcessingDurationNs) {
-                    val limiterDelayMs = max(
-                        a = 1,
-                        b = (minProcessingDurationNs - processingDurationNs) / ONE_MILLISECOND_IN_NANO,
-                    )
+                val waitMs = remainingLoopDelayMs(minimumLoopDurationNs, processingDurationNs)
+                if (waitMs > 0) {
                     delayProcessingLoop(
-                        delayMs = limiterDelayMs,
+                        delayMs = waitMs,
                         timingListener = activeDebugReportTimingListener,
-                        isExecutionLimiterEnabled = isExecutionLimiterEnabled,
+                        isExecutionLimiterEnabled = limiterInterval != null,
                     )
                 }
 
@@ -663,27 +652,6 @@ class DetectorEngine @Inject constructor(
     }
 }
 
-/** Wait between processing loops and report only delays caused by the user-configured Execution Limiter. */
-internal suspend fun delayProcessingLoop(
-    delayMs: Long,
-    timingListener: DebugReportTimingListener?,
-    isExecutionLimiterEnabled: Boolean,
-    elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
-    delayBlock: suspend (Long) -> Unit = { durationMs -> delay(durationMs.milliseconds) },
-) {
-    if (timingListener == null || !isExecutionLimiterEnabled) {
-        delayBlock(delayMs)
-        return
-    }
-
-    val startTimestampNs = elapsedRealtimeNanos()
-    try {
-        delayBlock(delayMs)
-    } finally {
-        timingListener.onExecutionLimiterWaited(elapsedRealtimeNanos() - startTimestampNs)
-    }
-}
-
 private fun Int.toArgbBytes(height: Int): Long = toLong() * height * 4
 
 /** The different states of the [DetectorEngine]. */
@@ -720,13 +688,6 @@ private const val NO_IMAGE_DELAY_MS = 20L
 private const val ORIENTATION_CHANGE_DEBOUNCE_MS = 100L
 // Display metrics and capture dimensions can update separately during an app transition.
 private const val CAPTURE_MISMATCH_GRACE_MS = 1_000L
-
-/** The value of 1 second in nanoseconds. */
-private const val ONE_SECOND_IN_NANO = 1000000000L
-/** The value of 1 milliseconds  in nanoseconds.*/
-private const val ONE_MILLISECOND_IN_NANO = 1000000L
-/** The default minimal processing duration in nanoseconds. */
-private const val DEFAULT_MIN_PROCESSING_DURATION_NS = ONE_MILLISECOND_IN_NANO
 
 /** Tag for logs. */
 private const val TAG = "DetectorEngine"
