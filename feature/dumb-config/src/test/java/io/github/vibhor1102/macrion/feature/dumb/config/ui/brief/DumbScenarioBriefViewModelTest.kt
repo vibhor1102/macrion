@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.feature.dumb.config.ui.brief
 
 import android.content.Context
 import androidx.lifecycle.ViewModelStore
+import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ClickDescription
 import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -27,19 +28,53 @@ class DumbScenarioBriefViewModelTest {
         val context = mockk<Context>()
         val repository = mockk<DumbEditionRepository> {
             every { editedDumbScenario } returns MutableStateFlow(null)
+            every { currentDraft } returns DumbEditionRepository.Draft()
         }
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         try {
             val model = DumbScenarioBriefViewModel(context, dispatcher, repository, mockk())
             store.put("brief", model)
-            model.startGestureCaptureState()
+            val capture = checkNotNull(model.startGestureCaptureState())
             runCurrent()
             assertTrue(model.isGestureCaptureStarted.value)
 
-            model.endGestureCaptureState(context, gesture = null)
+            model.endGestureCaptureState(capture, context, gesture = null)
             runCurrent()
 
+            assertFalse(model.isGestureCaptureStarted.value)
+            verify(exactly = 0) { repository.addNewDumbAction(any()) }
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun lateRecordingCannotEndTheNextCaptureOrWriteToAReopenedDraft() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val context = mockk<Context>()
+        var draft = DumbEditionRepository.Draft()
+        val repository = mockk<DumbEditionRepository> {
+            every { editedDumbScenario } returns MutableStateFlow(null)
+            every { currentDraft } answers { draft }
+        }
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        try {
+            val model = DumbScenarioBriefViewModel(context, dispatcher, repository, mockk())
+            store.put("brief", model)
+            val cancelled = checkNotNull(model.startGestureCaptureState())
+            model.cancelGestureCaptureState()
+            val recording = checkNotNull(model.startGestureCaptureState())
+
+            model.endGestureCaptureState(cancelled, context, ClickDescription())
+            runCurrent()
+            assertTrue(model.isGestureCaptureStarted.value)
+
+            draft = DumbEditionRepository.Draft()
+            model.endGestureCaptureState(recording, context, ClickDescription())
+            runCurrent()
             assertFalse(model.isGestureCaptureStarted.value)
             verify(exactly = 0) { repository.addNewDumbAction(any()) }
         } finally {

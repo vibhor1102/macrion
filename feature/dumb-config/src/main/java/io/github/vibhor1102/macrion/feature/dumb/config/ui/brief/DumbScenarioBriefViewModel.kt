@@ -74,6 +74,9 @@ class DumbScenarioBriefViewModel @Inject constructor(
     private var actionTestJob: Job? = null
     private var actionTestGeneration = 0L
     private var onActionTestCompleted: (() -> Unit)? = null
+    internal class GestureCapture(val draft: DumbEditionRepository.Draft)
+    private var activeGestureCapture: GestureCapture? = null
+    internal val currentDraft: DumbEditionRepository.Draft? get() = dumbEditionRepository.currentDraft
 
     private val briefVisualizationState: MutableStateFlow<BriefVisualizationState> =
         MutableStateFlow(BriefVisualizationState(0, false))
@@ -129,18 +132,26 @@ class DumbScenarioBriefViewModel @Inject constructor(
         }
 
 
-    fun startGestureCaptureState() {
+    internal fun startGestureCaptureState(): GestureCapture? {
+        if (activeGestureCapture != null) return null
+        val draft = currentDraft ?: return null
+        val capture = GestureCapture(draft)
+        activeGestureCapture = capture
         briefVisualizationState.value = briefVisualizationState.value
             .copy(gestureCaptureStarted = true)
+        return capture
     }
 
-    fun endGestureCaptureState(context: Context, gesture: ItemBriefDescription?) {
+    internal fun endGestureCaptureState(capture: GestureCapture, context: Context, gesture: ItemBriefDescription?) {
+        if (activeGestureCapture !== capture) return
         cancelGestureCaptureState()
+        if (currentDraft !== capture.draft) return
         val action = gesture?.toDumbAction(context) ?: return
         dumbEditionRepository.addNewDumbAction(action)
     }
 
     fun cancelGestureCaptureState() {
+        activeGestureCapture = null
         briefVisualizationState.value = briefVisualizationState.value
             .copy(gestureCaptureStarted = false)
     }
@@ -302,8 +313,8 @@ class DumbScenarioBriefViewModel @Inject constructor(
         } else if (move.strokeId == null) moveTouch(this) else null
     }
 
-    fun updateDumbActionsOrder(order: List<Identifier>) =
-        dumbEditionRepository.reorderDumbActions(order)
+    internal fun updateDumbActionsOrder(draft: DumbEditionRepository.Draft, order: List<Identifier>) =
+        dumbEditionRepository.reorderDumbActions(draft, order)
 
     fun deleteDumbAction(action: DumbAction) {
         dumbEditionRepository.deleteDumbAction(action)

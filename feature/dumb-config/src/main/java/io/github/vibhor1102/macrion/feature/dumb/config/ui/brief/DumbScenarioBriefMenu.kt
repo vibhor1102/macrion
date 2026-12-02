@@ -173,6 +173,7 @@ class DumbScenarioBriefMenu(
     }
 
     override fun onReorderClicked() {
+        val draft = viewModel.currentDraft ?: return
         overlayManager.navigateTo(
             context = context,
             newOverlay = ItemsReorderDialog(
@@ -203,7 +204,7 @@ class DumbScenarioBriefMenu(
                         },
                     )
                 },
-                onSaveOrder = { viewModel.updateDumbActionsOrder(it) },
+                onSaveOrder = { viewModel.updateDumbActionsOrder(draft, it) },
             ),
             hideCurrent = true,
         )
@@ -288,9 +289,9 @@ class DumbScenarioBriefMenu(
     private fun onRecordClicked() {
         if (isGestureCaptureStarted()) return
 
-        viewModel.startGestureCaptureState()
+        val capture = viewModel.startGestureCaptureState() ?: return
         startGestureCapture { gesture ->
-            viewModel.endGestureCaptureState(context, gesture)
+            viewModel.endGestureCaptureState(capture, context, gesture)
         }
     }
 

@@ -42,11 +42,12 @@ class DumbEditionRepositoryTest {
         whenever(repository.getDumbScenario(1)).thenReturn(original.copy(dumbActions = listOf(first, second)))
         val edition = DumbEditionRepository(repository)
         assertTrue(edition.startEdition(1))
+        val draft = checkNotNull(edition.currentDraft)
         val changed = first.copy(name = "Edited", pauseDurationMs = 3_000)
         edition.updateDumbAction(changed)
 
         val order = listOf(second.id, first.id)
-        edition.reorderDumbActions(order)
+        edition.reorderDumbActions(draft, order)
         assertEquals(listOf(second, changed.copy(priority = 1)), edition.editedDumbScenario.value?.dumbActions)
 
         val confirmed = changed.copy(pauseDurationMs = 4_000)
@@ -54,8 +55,29 @@ class DumbEditionRepositoryTest {
         assertEquals(listOf(second, confirmed.copy(priority = 1)), edition.editedDumbScenario.value?.dumbActions)
 
         edition.deleteDumbAction(second)
-        edition.reorderDumbActions(order)
+        edition.reorderDumbActions(draft, order)
         assertEquals(listOf(confirmed), edition.editedDumbScenario.value?.dumbActions)
+    }
+
+    @Test
+    fun aReopenedScenarioRejectsAnOrderFromItsPreviousDraft() = runTest {
+        val first = DumbAction.DumbPause(Identifier(databaseId = 11), original.id, "First", pauseDurationMs = 1_000)
+        val second = first.copy(id = Identifier(databaseId = 12), name = "Second", priority = 1)
+        val scenario = original.copy(dumbActions = listOf(first, second))
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(scenario)
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+        val previousDraft = checkNotNull(edition.currentDraft)
+        val reversed = listOf(second.id, first.id)
+
+        edition.stopEdition()
+        assertTrue(edition.startEdition(1))
+        edition.reorderDumbActions(previousDraft, reversed)
+        assertEquals(scenario, edition.editedDumbScenario.value)
+
+        edition.reorderDumbActions(checkNotNull(edition.currentDraft), reversed)
+        assertEquals(listOf(second.copy(priority = 0), first.copy(priority = 1)), edition.editedDumbScenario.value?.dumbActions)
     }
 
     @Test

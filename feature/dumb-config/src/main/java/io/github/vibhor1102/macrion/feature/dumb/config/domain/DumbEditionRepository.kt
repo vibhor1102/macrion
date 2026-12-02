@@ -60,6 +60,9 @@ class DumbEditionRepository @Inject constructor(
 
     private val _editedDumbScenario: MutableStateFlow<DumbScenario?> = MutableStateFlow(null)
     val editedDumbScenario: StateFlow<DumbScenario?> = _editedDumbScenario
+    internal class Draft
+    internal var currentDraft: Draft? = null
+        private set
 
     val actionsToCopy: Flow<List<DumbAction>> = editedDumbScenario
         .map { it?.id }
@@ -93,6 +96,7 @@ class DumbEditionRepository @Inject constructor(
 
         Log.d(TAG, "Start edition of dumb scenario $scenarioId")
         dumbActionBuilder.startEdition(scenario.id)
+        currentDraft = Draft()
         _editedDumbScenario.value = scenario
         true
     }
@@ -117,6 +121,7 @@ class DumbEditionRepository @Inject constructor(
 
     private fun closeDraft() {
         Log.d(TAG, "Stop editions")
+        currentDraft = null
         _editedDumbScenario.value = null
         dumbActionBuilder.clearState()
     }
@@ -182,7 +187,8 @@ class DumbEditionRepository @Inject constructor(
         )
     }
 
-    fun reorderDumbActions(order: List<Identifier>) {
+    internal fun reorderDumbActions(draft: Draft, order: List<Identifier>) {
+        if (currentDraft !== draft) return
         val editedScenario = _editedDumbScenario.value ?: return
         val dumbActions = editedScenario.dumbActions.reorderedByIds(order) ?: return
         updateDumbActions(dumbActions)

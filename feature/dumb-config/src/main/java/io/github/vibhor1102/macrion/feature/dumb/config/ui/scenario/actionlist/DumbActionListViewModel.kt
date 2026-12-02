@@ -48,6 +48,7 @@ class DumbActionListViewModel @Inject constructor(
 
     val canCopyAction: Flow<Boolean> = dumbEditionRepository.actionsToCopy
         .map { it.isNotEmpty() }
+    internal val currentDraft: DumbEditionRepository.Draft? get() = dumbEditionRepository.currentDraft
 
     fun createNewDumbClick(context: Context, position: Point): DumbAction.DumbClick =
         dumbEditionRepository.dumbActionBuilder.createNewDumbClick(context, position)
@@ -69,8 +70,8 @@ class DumbActionListViewModel @Inject constructor(
         dumbEditionRepository.updateDumbAction(dumbAction)
     }
 
-    fun updateDumbActionOrder(actions: List<DumbActionDetails>) {
-        dumbEditionRepository.reorderDumbActions(actions.map { it.action.id })
+    internal fun updateDumbActionOrder(draft: DumbEditionRepository.Draft, actions: List<DumbActionDetails>) {
+        dumbEditionRepository.reorderDumbActions(draft, actions.map { it.action.id })
     }
 
     fun deleteDumbAction(dumbAction: DumbAction) =

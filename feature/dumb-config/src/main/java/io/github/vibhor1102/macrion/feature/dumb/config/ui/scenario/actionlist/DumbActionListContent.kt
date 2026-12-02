@@ -38,6 +38,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.reorder.DualDragGestureDetector
+import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
@@ -136,17 +137,18 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
 
     @Composable private fun Content() {
         val sourceItems = viewModel.dumbActionsDetails.collectAsStateWithLifecycle(null).value
-        var draggedItems by remember { mutableStateOf<List<DumbActionDetails>?>(null) }
-        val displayedItems = draggedItems ?: sourceItems.orEmpty()
+        var drag by remember { mutableStateOf<ActionDrag?>(null) }
+        val displayedItems = drag?.items ?: sourceItems.orEmpty()
         val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val reorderState = rememberReorderableLazyListState(listState) { from, to ->
-            val current = draggedItems ?: return@rememberReorderableLazyListState
+            val currentDrag = drag ?: return@rememberReorderableLazyListState
+            val current = currentDrag.items
             val fromIndex = current.indexOfFirst { it.listKey() == from.key }
             val toIndex = current.indexOfFirst { it.listKey() == to.key }
             if (fromIndex in current.indices && toIndex in current.indices && fromIndex != toIndex) {
-                draggedItems = current.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+                drag = currentDrag.copy(items = current.toMutableList().apply { add(toIndex, removeAt(fromIndex)) })
             }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
@@ -172,11 +174,12 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
                                 reorderHandleModifier = Modifier.draggableHandle(
                                     onDragStarted = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                        draggedItems = displayedItems
+                                        drag = viewModel.currentDraft?.let { ActionDrag(it, displayedItems) }
                                     },
                                     onDragStopped = {
-                                        draggedItems?.let(viewModel::updateDumbActionOrder)
-                                        draggedItems = null
+                                        val finished = drag
+                                        drag = null
+                                        finished?.let { viewModel.updateDumbActionOrder(it.draft, it.items) }
                                     },
                                     dragGestureDetector = DualDragGestureDetector,
                                 ).clearAndSetSemantics { },
@@ -191,5 +194,7 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
         }
     }
 }
+
+private data class ActionDrag(val draft: DumbEditionRepository.Draft, val items: List<DumbActionDetails>)
 
 private fun DumbActionDetails.listKey(): String = action.id.toLazyListKey()
