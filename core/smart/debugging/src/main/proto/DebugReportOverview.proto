@@ -49,4 +49,18 @@ message DebugReportOverview {
 
     /** Elapsed suspension caused specifically by the user-configured Execution Limiter. */
     int64 executionLimiterWaitDurationNs = 9;
+
+    /** Event names, order, and enabled values at the start of detection. */
+    InitialEventStates initialEventStates = 10;
+}
+
+message InitialEventStates {
+    repeated InitialEventState events = 1;
+}
+
+message InitialEventState {
+    int64 eventId = 1;
+    string eventName = 2;
+    optional int32 screenPriority = 3;
+    bool enabledOnStart = 4;
 }

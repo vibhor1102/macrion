@@ -168,7 +168,7 @@ class DebugEngineTests {
         )
         val result = ProcessedConditionResult.Screen(true, true, condition, 100.0, null, null)
 
-        engine.onSessionStarted(scenario, emptyList(), true, true, listOf(condition))
+        engine.onSessionStarted(scenario, emptyList(), true, true, listOf(event))
         engine.onFrameProcessingStarted()
         engine.onEventProcessingStarted(event)
         engine.onScreenConditionProcessingStarted()
@@ -198,6 +198,7 @@ class DebugEngineTests {
         val report = reports.single()
         assertEquals(1L, report.frameCount)
         assertEquals(54L, report.averageFrameProcessingDuration.inWholeMilliseconds)
+        assertEquals(event.name, report.initialEvents?.single()?.name)
     }
 
     @Test

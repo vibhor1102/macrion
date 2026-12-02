@@ -45,7 +45,6 @@ import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.EventOc
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.EventStateRecorder
 import io.github.vibhor1102.macrion.core.smart.debugging.data.mapping.toCountersInitProtobuf
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.ScreenConditionOccurrenceRecorder
-import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.processing.domain.EventOccurrenceTiming
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.recorder.ConditionProfileRecorder
@@ -128,12 +127,12 @@ internal class DebugEngine @Inject constructor(
         counters: List<Counter>,
         generateLiveEvents: Boolean,
         generateReport: Boolean,
-        conditions: List<Condition>,
+        events: List<Event>,
     ) {
         val recordReport = generateReport && debugConfigurationDataSource.isDebugReportEnabled()
         isReportEnabled = recordReport
         if (recordReport) {
-            conditionProfileRecorder.start(conditions.map { it.getValidId() }.toLongArray())
+            conditionProfileRecorder.start(events.flatMap { it.conditions }.map { it.getValidId() }.toLongArray())
         } else {
             conditionProfileRecorder.reset()
         }
@@ -146,7 +145,7 @@ internal class DebugEngine @Inject constructor(
             _isDebuggingSession.value = true
 
             if (recordReport && debugConfigurationDataSource.isDebugReportEnabled()) {
-                overviewRecorder.onSessionStart(scenario, startedAtMs)
+                overviewRecorder.onSessionStart(scenario, startedAtMs, events)
                 counterValuesRecorder.onSessionStarted(counters)
 
                 debugReportLocalDataSource.startReportWrite()
@@ -330,6 +329,7 @@ internal class DebugEngine @Inject constructor(
                             counterNames = counterValuesRecorder.counterNames,
                             activeDetectionDuration = activeDetectionDurationNs.nanoseconds,
                             executionLimiterWaitDuration = executionLimiterWaitDurationNs.nanoseconds,
+                            initialEvents = overviewRecorder.initialEvents,
                         )
                     )
                 }

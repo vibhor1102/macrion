@@ -23,7 +23,6 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
-import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 
 
 /** Listener upon smart scenario processing.*/
@@ -36,14 +35,14 @@ interface SmartProcessingListener {
      * @param counters the list of [Counter] to be processed for this scenario.
      * @param generateLiveEvents tells if the live debugging events should be generated.
      * @param generateReport tells if the debug report should be generated.
-     * @param conditions all conditions in this session, used to allocate fixed report storage before processing.
+     * @param events all events and their conditions in the loaded scenario.
      */
     fun onSessionStarted(
         scenario: Scenario,
         counters: List<Counter>,
         generateLiveEvents: Boolean,
         generateReport: Boolean,
-        conditions: List<Condition>,
+        events: List<Event>,
     ) = Unit
 
 

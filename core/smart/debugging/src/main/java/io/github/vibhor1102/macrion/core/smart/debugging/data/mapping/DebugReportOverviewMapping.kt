@@ -18,6 +18,9 @@
 package io.github.vibhor1102.macrion.core.smart.debugging.data.mapping
 
 import io.github.vibhor1102.macrion.core.smart.debugging.debugReportOverview
+import io.github.vibhor1102.macrion.core.smart.debugging.initialEventState
+import io.github.vibhor1102.macrion.core.smart.debugging.initialEventStates
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -36,6 +39,18 @@ internal fun DebugReportOverview.toProtobuf(): ProtoDebugReportOverview =
         countersName.addAll(this@toProtobuf.counterNames)
         activeDetectionDurationNs = this@toProtobuf.activeDetectionDuration.inWholeNanoseconds
         executionLimiterWaitDurationNs = this@toProtobuf.executionLimiterWaitDuration.inWholeNanoseconds
+        this@toProtobuf.initialEvents?.let { snapshot ->
+            initialEventStates = initialEventStates {
+                events.addAll(snapshot.map { event ->
+                    initialEventState {
+                        eventId = event.id
+                        eventName = event.name
+                        event.screenPriority?.let { screenPriority = it }
+                        enabledOnStart = event.enabledOnStart
+                    }
+                })
+            }
+        }
     }
 
 internal fun ProtoDebugReportOverview.toDomain(): DebugReportOverview =
@@ -49,4 +64,12 @@ internal fun ProtoDebugReportOverview.toDomain(): DebugReportOverview =
         counterNames = countersNameList.toSet(),
         activeDetectionDuration = activeDetectionDurationNs.nanoseconds,
         executionLimiterWaitDuration = executionLimiterWaitDurationNs.nanoseconds,
+        initialEvents = if (hasInitialEventStates()) initialEventStates.eventsList.map { event ->
+            DebugInitialEvent(
+                id = event.eventId,
+                name = event.eventName,
+                screenPriority = event.screenPriority.takeIf { event.hasScreenPriority() },
+                enabledOnStart = event.enabledOnStart,
+            )
+        } else null,
     )

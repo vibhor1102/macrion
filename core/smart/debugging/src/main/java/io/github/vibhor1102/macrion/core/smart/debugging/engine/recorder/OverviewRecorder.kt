@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
 import javax.inject.Inject
 
 internal class DebugReportOverviewRecorder @Inject constructor() {
@@ -43,10 +44,13 @@ internal class DebugReportOverviewRecorder @Inject constructor() {
         private set
     var triggerEventFulfilledCount: Int = 0
         private set
+    var initialEvents: List<DebugInitialEvent> = emptyList()
+        private set
 
 
-    fun onSessionStart(scenario: Scenario, timestampMs: Long) {
+    fun onSessionStart(scenario: Scenario, timestampMs: Long, events: List<Event>) {
         scenarioId = scenario.id.databaseId
+        initialEvents = events.map(::DebugInitialEvent)
         sessionDurationRecorder.start(timestampMs)
     }
 
@@ -75,5 +79,6 @@ internal class DebugReportOverviewRecorder @Inject constructor() {
         totalFrameProcessingDurationMs = 0
         imageEventFulfilledCount = 0
         triggerEventFulfilledCount = 0
+        initialEvents = emptyList()
     }
 }

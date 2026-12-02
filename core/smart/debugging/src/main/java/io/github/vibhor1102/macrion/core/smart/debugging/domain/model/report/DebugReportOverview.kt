@@ -17,6 +17,9 @@
  */
 package io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report
 
+import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+
 import kotlin.time.Duration
 
 /**
@@ -41,4 +44,19 @@ data class DebugReportOverview(
     val counterNames: Set<String>,
     val activeDetectionDuration: Duration = Duration.ZERO,
     val executionLimiterWaitDuration: Duration = Duration.ZERO,
+    val initialEvents: List<DebugInitialEvent>? = null,
 )
+
+data class DebugInitialEvent(
+    val id: Long,
+    val name: String,
+    val screenPriority: Int?,
+    val enabledOnStart: Boolean,
+) {
+    internal constructor(event: Event) : this(
+        id = event.id.databaseId,
+        name = event.name,
+        screenPriority = (event as? ScreenEvent)?.priority,
+        enabledOnStart = event.enabledOnStart,
+    )
+}

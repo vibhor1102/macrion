@@ -316,7 +316,7 @@ class DetectorEngine @Inject constructor(
                         counters = counters,
                         generateLiveEvents = liveDebugging,
                         generateReport = generateReport,
-                        conditions = screenEvents.flatMap { it.conditions } + triggerEvents.flatMap { it.conditions },
+                        events = screenEvents + triggerEvents,
                     )
                     debugSessionStarted = true
                 }

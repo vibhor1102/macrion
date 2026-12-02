@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -35,10 +36,9 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
             val occurrenceIndex = report.occurrences.indexOf(occurrence)
             if (occurrenceIndex < 0) return@map emptyList()
 
-            val scenario = smartRepository.getScenarioContent(report.overview.scenarioId) ?: return@map emptyList()
-            val currentValues = (scenario.screenEvents + scenario.triggerEvents)
-                .associate { it.id.databaseId to it.enabledOnStart }
-                .toMutableMap()
+            val initialEvents = report.overview.initialEvents
+                ?: readLegacyReportEvents(report.overview.scenarioId)
+            val currentValues = initialEvents.associateTo(mutableMapOf()) { it.id to it.enabledOnStart }
             val previousValues = mutableMapOf<Long, Boolean>()
 
             for (index in 0..occurrenceIndex) {
@@ -49,21 +49,21 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
                 }
             }
 
-            buildList {
-                for (event in scenario.screenEvents.sortedBy { it.priority }) {
-                    val id = event.id.databaseId
-                    add(DebugEventOccurrenceEventState.Screen(
-                        eventId = id, eventName = event.name, eventPriority = event.priority,
-                        currentValue = currentValues.getValue(id), previousValue = previousValues[id],
-                    ))
-                }
-                for (event in scenario.triggerEvents) {
-                    val id = event.id.databaseId
-                    add(DebugEventOccurrenceEventState.Trigger(
-                        eventId = id, eventName = event.name,
-                        currentValue = currentValues.getValue(id), previousValue = previousValues[id],
-                    ))
+            val (screenEvents, triggerEvents) = initialEvents.partition { it.screenPriority != null }
+            (screenEvents.sortedBy { it.screenPriority } + triggerEvents).map { event ->
+                val current = currentValues.getValue(event.id)
+                val previous = previousValues[event.id]
+                val priority = event.screenPriority
+                if (priority != null) {
+                    DebugEventOccurrenceEventState.Screen(event.id, event.name, current, previous, priority)
+                } else {
+                    DebugEventOccurrenceEventState.Trigger(event.id, event.name, current, previous)
                 }
             }
         }
+
+    private suspend fun readLegacyReportEvents(scenarioId: Long): List<DebugInitialEvent> {
+        val scenario = smartRepository.getScenarioContent(scenarioId) ?: return emptyList()
+        return (scenario.screenEvents + scenario.triggerEvents).map(::DebugInitialEvent)
+    }
 }

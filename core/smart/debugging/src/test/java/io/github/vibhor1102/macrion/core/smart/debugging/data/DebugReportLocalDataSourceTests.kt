@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.smart.debugging.DebugReportMessage
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +69,19 @@ class DebugReportLocalDataSourceTests {
         assertTrue(store.isReportAvailable.value)
         assertTrue(reopened.isReportAvailable.value)
         assertEquals(overview, reopened.readOverview())
+    }
+
+    @Test
+    fun recordedEventOrderAndInitialValuesSurviveReopeningTheStore() = runTest {
+        val snapshot = overview.copy(initialEvents = listOf(
+            DebugInitialEvent(1, "Screen", screenPriority = 0, enabledOnStart = false),
+            DebugInitialEvent(2, "Trigger", screenPriority = null, enabledOnStart = true),
+        ))
+        val store = store()
+        store.startReportWrite()
+        store.stopReportWrite(snapshot)
+
+        assertEquals(snapshot, store().readOverview())
     }
 
     @Test
