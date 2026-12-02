@@ -93,12 +93,9 @@ internal class SoundExecutor internal constructor(
                     Log.w(TAG, "Failed to play sound: $soundUri", e)
                     releaseActivePlayer()
                 } finally {
-                    try {
-                        candidate?.release()
-                    } finally {
-                        // Preserve best-effort sound failures, but never advance a stopped scenario.
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
+                    candidate?.let(::releasePlayer)
+                    // Preserve best-effort sound failures, but never advance a stopped scenario.
+                    if (continuation.isActive) continuation.resume(Unit)
                 }
             }
         }
@@ -123,7 +120,15 @@ internal class SoundExecutor internal constructor(
     private fun releaseActivePlayer() {
         val player = activePlayer ?: return
         activePlayer = null
-        player.release()
+        releasePlayer(player)
+    }
+
+    private fun releasePlayer(player: MediaPlayer) {
+        try {
+            player.release()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not release the sound player", error)
+        }
     }
 }
 

@@ -71,6 +71,23 @@ class SoundExecutorTest {
         verify(player).release()
         verify(player, never()).start()
     }
+    @Test fun aFailedReleaseDoesNotPreventTheReplacementSoundFromStarting() = runTest {
+        val previous = mock<MediaPlayer>()
+        val replacement = mock<MediaPlayer>()
+        val players = ArrayDeque(listOf(previous, replacement))
+        val executor = SoundExecutor(mock<Context>(), StandardTestDispatcher(testScheduler)) { players.removeFirst() }
+        whenever(previous.release()).thenThrow(IllegalStateException("Player already gone"))
+
+        executor.playSound("content://sound/previous")
+        executor.playSound("content://sound/next")
+
+        verify(previous).release()
+        verify(replacement).start()
+        executor.stopSound()
+        runCurrent()
+        verify(replacement).release()
+    }
+
     @Test fun scenarioWaitsForStartButNotForAudioCompletion() = runTest {
         val player = mock<MediaPlayer>()
         val executor = SoundExecutor(mock<Context>(), StandardTestDispatcher(testScheduler)) { player }
