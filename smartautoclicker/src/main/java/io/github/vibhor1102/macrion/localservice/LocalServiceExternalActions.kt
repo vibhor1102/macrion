@@ -19,7 +19,6 @@ internal class LocalServiceExternalActions(
     override fun isRunning(): Boolean = localServiceConnection.isServiceStarted()
     override fun isScenarioRunning(): Boolean =
         localServiceConnection.getLocalService()?.isScenarioRunning() ?: false
-    override fun isOverlayVisible(): Boolean = overlayManager.isOverlayStackVisible()
     override fun isOverlayHidden(): Boolean = overlayManager.isOverlayStackHidden()
     override fun isScenarioConfigurationOpen(): Boolean =
         overlayManager.hasOverlayAboveRoot()

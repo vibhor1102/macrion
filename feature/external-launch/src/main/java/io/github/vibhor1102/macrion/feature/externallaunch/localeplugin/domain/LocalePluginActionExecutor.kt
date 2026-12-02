@@ -15,7 +15,7 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,7 +28,7 @@ import kotlinx.coroutines.Job
 internal class LocalePluginActionExecutor @Inject constructor(
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
     private val smartRepository: IRepository,
-    private val dumbRepository: DumbRepository,
+    private val dumbRepository: IDumbRepository,
     private val externalLaunchRepository: ExternalLaunchRepository,
 ) {
     suspend fun resolve(configuration: LocalePluginConfiguration): ResolvedLocalePluginAction? =

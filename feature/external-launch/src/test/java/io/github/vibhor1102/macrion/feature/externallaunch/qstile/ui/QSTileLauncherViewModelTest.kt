@@ -4,7 +4,7 @@ package io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.mockk.coEvery
@@ -20,11 +20,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
 class QSTileLauncherViewModelTest {
     @Test
     fun simpleLaunchWaitsForLookupAndDispatchBeforeReturning() = runTest {
-        val scenarios = mockk<DumbRepository>()
+        val scenarios = mockk<IDumbRepository>()
         val launches = mockk<ExternalLaunchRepository>(relaxed = true)
         val viewModel = QSTileLauncherViewModel(
             ioDispatcher = StandardTestDispatcher(testScheduler),
@@ -50,6 +55,30 @@ class QSTileLauncherViewModelTest {
 
         releaseLookup.complete(scenario)
         launcher.join()
+        verify(exactly = 1) { launches.launchDumbScenario(scenario) }
+    }
+
+    @Test
+    fun failedSimpleLookupCanBeRetriedFromTheTile() = runTest {
+        val scenarios = mockk<IDumbRepository>()
+        val launches = mockk<ExternalLaunchRepository>(relaxed = true)
+        val viewModel = QSTileLauncherViewModel(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            qsTileRepository = launches,
+            permissionController = mockk(),
+            smartRepository = mockk(),
+            dumbRepository = scenarios,
+            settingsRepository = mockk(),
+            appComponentsProvider = mockk(),
+        )
+        val scenario = mockk<DumbScenario>()
+        coEvery { scenarios.getDumbScenario(42L) } throws IllegalStateException("Cannot read scenario")
+
+        viewModel.launchDumbScenario(42L)
+        verify(exactly = 0) { launches.launchDumbScenario(any()) }
+
+        coEvery { scenarios.getDumbScenario(42L) } returns scenario
+        viewModel.launchDumbScenario(42L)
         verify(exactly = 1) { launches.launchDumbScenario(scenario) }
     }
 

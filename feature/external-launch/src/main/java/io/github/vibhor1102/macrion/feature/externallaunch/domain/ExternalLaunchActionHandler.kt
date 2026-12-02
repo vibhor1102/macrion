@@ -25,7 +25,6 @@ import kotlinx.coroutines.Job
 interface ExternalLaunchActionHandler {
     fun isRunning(): Boolean
     fun isScenarioRunning(): Boolean
-    fun isOverlayVisible(): Boolean
     fun isOverlayHidden(): Boolean
     fun isScenarioConfigurationOpen(): Boolean
     fun getSmartScenarioId(): Long?

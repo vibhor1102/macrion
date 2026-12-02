@@ -46,6 +46,8 @@ The Tasker execution Activity cancels scenario lookup when it closes. After rota
 
 If Tasker requests a Smart scenario while capture is already active, the local service waits for detection to pause while holding the same transition lock as Play. The receiver can request new consent if the switch fails and the request is still current. [Smart scenario switcher](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/localservice/SmartScenarioSwitcher.kt)
 
+Tasker status queries capture the session and overlay on Android's main thread, then look up only the captured scenario's name. The Quick Settings tile observes the same name query to update its label after a rename or deletion. [Tasker scenario status](../../feature/external-launch/src/main/java/io/github/vibhor1102/macrion/feature/externallaunch/localeplugin/scenariostate/ScenarioStateProvider.kt)
+
 A Smart scenario switch keeps the existing screen projection. The switch and playback share a transition lock. A switch remembers its service session before waiting for that lock and checks the session again after loading the target from Room. [Smart scenario switcher](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/localservice/SmartScenarioSwitcher.kt)
 
 ## Overlays and editors

@@ -12,7 +12,7 @@ import android.content.Intent
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.mockk.coEvery
@@ -33,7 +33,7 @@ import org.junit.Test
 class LocalePluginActionExecutorTest {
 
     private val smartRepository = mockk<IRepository>()
-    private val dumbRepository = mockk<DumbRepository>()
+    private val dumbRepository = mockk<IDumbRepository>()
     private val externalLaunchRepository = mockk<ExternalLaunchRepository>(relaxed = true)
     private val executor = LocalePluginActionExecutor(
         ioDispatcher = UnconfinedTestDispatcher(),

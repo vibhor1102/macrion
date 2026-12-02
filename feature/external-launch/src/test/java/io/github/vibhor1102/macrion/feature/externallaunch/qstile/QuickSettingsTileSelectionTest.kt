@@ -7,7 +7,7 @@ import android.service.quicksettings.Tile
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
@@ -37,7 +37,7 @@ class QuickSettingsTileSelectionTest {
     private val selection = MutableStateFlow<QSTileScenarioInfo?>(null)
     private val simpleId = MutableStateFlow<Long?>(null)
     private val smartId = MutableStateFlow<Identifier?>(null)
-    private val simpleRepository = mockk<DumbRepository>()
+    private val simpleRepository = mockk<IDumbRepository>()
     private val smartRepository = mockk<IRepository>()
 
     private val dataSource = mockk<QsTileConfigDataSource> {

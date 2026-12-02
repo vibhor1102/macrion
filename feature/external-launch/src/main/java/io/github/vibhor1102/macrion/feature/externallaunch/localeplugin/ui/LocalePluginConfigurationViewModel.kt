@@ -14,7 +14,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfiguration
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfigurationCodec
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,7 +27,7 @@ import javax.inject.Inject
 @HiltViewModel
 internal class LocalePluginConfigurationViewModel @Inject constructor(
     smartRepository: IRepository,
-    dumbRepository: DumbRepository,
+    dumbRepository: IDumbRepository,
     private val codec: LocalePluginConfigurationCodec,
     val permissionController: PermissionsController,
 ) : ViewModel() {

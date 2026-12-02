@@ -88,15 +88,9 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun isAccessibilityServiceStarted(): Boolean =
         actionHandler?.isRunning() ?: false
 
-    internal fun isOverlayVisible(): Boolean =
-        actionHandler?.isOverlayVisible() ?: false
-
     /** True while the user is editing the currently loaded scenario. */
     internal fun isScenarioConfigurationOpen(): Boolean =
         actionHandler?.isScenarioConfigurationOpen() ?: false
-
-    internal fun getDumbScenarioId(): Long? =
-        actionHandler?.getDumbScenarioId()
 
     internal fun isDumbScenarioLoaded(scenarioId: Long): Boolean =
         actionHandler?.let { it.isRunning() && it.getDumbScenarioId() == scenarioId } ?: false

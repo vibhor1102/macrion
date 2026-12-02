@@ -2,18 +2,16 @@
 package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate
 
 import android.content.Context
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchActionHandler
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -63,14 +61,14 @@ class ScenarioStatusTests {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val repository = ExternalLaunchRepository(context)
         repository.setActionHandler(handler(smartId = 5))
-        val nameLookup = CompletableDeferred<Scenario>()
-        coEvery { smart.getScenario(5) } coAnswers { nameLookup.await() }
+        val nameLookup = CompletableDeferred<String>()
+        every { smart.observeScenarioName(5) } returns flow { emit(nameLookup.await()) }
         val provider = ScenarioStateProvider(dispatcher, dispatcher, smart, mockk(), repository)
 
         val snapshot = async { provider.getSnapshot() }
         runCurrent()
         repository.setActionHandler(handler(simpleId = 5, running = true))
-        nameLookup.complete(Scenario(Identifier(databaseId = 5), "Original", 600))
+        nameLookup.complete("Original")
 
         assertEquals(ScenarioStateSnapshot("Original", ScenarioState.PAUSED), snapshot.await())
     }

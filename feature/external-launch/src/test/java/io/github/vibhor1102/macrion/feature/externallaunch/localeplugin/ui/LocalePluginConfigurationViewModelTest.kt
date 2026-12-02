@@ -13,7 +13,7 @@ import io.github.vibhor1102.macrion.core.common.permissions.PermissionsControlle
 import io.github.vibhor1102.macrion.core.common.permissions.model.Permission
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfigurationCodec
 import io.mockk.mockk
 import io.mockk.slot
@@ -24,7 +24,7 @@ import org.junit.Test
 class LocalePluginConfigurationViewModelTest {
 
     private val smartRepository = mockk<IRepository>(relaxed = true)
-    private val dumbRepository = mockk<DumbRepository>(relaxed = true)
+    private val dumbRepository = mockk<IDumbRepository>(relaxed = true)
     private val codec = mockk<LocalePluginConfigurationCodec>()
     private val permissionsController = mockk<PermissionsController>(relaxed = true)
     private val viewModel = LocalePluginConfigurationViewModel(

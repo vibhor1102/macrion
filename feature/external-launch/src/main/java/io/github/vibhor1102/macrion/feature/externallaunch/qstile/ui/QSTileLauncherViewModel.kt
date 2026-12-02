@@ -28,7 +28,7 @@ import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
@@ -37,6 +37,7 @@ import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import javax.inject.Inject
 import kotlinx.coroutines.withContext
@@ -48,7 +49,7 @@ class QSTileLauncherViewModel @Inject constructor(
     private val qsTileRepository: ExternalLaunchRepository,
     val permissionController: PermissionsController,
     private val smartRepository: IRepository,
-    private val dumbRepository: DumbRepository,
+    private val dumbRepository: IDumbRepository,
     private val settingsRepository: SettingsRepository,
     private val appComponentsProvider: AppComponentsProvider,
 ) : ViewModel() {
@@ -93,7 +94,14 @@ class QSTileLauncherViewModel @Inject constructor(
     }
 
     internal suspend fun launchDumbScenario(scenarioId: Long) {
-        val scenario = withContext(ioDispatcher) { dumbRepository.getDumbScenario(scenarioId) } ?: return
+        val scenario = try {
+            withContext(ioDispatcher) { dumbRepository.getDumbScenario(scenarioId) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("QSTileLauncherViewModel", "Could not load the selected scenario", error)
+            null
+        } ?: return
         qsTileRepository.launchDumbScenario(scenario)
     }
 

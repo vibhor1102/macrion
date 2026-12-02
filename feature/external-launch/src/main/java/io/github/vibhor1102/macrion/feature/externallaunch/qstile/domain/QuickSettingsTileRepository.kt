@@ -24,7 +24,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.R
@@ -56,7 +56,7 @@ import javax.inject.Singleton
 class QuickSettingsTileRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     @Dispatcher(IO) ioDispatcher: CoroutineDispatcher,
-    dumbRepository: DumbRepository,
+    dumbRepository: IDumbRepository,
     dumbEngine: DumbEngine,
     smartRepository: IRepository,
     smartProcessingRepository: SmartProcessingRepository,
