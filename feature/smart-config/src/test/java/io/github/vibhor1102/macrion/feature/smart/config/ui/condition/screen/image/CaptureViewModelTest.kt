@@ -30,20 +30,22 @@ import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 
 import io.mockk.coEvery
-import io.mockk.every
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.verify
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 
 import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,8 +53,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -60,183 +60,153 @@ import java.io.IOException
 @Config(sdk = [Build.VERSION_CODES.Q])
 class CaptureViewModelTest {
 
-    // Unconfined main lets the screenshot callback run while the test waits on its latch.
-    private val testDispatcher = UnconfinedTestDispatcher()
-
-    private val mockDisplayRecorder: DisplayRecorder = mockk()
-    private val mockEditionRepository: EditionRepository = mockk()
-    private val mockMonitoredViewsManager: MonitoredViewsManager = mockk(relaxed = true)
-    private val eventDraft = ScenarioEditor.EventDraft()
-
+    private val scheduler = TestCoroutineScheduler()
+    private val main = StandardTestDispatcher(scheduler, "Main")
+    private val io = StandardTestDispatcher(scheduler, "IO")
+    private val displayRecorder: DisplayRecorder = mockk()
+    private val editionRepository: EditionRepository = mockk()
+    private val monitoredViews: MonitoredViewsManager = mockk(relaxed = true)
+    private val draft = ScenarioEditor.EventDraft()
     private lateinit var viewModel: CaptureViewModel
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(testDispatcher)
-        viewModel = CaptureViewModel(mockDisplayRecorder, mockk(), mockEditionRepository, mockMonitoredViewsManager)
+        Dispatchers.setMain(main)
+        viewModel = CaptureViewModel(io, displayRecorder, mockk(), editionRepository, monitoredViews)
     }
 
     @After
     fun tearDown() {
+        viewModel.cancelCapture()
+        scheduler.runCurrent()
         Dispatchers.resetMain()
     }
 
     @Test
-    fun takeScreenshot_callsCallbackWithBitmapFromRecorder() {
+    fun screenshotDeliversTheBitmapAndTutorialEvent() = runTest(main) {
         val bitmap = mockk<Bitmap>()
-        coEvery { mockDisplayRecorder.takeScreenshot() } returns bitmap
-        val latch = CountDownLatch(1)
-        var capturedBitmap: Bitmap? = null
+        coEvery { displayRecorder.takeScreenshot() } returns bitmap
+        val callback = mockk<(Bitmap?) -> Unit>(relaxed = true)
 
-        viewModel.takeScreenshot {
-            capturedBitmap = it
-            latch.countDown()
-        }
+        viewModel.takeScreenshot(callback)
+        advanceUntilIdle()
 
-        assertTrue("Callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        assertEquals(bitmap, capturedBitmap)
+        verify(exactly = 1) { callback(bitmap) }
+        verify(exactly = 1) { monitoredViews.notifyClick(MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE) }
     }
 
     @Test
-    fun takeScreenshot_callsCallbackWithNull_whenRecorderReturnsNull() {
-        coEvery { mockDisplayRecorder.takeScreenshot() } returns null
-        val latch = CountDownLatch(1)
-        var capturedBitmap: Bitmap? = mockk() // intentionally non-null sentinel
+    fun screenshotReportsAnEmptyFrameQueue() = runTest(main) {
+        coEvery { displayRecorder.takeScreenshot() } returns null
+        val callback = mockk<(Bitmap?) -> Unit>(relaxed = true)
 
-        viewModel.takeScreenshot {
-            capturedBitmap = it
-            latch.countDown()
-        }
+        viewModel.takeScreenshot(callback)
+        advanceUntilIdle()
 
-        assertTrue("Callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        assertNull(capturedBitmap)
+        verify(exactly = 1) { callback(null) }
     }
 
     @Test
-    fun takeScreenshot_reportsUnavailableCaptureAsNoFrame() {
-        coEvery { mockDisplayRecorder.takeScreenshot() } throws ScreenCaptureException(IOException())
-        val latch = CountDownLatch(1)
-        var capturedBitmap: Bitmap? = mockk()
+    fun screenshotReportsUnavailableCaptureAsNoFrame() = runTest(main) {
+        coEvery { displayRecorder.takeScreenshot() } throws ScreenCaptureException(IOException())
+        val callback = mockk<(Bitmap?) -> Unit>(relaxed = true)
 
-        viewModel.takeScreenshot {
-            capturedBitmap = it
-            latch.countDown()
-        }
+        viewModel.takeScreenshot(callback)
+        advanceUntilIdle()
 
-        assertTrue("Callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        assertNull(capturedBitmap)
+        verify(exactly = 1) { callback(null) }
     }
 
     @Test
-    fun cancellingAnInFlightScreenshotSkipsTheUiAndTutorialCallbacks() {
-        val started = CountDownLatch(1)
-        val stopped = CountDownLatch(1)
-        coEvery { mockDisplayRecorder.takeScreenshot() } coAnswers {
-            started.countDown()
+    fun cancellingAnInFlightScreenshotSkipsTheUiAndTutorialCallbacks() = runTest(main) {
+        var started = false
+        var stopped = false
+        coEvery { displayRecorder.takeScreenshot() } coAnswers {
+            started = true
             try {
                 awaitCancellation()
             } finally {
-                stopped.countDown()
+                stopped = true
             }
         }
         val callback = mockk<(Bitmap?) -> Unit>(relaxed = true)
         viewModel.takeScreenshot(callback)
-        assertTrue("Screenshot acquisition did not begin", started.await(1, TimeUnit.SECONDS))
+        advanceUntilIdle()
+        assertTrue(started)
 
         viewModel.cancelScreenshot()
+        runCurrent()
 
-        assertTrue("Screenshot acquisition was not cancelled", stopped.await(1, TimeUnit.SECONDS))
+        assertTrue(stopped)
         verify(exactly = 0) { callback(any()) }
-        verify(exactly = 0) { mockMonitoredViewsManager.notifyClick(any()) }
+        verify(exactly = 0) { monitoredViews.notifyClick(any()) }
     }
 
     @Test
-    fun takeScreenshot_notifiesMonitoredViewsManager() {
-        coEvery { mockDisplayRecorder.takeScreenshot() } returns mockk()
-        val notificationLatch = CountDownLatch(1)
-        every {
-            mockMonitoredViewsManager.notifyClick(
-                MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE,
-            )
-        } answers { notificationLatch.countDown() }
+    fun cancellingDuringTheHandoffRecyclesTheUndeliveredBitmap() = runTest(main) {
+        val bitmap = mockk<Bitmap>(relaxed = true)
+        coEvery { displayRecorder.takeScreenshot() } coAnswers {
+            viewModel.cancelScreenshot()
+            bitmap
+        }
+        val callback = mockk<(Bitmap?) -> Unit>(relaxed = true)
 
-        viewModel.takeScreenshot { }
+        viewModel.takeScreenshot(callback)
+        advanceUntilIdle()
 
-        assertTrue("Tutorial notification not sent within timeout", notificationLatch.await(1, TimeUnit.SECONDS))
-        verify { mockMonitoredViewsManager.notifyClick(MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE) }
+        verify(exactly = 1) { bitmap.recycle() }
+        verify(exactly = 0) { callback(any()) }
+        verify(exactly = 0) { monitoredViews.notifyClick(any()) }
     }
 
     @Test
-    fun createImageCondition_callsCompletedWithCreatedCondition() {
+    fun creatingAnImageConditionSavesTheDraftAndDeliversTheResult() = runTest(main) {
         val context = mockk<Context>()
         val area = mockk<Rect>()
         val bitmap = mockk<Bitmap>()
         val condition = mockk<ScreenCondition.Image>()
-        coEvery { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) } returns condition
-        val latch = CountDownLatch(1)
-        var capturedCondition: ScreenCondition.Image? = null
+        coEvery { editionRepository.createImageCondition(draft, context, area, bitmap) } returns condition
+        val callback = mockk<(ScreenCondition.Image?) -> Unit>(relaxed = true)
 
-        viewModel.createImageCondition(eventDraft, context, area, bitmap) {
-            capturedCondition = it
-            latch.countDown()
-        }
+        viewModel.createImageCondition(draft, context, area, bitmap, callback)
+        runCurrent()
 
-        assertTrue("Completed callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        assertEquals(condition, capturedCondition)
+        coVerify(exactly = 1) { editionRepository.createImageCondition(draft, context, area, bitmap) }
+        verify(exactly = 1) { callback(condition) }
     }
 
     @Test
-    fun createImageCondition_delegatesToEditionRepository() {
-        val context = mockk<Context>()
-        val area = mockk<Rect>()
-        val bitmap = mockk<Bitmap>()
-        val condition = mockk<ScreenCondition.Image>()
-        coEvery { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) } returns condition
-        val latch = CountDownLatch(1)
+    fun creatingAnImageConditionReportsAWriteFailure() = runTest(main) {
+        coEvery { editionRepository.createImageCondition(draft, any(), any(), any()) } throws IOException("write failed")
+        val callback = mockk<(ScreenCondition.Image?) -> Unit>(relaxed = true)
 
-        viewModel.createImageCondition(eventDraft, context, area, bitmap) { latch.countDown() }
+        viewModel.createImageCondition(draft, mockk(), mockk(), mockk(), callback)
+        runCurrent()
 
-        assertTrue("Completed callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        io.mockk.coVerify { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) }
+        verify(exactly = 1) { callback(null) }
     }
 
     @Test
-    fun createImageCondition_reportsAWriteFailureToTheCaptureMenu() {
-        val context = mockk<Context>()
-        val area = mockk<Rect>()
-        val bitmap = mockk<Bitmap>()
-        coEvery { mockEditionRepository.createImageCondition(eventDraft, context, area, bitmap) } throws IOException("write failed")
-        val latch = CountDownLatch(1)
-        var result: ScreenCondition.Image? = mockk()
-
-        viewModel.createImageCondition(eventDraft, context, area, bitmap) {
-            result = it
-            latch.countDown()
-        }
-
-        assertTrue("Completed callback not called within timeout", latch.await(1, TimeUnit.SECONDS))
-        assertNull(result)
-    }
-
-    @Test
-    fun stoppingTheCaptureCancelsThePendingSaveCallback() {
-        val started = CountDownLatch(1)
-        val cancelled = CountDownLatch(1)
-        val callback = CountDownLatch(1)
-        coEvery { mockEditionRepository.createImageCondition(eventDraft, any(), any(), any()) } coAnswers {
-            started.countDown()
+    fun stoppingTheCaptureCancelsThePendingSaveCallback() = runTest(main) {
+        var started = false
+        var stopped = false
+        coEvery { editionRepository.createImageCondition(draft, any(), any(), any()) } coAnswers {
+            started = true
             try {
                 awaitCancellation()
             } finally {
-                cancelled.countDown()
+                stopped = true
             }
         }
+        val callback = mockk<(ScreenCondition.Image?) -> Unit>(relaxed = true)
 
-        viewModel.createImageCondition(eventDraft, mockk(), mockk(), mockk()) { callback.countDown() }
-        assertTrue(started.await(1, TimeUnit.SECONDS))
+        viewModel.createImageCondition(draft, mockk(), mockk(), mockk(), callback)
+        runCurrent()
+        assertTrue(started)
         viewModel.cancelCapture()
+        runCurrent()
 
-        assertTrue(cancelled.await(1, TimeUnit.SECONDS))
-        assertEquals(1L, callback.count)
+        assertTrue(stopped)
+        verify(exactly = 0) { callback(any()) }
     }
 }

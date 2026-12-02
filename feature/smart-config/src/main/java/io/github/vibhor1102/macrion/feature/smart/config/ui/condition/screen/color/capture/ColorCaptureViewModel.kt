@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.co
 
 import android.graphics.Bitmap
 import android.graphics.PointF
-import android.util.Log
 import androidx.annotation.ColorInt
 import androidx.core.graphics.get
 import androidx.lifecycle.ViewModel
@@ -30,25 +29,20 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
-import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
+import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.captureForEditor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.color.extensions.toRgbaHexString
 import io.github.vibhor1102.macrion.core.ui.R
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 import javax.inject.Inject
-import kotlin.time.Duration.Companion.milliseconds
 
 class ColorCaptureViewModel @Inject constructor(
     @param:Dispatcher(Main) private val mainDispatcher: CoroutineDispatcher,
@@ -80,15 +74,7 @@ class ColorCaptureViewModel @Inject constructor(
         _uiState.value = capturingState()
 
         screenshotJob = viewModelScope.launch(mainDispatcher) {
-            // Wait for the toolbar to hide before acquiring a frame.
-            delay(200L.milliseconds)
-            val screenshot = try {
-                withContext(ioDispatcher) { displayRecorder.takeScreenshot() }
-            } catch (error: ScreenCaptureException) {
-                Log.w(TAG, "Could not capture a screenshot", error)
-                null
-            }
-            currentCoroutineContext().ensureActive()
+            val screenshot = displayRecorder.captureForEditor(ioDispatcher)
             if (screenshot == null) {
                 _uiState.value = screenshotSelectionState()
                 onCaptureFailed?.invoke()
@@ -171,5 +157,3 @@ class ColorCaptureViewModel @Inject constructor(
             position.y.toInt().coerceIn(0, height - 1),
         )
 }
-
-private const val TAG = "ColorCaptureViewModel"

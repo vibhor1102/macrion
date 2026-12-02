@@ -26,7 +26,9 @@ import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
-import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
+import io.github.vibhor1102.macrion.core.base.di.Dispatcher
+import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
+import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.captureForEditor
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
@@ -34,15 +36,13 @@ import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
-import kotlin.time.Duration.Companion.milliseconds
 
 class CaptureViewModel @Inject constructor(
+    @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
     private val displayRecorder: DisplayRecorder,
     private val smartProcessingRepository: SmartProcessingRepository,
     private val editionRepository: EditionRepository,
@@ -56,19 +56,9 @@ class CaptureViewModel @Inject constructor(
 
     fun takeScreenshot(resultCallback: (Bitmap?) -> Unit) {
         cancelScreenshot()
-        screenshotJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(200L.milliseconds)
-            val screenshot = try {
-                displayRecorder.takeScreenshot()
-            } catch (error: ScreenCaptureException) {
-                Log.w(TAG, "Could not capture a screenshot", error)
-                null
-            }
-
-            withContext(Dispatchers.Main) {
-                resultCallback(screenshot)
-                monitoredViewsManager.notifyClick(MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE)
-            }
+        screenshotJob = viewModelScope.launch {
+            resultCallback(displayRecorder.captureForEditor(ioDispatcher))
+            monitoredViewsManager.notifyClick(MonitoredViewType.SCREEN_CONDITION_CAPTURE_MENU_BUTTON_CAPTURE)
         }
     }
 
