@@ -129,14 +129,6 @@ interface IRepository {
     /** Read the related parts of a scenario from the same database transaction. */
     suspend fun getScenarioContent(scenarioId: Long): ScenarioContent?
 
-    /**
-     * Get the flow on th requested scenario.
-     *
-     * @param scenarioId the identifier of the scenario.
-     * @return the scenario.
-     */
-    fun getScenarioFlow(scenarioId: Long): Flow<Scenario?>
-
     fun observeScenarioName(scenarioId: Long): Flow<String?>
 
     suspend fun getKeepScreenOn(scenarioId: Long): Boolean

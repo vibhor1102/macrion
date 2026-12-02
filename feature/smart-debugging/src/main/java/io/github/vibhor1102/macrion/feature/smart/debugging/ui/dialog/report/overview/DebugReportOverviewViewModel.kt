@@ -26,7 +26,6 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.buildEventActivityReport
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.toScreenEventActivitySources
@@ -55,11 +54,11 @@ class DebugReportOverviewViewModel @Inject constructor(
         if (recording == null) return@flatMapLatest flowOf(null)
 
         combine(
-            smartRepository.getScenarioFlow(recording.overview.scenarioId),
+            smartRepository.observeScenarioName(recording.overview.scenarioId),
             smartRepository.getScreenEventsFlow(recording.overview.scenarioId),
             smartRepository.getTriggerEventsFlow(recording.overview.scenarioId),
-        ) { scenario, screenEvents, triggerEvents ->
-            OverviewReportData(recording.overview, scenario, screenEvents, triggerEvents, recording.occurrences)
+        ) { scenarioName, screenEvents, triggerEvents ->
+            OverviewReportData(recording.overview, scenarioName, screenEvents, triggerEvents, recording.occurrences)
         }
     }
 
@@ -73,7 +72,7 @@ class DebugReportOverviewViewModel @Inject constructor(
         )
 
     private fun OverviewReportData?.toUiState(): DebugReportOverviewUiState {
-        if (this == null || scenario == null) return DebugReportOverviewUiState.NotAvailable
+        if (this == null || scenarioName == null) return DebugReportOverviewUiState.NotAvailable
         val activity = buildEventActivityReport(
             screenEvents = screenEvents.toScreenEventActivitySources(),
             triggerEvents = triggerEvents.toTriggerEventActivitySources(),
@@ -84,7 +83,7 @@ class DebugReportOverviewViewModel @Inject constructor(
         return DebugReportOverviewUiState.Available(
             scenario = OverviewEntry(
                 titleRes = R.string.input_field_label_scenario_name,
-                value = scenario.name,
+                value = scenarioName,
             ),
             totalDuration = OverviewEntry(
                 titleRes = R.string.item_title_report_total_duration,
@@ -124,7 +123,7 @@ class DebugReportOverviewViewModel @Inject constructor(
 
 private data class OverviewReportData(
     val overview: DebugReportOverview,
-    val scenario: Scenario?,
+    val scenarioName: String?,
     val screenEvents: List<ScreenEvent>,
     val triggerEvents: List<TriggerEvent>,
     val occurrences: List<DebugReportEventOccurrence>,

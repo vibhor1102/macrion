@@ -24,7 +24,7 @@ import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventType
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
-import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
@@ -43,18 +43,8 @@ internal fun Scenario.toEntity() = ScenarioEntity(
     folders = folders.map { ScenarioFolderEntity(it.name, it.eventIndex) },
 )
 
-/** @return the scenario for this entity. */
-internal fun ScenarioWithEvents.toDomain(asDomain: Boolean = false) = Scenario(
-    id = Identifier(id = scenario.id, asTemporary = asDomain),
-    name = scenario.name,
-    detectionQuality = scenario.detectionQuality,
-    computeRate = scenario.computeRate,
-    randomize = scenario.randomize,
-    keepScreenOn = scenario.keepScreenOn,
-    folders = scenario.folders.map { ScenarioFolder(it.name, it.eventIndex) },
-    eventCount = events.size,
-    stats = stats.toDomain(),
-)
+internal fun ScenarioSummaryRow.toDomain(): Scenario =
+    scenario.toDomain().copy(eventCount = eventCount, stats = stats.toDomain())
 
 internal fun ScenarioOverviewRow.toDomain(): ScenarioOverview = ScenarioOverview(
     scenario = scenario.toDomain().copy(eventCount = events.size, stats = stats.toDomain()),

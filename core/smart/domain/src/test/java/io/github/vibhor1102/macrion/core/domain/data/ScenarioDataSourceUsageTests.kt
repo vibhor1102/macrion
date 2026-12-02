@@ -22,8 +22,10 @@ import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 
 import org.junit.After
@@ -112,6 +114,31 @@ class ScenarioDataSourceUsageTests {
             events.deleteEvents(listOf(saved))
             assertFalse(availability.first())
         }
+    }
+
+    @Test
+    fun scenarioSummariesTrackEventInsertsAndDeletes() = runTest {
+        val counts = Channel<Int>(Channel.UNLIMITED)
+        backgroundScope.launch {
+            dataSource.scenarios().collect { summaries -> counts.send(summaries.single().eventCount) }
+        }
+        assertEquals(0, counts.receive())
+
+        val event = EventEntity(
+            id = DATABASE_ID_INSERTION,
+            scenarioId = scenarioId,
+            name = "Screen event",
+            conditionOperator = 0,
+            priority = 0,
+            type = EventType.IMAGE_EVENT,
+        )
+        val events = database.eventDao()
+        val saved = event.copy(id = events.addEvents(listOf(event)).single())
+        assertEquals(1, counts.receive())
+        assertEquals(1, dataSource.getScenario(scenarioId)?.eventCount)
+
+        events.deleteEvents(listOf(saved))
+        assertEquals(0, counts.receive())
     }
 
     @Test

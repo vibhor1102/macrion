@@ -31,7 +31,7 @@ import kotlinx.serialization.Serializable
 /**
  * Entity defining a scenario of events.
  *
- * A scenario has a relation "one to many" with [EventEntity], which is represented by [ScenarioWithEvents].
+ * A scenario can contain multiple [EventEntity] records.
  *
  * @param id the unique identifier for a scenario.
  * @param name the name of the scenario.
@@ -56,29 +56,6 @@ data class ScenarioEntity(
     @ColumnInfo(name = "folders", defaultValue = "'[]'")
     val folders: List<ScenarioFolderEntity> = emptyList(),
 ) : EntityWithId
-
-/**
- * Entity embedding a scenario and its events.
- *
- * Automatically do the junction between event_table and scenario_table, and provide this representation of the one to
- * many relation between scenario and events entity.
- *
- * @param scenario the scenario entity.
- * @param events the list of event entity for this scenario.
- */
-data class ScenarioWithEvents(
-    @Embedded val scenario: ScenarioEntity,
-    @Relation(
-        parentColumn = "id",
-        entityColumn = "scenario_id"
-    )
-    val events: List<EventEntity>,
-    @Relation(
-        parentColumn = "id",
-        entityColumn = "scenario_id"
-    )
-    val stats: ScenarioStatsEntity?,
-)
 
 /**
  * Entity embedding all entities for a scenario.

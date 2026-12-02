@@ -22,7 +22,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
-import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
 import io.github.vibhor1102.macrion.core.domain.model.event.EventTestsData
 
 import org.junit.Assert.assertEquals
@@ -44,10 +44,10 @@ class ScenarioMapperTests {
     }
 
     @Test
-    fun toDomain_from_ScenarioWithEvents() {
-        val scenarioWithEvents = ScenarioWithEvents(
+    fun toDomain_from_ScenarioSummaryRow() {
+        val summary = ScenarioSummaryRow(
             ScenarioTestsData.getNewScenarioEntity(),
-            listOf(EventTestsData.getNewTriggerEventEntity(scenarioId = ScenarioTestsData.SCENARIO_ID)),
+            eventCount = 1,
             stats = null,
         ).toDomain()
         val expectedScenario = ScenarioTestsData.getNewScenario(
@@ -57,7 +57,7 @@ class ScenarioMapperTests {
             stats = ScenarioTestsData.defaultStats(),
         )
 
-        assertEquals(expectedScenario, scenarioWithEvents)
+        assertEquals(expectedScenario, summary)
     }
 
     @Test
@@ -82,7 +82,7 @@ class ScenarioMapperTests {
         val folders = listOf(ScenarioFolder("Before", 0), ScenarioFolder("Empty", 1), ScenarioFolder("After", 1))
         val original = ScenarioTestsData.getNewScenario().copy(folders = folders)
         val entity = original.toEntity()
-        assertEquals(folders, ScenarioWithEvents(entity, emptyList(), null).toDomain().folders)
+        assertEquals(folders, ScenarioSummaryRow(entity, eventCount = 0, stats = null).toDomain().folders)
         assertEquals(folders, CompleteScenario(entity, emptyList(), emptyList()).toDomain(cleanIds = true).first.folders)
     }
 

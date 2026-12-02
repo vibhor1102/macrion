@@ -31,7 +31,7 @@ import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
-import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
 
 import kotlinx.coroutines.flow.Flow
 
@@ -39,36 +39,17 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ScenarioDao {
 
-    /**
-     * Get all events scenario and their events.
-     *
-     * @return the live data on the list of scenarios.
-     */
     @Transaction
-    @Query("SELECT * FROM scenario_table ORDER BY name ASC")
-    fun getScenariosWithEvents(): Flow<List<ScenarioWithEvents>>
+    @Query("$SELECT_SCENARIO_SUMMARY ORDER BY scenario.name ASC")
+    fun getScenarioSummaries(): Flow<List<ScenarioSummaryRow>>
 
     @Transaction
     @Query("SELECT * FROM scenario_table ORDER BY name ASC")
     fun getScenarioOverviews(): Flow<List<ScenarioOverviewRow>>
 
-    /**
-     * Get a scenario
-     *
-     * @return the scenario.
-     */
     @Transaction
-    @Query("SELECT * FROM scenario_table WHERE id=:scenarioId ORDER BY name ASC")
-    suspend fun getScenario(scenarioId: Long): ScenarioWithEvents?
-
-    /**
-     * Get a scenario
-     *
-     * @return the scenario.
-     */
-    @Transaction
-    @Query("SELECT * FROM scenario_table WHERE id=:scenarioId ORDER BY name ASC")
-    fun getScenarioFlow(scenarioId: Long): Flow<ScenarioWithEvents?>
+    @Query("$SELECT_SCENARIO_SUMMARY WHERE scenario.id = :scenarioId")
+    suspend fun getScenario(scenarioId: Long): ScenarioSummaryRow?
 
     @Query("SELECT name FROM scenario_table WHERE id=:scenarioId")
     fun observeScenarioName(scenarioId: Long): Flow<String?>
@@ -171,3 +152,9 @@ interface ScenarioDao {
     @Update
     suspend fun updateScenarioStats(stats: ScenarioStatsEntity)
 }
+
+private const val SELECT_SCENARIO_SUMMARY = """
+    SELECT scenario.*,
+        (SELECT COUNT(*) FROM event_table WHERE scenario_id = scenario.id) AS event_count
+    FROM scenario_table AS scenario
+"""

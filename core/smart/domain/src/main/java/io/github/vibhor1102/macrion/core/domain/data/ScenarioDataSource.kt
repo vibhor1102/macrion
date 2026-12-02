@@ -31,7 +31,7 @@ import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
-import io.github.vibhor1102.macrion.core.database.entity.ScenarioWithEvents
+import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
@@ -60,8 +60,8 @@ internal class ScenarioDataSource @Inject constructor(
     private val database: ClickDatabase,
 ) {
 
-    fun scenarios(): Flow<List<ScenarioWithEvents>> =
-        database.scenarioDao().getScenariosWithEvents()
+    fun scenarios(): Flow<List<ScenarioSummaryRow>> =
+        database.scenarioDao().getScenarioSummaries()
 
     fun scenarioOverviews(): Flow<List<ScenarioOverviewRow>> =
         database.scenarioDao().getScenarioOverviews()
@@ -88,7 +88,7 @@ internal class ScenarioDataSource @Inject constructor(
         database.actionDao().getActionsCount()
 
 
-    suspend fun getScenario(scenarioId: Long): ScenarioWithEvents? =
+    suspend fun getScenario(scenarioId: Long): ScenarioSummaryRow? =
         database.scenarioDao().getScenario(scenarioId)
 
     suspend fun getScenarioContent(scenarioId: Long): ScenarioContent? = database.withTransaction {
@@ -103,9 +103,6 @@ internal class ScenarioDataSource @Inject constructor(
 
     suspend fun getCompleteScenario(scenarioId: Long): CompleteScenario? =
         database.scenarioDao().getCompleteScenario(scenarioId)
-
-    fun getScenarioFlow(scenarioId: Long): Flow<ScenarioWithEvents?> =
-        database.scenarioDao().getScenarioFlow(scenarioId)
 
     fun observeScenarioName(scenarioId: Long): Flow<String?> =
         database.scenarioDao().observeScenarioName(scenarioId)

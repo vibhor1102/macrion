@@ -51,15 +51,13 @@ class DebugReportTimelineViewModel @Inject constructor(
         .flatMapLatest { recording ->
             if (recording == null) return@flatMapLatest flowOf(DebugReportTimelineUiState.NotAvailable)
             val scenarioId = recording.overview.scenarioId
-            if (smartRepository.getScenario(scenarioId) == null) {
-                return@flatMapLatest flowOf(DebugReportTimelineUiState.NotAvailable)
-            }
-
             combine(
+                smartRepository.observeScenarioName(scenarioId),
                 smartRepository.getScreenEventsFlow(scenarioId),
                 smartRepository.getTriggerEventsFlow(scenarioId),
                 filters,
-            ) { screenEvents, triggerEvents, userFilters ->
+            ) { scenarioName, screenEvents, triggerEvents, userFilters ->
+                if (scenarioName == null) return@combine DebugReportTimelineUiState.NotAvailable
                 recording.occurrences.toTimelineUiState(context, screenEvents, triggerEvents, userFilters)
             }
         }

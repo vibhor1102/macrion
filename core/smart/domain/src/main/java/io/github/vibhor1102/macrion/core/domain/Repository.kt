@@ -112,9 +112,6 @@ internal class Repository @Inject internal constructor(
     override suspend fun getScenarioContent(scenarioId: Long): ScenarioContent? =
         dataSource.getScenarioContent(scenarioId)
 
-    override fun getScenarioFlow(scenarioId: Long): Flow<Scenario?> =
-        dataSource.getScenarioFlow(scenarioId).map { it?.toDomain() }
-
     override fun observeScenarioName(scenarioId: Long): Flow<String?> =
         dataSource.observeScenarioName(scenarioId)
 

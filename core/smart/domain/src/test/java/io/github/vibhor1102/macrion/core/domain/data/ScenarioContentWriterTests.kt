@@ -145,7 +145,7 @@ class ScenarioContentWriterTests {
             )
 
             assertNull(dataSource.copyScenario(sourceId, "Rejected copy"))
-            assertEquals(sourceId, database.scenarioDao().getScenariosWithEvents().first().single().scenario.id)
+            assertEquals(sourceId, database.scenarioDao().getScenarioSummaries().first().single().scenario.id)
         } finally {
             database.close()
         }
@@ -167,7 +167,7 @@ class ScenarioContentWriterTests {
             )
 
             assertNull(dataSource.copyScenario(sourceId, "Incomplete copy"))
-            assertEquals(sourceId, database.scenarioDao().getScenariosWithEvents().first().single().scenario.id)
+            assertEquals(sourceId, database.scenarioDao().getScenarioSummaries().first().single().scenario.id)
             assertEquals(1, dataSource.getScenarioContent(sourceId)?.screenEvents?.single()?.actions?.size)
         } finally {
             database.close()
