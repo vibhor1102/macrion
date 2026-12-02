@@ -42,6 +42,8 @@ The Tasker launch receiver gives each request an ID. The execution Activity can 
 
 The Tasker execution Activity cancels scenario lookup when it closes. After rotation, the new Activity reconnects to the open permission prompt. Its retained view model dispatches screen-sharing consent once and holds the service startup job until the Activity can finish. [Tasker execution Activity](../../feature/external-launch/src/main/java/io/github/vibhor1102/macrion/feature/externallaunch/localeplugin/ui/LocalePluginExecutionActivity.kt)
 
+If Tasker requests a Smart scenario while capture is already active, the local service waits for detection to pause while holding the same transition lock as Play. The receiver can request new consent if the switch fails and the request is still current. [Smart scenario switcher](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/localservice/SmartScenarioSwitcher.kt)
+
 A Smart scenario switch keeps the existing screen projection. The switch and playback share a transition lock. A switch remembers its service session before waiting for that lock and checks the session again after loading the target from Room. [Smart scenario switcher](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/localservice/SmartScenarioSwitcher.kt)
 
 ## Overlays and editors

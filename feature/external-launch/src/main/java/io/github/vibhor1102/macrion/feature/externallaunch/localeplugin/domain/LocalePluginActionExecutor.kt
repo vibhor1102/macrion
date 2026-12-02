@@ -69,19 +69,8 @@ internal class LocalePluginActionExecutor @Inject constructor(
     ): Job? =
         externalLaunchRepository.replaceSmartScenario(resultCode, data, action.scenario, autoStart = autoRun)
 
-    fun launchSmartWithCurrentProjection(action: ResolvedLocalePluginAction.LaunchSmart): Boolean {
-        if (!externalLaunchRepository.isSmartScreenRecordActive()) return false
-
-        val currentScenarioId = externalLaunchRepository.getSmartScenarioId()
-        if (currentScenarioId == action.scenario.id.databaseId &&
-            externalLaunchRepository.isAccessibilityServiceStarted()
-        ) {
-            return true
-        }
-
+    suspend fun launchSmartWithCurrentProjection(action: ResolvedLocalePluginAction.LaunchSmart): Boolean =
         externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(action.scenario)
-        return true
-    }
 }
 
 internal sealed interface ResolvedLocalePluginAction {

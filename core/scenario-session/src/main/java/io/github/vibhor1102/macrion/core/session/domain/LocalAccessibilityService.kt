@@ -32,7 +32,9 @@ interface LocalAccessibilityService {
     fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Boolean
     fun replaceDumbScenario(dumbScenario: DumbScenario)
     fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job?
-    fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario)
+
+    /** Returns true once this session has the requested scenario loaded with its existing capture grant. */
+    suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean
     fun runCurrentScenario()
     fun stopScenario()
     fun shutdownForAccessibilityLoss()

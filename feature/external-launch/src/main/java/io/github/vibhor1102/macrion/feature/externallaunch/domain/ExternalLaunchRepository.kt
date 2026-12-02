@@ -89,12 +89,6 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun isScenarioConfigurationOpen(): Boolean =
         actionHandler?.isScenarioConfigurationOpen() ?: false
 
-    internal fun isSmartScreenRecordActive(): Boolean =
-        actionHandler?.isSmartScreenRecordActive() ?: false
-
-    internal fun getSmartScenarioId(): Long? =
-        actionHandler?.getSmartScenarioId()
-
     internal fun getDumbScenarioId(): Long? =
         actionHandler?.getDumbScenarioId()
 
@@ -113,8 +107,8 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job? =
         actionHandler?.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)
 
-    internal fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario) =
-        actionHandler?.replaceSmartScenarioWithCurrentProjection(scenario)
+    internal suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean =
+        actionHandler?.replaceSmartScenarioWithCurrentProjection(scenario) ?: false
 
     internal fun runCurrentScenario() =
         actionHandler?.runCurrentScenario()

@@ -35,6 +35,7 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
+import io.github.vibhor1102.macrion.core.processing.domain.model.ScenarioSwitchResult
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.isRequestingNotificationPermission
@@ -51,9 +52,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
@@ -332,17 +336,29 @@ class LocalService(
         }
     }
 
-    override fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario) {
+    override suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean {
         val sessionId = state.sessionId
-        serviceScope.launch {
+        val request = serviceScope.async {
             scenarioChangeMutex.withLock {
-                if (state.sessionId != sessionId || !isSmartScreenRecordActive()) return@withLock
-                smartProcessingRepository.stopDetection()
-                smartScenarioSwitcher.switchTo(scenario)
-                if (state.sessionId == sessionId && overlayManager.isStackHidden.value) {
+                if (state.sessionId != sessionId || !isSmartScreenRecordActive()) return@withLock false
+                if (smartProcessingRepository.scenarioId.value == scenario.id) return@withLock true
+
+                cancelSmartPlaybackStart()
+                val outcome = smartScenarioSwitcher.switchTo(scenario, pauseDetection = ::pauseForScenarioSwitch)
+                val handled = outcome == ScenarioSwitchResult.Success || outcome == ScenarioSwitchResult.CurrentScenario
+                if (handled && state.sessionId == sessionId && overlayManager.isStackHidden.value) {
                     overlayManager.restoreVisibility()
                 }
+                handled
             }
+        }
+        return try {
+            request.await()
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            false
+        } finally {
+            request.cancel()
         }
     }
 
@@ -542,14 +558,7 @@ class LocalService(
             }
 
             cancelSmartPlaybackStart()
-            if (smartProcessingRepository.isDetectionActive()) smartProcessingRepository.stopDetection()
-
-            val pausedState = withTimeoutOrNull(SCENARIO_SWITCHER_PAUSE_TIMEOUT_MS) {
-                smartProcessingRepository.detectionPhase.first { phase ->
-                    phase == DetectionPhase.RECORDING || phase == DetectionPhase.INACTIVE || phase == DetectionPhase.ERROR
-                }
-            }
-            if (pausedState != DetectionPhase.RECORDING) return@launch
+            if (!pauseForScenarioSwitch()) return@launch
             if (state.sessionId != sessionId || !state.isSmartLoaded ||
                 smartProcessingRepository.scenarioId.value == null
             ) return@launch
@@ -562,6 +571,16 @@ class LocalService(
                 }
             }
         }
+    }
+
+    private suspend fun pauseForScenarioSwitch(): Boolean {
+        if (smartProcessingRepository.isDetectionActive()) smartProcessingRepository.stopDetection()
+        val settledPhase = withTimeoutOrNull(SCENARIO_SWITCHER_PAUSE_TIMEOUT_MS) {
+            smartProcessingRepository.detectionPhase.first { phase ->
+                phase == DetectionPhase.RECORDING || phase == DetectionPhase.INACTIVE || phase == DetectionPhase.ERROR
+            }
+        }
+        return settledPhase == DetectionPhase.RECORDING
     }
 
     private fun openScenarioSwitcher() {

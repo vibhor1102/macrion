@@ -43,6 +43,7 @@ import kotlinx.coroutines.test.runTest
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -53,6 +54,7 @@ class SmartScenarioSwitcherTest {
     private lateinit var processingRepository: TestProcessingRepository
     private lateinit var scenarioRepository: TestScenarioRepository
     private lateinit var switcher: SmartScenarioSwitcher
+    private lateinit var transitionMutex: Mutex
     private var serviceAvailable = true
     private var serviceSessionId = 1L
     private val changedScenarios = mutableListOf<Scenario>()
@@ -67,11 +69,12 @@ class SmartScenarioSwitcherTest {
         processingRepository = TestProcessingRepository(currentScenarioId)
         scenarioRepository = TestScenarioRepository(listOf(targetScenario))
 
+        transitionMutex = Mutex()
         switcher = SmartScenarioSwitcher(
             smartProcessingRepository = processingRepository,
             smartRepository = scenarioRepository,
             activeSmartSessionId = { serviceSessionId.takeIf { serviceAvailable } },
-            scenarioTransitionMutex = Mutex(),
+            scenarioTransitionMutex = transitionMutex,
             onScenarioChanged = { onScenarioChanged(it) },
         )
     }
@@ -84,6 +87,33 @@ class SmartScenarioSwitcherTest {
         assertEquals(listOf(targetScenario), changedScenarios)
         assertEquals(0, processingRepository.stopScreenRecordCalls)
         assertEquals(0, processingRepository.startScreenRecordCalls)
+    }
+
+    @Test
+    fun `a switch requested during detection waits for the pause while holding the transition lock`() = runTest {
+        processingRepository.detectionStateValue.value = DetectionState.DETECTING
+        val paused = CompletableDeferred<Boolean>()
+        val request = async { switcher.switchTo(targetScenario) { paused.await() } }
+        runCurrent()
+
+        assertTrue(transitionMutex.isLocked)
+        assertFalse(request.isCompleted)
+        assertEquals(currentScenarioId, processingRepository.scenarioId.value)
+
+        processingRepository.detectionStateValue.value = DetectionState.RECORDING
+        paused.complete(true)
+        assertEquals(ScenarioSwitchResult.Success, request.await())
+        assertEquals(targetScenario.id, processingRepository.scenarioId.value)
+        assertFalse(transitionMutex.isLocked)
+    }
+
+    @Test
+    fun `a failed pause does not install the target`() = runTest {
+        val outcome = switcher.switchTo(targetScenario) { false }
+
+        assertEquals(ScenarioSwitchResult.InvalidProcessingState, outcome)
+        assertEquals(currentScenarioId, processingRepository.scenarioId.value)
+        assertEquals(emptyList<Identifier>(), processingRepository.markedAsUsed)
     }
 
     @Test

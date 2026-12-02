@@ -16,12 +16,14 @@ import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -94,37 +96,20 @@ class LocalePluginActionExecutorTest {
     }
 
     @Test
-    fun `smart launch reuses active projection`() = runTest {
+    fun `smart launch reports success when the live session handles the switch`() = runTest {
         val scenario = scenario(42L)
-        every { externalLaunchRepository.isSmartScreenRecordActive() } returns true
-        every { externalLaunchRepository.getSmartScenarioId() } returns 7L
-
-        val action = ResolvedLocalePluginAction.LaunchSmart(scenario)
-
-        assertTrue(executor.launchSmartWithCurrentProjection(action))
-        verify(exactly = 1) { externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(scenario) }
-    }
-
-    @Test
-    fun `smart launch leaves the already active scenario untouched`() = runTest {
-        val scenario = scenario(42L)
-        every { externalLaunchRepository.isSmartScreenRecordActive() } returns true
-        every { externalLaunchRepository.getSmartScenarioId() } returns 42L
-        every { externalLaunchRepository.isAccessibilityServiceStarted() } returns true
+        coEvery { externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(scenario) } returns true
 
         assertTrue(executor.launchSmartWithCurrentProjection(ResolvedLocalePluginAction.LaunchSmart(scenario)))
-        verify(exactly = 0) { externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(any()) }
+        coVerify(exactly = 1) { externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(scenario) }
     }
 
     @Test
-    fun `smart launch does not reuse missing projection`() = runTest {
+    fun `declined reuse lets the receiver request fresh consent`() = runTest {
         val scenario = scenario(42L)
-        every { externalLaunchRepository.isSmartScreenRecordActive() } returns false
+        coEvery { externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(scenario) } returns false
 
-        val action = ResolvedLocalePluginAction.LaunchSmart(scenario)
-
-        assertNull(executor.launchSmartWithCurrentProjection(action).takeIf { it })
-        verify(exactly = 0) { externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(any()) }
+        assertFalse(executor.launchSmartWithCurrentProjection(ResolvedLocalePluginAction.LaunchSmart(scenario)))
     }
 
     @Test

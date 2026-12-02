@@ -117,7 +117,12 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
                 if (deferForOpenScenarioConfiguration(configurationJson, action.scenario.name, requestId)) {
                     return
                 }
-                if (executor.launchSmartWithCurrentProjection(action)) {
+                val switched = executor.launchSmartWithCurrentProjection(action)
+                if (!directLaunchTracker.isLatest(requestId)) {
+                    directLaunchTracker.abandon(requestId)
+                    return
+                }
+                if (switched) {
                     directLaunchTracker.abandon(requestId)
                     if (directLaunchTracker.isLatest(requestId)) notifications.cancelLaunchFallback()
                     return

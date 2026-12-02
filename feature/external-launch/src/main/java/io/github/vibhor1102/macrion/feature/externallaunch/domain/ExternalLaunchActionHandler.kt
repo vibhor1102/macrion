@@ -28,14 +28,13 @@ interface ExternalLaunchActionHandler {
     fun isOverlayVisible(): Boolean
     fun isOverlayHidden(): Boolean
     fun isScenarioConfigurationOpen(): Boolean
-    fun isSmartScreenRecordActive(): Boolean
     fun getSmartScenarioId(): Long?
     fun getDumbScenarioId(): Long?
     fun launchDumbScenario(dumbScenario: DumbScenario)
     fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario)
     fun replaceDumbScenario(dumbScenario: DumbScenario)
     fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job?
-    fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario)
+    suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean
     fun runCurrentScenario()
     fun stop()
 }

@@ -23,8 +23,6 @@ internal class LocalServiceExternalActions(
     override fun isOverlayHidden(): Boolean = overlayManager.isOverlayStackHidden()
     override fun isScenarioConfigurationOpen(): Boolean =
         overlayManager.hasOverlayAboveRoot()
-    override fun isSmartScreenRecordActive(): Boolean =
-        localServiceConnection.getLocalService()?.isSmartScreenRecordActive() ?: false
     override fun getSmartScenarioId(): Long? =
         localServiceConnection.getLocalService()?.getSmartScenarioId()
     override fun getDumbScenarioId(): Long? =
@@ -40,9 +38,8 @@ internal class LocalServiceExternalActions(
     }
     override fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean) =
         localServiceConnection.getLocalService()?.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)
-    override fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario) {
-        localServiceConnection.getLocalService()?.replaceSmartScenarioWithCurrentProjection(scenario)
-    }
+    override suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean =
+        localServiceConnection.getLocalService()?.replaceSmartScenarioWithCurrentProjection(scenario) ?: false
     override fun runCurrentScenario() {
         localServiceConnection.getLocalService()?.runCurrentScenario()
     }

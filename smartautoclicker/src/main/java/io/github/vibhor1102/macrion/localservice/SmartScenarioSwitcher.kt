@@ -30,14 +30,22 @@ internal class SmartScenarioSwitcher(
     private val onScenarioChanged: (Scenario) -> Unit,
 ) {
 
-    suspend fun switchTo(scenario: Scenario): ScenarioSwitchResult {
+    suspend fun switchTo(
+        scenario: Scenario,
+        pauseDetection: (suspend () -> Boolean)? = null,
+    ): ScenarioSwitchResult {
         val switchingSessionId = activeSmartSessionId() ?: return ScenarioSwitchResult.ServiceUnavailable
 
         return scenarioTransitionMutex.withLock transitionLock@{
             if (activeSmartSessionId() != switchingSessionId) {
                 return@transitionLock ScenarioSwitchResult.ServiceUnavailable
             }
+            val isPaused = pauseDetection?.invoke() ?: true
+            if (activeSmartSessionId() != switchingSessionId) {
+                return@transitionLock ScenarioSwitchResult.ServiceUnavailable
+            }
             validatePausedRecordingState()?.let { return@transitionLock it }
+            if (!isPaused) return@transitionLock ScenarioSwitchResult.InvalidProcessingState
 
             val currentScenarioId = smartProcessingRepository.scenarioId.value
                 ?: return@transitionLock ScenarioSwitchResult.InvalidProcessingState
