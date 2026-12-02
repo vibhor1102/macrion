@@ -45,6 +45,31 @@ class CombinedActionEditingTest {
         assertEquals(original, editor.editedItem.value)
     }
 
+    @Test fun aStaleGroupCannotReplaceTheCurrentlyEditedAction() {
+        val original = split()
+        val other = swipe(10)
+        val editor = editor(listOf(original, other))
+        editor.startItemEdition(other)
+
+        assertNull(editor.startSubActionEdition(original, 0))
+        assertEquals(other, editor.editedItem.value)
+    }
+
+    @Test fun openingAStrokeAfterReorderStillUsesTheStrokeThatWasSelected() {
+        val original = split()
+        val editor = editor(listOf(original))
+        editor.startItemEdition(original)
+        val reordered = original.copy(subActions = original.subActions.reversed())
+        editor.updateEditedItem(reordered)
+
+        assertEquals(original.subActions.first(), editor.startSubActionEdition(original, 0))
+        val editedStroke = original.subActions.first().copyBase(name = "Changed stroke")
+        editor.updateEditedItem(editedStroke)
+        editor.upsertEditedItem()
+
+        assertEquals(reordered.copy(subActions = listOf(reordered.subActions.first(), editedStroke)), editor.editedItem.value)
+    }
+
     @Test fun deletingOneOfTwoChildrenDoesNotDeleteParent() {
         val original = split()
         val editor = editor(listOf(original))

@@ -141,7 +141,7 @@ class ActionCopyViewModel @Inject constructor(
 
     fun saveCopyActions(actionCopies: List<Action>) {
         actionCopies.forEach { action ->
-            editionRepository.startActionEdition(action)
+            if (!editionRepository.startActionEdition(action)) return@forEach
             editionRepository.updateEditedAction(action)
             editionRepository.upsertEditedAction()
         }

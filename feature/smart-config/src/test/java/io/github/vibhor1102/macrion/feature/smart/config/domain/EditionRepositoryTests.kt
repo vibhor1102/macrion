@@ -165,6 +165,27 @@ class EditionRepositoryTests {
     }
 
     @Test
+    fun anActionCannotOpenUnderAnEventThatDoesNotOwnIt() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+        }
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
+        assertTrue(edition.startEdition(3))
+        val first = edition.editedItemsBuilder.createNewImageEvent(context)
+        edition.startEventEdition(first)
+        val staleAction = edition.editedItemsBuilder.createNewPause(context)
+        val second = edition.editedItemsBuilder.createNewImageEvent(context)
+        edition.startEventEdition(second)
+        val activeAction = edition.editedItemsBuilder.createNewPause(context)
+        assertTrue(edition.startActionEdition(activeAction))
+
+        assertFalse(edition.startActionEdition(staleAction))
+        assertEquals(activeAction, edition.editionState.getEditedAction<Pause>())
+    }
+
+    @Test
     fun copyWaitsForImageDeletionAndDoesNotBuildWithAMissingFile() = runTest {
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)
         val repository = mockk<IRepository> {

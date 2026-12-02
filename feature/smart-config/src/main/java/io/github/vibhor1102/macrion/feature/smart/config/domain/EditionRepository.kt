@@ -291,9 +291,13 @@ class EditionRepository @Inject constructor(
 
     // --- ACTION
 
-    fun startActionEdition(action: Action) =
-        scenarioEditor.currentEventEditor.value?.actionsEditor?.startItemEdition(action)
-    fun startSubActionEdition(parent: SplitAction, subIndex: Int) =
+    fun startActionEdition(action: Action): Boolean {
+        val editor = scenarioEditor.currentEventEditor.value ?: return false
+        if (editor.editedItem.value?.id != action.eventId) return false
+        editor.actionsEditor.startItemEdition(action)
+        return true
+    }
+    fun startSubActionEdition(parent: SplitAction, subIndex: Int): Action? =
         scenarioEditor.currentEventEditor.value?.actionsEditor?.startSubActionEdition(parent, subIndex)
     fun updateEditedAction(action: Action) =
         scenarioEditor.currentEventEditor.value?.actionsEditor?.updateEditedItem(action)

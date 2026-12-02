@@ -59,8 +59,8 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.split.SplitAc
 internal interface ActionConfigurator {
     fun getActionTypeChoices(): List<ActionTypeChoice>
     fun createAction(context: Context, choice: ActionTypeChoice): Action
-    fun startActionEdition(action: Action)
-    fun startSubActionEdition(parent: SplitAction, subIndex: Int)
+    fun startActionEdition(action: Action): Boolean
+    fun startSubActionEdition(parent: SplitAction, subIndex: Int): Action?
     fun upsertEditedAction()
     fun removeEditedAction()
     fun dismissEditedAction()
@@ -113,8 +113,7 @@ internal fun BaseOverlay.showSubActionConfigDialog(
     parent: SplitAction,
     subIndex: Int,
 ) {
-    val subAction = parent.subActions.getOrNull(subIndex) ?: return
-    configurator.startSubActionEdition(parent, subIndex)
+    val subAction = configurator.startSubActionEdition(parent, subIndex) ?: return
 
     val actionConfigDialogListener = object : OnActionConfigCompleteListener {
         override fun onConfirmClicked() { configurator.upsertEditedAction() }
@@ -152,7 +151,7 @@ internal fun BaseOverlay.showActionConfigDialog(
     configurator: ActionConfigurator,
     action: Action,
 ) {
-    configurator.startActionEdition(action)
+    if (!configurator.startActionEdition(action)) return
 
     val combinationOptions = if (configurator.isExistingTopLevelAction(action) &&
         (action is Click || action is Swipe || action is SplitAction)

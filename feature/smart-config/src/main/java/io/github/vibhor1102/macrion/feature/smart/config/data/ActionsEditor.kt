@@ -39,9 +39,7 @@ internal class ActionsEditor<Parent>(
     withPriority = { action, index -> if (action.priority == index) action else action.copyBase(priority = index) },
 ) {
 
-    private var parentSplitAction: SplitAction? = null
-    private var editedSubActionIndex: Int = -1
-    private var parentReference: Action? = null
+    private var subActionEdition: SubActionEdition? = null
     private var pendingCombination: PendingCombination? = null
 
     val intentExtraEditor: ListEditor<IntentExtra<out Any>, Action> = ListEditor(
@@ -50,13 +48,19 @@ internal class ActionsEditor<Parent>(
         parentItem = editedItem,
     )
 
-    fun startSubActionEdition(parent: SplitAction, subIndex: Int) {
-        val currentParent = (editedItem.value as? SplitAction)?.takeIf { it.id == parent.id } ?: parent
-        val subAction = currentParent.subActions.getOrNull(subIndex) ?: return
-        parentReference = referenceEditedItem.value?.takeIf { it.id == parent.id } ?: parent
-        parentSplitAction = currentParent
-        editedSubActionIndex = subIndex
+    fun startSubActionEdition(parent: SplitAction, subIndex: Int): Action? {
+        if (subActionEdition != null) return null
+        val currentParent = editedItem.value as? SplitAction ?: return null
+        if (currentParent.id != parent.id || currentParent.eventId != parent.eventId) return null
+        val childId = parent.subActions.getOrNull(subIndex)?.id ?: return null
+        val currentIndex = if (currentParent.subActions.getOrNull(subIndex)?.id == childId) subIndex
+            else currentParent.subActions.indexOfFirst { it.id == childId }
+        val subAction = currentParent.subActions.getOrNull(currentIndex) ?: return null
+        if (subAction is SplitAction) return null
+        val reference = referenceEditedItem.value ?: return null
+        subActionEdition = SubActionEdition(currentParent, reference, currentIndex)
         restoreItemEdition(subAction, subAction)
+        return subAction
     }
 
     override fun startItemEdition(item: Action) {
@@ -67,9 +71,7 @@ internal class ActionsEditor<Parent>(
 
     private fun startTopLevelEdition(item: Action, combination: PendingCombination? = null) {
         pendingCombination = combination
-        parentSplitAction = null
-        parentReference = null
-        editedSubActionIndex = -1
+        subActionEdition = null
         intentExtraEditor.stopEdition()
         super.startItemEdition(item)
         (editedItem.value as? Intent)?.let { intent ->
@@ -77,24 +79,19 @@ internal class ActionsEditor<Parent>(
         }
     }
 
-    private fun returnToParent(parent: SplitAction) {
-        val reference = parentReference ?: parent
-        parentSplitAction = null
-        parentReference = null
-        editedSubActionIndex = -1
-        restoreItemEdition(reference, parent)
+    private fun returnToParent(edition: SubActionEdition, parent: SplitAction = edition.parent) {
+        subActionEdition = null
+        restoreItemEdition(edition.reference, parent)
     }
 
     override fun stopEdition() {
-        parentSplitAction = null
-        parentReference = null
-        editedSubActionIndex = -1
+        subActionEdition = null
         pendingCombination = null
         super.stopEdition()
     }
 
     override fun stopItemEdition() {
-        parentSplitAction?.let {
+        subActionEdition?.let {
             returnToParent(it)
             return
         }
@@ -110,11 +107,12 @@ internal class ActionsEditor<Parent>(
     }
 
     override fun upsertEditedItem() {
-        parentSplitAction?.let { parent ->
+        subActionEdition?.let { edition ->
+            val parent = edition.parent
             val child = editedItem.value ?: return
             val children = parent.subActions.toMutableList()
-            children[editedSubActionIndex] = child
-            returnToParent(parent.copy(subActions = children))
+            children[edition.childIndex] = child
+            returnToParent(edition, parent.copy(subActions = children))
             return
         }
         val combination = pendingCombination
@@ -132,13 +130,14 @@ internal class ActionsEditor<Parent>(
     }
 
     override fun deleteEditedItem() {
-        parentSplitAction?.let { parent ->
+        subActionEdition?.let { edition ->
+            val parent = edition.parent
             // A child editor must never delete the whole gesture.
             val children = if (parent.subActions.size > 2) {
-                parent.subActions.filterIndexed { index, _ -> index != editedSubActionIndex }
+                parent.subActions.filterIndexed { index, _ -> index != edition.childIndex }
                     .mapIndexed { index, action -> action.copyBase(priority = index) }
             } else parent.subActions
-            returnToParent(parent.copy(subActions = children))
+            returnToParent(edition, parent.copy(subActions = children))
             return
         }
         if (pendingCombination != null) {
@@ -232,7 +231,7 @@ internal class ActionsEditor<Parent>(
     }
 
     override fun buildAllItemList(editedList: List<Action>?, editedItem: Action?): List<Action> {
-        val draft = parentSplitAction ?: editedItem
+        val draft = subActionEdition?.parent ?: editedItem
         val combination = pendingCombination
         if (combination != null && draft != null) {
             val source = editedList.orEmpty()
@@ -262,6 +261,8 @@ internal class ActionsEditor<Parent>(
 
         updateEditedItem(action.copy(extras = extras))
     }
+
+    private data class SubActionEdition(val parent: SplitAction, val reference: Action, val childIndex: Int)
 
     private data class PendingCombination(
         val sourceIds: Set<Identifier>,

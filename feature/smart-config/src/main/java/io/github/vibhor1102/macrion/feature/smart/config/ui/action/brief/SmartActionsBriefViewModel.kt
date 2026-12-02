@@ -175,8 +175,7 @@ class SmartActionsBriefViewModel @Inject constructor(
         if (currentEventDraft !== capture.draft) return
         val action = gesture?.toAction(context) ?: return
         editionRepository.apply {
-            startActionEdition(action)
-            upsertEditedAction()
+            if (startActionEdition(action)) upsertEditedAction()
         }
     }
 
@@ -217,13 +216,10 @@ class SmartActionsBriefViewModel @Inject constructor(
         ActionTypeChoice.Copy -> throw IllegalArgumentException("Unsupported action type for creation $choice")
     }
 
-    override fun startActionEdition(action: Action) {
-        editionRepository.startActionEdition(action)
-    }
+    override fun startActionEdition(action: Action): Boolean = editionRepository.startActionEdition(action)
 
-    override fun startSubActionEdition(parent: SplitAction, subIndex: Int) {
+    override fun startSubActionEdition(parent: SplitAction, subIndex: Int): Action? =
         editionRepository.startSubActionEdition(parent, subIndex)
-    }
 
     override fun upsertEditedAction() {
         editionRepository.upsertEditedAction()
@@ -282,8 +278,7 @@ class SmartActionsBriefViewModel @Inject constructor(
         val action = findCurrentAction(target) ?: return
 
         editionRepository.apply {
-            startActionEdition(action)
-            deleteEditedAction()
+            if (startActionEdition(action)) deleteEditedAction()
         }
     }
 
@@ -299,15 +294,14 @@ class SmartActionsBriefViewModel @Inject constructor(
         ) return null
         val after = before.withMovedHandle(move) ?: return null
         if (after == before) return null
-        editionRepository.startActionEdition(before)
+        if (!editionRepository.startActionEdition(before)) return null
         editionRepository.updateEditedAction(after)
         editionRepository.upsertEditedAction()
         return {
             val current = editionRepository.editionState.getEditedEventActions<Action>()
                 ?.firstOrNull { it.id == move.actionId }
-            if (currentEventDraft !== draft || current != after) false
+            if (currentEventDraft !== draft || current != after || !editionRepository.startActionEdition(current)) false
             else {
-                editionRepository.startActionEdition(current)
                 editionRepository.updateEditedAction(before)
                 editionRepository.upsertEditedAction()
                 true
