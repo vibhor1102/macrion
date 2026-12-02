@@ -157,9 +157,19 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(context.getString(R.string.field_detection_type_title), style = MaterialTheme.typography.titleSmall)
-                    Text(context.getString(when (state.type) { EXACT -> R.string.field_detection_type_desc_exact
-                        WHOLE_SCREEN -> R.string.field_detection_type_desc_screen else -> R.string.field_select_detection_area_title }),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val description = when (state.type) {
+                        EXACT -> R.string.field_detection_type_desc_exact
+                        WHOLE_SCREEN -> R.string.field_detection_type_desc_screen
+                        IN_AREA -> R.string.field_select_detection_area_title
+                        else -> null
+                    }
+                    description?.let {
+                        Text(
+                            text = context.getString(it),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 DetectionTypeButtons(state.type)
             }

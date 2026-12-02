@@ -38,16 +38,20 @@ data class UiScreenCondition(
     val thresholdText: String,
 ) : UiCondition()
 
-fun ScreenCondition.toUiScreenCondition(context: Context, shortThreshold: Boolean, inError: Boolean) = UiScreenCondition(
-    condition = this,
-    name = name,
-    shouldBeVisibleIconRes = getShouldBeDetectedIconRes(),
-    shouldBeVisibleTextRes = getShouldBeDetectedTextRes(),
-    detectionTypeIconRes = getDetectionTypeIconRes(),
-    thresholdText = if (shortThreshold) getShortThresholdText(context) else getThresholdText(context),
-    iconRes = getIconRes(),
-    haveError = inError,
-)
+fun ScreenCondition.toUiScreenCondition(context: Context, shortThreshold: Boolean, inError: Boolean): UiScreenCondition {
+    val conditionIcon = getIconRes()
+    val detectionTypeIcon = getDetectionTypeIconRes()
+    return UiScreenCondition(
+        condition = this,
+        name = name,
+        shouldBeVisibleIconRes = getShouldBeDetectedIconRes(),
+        shouldBeVisibleTextRes = getShouldBeDetectedTextRes(),
+        detectionTypeIconRes = detectionTypeIcon ?: conditionIcon,
+        thresholdText = if (shortThreshold) getShortThresholdText(context) else getThresholdText(context),
+        iconRes = conditionIcon,
+        haveError = inError || detectionTypeIcon == null,
+    )
+}
 
 @DrawableRes
 private fun ScreenCondition.getShouldBeDetectedIconRes(): Int =
@@ -70,7 +74,7 @@ private fun ScreenCondition.getThresholdText(context: Context): String =
     )
 
 @DrawableRes
-private fun ScreenCondition.getDetectionTypeIconRes(): Int =
+private fun ScreenCondition.getDetectionTypeIconRes(): Int? =
     when (this) {
         is ScreenCondition.Color -> R.drawable.ic_detect_in_area
 
@@ -78,7 +82,7 @@ private fun ScreenCondition.getDetectionTypeIconRes(): Int =
             EXACT -> R.drawable.ic_detect_exact
             WHOLE_SCREEN -> R.drawable.ic_detect_whole_screen
             IN_AREA -> R.drawable.ic_detect_in_area
-            else -> throw IllegalStateException("Can't get detection type icon, unknown type $detectionType")
+            else -> null
         }
 
         is ScreenCondition.Text -> R.drawable.ic_text_condition
