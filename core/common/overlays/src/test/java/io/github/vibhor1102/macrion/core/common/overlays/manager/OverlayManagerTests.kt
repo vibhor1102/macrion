@@ -252,6 +252,58 @@ class OverlayManagerTests {
         Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay3))
     }
 
+    @Test fun closingAllDuringRootCreationDisposesTheIncomingRoot() {
+        mockOverlay1.withLifecycle()
+        Mockito.doAnswer { invocation ->
+            val dismiss = invocation.getArgument<(Context, Overlay) -> Unit>(1)
+            Mockito.doAnswer {
+                dismiss(mockContext, mockOverlay1)
+                null
+            }.`when`(mockOverlay1).destroy()
+            overlayManager.closeAll(mockContext)
+            null
+        }.`when`(mockOverlay1).create(anyNotNull(), anyNotNull())
+
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+
+        Assert.assertTrue(overlayManager.isEmpty())
+        Mockito.verify(mockOverlay1, Mockito.never()).start()
+        Mockito.verify(mockOverlay1, Mockito.never()).resume()
+        Mockito.verify(mockOverlay1).destroy()
+
+        mockOverlay2.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay2)
+        Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay2))
+    }
+
+    @Test fun closingAllDuringChildStartDisposesTheChildAndItsParent() {
+        mockOverlay1.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+        mockOverlay1.setupDismissMock()
+        mockOverlay2.withLifecycle()
+        Mockito.doAnswer { invocation ->
+            val dismiss = invocation.getArgument<(Context, Overlay) -> Unit>(1)
+            Mockito.doAnswer {
+                dismiss(mockContext, mockOverlay2)
+                null
+            }.`when`(mockOverlay2).destroy()
+            null
+        }.`when`(mockOverlay2).create(anyNotNull(), anyNotNull())
+        Mockito.doAnswer {
+            overlayManager.closeAll(mockContext)
+            overlayManager.navigateTo(mockContext, mockOverlay3)
+            null
+        }.`when`(mockOverlay2).start()
+
+        overlayManager.navigateTo(mockContext, mockOverlay2)
+
+        Assert.assertTrue(overlayManager.isEmpty())
+        Mockito.verify(mockOverlay1).destroy()
+        Mockito.verify(mockOverlay2).destroy()
+        Mockito.verify(mockOverlay2, Mockito.never()).resume()
+        Mockito.verify(mockOverlay3, Mockito.never()).create(anyNotNull(), anyNotNull())
+    }
+
     @Test fun aSecondBackFromAClosingOverlayCannotPopItsParent() {
         mockOverlay1.withLifecycle()
         overlayManager.navigateTo(mockContext, mockOverlay1)
