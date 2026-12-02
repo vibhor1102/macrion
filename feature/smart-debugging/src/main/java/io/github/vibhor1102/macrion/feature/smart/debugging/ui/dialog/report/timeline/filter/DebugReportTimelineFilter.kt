@@ -50,13 +50,13 @@ sealed interface DebugReportTimelineFilter {
         /** Filter on ImageEvents. */
         data class Image(override val filterAll: Boolean = false, override val filteredIds: Set<Long> = emptySet()) : Events {
             override fun shouldFilter(occurrence: DebugReportEventOccurrence): Boolean =
-                occurrence is DebugReportEventOccurrence.ScreenEvent && filterAll || filteredIds.contains(occurrence.eventId)
+                occurrence is DebugReportEventOccurrence.ScreenEvent && (filterAll || occurrence.eventId in filteredIds)
         }
 
         /** Filter on TriggerEvents. */
         data class Trigger(override val filterAll: Boolean = false, override val filteredIds: Set<Long> = emptySet()) : Events {
             override fun shouldFilter(occurrence: DebugReportEventOccurrence): Boolean =
-                occurrence is DebugReportEventOccurrence.TriggerEvent && filterAll || filteredIds.contains(occurrence.eventId)
+                occurrence is DebugReportEventOccurrence.TriggerEvent && (filterAll || occurrence.eventId in filteredIds)
         }
     }
 }

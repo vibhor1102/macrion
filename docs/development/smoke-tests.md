@@ -6,11 +6,12 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 ## Next pass
 
-The `a3122c62e` pass started at 2026-12-02 05:19:21 UTC. The next pass is eligible after 2026-12-02 10:19:21 UTC. Recheck ZIP if its path changes.
+The `a3122c62e` pass started at 2026-12-02 05:19:21 UTC. The next pass is eligible after 2026-12-02 10:19:21 UTC.
 
-- Use a uniquely named disposable Simple scenario. Add an inert Swipe and a Wait, reorder and confirm in the Actions sheet, then save the scenario itself. Reopen that exact card and verify the order before deleting the fixture.
+- Use a uniquely named disposable Simple scenario. Add an inert Swipe and a Wait, reorder and confirm in the Actions sheet, then save the scenario itself. Reopen that exact card and verify the order.
 - In a disposable Smart event, capture a distinctly recognizable area on Android Settings, compare the saved thumbnail to the patch, and save the event and scenario. Copy the event into another disposable scenario and verify the thumbnail there. Keep detection quality fixed and run the copied event on the capture screen. Require a positive live match count or a report with at least one fulfilled screen event.
 - While the Smart event runs, re-read the location of the notification Pause control and tap its center. Confirm the toolbar returns to Play or the engine leaves its running state.
+- If time permits, export and reimport the same Simple fixture via the Android file picker. Confirm the restored action order. If the fixture already has a multi-touch group, check its strokes after restore. Delete disposable fixtures when finished.
 
 ### Prepare the Toggle Event and Simple Wait fixtures
 

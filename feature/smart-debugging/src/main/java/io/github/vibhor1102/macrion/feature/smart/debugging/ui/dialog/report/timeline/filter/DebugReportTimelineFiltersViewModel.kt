@@ -17,10 +17,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
-import io.github.vibhor1102.macrion.feature.smart.debugging.R
-import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelineTimestamp
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelineFilterTimestamp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,95 +29,47 @@ class DebugReportTimelineFiltersViewModel @Inject constructor() : ViewModel() {
     private val _timeUiState: MutableStateFlow<DebugReportTimeFilterUiState?> = MutableStateFlow(null)
     val timeUiState: StateFlow<DebugReportTimeFilterUiState?> = _timeUiState
 
-    private val _imageEventsUiState: MutableStateFlow<DebugReportImageEventFilterUiState?> = MutableStateFlow(null)
-    val imageEventsUiState: StateFlow<DebugReportImageEventFilterUiState?> = _imageEventsUiState
+    private val _imageEventsUiState: MutableStateFlow<DebugReportEventFilterUiState?> = MutableStateFlow(null)
+    val imageEventsUiState: StateFlow<DebugReportEventFilterUiState?> = _imageEventsUiState
 
-    private val _triggerEventsUiState: MutableStateFlow<DebugReportTriggerEventFilterUiState?> = MutableStateFlow(null)
-    val triggerEventsUiState: StateFlow<DebugReportTriggerEventFilterUiState?> = _triggerEventsUiState
+    private val _triggerEventsUiState: MutableStateFlow<DebugReportEventFilterUiState?> = MutableStateFlow(null)
+    val triggerEventsUiState: StateFlow<DebugReportEventFilterUiState?> = _triggerEventsUiState
 
 
-    fun setupUserValues(context: Context, reportDurationMs: Long, filters: List<DebugReportTimelineFilter>) {
-        _timeUiState.update {
-            buildTimeFilterUiState(
-                durationMs = reportDurationMs,
-                userFilter = filters.find { it is DebugReportTimelineFilter.Time } as? DebugReportTimelineFilter.Time,
-            )
-        }
-
-        _imageEventsUiState.update {
-            buildImageEventsFilterUiState(
-                context = context,
-                userFilter = filters.find { it is DebugReportTimelineFilter.Events.Image }
-                        as? DebugReportTimelineFilter.Events.Image,
-            )
-        }
-
-        _triggerEventsUiState.update {
-            buildTriggerEventsFilterUiState(
-                context = context,
-                userFilter = filters.find { it is DebugReportTimelineFilter.Events.Trigger }
-                        as? DebugReportTimelineFilter.Events.Trigger,
-            )
-        }
+    fun setupUserValues(reportDurationMs: Long, filters: List<DebugReportTimelineFilter>) {
+        if (_timeUiState.value != null) return
+        val time = filters.firstNotNullOfOrNull { it as? DebugReportTimelineFilter.Time }
+        _timeUiState.value = buildTimeFilterUiState(
+            reportDurationMs,
+            time?.lowerBoundMs ?: 0L,
+            time?.upperBoundMs ?: reportDurationMs,
+        )
+        _imageEventsUiState.value = filters.firstNotNullOfOrNull { it as? DebugReportTimelineFilter.Events.Image }
+            .toUiState()
+        _triggerEventsUiState.value = filters.firstNotNullOfOrNull { it as? DebugReportTimelineFilter.Events.Trigger }
+            .toUiState()
     }
 
-    fun setUserTimeLowerBound(lowerBoundMs: Long) {
-        val value = lowerBoundMs.coerceIn(0, _timeUiState.value?.upperValueMs ?: 0)
+    fun setUserTimeRange(lowerBoundMs: Long, upperBoundMs: Long) {
         _timeUiState.update { previous ->
-            previous?.copy(
-                lowerValueMs = value,
-                lowerValueText = value.formatDebugTimelineFilterTimestamp(),
-            )
-        }
-    }
-
-    fun setUserTimeUpperBound(upperBoundMs: Long) {
-        val value = _timeUiState.value?.let { filter ->
-            upperBoundMs.coerceIn(filter.lowerValueMs + 1, filter.upperBoundMs)
-        } ?: 0
-
-        _timeUiState.update { previous ->
-            previous?.copy(
-                upperValueMs = value,
-                upperValueText = value.formatDebugTimelineFilterTimestamp(),
-            )
+            previous?.let { buildTimeFilterUiState(it.upperBoundMs, lowerBoundMs, upperBoundMs) }
         }
     }
 
     fun toggleShowImageEvents() {
-        _imageEventsUiState.update { previous ->
-            previous?.copy(
-                checkboxState = !previous.checkboxState,
-                filteredIdsSelectorState = !previous.checkboxState,
-            )
-        }
+        _imageEventsUiState.update { state -> state?.copy(checkboxState = !state.checkboxState) }
     }
 
     fun toggleShowTriggerEvents() {
-        _triggerEventsUiState.update { previous ->
-            previous?.copy(
-                checkboxState = !previous.checkboxState,
-                filteredIdsSelectorState = !previous.checkboxState,
-            )
-        }
+        _triggerEventsUiState.update { state -> state?.copy(checkboxState = !state.checkboxState) }
     }
 
-    fun setEventsFilter(context: Context, filter: DebugReportTimelineFilter.Events) {
-        when (filter) {
-            is DebugReportTimelineFilter.Events.Image -> _imageEventsUiState.update { previous ->
-                previous?.copy(
-                    filteredIds = filter.filteredIds,
-                    filteredIdsText = filter.filteredIds.getDisplayText(context, previous.checkboxState),
-                )
-            }
-
-            is DebugReportTimelineFilter.Events.Trigger -> _triggerEventsUiState.update { previous ->
-                previous?.copy(
-                    filteredIds = filter.filteredIds,
-                    filteredIdsText = filter.filteredIds.getDisplayText(context, previous.checkboxState),
-                )
-            }
+    fun setEventsFilter(filter: DebugReportTimelineFilter.Events) {
+        val category = when (filter) {
+            is DebugReportTimelineFilter.Events.Image -> _imageEventsUiState
+            is DebugReportTimelineFilter.Events.Trigger -> _triggerEventsUiState
         }
+        category.update { state -> state?.copy(filteredIds = filter.filteredIds) }
     }
 
     fun getImageEventsFilter(): DebugReportTimelineFilter.Events.Image {
@@ -163,16 +112,17 @@ class DebugReportTimelineFiltersViewModel @Inject constructor() : ViewModel() {
 
     private fun buildTimeFilterUiState(
         durationMs: Long,
-        userFilter: DebugReportTimelineFilter.Time?,
+        requestedLower: Long,
+        requestedUpper: Long,
     ): DebugReportTimeFilterUiState {
-
-        val lowerValue = userFilter?.lowerBoundMs ?: 0
-        var upperValue = userFilter?.upperBoundMs ?: durationMs
-        if (upperValue <= lowerValue) upperValue = lowerValue + 1
+        val maxTime = durationMs.coerceAtLeast(0L)
+        val minimumRange = minOf(1L, maxTime)
+        val lowerValue = requestedLower.coerceIn(0L, maxTime - minimumRange)
+        val upperValue = requestedUpper.coerceIn(lowerValue + minimumRange, maxTime)
 
         return DebugReportTimeFilterUiState(
             lowerBoundMs = 0,
-            upperBoundMs = durationMs,
+            upperBoundMs = maxTime,
             lowerValueMs = lowerValue,
             upperValueMs = upperValue,
             lowerValueText = lowerValue.formatDebugTimelineFilterTimestamp(),
@@ -180,45 +130,8 @@ class DebugReportTimelineFiltersViewModel @Inject constructor() : ViewModel() {
         )
     }
 
-    private fun buildImageEventsFilterUiState(
-        context: Context,
-        userFilter: DebugReportTimelineFilter.Events.Image?,
-    ): DebugReportImageEventFilterUiState {
-
-        val showEvents = userFilter?.filterAll?.not() ?: true
-        val filteredIds = userFilter?.filteredIds ?: emptySet()
-        return DebugReportImageEventFilterUiState(
-            checkboxState = showEvents,
-            checkboxDescId = if (showEvents) 0 else 1,
-            filteredIdsSelectorState = showEvents,
-            filteredIds = filteredIds,
-            filteredIdsText = filteredIds.getDisplayText(context, showEvents),
-        )
-    }
-
-    private fun buildTriggerEventsFilterUiState(
-        context: Context,
-        userFilter: DebugReportTimelineFilter.Events.Trigger?,
-    ): DebugReportTriggerEventFilterUiState {
-
-        val showEvents = userFilter?.filterAll?.not() ?: true
-        val filteredIds = userFilter?.filteredIds ?: emptySet()
-        return DebugReportTriggerEventFilterUiState(
-            checkboxState = showEvents,
-            checkboxDescId = if (showEvents) 0 else 1,
-            filteredIdsSelectorState = showEvents,
-            filteredIds = filteredIds,
-            filteredIdsText = filteredIds.getDisplayText(context, showEvents),
-        )
-    }
+    private fun DebugReportTimelineFilter.Events?.toUiState() = DebugReportEventFilterUiState(
+        checkboxState = this?.filterAll != true,
+        filteredIds = this?.filteredIds.orEmpty(),
+    )
 }
-
-private fun Set<Long>.getDisplayText(context: Context, enabled: Boolean): String =
-    when {
-        isEmpty() || !enabled -> context.getString(R.string.field_debug_filter_events_show_select_desc_none)
-        else -> context.resources.getQuantityString(
-            R.plurals.field_debug_filter_events_show_select_desc,
-            size,
-            size,
-        )
-    }

@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,7 +50,7 @@ class DebugReportTimelineFiltersDialog(
     )
 
     override fun onCreateView(): ViewGroup {
-        viewModel.setupUserValues(context, reportDurationMs, currentFilters)
+        viewModel.setupUserValues(reportDurationMs, currentFilters)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@DebugReportTimelineFiltersDialog.Content() } }
@@ -81,7 +83,7 @@ class DebugReportTimelineFiltersDialog(
                             R.string.field_debug_filter_image_events_show_desc_on
                         else R.string.field_debug_filter_image_events_show_desc_off),
                         checked = state.checkboxState,
-                        selectorDescription = state.filteredIdsText,
+                        selectorDescription = state.selectorDescription(),
                         onToggle = viewModel::toggleShowImageEvents,
                         onSelect = { showEventSelectionDialog(viewModel.getImageEventsFilter()) },
                     ) }
@@ -91,7 +93,7 @@ class DebugReportTimelineFiltersDialog(
                             R.string.field_debug_filter_trigger_events_show_desc_on
                         else R.string.field_debug_filter_trigger_events_show_desc_off),
                         checked = state.checkboxState,
-                        selectorDescription = state.filteredIdsText,
+                        selectorDescription = state.selectorDescription(),
                         onToggle = viewModel::toggleShowTriggerEvents,
                         onSelect = { showEventSelectionDialog(viewModel.getTriggerEventsFilter()) },
                     ) }
@@ -111,8 +113,7 @@ class DebugReportTimelineFiltersDialog(
                     RangeSlider(
                         value = state.lowerValueMs.toFloat()..state.upperValueMs.toFloat(),
                         onValueChange = { range ->
-                            viewModel.setUserTimeLowerBound(range.start.toLong())
-                            viewModel.setUserTimeUpperBound(range.endInclusive.toLong())
+                            viewModel.setUserTimeRange(range.start.toLong(), range.endInclusive.toLong())
                         },
                         valueRange = state.lowerBoundMs.toFloat()..state.upperBoundMs.toFloat(),
                     )
@@ -166,8 +167,16 @@ class DebugReportTimelineFiltersDialog(
     private fun showEventSelectionDialog(filter: DebugReportTimelineFilter.Events) {
         overlayManager.navigateTo(
             context,
-            FilteredEventsSelectorDialog(filter) { viewModel.setEventsFilter(context, it) },
+            FilteredEventsSelectorDialog(filter, viewModel::setEventsFilter),
             hideCurrent = false,
         )
     }
+
+    @Composable
+    private fun DebugReportEventFilterUiState.selectorDescription(): String =
+        if (filteredIds.isEmpty() || !checkboxState) {
+            stringResource(R.string.field_debug_filter_events_show_select_desc_none)
+        } else {
+            pluralStringResource(R.plurals.field_debug_filter_events_show_select_desc, filteredIds.size, filteredIds.size)
+        }
 }

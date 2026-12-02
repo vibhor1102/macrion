@@ -44,35 +44,8 @@ data class DebugReportTimeFilterUiState(
     val upperValueText: String,
 )
 
-
-/** Ui state for the Image Events filter in the debug report timeline filter dialog. */
-data class DebugReportImageEventFilterUiState(
-
-    /** State of the checkbox telling if the image events should be shown or not. */
+/** Whether a report event category is visible and which events are excluded. */
+data class DebugReportEventFilterUiState(
     val checkboxState: Boolean,
-    /** Secondary text explaining current effect. */
-    val checkboxDescId: Int,
-
-    /** Tells if the event id selector is enabled or not. */
-    val filteredIdsSelectorState: Boolean,
-    /** The event ids to be filtered. */
     val filteredIds: Set<Long>,
-    /** The text for the event ids to be filtered. */
-    val filteredIdsText: String,
-)
-
-/** Ui state for the Trigger Events filter in the debug report timeline filter dialog. */
-data class DebugReportTriggerEventFilterUiState(
-
-    /** State of the checkbox telling if the image events should be shown or not. */
-    val checkboxState: Boolean,
-    /** Secondary text explaining current effect. */
-    val checkboxDescId: Int,
-
-    /** Tells if the event id selector is enabled or not. */
-    val filteredIdsSelectorState: Boolean,
-    /** The event ids to be filtered. */
-    val filteredIds: Set<Long>,
-    /** The text for the event ids to be filtered. */
-    val filteredIdsText: String,
 )
