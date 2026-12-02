@@ -20,26 +20,18 @@ import io.github.vibhor1102.macrion.core.base.ScenarioStats
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioEntity
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioStatsEntity
-import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActions
+import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioRecord
 
-internal fun DumbScenarioWithActions.toDomain(asDomain: Boolean = false): DumbScenario =
+internal fun DumbScenarioRecord.toDomain(): DumbScenario =
     DumbScenario(
-        id = Identifier(id = scenario.id, asTemporary = asDomain),
+        id = Identifier(databaseId = scenario.id),
         name = scenario.name,
         repeatCount = scenario.repeatCount,
         isRepeatInfinite = scenario.isRepeatInfinite,
         maxDurationMin = scenario.maxDurationMin,
         isDurationInfinite = scenario.isDurationInfinite,
         randomize = scenario.randomize,
-        dumbActions = if (dumbActionsWithSubActions.isNotEmpty()) {
-            dumbActionsWithSubActions
-                .sortedBy { it.action.priority }
-                .map { it.toDomain(asDomain) }
-        } else {
-            dumbActions
-                .sortedBy { it.priority }
-                .map { dumbAction -> dumbAction.toDomain(asDomain) }
-        },
+        dumbActions = actions.sortedBy { it.action.priority }.map { it.toDomain() },
         stats = stats.toDomain(),
     )
 

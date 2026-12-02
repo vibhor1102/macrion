@@ -12,6 +12,11 @@ The `9c33e41e0` pass is running on `emulator-5554`. T3 recorded its start at 202
 - Use a uniquely named disposable Simple scenario with an inert Swipe followed by a Wait. Start, pause, and restart playback from the toolbar. Confirm the toolbar returns to idle, then stop the scenario. If the Macrion Quick Settings tile is already present, use it to reopen the last Simple scenario. Stop it and open the Smart fixture. Verify the Simple toolbar has closed.
 - Where the test AVD already has a configured Tasker-compatible host, use disposable scenarios to send Launch followed by Stop. Verify no overlay remains, then send another Launch and verify that only the new request can open a scenario.
 
+### Queued after `9c33e41e0`
+
+- In a uniquely named Simple scenario, save a Wait and a two-stroke multi-touch group. Reopen the scenario and check their order. Export that scenario only to a Macrion-native ZIP, delete the disposable original, and restore it. Confirm both actions are present in order and the group still has two strokes.
+- Open a disposable Smart scenario, start screen sharing, and stop the scenario from its toolbar as soon as it appears. Confirm the toolbar closes and a new Smart launch can use a fresh grant and match an image from Android Settings.
+
 ### Prepare the Toggle Event and Simple Wait fixtures
 
 The backup module keeps the JSON entries under [smoke-toggle-repair](../../feature/backup/src/test/resources/smoke-toggle-repair). Package them from the repository root after the assigned QA emulator is running.

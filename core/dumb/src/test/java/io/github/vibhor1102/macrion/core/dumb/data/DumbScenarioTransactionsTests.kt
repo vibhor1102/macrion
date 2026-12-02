@@ -142,6 +142,28 @@ class DumbScenarioTransactionsTests {
     }
 
     @Test
+    fun simpleScenarioRecordRetainsOrdinaryActionsAndMultiTouchStrokes() = runTest {
+        val scenario = newScenario()
+        val group = splitGroup(scenario.id, 10L, "Multi-touch").copy(priority = 1)
+        dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(group) + scenario.dumbActions))
+        val saved = dataSource.getAllDumbScenarios.first().single()
+        dataSource.markAsUsed(saved.id.databaseId)
+
+        val snapshot = checkNotNull(
+            database.dumbScenarioDao().getScenarioWithActions(saved.id.databaseId),
+        ).toSnapshot()
+        val restoredId = checkNotNull(dataSource.addDumbScenarioCopy(snapshot))
+        val restored = checkNotNull(dataSource.getDumbScenarioFlow(restoredId).first())
+
+        assertEquals(listOf("Pause", "Multi-touch"), saved.dumbActions.map { it.name })
+        assertEquals(listOf("Pause", "Multi-touch"), restored.dumbActions.map { it.name })
+        assertEquals(listOf("Multi-touch tap 1", "Multi-touch tap 2"),
+            (restored.dumbActions.last() as DumbAction.DumbSplitAction).subActions.map { it.name })
+        assertEquals(1L, snapshot.stats?.startCount)
+        assertEquals(0L, restored.stats?.startCount)
+    }
+
+    @Test
     fun scenarioNameCanBeReadAfterRenameAndDeletion() = runTest {
         dataSource.addDumbScenario(newScenario())
         val saved = dataSource.getAllDumbScenarios.first().single()

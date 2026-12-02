@@ -37,7 +37,7 @@ interface DumbScenarioDao {
      */
     @Transaction
     @Query("SELECT * FROM dumb_scenario_table ORDER BY name ASC")
-    fun getDumbScenariosWithActionsFlow(): Flow<List<DumbScenarioWithActions>>
+    fun getScenariosWithActionsFlow(): Flow<List<DumbScenarioRecord>>
 
     /**
      * Get the specified dumb scenario with its dumb actions.
@@ -46,7 +46,7 @@ interface DumbScenarioDao {
      */
     @Transaction
     @Query("SELECT * FROM dumb_scenario_table WHERE id=:dbId")
-    suspend fun getDumbScenariosWithAction(dbId: Long): DumbScenarioWithActions?
+    suspend fun getScenarioWithActions(dbId: Long): DumbScenarioRecord?
 
     /**
      * Get the specified dumb scenario with its dumb actions.
@@ -55,7 +55,7 @@ interface DumbScenarioDao {
      */
     @Transaction
     @Query("SELECT * FROM dumb_scenario_table WHERE id=:dbId")
-    fun getDumbScenariosWithActionFlow(dbId: Long): Flow<DumbScenarioWithActions?>
+    fun getScenarioWithActionsFlow(dbId: Long): Flow<DumbScenarioRecord?>
 
     @Query("SELECT name FROM dumb_scenario_table WHERE id=:dbId")
     fun observeScenarioName(dbId: Long): Flow<String?>

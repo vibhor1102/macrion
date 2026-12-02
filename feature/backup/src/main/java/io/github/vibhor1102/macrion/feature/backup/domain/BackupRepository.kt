@@ -121,9 +121,9 @@ class BackupRepository @Inject constructor(
         klickrCompatible: Boolean,
     ): PreparedBackupExport {
         val dumbScenarios = dumbScenarioIds.map { id ->
-            checkNotNull(dumbDatabase.dumbScenarioDao().getDumbScenariosWithAction(id)) {
+            checkNotNull(dumbDatabase.dumbScenarioDao().getScenarioWithActions(id)) {
                 "Selected Simple scenario $id is no longer available for export"
-            }
+            }.toSnapshot()
         }
         return conditionImageWrites.retainForRead(
             paths = { plan -> plan.smartScenarios.asSequence().flatMap { it.exportedConditionImagePaths() }.asIterable() },

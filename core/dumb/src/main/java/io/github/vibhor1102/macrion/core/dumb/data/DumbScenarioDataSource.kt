@@ -47,15 +47,15 @@ class DumbScenarioDataSource @Inject constructor(
     private val dumbScenarioDao: DumbScenarioDao = database.dumbScenarioDao()
 
     val getAllDumbScenarios: Flow<List<DumbScenario>> =
-        dumbScenarioDao.getDumbScenariosWithActionsFlow()
+        dumbScenarioDao.getScenariosWithActionsFlow()
             .mapList { it.toDomain() }
 
     suspend fun getDumbScenario(dbId: Long): DumbScenario? =
-        dumbScenarioDao.getDumbScenariosWithAction(dbId)
+        dumbScenarioDao.getScenarioWithActions(dbId)
             ?.toDomain()
 
     fun getDumbScenarioFlow(dbId: Long): Flow<DumbScenario?> =
-        dumbScenarioDao.getDumbScenariosWithActionFlow(dbId)
+        dumbScenarioDao.getScenarioWithActionsFlow(dbId)
             .map { it?.toDomain() }
 
     fun observeScenarioName(dbId: Long): Flow<String?> =
@@ -76,7 +76,9 @@ class DumbScenarioDataSource @Inject constructor(
     }
 
     suspend fun addDumbScenarioCopy(scenarioDbId: Long, copyName: String): Long? =
-        copyScenario(copyName) { dumbScenarioDao.getDumbScenariosWithAction(scenarioDbId) }
+        copyScenario(copyName) {
+            dumbScenarioDao.getScenarioWithActions(scenarioDbId)?.toSnapshot()
+        }
 
     suspend fun addDumbScenarioCopy(scenarioWithActions: DumbScenarioWithActions): Long? =
         copyScenario { scenarioWithActions }
