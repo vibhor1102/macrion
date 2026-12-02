@@ -76,6 +76,17 @@ class ScenarioDataSourceUsageTests {
     }
 
     @Test
+    fun keepScreenOnUsesTheSavedScenarioSetting() = runTest {
+        assertFalse(dataSource.getKeepScreenOn(scenarioId))
+
+        val scenario = checkNotNull(database.scenarioDao().getScenario(scenarioId)).scenario
+        database.scenarioDao().update(scenario.copy(keepScreenOn = true))
+
+        assertTrue(dataSource.getKeepScreenOn(scenarioId))
+        assertFalse(dataSource.getKeepScreenOn(scenarioId + 1))
+    }
+
+    @Test
     fun startupAvailabilityIncludesScreenAndTriggerEvents() = runTest {
         val availability = dataSource.observeHasEnabledStartEvent(scenarioId)
         val events = database.eventDao()

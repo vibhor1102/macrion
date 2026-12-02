@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -125,11 +126,13 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     override val screenshotRateLimitError: Flow<Int> = detectorEngine.screenshotRateLimitError
 
     private val shouldKeepScreenOn: Flow<Boolean> = _scenarioId
-        .combine(detectionState) { id, state ->
-            if (id == null || state != DetectionState.DETECTING) return@combine false
+        .combine(detectorEngine.state) { id, state -> id.takeIf { state == DetectorState.DETECTING } }
+        .distinctUntilChanged()
+        .mapLatest { id ->
+            if (id == null) return@mapLatest false
 
             try {
-                scenarioRepository.getScenario(id.databaseId)?.keepScreenOn == true
+                scenarioRepository.getKeepScreenOn(id.databaseId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

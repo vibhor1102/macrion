@@ -139,6 +139,8 @@ interface IRepository {
 
     fun observeScenarioName(scenarioId: Long): Flow<String?>
 
+    suspend fun getKeepScreenOn(scenarioId: Long): Boolean
+
     /** Whether at least one event is enabled when this scenario starts. */
     fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean>
 

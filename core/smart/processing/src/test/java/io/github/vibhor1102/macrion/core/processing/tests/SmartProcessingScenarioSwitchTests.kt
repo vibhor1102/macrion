@@ -19,6 +19,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -208,24 +209,53 @@ class SmartProcessingScenarioSwitchTests {
         val state = MutableStateFlow(DetectorState.RECORDING)
         every { detector.state } returns state
         val scenarios = mockk<IRepository>(relaxed = true)
-        val selected = Scenario(Identifier(databaseId = 1), "Test", 600, keepScreenOn = true)
-        coEvery { scenarios.getScenario(selected.id.databaseId) } throws IllegalStateException("Database unavailable")
+        val selected = Identifier(databaseId = 1)
+        coEvery { scenarios.getKeepScreenOn(selected.databaseId) } throws IllegalStateException("Database unavailable")
         val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
         val wakeLock = ShadowPowerManager.getLatestWakeLock()
-        repository.setScenarioId(selected.id)
+        repository.setScenarioId(selected)
         state.value = DetectorState.DETECTING
         testScheduler.runCurrent()
         assertFalse(wakeLock.isHeld)
 
         state.value = DetectorState.RECORDING
         testScheduler.runCurrent()
-        coEvery { scenarios.getScenario(selected.id.databaseId) } returns selected
+        coEvery { scenarios.getKeepScreenOn(selected.databaseId) } returns true
         state.value = DetectorState.DETECTING
         testScheduler.runCurrent()
         assertTrue(wakeLock.isHeld)
 
         state.value = DetectorState.RECORDING
         testScheduler.runCurrent()
+        assertFalse(wakeLock.isHeld)
+    }
+
+    @Test
+    fun pausingCancelsAnUnfinishedScreenOnSettingLookup() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        val state = MutableStateFlow(DetectorState.RECORDING)
+        every { detector.state } returns state
+        val scenarios = mockk<IRepository>()
+        val selected = Identifier(databaseId = 1)
+        var lookupCancelled = false
+        coEvery { scenarios.getKeepScreenOn(selected.databaseId) } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                lookupCancelled = true
+            }
+        }
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
+        val wakeLock = ShadowPowerManager.getLatestWakeLock()
+        repository.setScenarioId(selected)
+        state.value = DetectorState.DETECTING
+        testScheduler.runCurrent()
+        coVerify(exactly = 1) { scenarios.getKeepScreenOn(selected.databaseId) }
+
+        state.value = DetectorState.STOPPING_DETECTION
+        testScheduler.runCurrent()
+        assertTrue(lookupCancelled)
         assertFalse(wakeLock.isHeld)
     }
 

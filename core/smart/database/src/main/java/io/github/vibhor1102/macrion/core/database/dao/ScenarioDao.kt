@@ -73,6 +73,9 @@ interface ScenarioDao {
     @Query("SELECT name FROM scenario_table WHERE id=:scenarioId")
     fun observeScenarioName(scenarioId: Long): Flow<String?>
 
+    @Query("SELECT keep_screen_on FROM scenario_table WHERE id=:scenarioId")
+    suspend fun getKeepScreenOn(scenarioId: Long): Boolean?
+
     /**
      * Get a complete scenario
      *

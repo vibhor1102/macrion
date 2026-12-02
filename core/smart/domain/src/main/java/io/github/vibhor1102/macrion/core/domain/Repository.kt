@@ -118,6 +118,9 @@ internal class Repository @Inject internal constructor(
     override fun observeScenarioName(scenarioId: Long): Flow<String?> =
         dataSource.observeScenarioName(scenarioId)
 
+    override suspend fun getKeepScreenOn(scenarioId: Long): Boolean =
+        dataSource.getKeepScreenOn(scenarioId)
+
     override fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean> =
         dataSource.observeHasEnabledStartEvent(scenarioId)
 
