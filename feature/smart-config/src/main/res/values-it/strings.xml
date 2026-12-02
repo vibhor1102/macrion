@@ -311,6 +311,7 @@
     <string name="field_notification_message_counter_label">Nome del contatore</string>
 
     <string name="field_dropdown_notification_importance_title">Importanza</string>
+    <string name="field_dropdown_notification_importance_unsupported">Livello di importanza non supportato</string>
     <string name="field_dropdown_item_notification_importance_type_low">Basso</string>
     <string name="field_dropdown_item_notification_importance_type_low_desc">Non produce alcun suono.</string>
     <string name="field_dropdown_item_notification_importance_type_default">Normale</string>

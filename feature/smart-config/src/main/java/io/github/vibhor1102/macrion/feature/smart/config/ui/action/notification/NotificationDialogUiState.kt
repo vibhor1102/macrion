@@ -22,5 +22,5 @@ data class NotificationDialogUiState(
     val name: String,
     val nameError: Boolean,
     val message: String,
-    val importance: NotificationImportanceItem,
+    val importance: NotificationImportanceItem?,
 )

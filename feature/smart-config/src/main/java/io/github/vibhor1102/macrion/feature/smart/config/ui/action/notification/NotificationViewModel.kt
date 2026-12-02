@@ -90,7 +90,7 @@ class NotificationViewModel @Inject constructor(
     }
 
     fun setNotificationImportance(channelItem: NotificationImportanceItem) {
-        updateEditedNotification { old -> old.copy(channelImportance = channelItem.toNotificationImportance()) }
+        updateEditedNotification { old -> old.copy(channelImportance = channelItem.channelImportance) }
     }
 
     private fun updateEditedNotification(updater: (old: Notification) -> Notification) {
@@ -106,6 +106,6 @@ class NotificationViewModel @Inject constructor(
             name = name ?: "",
             nameError = name.isNullOrEmpty(),
             message = messageText,
-            importance = channelImportance.toImportanceItem(),
+            importance = channelImportance.toImportanceItemOrNull(),
         )
 }

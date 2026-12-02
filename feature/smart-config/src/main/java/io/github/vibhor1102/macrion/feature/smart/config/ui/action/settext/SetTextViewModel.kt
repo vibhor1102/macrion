@@ -24,7 +24,6 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Notification
 import io.github.vibhor1102.macrion.core.domain.model.action.SetText
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.notification.NotificationDialogUiState
-import io.github.vibhor1102.macrion.feature.smart.config.ui.action.notification.toImportanceItem
 
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow

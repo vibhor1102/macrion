@@ -162,7 +162,7 @@ class NotificationDialog(
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun ImportanceDropdown(
-        selected: NotificationImportanceItem,
+        selected: NotificationImportanceItem?,
         onSelected: (NotificationImportanceItem) -> Unit,
     ) {
         var expanded by remember { mutableStateOf(false) }
@@ -172,9 +172,11 @@ class NotificationDialog(
         )
         ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
             OutlinedTextField(
-                value = stringResource(selected.title), onValueChange = {}, readOnly = true,
+                value = stringResource(selected?.title ?: R.string.field_dropdown_notification_importance_unsupported),
+                onValueChange = {},
+                readOnly = true,
                 label = { Text(context.getString(R.string.field_dropdown_notification_importance_title)) },
-                supportingText = { selected.helperText?.let { Text(stringResource(it)) } },
+                supportingText = { selected?.helperText?.let { Text(stringResource(it)) } },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                 modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
             )

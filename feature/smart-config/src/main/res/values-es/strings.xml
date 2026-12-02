@@ -318,6 +318,7 @@
     <string name="field_notification_message_counter_label">Nombre del contador</string>
 
     <string name="field_dropdown_notification_importance_title">Importancia</string>
+    <string name="field_dropdown_notification_importance_unsupported">Nivel de importancia no compatible</string>
     <string name="field_dropdown_item_notification_importance_type_low">Bajo</string>
     <string name="field_dropdown_item_notification_importance_type_low_desc">No hace ningún sonido.</string>
     <string name="field_dropdown_item_notification_importance_type_default">Normal</string>

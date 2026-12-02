@@ -552,6 +552,7 @@
     <string name="field_notification_message_counter_label">Counter name</string>
 
     <string name="field_dropdown_notification_importance_title">Importance</string>
+    <string name="field_dropdown_notification_importance_unsupported">Unsupported importance</string>
     <string name="field_dropdown_item_notification_importance_type_low">Low</string>
     <string name="field_dropdown_item_notification_importance_type_low_desc">Makes no sound.</string>
     <string name="field_dropdown_item_notification_importance_type_default">Normal</string>

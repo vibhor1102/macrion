@@ -189,6 +189,7 @@
     <string name="field_notification_message_text_label">コンテンツ</string>
     <string name="field_notification_message_counter_label">カウンター名</string>
     <string name="field_dropdown_notification_importance_title">重要性</string>
+    <string name="field_dropdown_notification_importance_unsupported">サポートされていない重要度</string>
     <string name="field_dropdown_item_notification_importance_type_low">低い</string>
     <string name="field_dropdown_item_notification_importance_type_low_desc">音が出ない。</string>
     <string name="field_dropdown_item_notification_importance_type_default">普通</string>

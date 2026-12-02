@@ -312,6 +312,7 @@
     <string name="field_notification_message_counter_label">Nom du Compteur</string>
 
     <string name="field_dropdown_notification_importance_title">Importance</string>
+    <string name="field_dropdown_notification_importance_unsupported">Niveau d’importance non pris en charge</string>
     <string name="field_dropdown_item_notification_importance_type_low">Basse</string>
     <string name="field_dropdown_item_notification_importance_type_low_desc">Ne fait pas de son.</string>
     <string name="field_dropdown_item_notification_importance_type_default">Normale</string>

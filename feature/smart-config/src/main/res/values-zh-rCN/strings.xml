@@ -300,6 +300,7 @@
     <string name="field_notification_message_counter_label">计数器名称</string>
 
     <string name="field_dropdown_notification_importance_title">重要性</string>
+    <string name="field_dropdown_notification_importance_unsupported">不支持的重要程度</string>
     <string name="field_dropdown_item_notification_importance_type_low">低</string>
     <string name="field_dropdown_item_notification_importance_type_low_desc">没有声音</string>
     <string name="field_dropdown_item_notification_importance_type_default">正常</string>

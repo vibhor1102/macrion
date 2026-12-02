@@ -344,6 +344,7 @@
     <string name="field_notification_message_counter_label">اسم العداد</string>
 
     <string name="field_dropdown_notification_importance_title">أهمية</string>
+    <string name="field_dropdown_notification_importance_unsupported">مستوى أهمية غير مدعوم</string>
     <string name="field_dropdown_item_notification_importance_type_low">قليل</string>
     <string name="field_dropdown_item_notification_importance_type_low_desc">لا يصدر أي صوت.</string>
     <string name="field_dropdown_item_notification_importance_type_default">طبيعي</string>
