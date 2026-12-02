@@ -24,7 +24,8 @@ interface LocalAccessibilityServiceConnection {
     val localServiceFlow: StateFlow<LocalAccessibilityService?>
 
     fun onAccessibilityServiceStarted(service: LocalAccessibilityService)
-    fun onAccessibilityServiceStopped()
+    /** Clear the connection only if [service] still owns it. */
+    fun onAccessibilityServiceStopped(service: LocalAccessibilityService): Boolean
 
     fun isServiceStarted(): Boolean = localServiceFlow.value != null
     fun getLocalService(): LocalAccessibilityService? = localServiceFlow.value

@@ -20,7 +20,6 @@ import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServic
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,13 +30,9 @@ class LocalAccessibilityServiceConnectionImpl @Inject constructor() : LocalAcces
     override val localServiceFlow: StateFlow<LocalAccessibilityService?> = _localServiceFlow
 
     override fun onAccessibilityServiceStarted(service: LocalAccessibilityService) {
-        _localServiceFlow.update { service }
+        _localServiceFlow.value = service
     }
 
-    override fun onAccessibilityServiceStopped() {
-        _localServiceFlow.update { null }
-    }
-
-    override fun isServiceStarted(): Boolean = localServiceFlow.value != null
-    override fun getLocalService(): LocalAccessibilityService? = localServiceFlow.value
+    override fun onAccessibilityServiceStopped(service: LocalAccessibilityService): Boolean =
+        _localServiceFlow.compareAndSet(service, null)
 }

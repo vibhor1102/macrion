@@ -31,6 +31,7 @@ import io.github.vibhor1102.macrion.core.base.extensions.requestFilterKeyEvents
 import io.github.vibhor1102.macrion.core.base.extensions.startForegroundMediaProjectionServiceCompat
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityService
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
@@ -87,19 +88,23 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var debuggingRepository: DebuggingRepository
     @Inject lateinit var tutorialRepository: TutorialRepository
 
+    private var localSession: LocalService? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
 
-        // A previous accessibility-service instance can disappear while the application process (and therefore its
-        // singleton engines) survives. Never publish a fresh LocalService on top of that stale session.
-        if (localServiceConnection.getLocalService() == null &&
-            (!overlayManager.isEmpty() || smartProcessingRepository.scenarioId.value != null ||
-                !smartProcessingRepository.isFullyStopped() || dumbEngine.isInitialized())
+        val previousSession = localServiceConnection.getLocalService()
+        if (previousSession != null && previousSession === localSession) return
+        if (previousSession != null) {
+            releaseConnection(previousSession)
+        } else if (!overlayManager.isEmpty() || smartProcessingRepository.scenarioId.value != null ||
+            !smartProcessingRepository.isFullyStopped() || dumbEngine.isInitialized()
         ) {
+            // A service can disappear while the process and its singleton engines survive.
             Log.w(TAG, "Resetting stale scenario state after accessibility service reconnect")
-            dumbEngine.release()
-            overlayManager.closeAll(this)
-            smartProcessingRepository.stopScreenRecord()
+            cleanup("release Simple processing", dumbEngine::release)
+            cleanup("close scenario overlays") { overlayManager.closeAll(this) }
+            cleanup("stop screen capture", smartProcessingRepository::stopScreenRecord)
             releaseLocalScenarioResources()
         }
 
@@ -109,24 +114,24 @@ class SmartAutoClickerService : AccessibilityService() {
             (service as SmartAutoClickerService).onGestureExecutionFailed()
         }
 
-        localServiceConnection.onAccessibilityServiceStarted(
-            LocalService(
-                context = this,
-                overlayManager = overlayManager,
-                appComponentsProvider = appComponentsProvider,
-                smartProcessingRepository = smartProcessingRepository,
-                smartRepository = smartRepository,
-                dumbEngine = dumbEngine,
-                settingsRepository = settingsRepository,
-                debuggingRepository = debuggingRepository,
-                tutorialRepository = tutorialRepository,
-                onStart = ::onLocalServiceStarted,
-                onScenarioChanged = ::onLocalScenarioChanged,
-                onScenarioStateChanged = externalLaunchRepository::notifyScenarioStateChanged,
-                onStop = ::releaseLocalScenarioResources,
-                onAccessibilityLoss = ::releaseLocalScenarioResources,
-            )
+        val session = LocalService(
+            context = this,
+            overlayManager = overlayManager,
+            appComponentsProvider = appComponentsProvider,
+            smartProcessingRepository = smartProcessingRepository,
+            smartRepository = smartRepository,
+            dumbEngine = dumbEngine,
+            settingsRepository = settingsRepository,
+            debuggingRepository = debuggingRepository,
+            tutorialRepository = tutorialRepository,
+            onStart = ::onLocalServiceStarted,
+            onScenarioChanged = ::onLocalScenarioChanged,
+            onScenarioStateChanged = externalLaunchRepository::notifyScenarioStateChanged,
+            onStop = ::releaseLocalScenarioResources,
+            onAccessibilityLoss = ::releaseLocalScenarioResources,
         )
+        localSession = session
+        localServiceConnection.onAccessibilityServiceStarted(session)
     }
 
     private fun onGestureExecutionFailed() {
@@ -140,13 +145,31 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        localServiceConnection.getLocalService()?.shutdownForAccessibilityLoss()
-        localServiceConnection.onAccessibilityServiceStopped()
-        externalLaunchRepository.notifyScenarioStateChanged()
-
-        qualityMetricsMonitor.onServiceUnbind()
-        actionExecutor.clear()
+        disconnectLocalSession()
         return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        try {
+            disconnectLocalSession()
+        } finally {
+            super.onDestroy()
+        }
+    }
+
+    private fun disconnectLocalSession() {
+        val session = localSession ?: return
+        localSession = null
+        releaseConnection(session)
+    }
+
+    private fun releaseConnection(session: LocalAccessibilityService) {
+        if (!localServiceConnection.onAccessibilityServiceStopped(session)) return
+
+        cleanup("shut down the accessibility session", session::shutdownForAccessibilityLoss)
+        cleanup("publish the disconnected state", externalLaunchRepository::notifyScenarioStateChanged)
+        cleanup("record accessibility disconnect", qualityMetricsMonitor::onServiceUnbind)
+        cleanup("clear the Android action executor", actionExecutor::clear)
     }
 
     private fun onLocalServiceStarted(scenarioId: Long, isSmart: Boolean, serviceNotification: Notification?) {
@@ -162,12 +185,20 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     private fun releaseLocalScenarioResources() {
-        qualityMetricsMonitor.onServiceForegroundEnd()
-        actionExecutor.resetState()
-        requestFilterKeyEvents(false)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        displayConfigManager.stopMonitoring()
-        bitmapManager.clearCache()
+        cleanup("record the end of the foreground session", qualityMetricsMonitor::onServiceForegroundEnd)
+        cleanup("reset Android actions", actionExecutor::resetState)
+        cleanup("release key filtering") { requestFilterKeyEvents(false) }
+        cleanup("stop the foreground service") { stopForeground(STOP_FOREGROUND_REMOVE) }
+        cleanup("stop display monitoring", displayConfigManager::stopMonitoring)
+        cleanup("clear cached bitmaps", bitmapManager::clearCache)
+    }
+
+    private inline fun cleanup(description: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not $description", error)
+        }
     }
 
     private fun onLocalScenarioChanged(scenarioId: Long, isSmart: Boolean) {
@@ -192,7 +223,7 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean =
-        (localServiceConnection.getLocalService() as? LocalService)?.onKeyEvent(event) ?: super.onKeyEvent(event)
+        localSession?.takeIf { it === localServiceConnection.getLocalService() }?.onKeyEvent(event) ?: super.onKeyEvent(event)
 
     /**
      * Dump the state of the service via adb.
