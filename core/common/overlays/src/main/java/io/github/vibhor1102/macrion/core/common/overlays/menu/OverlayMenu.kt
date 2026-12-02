@@ -361,20 +361,21 @@ abstract class OverlayMenu(
         resumeOnceShown = false
     }
 
+    private fun deferStartUntilMenuAttaches(): Boolean {
+        if (menuLayout.isAttachedToWindow) return false
+        if (!startOnAttachPending) {
+            startOnAttachPending = true
+            menuLayout.post(startOnAttach)
+        }
+        return true
+    }
+
     final override fun start() {
         if (lifecycle.currentState != Lifecycle.State.CREATED) return
         if (animations.showAnimationIsRunning) return
 
-        // WindowManager.addView schedules attachment. A navigation request can call start before
-        // that attachment is complete, while the show animation immediately measures its target.
-        // Unattached ComposeView children cannot resolve a window recomposer during that measure.
-        if (!menuLayout.isAttachedToWindow) {
-            if (!startOnAttachPending) {
-                startOnAttachPending = true
-                menuLayout.post(startOnAttach)
-            }
-            return
-        }
+        // The show animation measures Compose children, which need an attached window.
+        if (deferStartUntilMenuAttaches()) return
 
         if (startOnAttachPending) {
             menuLayout.removeCallbacks(startOnAttach)
@@ -387,6 +388,8 @@ abstract class OverlayMenu(
             lastAppliedOrientation = currentOrientation
             if (!isMenuTucked) loadMenuPosition(currentOrientation)
             applyOrientationChangeToViews()
+            // Some overlays detach and re-add the menu above their replacement preview window.
+            if (lifecycle.currentState != Lifecycle.State.CREATED || deferStartUntilMenuAttaches()) return
         }
 
         super.start()

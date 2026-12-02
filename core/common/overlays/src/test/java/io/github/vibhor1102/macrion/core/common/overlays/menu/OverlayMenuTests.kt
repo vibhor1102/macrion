@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.core.common.overlays.menu
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Point
 import android.os.Build
@@ -629,6 +630,39 @@ class OverlayMenuTests {
 
         // overlayView2 should now be created upon start()
         verify(overlayMenuControllerImpl, times(2)).onCreateOverlayView()
+    }
+
+    @Test
+    fun restoringAfterRotationWaitsForTheMenuWindowToReattach() {
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl, recreateOverlayViewOnRotation = true)
+        val menuView = mock(ComposeOverlayMenuHost::class.java)
+        mockViewsFromImpl(menuView, mock(View::class.java))
+        menu.create(mockContext)
+
+        var attached = true
+        mockWhen(menuView.isAttachedToWindow).thenAnswer { attached }
+        doAnswer {
+            attached = false
+            null
+        }.`when`(mockWindowManager).addView(eq(menuView), any(WindowManager.LayoutParams::class.java))
+        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(
+            DEFAULT_DISPLAY_CONFIG.copy(sizePx = Point(600, 800), orientation = Configuration.ORIENTATION_LANDSCAPE),
+        )
+        menu.changeOrientation()
+        menu.resume()
+
+        verify(overlayMenuControllerImpl, never()).onShow()
+        assertEquals(Lifecycle.State.CREATED, menu.lifecycle.currentState)
+        assertEquals(Lifecycle.State.RESUMED, menu.stateToRestoreAfterHide)
+
+        val posted = ArgumentCaptor.forClass(Runnable::class.java)
+        verify(menuView).post(posted.capture())
+        attached = true
+        posted.value.run()
+
+        verify(overlayMenuControllerImpl).onShow()
+        assertEquals(Lifecycle.State.STARTED, menu.lifecycle.currentState)
+        assertEquals(Lifecycle.State.RESUMED, menu.stateToRestoreAfterHide)
     }
 
     @Test
