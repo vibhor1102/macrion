@@ -195,6 +195,44 @@ class OverlayManagerTests {
         Assert.assertNull(overlayManager.hideAllForActivity())
     }
 
+    @Test fun overlayOpenedByAHideCallbackWaitsUntilTheStackIsRestored() {
+        mockOverlay1.withLifecycle()
+        mockOverlay2.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+        Mockito.clearInvocations(mockOverlay1)
+        Mockito.doAnswer {
+            overlayManager.navigateTo(mockContext, mockOverlay2)
+            null
+        }.`when`(mockOverlay1).hide()
+
+        overlayManager.hideAll()
+        Assert.assertTrue(overlayManager.isStackHidden.value)
+        Mockito.verify(mockOverlay2, Mockito.never()).start()
+        Mockito.verify(mockOverlay2, Mockito.never()).resume()
+
+        overlayManager.restoreVisibility()
+        Mockito.verify(mockOverlay1).start()
+        Mockito.verify(mockOverlay1, Mockito.never()).resume()
+        Mockito.verify(mockOverlay2).resume()
+    }
+
+    @Test fun restoreRequestedInsideAHideCallbackRunsAfterTheHide() {
+        mockOverlay1.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+        Mockito.clearInvocations(mockOverlay1)
+        Mockito.doAnswer {
+            overlayManager.restoreVisibility()
+            null
+        }.`when`(mockOverlay1).hide()
+
+        overlayManager.hideAll()
+
+        val order = Mockito.inOrder(mockOverlay1)
+        order.verify(mockOverlay1).hide()
+        order.verify(mockOverlay1).resume()
+        Assert.assertFalse(overlayManager.isStackHidden.value)
+    }
+
     @Test fun closingAllWhileBackIsPendingLeavesNavigationReadyForTheNextLaunch() {
         mockOverlay1.withLifecycle()
         overlayManager.navigateTo(mockContext, mockOverlay1)

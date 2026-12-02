@@ -45,7 +45,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -123,10 +122,13 @@ class OverlayManager @Inject internal constructor(
         get() = (navigationStatus.value as? NavigationStatus.Executing)?.request
     /** The overlay at the top of the stack (the top visible one). Null if the stack is empty. */
     private var topOverlay: Overlay? = null
-    /** The tells if the stack is hidden by [hideAll]. */
+    /** Whether the stack is hidden by [hideAll]. */
     private val _isStackHidden: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isStackHidden: StateFlow<Boolean> = _isStackHidden
+    @Volatile private var hideRequested = false
     private var isHiddenByKeyguard = false
+    private var stackWindowsHidden = false
+    private var applyingStackVisibility = false
     private var topOverlaySavedState: Lifecycle.State? = null
     private val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
 
@@ -215,7 +217,11 @@ class OverlayManager @Inject internal constructor(
         if (currentRequest == null) executeNextNavigationRequest(context)
 
         // Once everything is closed, reset the stack hidden state
-        _isStackHidden.value = false
+        hideRequested = false
+        if (!applyingStackVisibility) {
+            stackWindowsHidden = isHiddenByKeyguard
+            _isStackHidden.value = false
+        }
     }
 
     /** Propagate the provided touch event to the focused overlay, if any. */
@@ -241,8 +247,8 @@ class OverlayManager @Inject internal constructor(
 
         Log.d(TAG, "Hide all overlays from the stack")
 
-        if (!isHiddenByKeyguard) hideStack()
-        _isStackHidden.update { true }
+        hideRequested = true
+        applyStackVisibility()
     }
 
     /**
@@ -253,8 +259,8 @@ class OverlayManager @Inject internal constructor(
         activityHideRequest = null
         if (!isOverlayStackHidden()) return
 
-        _isStackHidden.update { false }
-        if (!isHiddenByKeyguard) showStack()
+        hideRequested = false
+        applyStackVisibility()
     }
 
     private var activityHideRequest: String? = null
@@ -273,19 +279,26 @@ class OverlayManager @Inject internal constructor(
     }
 
     private fun hideStack() {
-        lifecyclesRegistry.saveStates(overlayBackStack.toList())
+        val overlays = overlayBackStack.toList()
+        lifecyclesRegistry.saveStates(overlays)
         topOverlaySavedState = topOverlay?.lifecycle?.currentState
         topOverlay?.hide()
-        overlayBackStack.forEachReversed { it.hide() }
+        overlays.asReversed().forEach { overlay ->
+            if (overlayBackStack.contains(overlay)) overlay.hide()
+        }
     }
 
     private fun showStack() {
         val overlayStates = lifecyclesRegistry.restoreStates()
+        val savedTop = topOverlay
+        val savedTopState = topOverlaySavedState
+        topOverlaySavedState = null
 
         Log.d(TAG, "Restore overlays visibility")
 
         // Restore from bottom to top
         overlayBackStack.toList().forEach { overlay ->
+            if (!overlayBackStack.contains(overlay)) return@forEach
             overlayStates[overlay]?.let { state ->
                 Log.d(TAG, "Restoring ${overlay.hashCode()} state to $state")
 
@@ -298,26 +311,41 @@ class OverlayManager @Inject internal constructor(
             } ?: Log.w(TAG, "State for overlay ${overlay.hashCode()} not found, can't restore state")
         }
 
-        when (topOverlaySavedState) {
-            Lifecycle.State.RESUMED -> topOverlay?.resume()
-            Lifecycle.State.STARTED -> topOverlay?.start()
+        if (topOverlay !== savedTop) return
+        when (savedTopState) {
+            Lifecycle.State.RESUMED -> savedTop?.resume()
+            Lifecycle.State.STARTED -> savedTop?.start()
             else -> Unit
         }
-        topOverlaySavedState = null
     }
 
-    private fun isHiddenForAnyReason(): Boolean = isOverlayStackHidden() || isHiddenByKeyguard
+    private fun shouldHideStack(): Boolean = isOverlayStackHidden() || isHiddenByKeyguard
+
+    private fun isHiddenForAnyReason(): Boolean = stackWindowsHidden || shouldHideStack()
 
     private fun onKeyguardStateChanged(hidden: Boolean) {
         if (hidden == isHiddenByKeyguard) return
-        val wasHidden = isHiddenForAnyReason()
         isHiddenByKeyguard = hidden
-        if (!wasHidden && hidden) hideStack()
-        else if (wasHidden && !isHiddenForAnyReason()) showStack()
+        applyStackVisibility()
+    }
+
+    /** Lifecycle callbacks can navigate or request a new visibility while a hide or restore is running. */
+    private fun applyStackVisibility() {
+        if (applyingStackVisibility) return
+        applyingStackVisibility = true
+        try {
+            while (stackWindowsHidden != shouldHideStack()) {
+                stackWindowsHidden = shouldHideStack()
+                if (stackWindowsHidden) hideStack() else showStack()
+            }
+        } finally {
+            applyingStackVisibility = false
+        }
+        _isStackHidden.value = hideRequested
     }
 
     /** @return true if the overlay stack has been hidden via [hideAll], false if not. */
-    fun isOverlayStackHidden(): Boolean = _isStackHidden.value
+    fun isOverlayStackHidden(): Boolean = hideRequested
 
     fun isOverlayStackVisible(): Boolean =
         getBackStackTop()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) ?: false
