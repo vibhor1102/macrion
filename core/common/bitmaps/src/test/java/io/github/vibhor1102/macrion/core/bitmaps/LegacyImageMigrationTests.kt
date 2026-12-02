@@ -4,7 +4,12 @@ package io.github.vibhor1102.macrion.core.bitmaps
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -21,6 +26,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
@@ -100,6 +106,49 @@ class LegacyImageMigrationTests {
 
         val loaded = requireNotNull(repository.getImageConditionBitmap(path, 3, 2))
         assertEquals(Color.MAGENTA, loaded.getPixel(1, 1))
+    }
+
+    @Test
+    fun recyclingAnImmutableInputDoesNotInvalidateTheSavedImage() = runTest {
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
+        val source = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        val input = requireNotNull(source.copy(Bitmap.Config.ARGB_8888, false))
+        source.recycle()
+        val path = repository.createImageConditionBitmap(input)
+
+        input.recycle()
+
+        val loaded = requireNotNull(repository.getImageConditionBitmap(path, 3, 2))
+        assertFalse(loaded.isRecycled)
+        assertEquals(Color.MAGENTA, loaded.getPixel(1, 1))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun cancellationBeforeTheCallerReceivesThePathReclaimsTheFile() = runTest {
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val continuations = ArrayDeque<Runnable>()
+        val caller = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                continuations.addLast(block)
+            }
+        }
+        val input = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888)
+        val saving = async(caller, start = CoroutineStart.UNDISPATCHED) { dataSource.createConditionBitmap(input) }
+
+        runCurrent()
+        assertEquals(1, directory.root.listFiles().orEmpty().size)
+        saving.cancel()
+
+        continuations.removeFirst().run()
+        runCurrent()
+        continuations.removeFirst().run()
+        saving.join()
+
+        assertTrue(saving.isCancelled)
+        assertTrue(directory.root.listFiles().orEmpty().isEmpty())
+        input.recycle()
     }
 
     @Test

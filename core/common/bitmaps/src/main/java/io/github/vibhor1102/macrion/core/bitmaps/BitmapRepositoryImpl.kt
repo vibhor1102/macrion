@@ -33,12 +33,8 @@ internal class BitmapRepositoryImpl @Inject constructor(
     // Keep a decode in progress from filling the cache after its image has been removed.
     private val conditionFiles = Mutex()
 
-    override suspend fun createImageConditionBitmap(bitmap: Bitmap): String {
-        val path = conditionBitmapsDataSource.createConditionBitmap(bitmap)
-        // A caller still owns a mutable input. Populate the cache from the saved PNG in that case.
-        if (!bitmap.isMutable) bitmapLRUCache.putImageConditionBitmap(path, bitmap.width, bitmap.height, bitmap)
-        return path
-    }
+    override suspend fun createImageConditionBitmap(bitmap: Bitmap): String =
+        conditionBitmapsDataSource.createConditionBitmap(bitmap)
 
     override suspend fun conditionImageFilesExist(paths: Set<String>): Boolean =
         conditionBitmapsDataSource.filesExist(paths)

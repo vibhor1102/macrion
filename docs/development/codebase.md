@@ -106,6 +106,8 @@ Copying a saved Simple scenario also reads and writes in one Room transaction. T
 
 The Smart and Simple editors check Room's insert results before using new IDs or removing existing rows. If a parent or child insert is skipped, the existing transaction rolls back the scenario write. [Database list updates](../../core/common/base/src/main/java/io/github/vibhor1102/macrion/core/base/DatabaseListUpdate.kt)
 
+Condition previews are decoded from the saved PNG and cached independently of the bitmap used to capture them. A new file stays owned by the writer until the path reaches the caller, so cancellation during that handoff removes the unclaimed file. [Bitmap storage](../../core/common/bitmaps/src/main/java/io/github/vibhor1102/macrion/core/bitmaps/ConditionBitmapsDataSource.kt)
+
 Legacy image conversion publishes the PNG, updates Room to use it, and then checks the raw source for cleanup. A failed update preserves the original for retry. An open reader can retain the original until it finishes. [Smart scenario repository](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/Repository.kt)
 
 The Room schemas, preference keys, and ZIP entry names and versions describe data users already have. Treat changes to any of them as compatibility work. The backup tests generate Macrion and Klick’r archives and check them against independent readers. [Historical fixture coverage](maintenance-notes.md) lists the released-app archives still needed. The Smart deserializer selects rules by stored version. Legacy scenario assembly lives in `CompatDeserializer`. The action and condition readers own their fields, and version-specific classes contain their exceptions.

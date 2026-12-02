@@ -26,8 +26,12 @@ import io.github.vibhor1102.macrion.core.base.FILE_EXTENSION_PNG
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
 import io.github.vibhor1102.macrion.core.base.extensions.hasSameContents
+import io.github.vibhor1102.macrion.core.base.extensions.safeDelete
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -76,15 +80,23 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     }
 
     /** A captured image belongs to one draft until that draft is saved. */
-    suspend fun createConditionBitmap(bitmap: Bitmap): String = withContext(ioDispatcher) {
-        imageWriteMutex.withLock {
-            val file = reserveConditionBitmap()
-            try {
-                writeBitmap(bitmap, file)
-                file.name
-            } catch (error: Throwable) {
-                file.delete()
-                throw error
+    suspend fun createConditionBitmap(bitmap: Bitmap): String {
+        var unclaimedFile: File? = null
+        try {
+            val path = withContext(ioDispatcher) {
+                imageWriteMutex.withLock {
+                    val file = reserveConditionBitmap()
+                    unclaimedFile = file
+                    writeBitmap(bitmap, file)
+                    file.name
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            unclaimedFile = null
+            return path
+        } finally {
+            unclaimedFile?.let { file ->
+                withContext(NonCancellable + ioDispatcher) { file.safeDelete() }
             }
         }
     }
