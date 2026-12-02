@@ -44,7 +44,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,9 +59,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.Job
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
@@ -75,6 +77,8 @@ class ExternalLaunchRepository @Inject constructor(
 
     private val coroutineScopeIo: CoroutineScope =
         CoroutineScope(SupervisorJob() + ioDispatcher)
+
+    private val pendingTileSelections = Channel<QSTileScenarioInfo>(Channel.CONFLATED)
 
     @Volatile private var actionHandler: ExternalLaunchActionHandler? = null
     private var lastPublishedScenarioStatus: PublishedScenarioStatus? = null
@@ -109,15 +113,23 @@ class ExternalLaunchRepository @Inject constructor(
         .stateIn(coroutineScopeIo, SharingStarted.Eagerly, null)
 
     init {
+        // A newer selection can arrive while the previous value is still being written to disk.
+        coroutineScopeIo.launch {
+            for (selection in pendingTileSelections) {
+                try {
+                    qsTileConfigDataSource.putQSTileScenarioInfo(selection)
+                } catch (error: IOException) {
+                    Log.w(TAG, "Could not save Quick Settings tile selection", error)
+                }
+            }
+        }
         qsTileDisplayInfo
             .onEach { QSTileService.requestTileUpdate(context) }
             .launchIn(coroutineScopeIo)
     }
 
     fun setTileScenario(scenarioId: Long, isSmart: Boolean) {
-        coroutineScopeIo.launch {
-            qsTileConfigDataSource.putQSTileScenarioInfo(QSTileScenarioInfo(scenarioId, isSmart))
-        }
+        pendingTileSelections.trySend(QSTileScenarioInfo(scenarioId, isSmart))
     }
 
     fun setActionHandler(actionHandler: ExternalLaunchActionHandler) {
