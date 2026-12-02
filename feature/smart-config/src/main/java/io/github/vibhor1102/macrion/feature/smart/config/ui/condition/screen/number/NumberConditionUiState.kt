@@ -33,5 +33,5 @@ data class NumberConditionUiState(
     val operandValue: UiStaticOrCounterSelection,
     val conditionEffectDesc: String,
     val numberFormatDropdownItem: UiNumberFormatDropdownItem,
-    val computeRateState: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateLimitUiState,
+    val computeRateState: io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimitUiState,
 )

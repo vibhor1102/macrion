@@ -38,13 +38,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_DEFAULT_VALUE
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MAX_VALUE
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MIN_VALUE
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.getInitialComputeRateUnitItem
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.toComputeRateLimitUiState
-import kotlinx.coroutines.flow.MutableStateFlow
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateEditor
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateUnitDropdownItem
 import javax.inject.Inject
 
 class TextConditionViewModel @Inject constructor(
@@ -67,21 +62,20 @@ class TextConditionViewModel @Inject constructor(
             .map { it.hasChanged }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    private val userComputeRateUnit: MutableStateFlow<ComputeRateUnitDropdownItem?> =
-        MutableStateFlow(editionRepository.editionState.getEditedCondition<ScreenCondition.Text>()?.computeRate?.let { getInitialComputeRateUnitItem(it) })
-
-    private var cachedComputeRate: Double = editionRepository.editionState.getEditedCondition<ScreenCondition.Text>()?.computeRate?.takeIf { it > 0.0 } ?: FRAME_LIMIT_DEFAULT_VALUE
+    private val computeRateEditor = ComputeRateEditor(
+        editionRepository.editionState.getEditedCondition<ScreenCondition.Text>()?.computeRate,
+    )
 
     val uiState: StateFlow<TextConditionUiState?> = configuredCondition
         .let { conditionFlow ->
-            kotlinx.coroutines.flow.combine(conditionFlow, userComputeRateUnit) { textCondition, unit ->
+            kotlinx.coroutines.flow.combine(conditionFlow, computeRateEditor.unit) { textCondition, unit ->
                 textCondition.toUiState(context, unit)
             }
         }
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            editionRepository.editionState.getEditedCondition<ScreenCondition.Text>()?.toUiState(context, userComputeRateUnit.value),
+            editionRepository.editionState.getEditedCondition<ScreenCondition.Text>()?.toUiState(context, computeRateEditor.unit.value),
         )
 
     /** Tells if the user is currently editing a condition. If that's not the case, dialog should be closed. */
@@ -133,28 +127,19 @@ class TextConditionViewModel @Inject constructor(
     }
 
     fun toggleLimiter() {
-        editionRepository.editionState.getEditedCondition<ScreenCondition.Text>()?.let { condition ->
-            val newRate = if (condition.computeRate != 0.0) 0.0 else cachedComputeRate
-            updateEditedCondition { it.copy(computeRate = newRate) }
-        }
+        updateEditedCondition { it.copy(computeRate = computeRateEditor.toggleRate(it.computeRate)) }
     }
 
-    fun setComputeRateUnit(unit: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem) {
-        userComputeRateUnit.value = unit
-    }
+    fun setComputeRateUnit(unit: ComputeRateUnitDropdownItem) = computeRateEditor.selectUnit(unit)
 
     fun setComputeRate(value: Double) {
-        if (value <= io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MIN_VALUE) return
-        val unit = userComputeRateUnit.value ?: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem.Second
-        val newValue = if (unit is io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem.Minute) value / 60 else value
-        if (newValue > io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MAX_VALUE) return
-        cachedComputeRate = newValue
-        updateEditedCondition { it.copy(computeRate = newValue) }
+        val newRate = computeRateEditor.rateFromInput(value) ?: return
+        updateEditedCondition { it.copy(computeRate = newRate) }
     }
 
     private fun ScreenCondition.Text.toUiState(
         context: Context,
-        userUnit: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem?,
+        userUnit: ComputeRateUnitDropdownItem?,
     ): TextConditionUiState =
         TextConditionUiState(
             id = id,
@@ -167,6 +152,6 @@ class TextConditionViewModel @Inject constructor(
             detectionAreaError = detectionArea.isEmpty,
             detectionThreshold = threshold,
             alphabetDesc = context.getString(alphabet.getDisplayNameResId()),
-            computeRateState = io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.toComputeRateLimitUiState(computeRate, userUnit, cachedComputeRate),
+            computeRateState = computeRateEditor.toUiState(computeRate, userUnit),
         )
 }

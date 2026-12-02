@@ -34,14 +34,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateLimitUiState
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_DEFAULT_VALUE
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MAX_VALUE
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MIN_VALUE
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.getInitialComputeRateUnitItem
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.toComputeRateLimitUiState
-import kotlinx.coroutines.flow.MutableStateFlow
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateEditor
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateUnitDropdownItem
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.Flow
@@ -79,16 +73,9 @@ class ImageConditionViewModel @Inject constructor(
             .map { it.hasChanged }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    private val userComputeRateUnit: MutableStateFlow<ComputeRateUnitDropdownItem?> =
-        MutableStateFlow(editionRepository.editionState.getEditedCondition<ScreenCondition.Image>()?.computeRate?.let { getInitialComputeRateUnitItem(it) })
-
-    private var cachedComputeRate: Double = editionRepository.editionState.getEditedCondition<ScreenCondition.Image>()?.computeRate?.takeIf { it > 0.0 } ?: FRAME_LIMIT_DEFAULT_VALUE
-
-    val computeRateState: StateFlow<ComputeRateLimitUiState> =
-        kotlinx.coroutines.flow.combine(configuredCondition, userComputeRateUnit) { condition, unit ->
-            toComputeRateLimitUiState(condition.computeRate, unit, cachedComputeRate)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), toComputeRateLimitUiState(0.0, null, cachedComputeRate))
+    private val computeRateEditor = ComputeRateEditor(
+        editionRepository.editionState.getEditedCondition<ScreenCondition.Image>()?.computeRate,
+    )
 
     /** Tells if the user is currently editing a condition. If that's not the case, dialog should be closed. */
     val isEditingCondition: Flow<Boolean> = editionRepository.isEditingCondition
@@ -103,7 +90,7 @@ class ImageConditionViewModel @Inject constructor(
 
     val uiState: StateFlow<ImageConditionUiState?> = kotlinx.coroutines.flow.combine(
         editionRepository.editionState.editedScreenConditionState,
-        userComputeRateUnit,
+        computeRateEditor.unit,
         conditionBitmap,
     ) { editedState, unit, bitmap ->
         val condition = editedState.value as? ScreenCondition.Image ?: return@combine null
@@ -115,7 +102,7 @@ class ImageConditionViewModel @Inject constructor(
             shouldBeDetected = condition.shouldBeDetected,
             detectionType = context.getDetectionTypeState(condition.detectionType, condition.detectionArea ?: condition.area),
             threshold = condition.threshold,
-            computeRateState = toComputeRateLimitUiState(condition.computeRate, unit, cachedComputeRate),
+            computeRateState = computeRateEditor.toUiState(condition.computeRate, unit),
             canBeSaved = editedState.canBeSaved,
         )
     }.stateIn(
@@ -130,7 +117,7 @@ class ImageConditionViewModel @Inject constructor(
                 shouldBeDetected = condition.shouldBeDetected,
                 detectionType = context.getDetectionTypeState(condition.detectionType, condition.detectionArea ?: condition.area),
                 threshold = condition.threshold,
-                computeRateState = toComputeRateLimitUiState(condition.computeRate, userComputeRateUnit.value, cachedComputeRate),
+                computeRateState = computeRateEditor.toUiState(condition.computeRate, computeRateEditor.unit.value),
                 canBeSaved = true,
             )
         },
@@ -186,23 +173,14 @@ class ImageConditionViewModel @Inject constructor(
         editionRepository.editionState.isEditedConditionRequiredByAction()
 
     fun toggleLimiter() {
-        editionRepository.editionState.getEditedCondition<ScreenCondition.Image>()?.let { condition ->
-            val newRate = if (condition.computeRate != 0.0) 0.0 else cachedComputeRate
-            updateEditedCondition { it.copy(computeRate = newRate) }
-        }
+        updateEditedCondition { it.copy(computeRate = computeRateEditor.toggleRate(it.computeRate)) }
     }
 
-    fun setComputeRateUnit(unit: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem) {
-        userComputeRateUnit.value = unit
-    }
+    fun setComputeRateUnit(unit: ComputeRateUnitDropdownItem) = computeRateEditor.selectUnit(unit)
 
     fun setComputeRate(value: Double) {
-        if (value <= io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MIN_VALUE) return
-        val unit = userComputeRateUnit.value ?: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem.Second
-        val newValue = if (unit is io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem.Minute) value / 60 else value
-        if (newValue > io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.FRAME_LIMIT_MAX_VALUE) return
-        cachedComputeRate = newValue
-        updateEditedCondition { it.copy(computeRate = newValue) }
+        val newRate = computeRateEditor.rateFromInput(value) ?: return
+        updateEditedCondition { it.copy(computeRate = newRate) }
     }
 
 

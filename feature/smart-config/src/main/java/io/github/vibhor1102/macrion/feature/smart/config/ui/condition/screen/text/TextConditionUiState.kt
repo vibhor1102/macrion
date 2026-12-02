@@ -29,5 +29,5 @@ data class TextConditionUiState(
     val detectionAreaError: Boolean,
     val detectionThreshold: Int,
     val alphabetDesc: String,
-    val computeRateState: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateLimitUiState,
+    val computeRateState: io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimitUiState,
 )

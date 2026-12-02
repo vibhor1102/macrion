@@ -33,5 +33,5 @@ data class ColorConditionUiState(
     val value: Float,
     val shouldBeDetectedChecked: Boolean,
     val detectionThreshold: Int,
-    val computeRateState: io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateLimitUiState,
+    val computeRateState: io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimitUiState,
 )

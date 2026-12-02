@@ -14,8 +14,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.component
+package io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -57,28 +58,29 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardActions
 import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateLimitUiState
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateUnitDropdownItem
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.allComputeRateUnitDropdownItems
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConditionExecutionLimiterCard(
+internal fun ComputeRateLimiterCard(
     state: ComputeRateLimitUiState,
+    @StringRes description: Int,
     onToggle: () -> Unit,
     onRateChanged: (Double) -> Unit,
     onUnitChanged: (ComputeRateUnitDropdownItem) -> Unit,
     modifier: Modifier = Modifier,
+    dropdownDiagnosticComponent: String? = null,
 ) {
     var value by rememberSaveable(state.value) {
         mutableStateOf(state.value.toNaturalDisplayString())
     }
     var focused by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
+    dropdownDiagnosticComponent?.let { RecordDropdownVisibility(expanded = menuExpanded, component = it) }
 
     LaunchedEffect(state.value, state.unit, state.isEnabled, focused) {
         if (!focused && state.isEnabled) {
@@ -95,7 +97,7 @@ fun ConditionExecutionLimiterCard(
                 Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.field_scenario_fps_limit_title), style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        stringResource(R.string.field_condition_fps_limit_desc),
+                        stringResource(description),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -131,7 +133,7 @@ fun ConditionExecutionLimiterCard(
                         { input ->
                             if (input.matches(Regex("\\d*(\\.\\d*)?"))) {
                                 value = input
-                                input.toDoubleOrNull()?.takeIf { it > 0.0 && it <= state.maxValue }
+                                input.toDoubleOrNull()?.takeIf { it > FRAME_LIMIT_MIN_VALUE && it <= state.maxValue }
                                     ?.let(onRateChanged)
                             }
                         },

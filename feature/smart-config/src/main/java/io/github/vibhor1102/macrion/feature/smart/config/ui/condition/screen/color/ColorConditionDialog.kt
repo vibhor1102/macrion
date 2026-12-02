@@ -37,6 +37,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimiterCard
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
@@ -81,7 +82,8 @@ class ColorConditionDialog(private val listener: OnConditionConfigCompleteListen
                         isError = ui.conditionNameError, maxLength = context.resources.getInteger(R.integer.name_max_length))
                     ColorCard(ui)
                     ThresholdCard(ui.detectionThreshold)
-                    io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.component.ConditionExecutionLimiterCard(
+                    ComputeRateLimiterCard(
+                        description = R.string.field_condition_fps_limit_desc,
                         state = ui.computeRateState,
                         onToggle = viewModel::toggleLimiter,
                         onRateChanged = viewModel::setComputeRate,

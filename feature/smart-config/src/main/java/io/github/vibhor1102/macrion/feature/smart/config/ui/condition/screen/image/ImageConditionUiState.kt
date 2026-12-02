@@ -18,7 +18,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.im
 
 import android.graphics.Bitmap
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ComputeRateLimitUiState
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimitUiState
 
 data class ImageConditionUiState(
     val id: Identifier,

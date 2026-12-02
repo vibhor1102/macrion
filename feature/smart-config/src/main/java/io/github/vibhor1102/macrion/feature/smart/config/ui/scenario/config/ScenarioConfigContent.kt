@@ -3,18 +3,9 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config
 
 import android.content.Context
 import android.view.ViewGroup
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,20 +18,16 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.viewModels
-import io.github.vibhor1102.macrion.core.ui.compose.RecordDropdownVisibility
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionAnimatedDescription
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
-import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardActions
-import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimiterCard
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,7 +71,14 @@ class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContex
                         it.keepScreenOnChecked,
                         viewModel::toggleKeepScreenOn,
                     )
-                    ComputeRateCard(it.computeRateState)
+                    ComputeRateLimiterCard(
+                        state = it.computeRateState,
+                        description = R.string.field_scenario_fps_limit_desc,
+                        onToggle = viewModel::toggleFpsLimiter,
+                        onRateChanged = viewModel::setComputeRate,
+                        onUnitChanged = viewModel::setComputeRateUnit,
+                        dropdownDiagnosticComponent = "io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ScenarioConfigContent",
+                    )
                     DetectionQualityCard(it.qualityUiState)
                     Spacer(Modifier.height(12.dp))
                 }
@@ -129,94 +123,6 @@ class ScenarioConfigContent(appContext: Context) : NavBarDialogContent(appContex
                 VerticalDivider(Modifier.height(48.dp))
                 Spacer(Modifier.width(12.dp))
                 Switch(checked, { onToggle() })
-            }
-        }
-    }
-
-    @Composable
-    private fun ComputeRateCard(state: ComputeRateLimitUiState) {
-        var value by rememberSaveable(state.value) { mutableStateOf(state.value.toNaturalDisplayString()) }
-        var focused by remember { mutableStateOf(false) }
-        var menuExpanded by remember { mutableStateOf(false) }
-        RecordDropdownVisibility(
-            expanded = menuExpanded,
-            component = "io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.config.ScenarioConfigContent",
-        )
-        LaunchedEffect(state.value, state.unit, state.isEnabled, focused) {
-            if (!focused && state.isEnabled) value = state.value.toNaturalDisplayString()
-        }
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = viewModel::toggleFpsLimiter),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.field_scenario_fps_limit_title), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.field_scenario_fps_limit_desc), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    VerticalDivider(Modifier.height(48.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Switch(state.isEnabled, { viewModel.toggleFpsLimiter() })
-                }
-                AnimatedVisibility(
-                    visible = state.isEnabled,
-                    enter = expandVertically(
-                        animationSpec = spring(
-                            dampingRatio = 0.85f,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                        expandFrom = Alignment.Top,
-                    ) + fadeIn(
-                        animationSpec = tween(150),
-                    ),
-                    exit = shrinkVertically(
-                        animationSpec = spring(
-                            dampingRatio = 0.85f,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                        shrinkTowards = Alignment.Top,
-                    ) + fadeOut(
-                        animationSpec = tween(100),
-                    ),
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value,
-                            { input ->
-                                if (input.matches(Regex("\\d*(\\.\\d*)?"))) {
-                                    value = input
-                                    input.toDoubleOrNull()?.takeIf { it > FRAME_LIMIT_MIN_VALUE && it <= state.maxValue }
-                                        ?.let(viewModel::setComputeRate)
-                                }
-                            },
-                            Modifier.weight(1f).onFocusChanged { focused = it.isFocused },
-                            label = { Text(stringResource(R.string.field_scenario_fps_rate_label)) },
-                            singleLine = true,
-                            keyboardOptions = macrionDoneKeyboardOptions(KeyboardType.Decimal),
-                            keyboardActions = macrionDoneKeyboardActions(),
-                        )
-                        Text("/", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.headlineMedium)
-                        ExposedDropdownMenuBox(menuExpanded, { menuExpanded = !menuExpanded }, Modifier.weight(.8f)) {
-                            OutlinedTextField(
-                                stringResource(state.unit.title), {}, readOnly = true,
-                                modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-                                label = { Text(stringResource(R.string.field_scenario_fps_rate_unit_label)) },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(menuExpanded) },
-                                singleLine = true,
-                            )
-                            ExposedDropdownMenu(menuExpanded, { menuExpanded = false }) {
-                                allComputeRateUnitDropdownItems().forEach { item ->
-                                    DropdownMenuItem(
-                                        { Text(stringResource(item.title)) },
-                                        { viewModel.setComputeRateUnit(item); menuExpanded = false },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }

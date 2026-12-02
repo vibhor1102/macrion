@@ -45,6 +45,7 @@ import io.github.vibhor1102.macrion.core.domain.model.WHOLE_SCREEN
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.feature.smart.config.ui.common.computerate.ComputeRateLimiterCard
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.showCloseWithoutSavingDialog
@@ -87,7 +88,8 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
                     PreviewCard(ui.bitmap, ui.shouldBeDetected)
                     DetectionCard(ui.detectionType)
                     ThresholdCard(ui.threshold)
-                    io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.component.ConditionExecutionLimiterCard(
+                    ComputeRateLimiterCard(
+                        description = R.string.field_condition_fps_limit_desc,
                         state = ui.computeRateState,
                         onToggle = viewModel::toggleLimiter,
                         onRateChanged = viewModel::setComputeRate,
