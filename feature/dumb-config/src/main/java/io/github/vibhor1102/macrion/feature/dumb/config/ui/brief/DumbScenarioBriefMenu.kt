@@ -107,6 +107,8 @@ class DumbScenarioBriefMenu(
     }
 
     override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+        val openDraft = viewModel.currentDraft
+        val isDraftOpen = { openDraft != null && viewModel.currentDraft === openDraft }
         dumbActionCreator = DumbActionCreator(
             createNewDumbClick = { position -> viewModel.createNewDumbClick(context, position) },
             createNewDumbSwipe = { from, to -> viewModel.createNewDumbSwipe(context, from, to) },
@@ -115,12 +117,14 @@ class DumbScenarioBriefMenu(
             createDumbActionCopy = viewModel::createDumbActionCopy,
         )
         createCopyActionUiFlowListener = DumbActionUiFlowListener(
+            isDraftOpen = isDraftOpen,
             onDumbActionSaved = { action -> viewModel.addNewDumbAction(action, getFocusedItemIndex() + 1) },
             onDumbActionDeleted = {},
             onDumbActionCreationCancelled = {},
             onDumbActionUnsplit = { split -> viewModel.unsplitAction(split) },
         )
         updateActionUiFlowListener = DumbActionUiFlowListener(
+            isDraftOpen = isDraftOpen,
             onDumbActionSaved = viewModel::updateDumbAction,
             onDumbActionDeleted = viewModel::deleteDumbAction,
             onDumbActionCreationCancelled = {},
@@ -130,18 +134,20 @@ class DumbScenarioBriefMenu(
                     DumbCombinationOptions(
                         existingActions = others,
                         onNewClick = { draft ->
-                            viewModel.combineWithNewClick(draft)?.let {
-                                showCombinationEditor(it, setOf(draft.id))
+                            if (isDraftOpen()) {
+                                viewModel.combineWithNewClick(draft)?.let { showCombinationEditor(it, setOf(draft.id)) }
                             }
                         },
                         onNewSwipe = { draft ->
-                            viewModel.combineWithNewSwipe(draft)?.let {
-                                showCombinationEditor(it, setOf(draft.id))
+                            if (isDraftOpen()) {
+                                viewModel.combineWithNewSwipe(draft)?.let { showCombinationEditor(it, setOf(draft.id)) }
                             }
                         },
                         onExisting = { draft, other ->
-                            viewModel.combineActions(draft, other)?.let {
-                                showCombinationEditor(it, setOf(draft.id, other.id))
+                            if (isDraftOpen()) {
+                                viewModel.combineActions(draft, other)?.let {
+                                    showCombinationEditor(it, setOf(draft.id, other.id))
+                                }
                             }
                         },
                     )
@@ -344,6 +350,7 @@ class DumbScenarioBriefMenu(
     ) {
         val draft = viewModel.currentDraft ?: return
         overlayManager.startDumbActionEditionUiFlow(context, split, DumbActionUiFlowListener(
+            isDraftOpen = { viewModel.currentDraft === draft },
             onDumbActionSaved = { viewModel.saveCombination(draft, it as DumbAction.DumbSplitAction, sourceIds) },
             onDumbActionDeleted = {},
             onDumbActionCreationCancelled = {},

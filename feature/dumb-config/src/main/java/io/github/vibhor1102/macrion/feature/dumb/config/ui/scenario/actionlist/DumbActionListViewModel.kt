@@ -59,6 +59,9 @@ class DumbActionListViewModel @Inject constructor(
     fun createNewDumbPause(context: Context): DumbAction.DumbPause =
         dumbEditionRepository.dumbActionBuilder.createNewDumbPause(context)
 
+    fun createNewDumbZoomInOut(context: Context): DumbAction.DumbSplitAction =
+        dumbEditionRepository.dumbActionBuilder.createNewDumbZoomInOut(context)
+
     fun createDumbActionCopy(actionToCopy: DumbAction): DumbAction =
         dumbEditionRepository.dumbActionBuilder.createNewDumbActionFrom(actionToCopy)
 

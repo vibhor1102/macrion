@@ -78,18 +78,23 @@ class DumbActionListContent(appContext: Context) : NavBarDialogContent(appContex
     }
 
     override fun onViewCreated() {
+        val draft = viewModel.currentDraft
+        val isDraftOpen = { draft != null && viewModel.currentDraft === draft }
         dumbActionCreator = DumbActionCreator(
             createNewDumbClick = { position -> viewModel.createNewDumbClick(context, position) },
             createNewDumbSwipe = { from, to -> viewModel.createNewDumbSwipe(context, from, to) },
             createNewDumbPause = { viewModel.createNewDumbPause(context) },
+            createNewDumbZoomInOut = { viewModel.createNewDumbZoomInOut(context) },
             createDumbActionCopy = viewModel::createDumbActionCopy,
         )
         createCopyActionUiFlowListener = DumbActionUiFlowListener(
+            isDraftOpen = isDraftOpen,
             onDumbActionSaved = viewModel::addNewDumbAction,
             onDumbActionDeleted = {},
             onDumbActionCreationCancelled = {},
         )
         updateActionUiFlowListener = DumbActionUiFlowListener(
+            isDraftOpen = isDraftOpen,
             onDumbActionSaved = viewModel::updateDumbAction,
             onDumbActionDeleted = viewModel::deleteDumbAction,
             onDumbActionCreationCancelled = {},

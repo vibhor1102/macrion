@@ -40,6 +40,7 @@ internal fun OverlayManager.startDumbActionCreationUiFlow(
     creator: DumbActionCreator,
     listener: DumbActionUiFlowListener,
 ) {
+    if (!listener.isDraftOpen()) return
     Log.d(TAG, "Starting dumb action creation ui flow")
 
     navigateTo(
@@ -49,18 +50,16 @@ internal fun OverlayManager.startDumbActionCreationUiFlow(
             dialogTitleText = R.string.dialog_overlay_title_dumb_action_type,
             choices = allDumbActionChoices(),
             onChoiceSelected = { choice ->
+                if (!listener.isDraftOpen()) return@MultiChoiceDialog
                 when (choice) {
                     DumbActionTypeChoice.Copy -> onCopyDumbActionSelected(context, creator, listener)
                     DumbActionTypeChoice.Click -> onDumbClickCreationSelected(context, creator, listener)
                     DumbActionTypeChoice.Swipe -> onDumbSwipeCreationSelected(context, creator, listener)
-                    DumbActionTypeChoice.Zoom -> {
-                        val zoom = creator.createNewDumbZoomInOut?.invoke()
-                        if (zoom != null) {
-                            startDumbSplitActionEditionUiFlow(context, zoom, listener)
-                        } else {
-                            listener.onDumbActionCreationCancelled()
-                        }
-                    }
+                    DumbActionTypeChoice.Zoom -> startDumbSplitActionEditionUiFlow(
+                        context,
+                        creator.createNewDumbZoomInOut(),
+                        listener,
+                    )
                     DumbActionTypeChoice.Pause -> startDumbPauseEditionFlow(
                         context,
                         creator.createNewDumbPause(),
@@ -78,6 +77,7 @@ internal fun OverlayManager.startDumbActionEditionUiFlow(
     dumbAction: DumbAction,
     listener: DumbActionUiFlowListener,
 ) {
+    if (!listener.isDraftOpen()) return
     Log.d(TAG, "Starting dumb action edition ui flow")
 
     when (dumbAction) {
@@ -93,6 +93,7 @@ internal fun OverlayManager.startDumbSplitActionEditionUiFlow(
     dumbSplitAction: DumbAction.DumbSplitAction,
     listener: DumbActionUiFlowListener,
 ) {
+    if (!listener.isDraftOpen()) return
     Log.d(TAG, "Starting dumb split action edition ui flow: $dumbSplitAction")
 
     navigateTo(
@@ -140,19 +141,19 @@ internal fun OverlayManager.onCopyDumbActionSelected(
     creator: DumbActionCreator,
     listener: DumbActionUiFlowListener,
 ) {
+    if (!listener.isDraftOpen()) return
     Log.d(TAG, "Starting dumb action copy ui flow")
 
     navigateTo(
         context = context,
         newOverlay = DumbActionCopyDialog(
             onActionSelected = { actionToCopy ->
-                creator.createDumbActionCopy?.invoke(actionToCopy)?.let { copiedAction ->
-                    startDumbActionEditionUiFlow(
-                        context = context,
-                        dumbAction = copiedAction,
-                        listener = listener
-                    )
-                }
+                if (!listener.isDraftOpen()) return@DumbActionCopyDialog
+                startDumbActionEditionUiFlow(
+                    context = context,
+                    dumbAction = creator.createDumbActionCopy(actionToCopy),
+                    listener = listener,
+                )
             }
         )
     )
@@ -170,6 +171,7 @@ private fun OverlayManager.onDumbClickCreationSelected(
         newOverlay = PositionSelectorMenu(
             itemBriefDescription = ClickDescription(),
             onConfirm = { description ->
+                if (!listener.isDraftOpen()) return@PositionSelectorMenu
                 (description as? ClickDescription)?.position?.let { position ->
                     startDumbClickEditionUiFlow(
                         context = context,
@@ -222,6 +224,7 @@ private fun OverlayManager.onDumbSwipeCreationSelected(
             itemBriefDescription = SwipeDescription(),
             useRecordedSwipeDuration = true,
             onConfirm = { description ->
+                if (!listener.isDraftOpen()) return@PositionSelectorMenu
                 (description as? SwipeDescription)?.let { swipeDesc ->
                     if (swipeDesc.from == null || swipeDesc.to == null) {
                         listener.onDumbActionCreationCancelled()
@@ -266,20 +269,29 @@ private fun OverlayManager.startDumbPauseEditionFlow(
 
 
 internal class DumbActionUiFlowListener(
-    val onDumbActionSaved: (dumbAction: DumbAction) -> Unit,
-    val onDumbActionDeleted: (dumbAction: DumbAction) -> Unit,
+    val isDraftOpen: () -> Boolean,
+    onDumbActionSaved: (dumbAction: DumbAction) -> Unit,
+    onDumbActionDeleted: (dumbAction: DumbAction) -> Unit,
     val onDumbActionCreationCancelled: () -> Unit,
-    val onDumbActionUnsplit: ((DumbAction.DumbSplitAction) -> Unit)? = null,
+    onDumbActionUnsplit: ((DumbAction.DumbSplitAction) -> Unit)? = null,
     val combinationOptionsFor: ((DumbAction) -> DumbCombinationOptions?)? = null,
     val closeSourceEditorOnSave: Boolean = false,
-)
+) {
+    val onDumbActionSaved = whileDraftIsOpen(onDumbActionSaved)
+    val onDumbActionDeleted = whileDraftIsOpen(onDumbActionDeleted)
+    val onDumbActionUnsplit = onDumbActionUnsplit?.let { whileDraftIsOpen(it) }
+
+    private fun <T : DumbAction> whileDraftIsOpen(callback: (T) -> Unit): (T) -> Unit = { action ->
+        if (isDraftOpen()) callback(action)
+    }
+}
 
 internal class DumbActionCreator(
     val createNewDumbClick: (position: Point) -> DumbAction.DumbClick,
     val createNewDumbSwipe: (from: Point, to: Point) -> DumbAction.DumbSwipe,
     val createNewDumbPause: () -> DumbAction.DumbPause,
-    val createNewDumbZoomInOut: (() -> DumbAction.DumbSplitAction)? = null,
-    val createDumbActionCopy: ((DumbAction) -> DumbAction)? = null,
+    val createNewDumbZoomInOut: () -> DumbAction.DumbSplitAction,
+    val createDumbActionCopy: (DumbAction) -> DumbAction,
 )
 
 
