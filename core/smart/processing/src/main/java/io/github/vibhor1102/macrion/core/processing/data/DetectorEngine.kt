@@ -122,13 +122,6 @@ class DetectorEngine @Inject constructor(
     /** Coroutine job for the debounced orientation change handler. */
     private var orientationChangeJob: Job? = null
 
-    /**
-     * When true, [processScreenImages] will exit its loop after the current frame finishes rather
-     * than being canceled mid-execution. Used by orientation-change handling so in-progress action
-     * sequences are not interrupted.
-     */
-    @Volatile private var orientationChangeRequested: Boolean = false
-
     private val geometryRevision = AtomicLong()
     @Volatile private var appliedGeometryRevision = 0L
     private val _needsEntireScreenCapture = MutableStateFlow(false)
@@ -149,8 +142,6 @@ class DetectorEngine @Inject constructor(
     internal val detectionStopSequence: StateFlow<Long> = _detectionStopSequence
     /** Monotonic origin shared by all timestamps in the current generated report. */
     private var debugReportSessionStartNs: Long? = null
-    /** True only for the user-configured rate limit; the unlimited-mode safety delay is not reported as limiter time. */
-
     internal fun withPausedRecording(action: () -> Unit): Boolean = synchronized(recordingLock) {
         if (_state.value != DetectorState.RECORDING || isRecordingStopPending) return@synchronized false
         action()
@@ -399,17 +390,12 @@ class DetectorEngine @Inject constructor(
         if (stateAfterSetup != DetectorState.DETECTING && stateAfterSetup != DetectorState.RECORDING) return
 
         val processing = synchronized(recordingLock) {
-            if (_state.value == DetectorState.DETECTING && !isRecordingStopPending) {
-                processingJob?.also { orientationChangeRequested = true }
-            } else null
+            if (revision != geometryRevision.get() || isRecordingStopPending) return
+            processingJob.takeIf { _state.value == DetectorState.DETECTING }
         }
         if (processing != null) {
-            // Let the current frame finish before changing its coordinate system.
-            try {
-                processing.join()
-            } finally {
-                orientationChangeRequested = false
-            }
+            // The old frame loop exits once its current frame is done.
+            processing.join()
             debuggingListener.onEventsProcessingCancelled()
         }
 
@@ -430,7 +416,8 @@ class DetectorEngine @Inject constructor(
             }
 
             appliedGeometryRevision = revision
-            if (_state.value == DetectorState.DETECTING) {
+            // Play can start a new job while a resize from the paused state is suspended.
+            if (_state.value == DetectorState.DETECTING && processingJob?.isCompleted == true) {
                 processingScope?.launchProcessingJob { processScreenImages() }
             }
         }
@@ -515,7 +502,6 @@ class DetectorEngine @Inject constructor(
             }
             orientationChangeJob?.cancelAndJoin()
             orientationChangeJob = null
-            orientationChangeRequested = false
             attemptCaptureStep("stop the projection") { displayRecorder.stopProjection() }
             appliedGeometryRevision = geometryRevision.get()
             resetBitmapCache()
@@ -586,7 +572,8 @@ class DetectorEngine @Inject constructor(
 
         val limiterInterval = executionLimiterIntervalNs
         val minimumLoopDurationNs = limiterInterval ?: DEFAULT_MIN_PROCESSING_DURATION_NS
-        while (currentCoroutineContext().isActive && !orientationChangeRequested) {
+        val frameGeometryRevision = appliedGeometryRevision
+        while (currentCoroutineContext().isActive && geometryRevision.get() == frameGeometryRevision) {
             if (!isReadyToProcessFrame()) {
                 delay(NO_IMAGE_DELAY_MS.milliseconds)
                 continue

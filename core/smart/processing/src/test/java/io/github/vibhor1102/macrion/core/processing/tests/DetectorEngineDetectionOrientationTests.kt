@@ -47,6 +47,7 @@ import io.mockk.MockKAnnotations
 import io.mockk.clearAllMocks
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.impl.annotations.RelaxedMockK
@@ -77,21 +78,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/**
- * Tests verifying that orientation changes during DETECTING state allow the current frame to
- * complete before the display is resized and detection is restarted.
- *
- * The fix uses an orientationChangeRequested flag and join() instead of cancelAndJoin(), so
- * in-progress action sequences are never interrupted mid-execution.
- *
- * MockK is used for all mocks — it handles suspend functions natively without runBlocking,
- * which is critical because acquireLatestBitmap() is called on every loop iteration.
- * The imageDetectorFactory parameter is used to inject a plain ImageDetector mock, so
- * NativeDetector (a final class with native methods) is never subclassed or loaded.
- *
- * advanceUntilIdle() is intentionally avoided — the detection loop is infinite and would hang.
- * All time advancement uses advanceTimeBy() with explicit margins instead.
- */
+/** Verifies frame draining, capture resize, and detection startup and shutdown across display changes. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
@@ -103,7 +90,7 @@ class DetectorEngineDetectionOrientationTests {
         private const val ORIENTATION_DEBOUNCE_MS = 100L
         private const val NO_IMAGE_DELAY_MS = 20L
         // Headroom: debounce fires at 100 ms, then the loop's current null-delay (≤ 20 ms)
-        // must also expire before the loop checks the flag and exits.
+        // must also expire before the loop sees the new geometry revision.
         private const val ADVANCE_MS = ORIENTATION_DEBOUNCE_MS + NO_IMAGE_DELAY_MS + 20L
 
         private val TEST_SCENARIO = Scenario(
@@ -160,10 +147,10 @@ class DetectorEngineDetectionOrientationTests {
      *
      * Simulates a frame that is mid-execution when the orientation change fires: the loop is
      * suspended inside acquireLatestBitmap() waiting for a frame from the channel. The orientation
-     * handler sets the flag and calls join() — but it must wait for the frame to finish.
+     * handler waits for the frame loop to finish.
      *
      * Verify that resizeDisplay is NOT called while the frame is in progress, and IS called only
-     * after the frame is released and the loop exits cleanly via the flag.
+     * after the frame is released and the loop exits cleanly.
      */
     @Test
     fun `in-progress frame completes before display is resized on orientation change`() = runTest {
@@ -175,7 +162,7 @@ class DetectorEngineDetectionOrientationTests {
         // Loop is now blocked in frameChannel.receive() — simulating a frame in progress.
 
         orientationListener(mockContext)
-        // Advance past the debounce: the orientation handler sets the flag and enters join(),
+        // Advance past the debounce: the orientation handler enters join(),
         // but the processing loop is still suspended in frameChannel.receive() — join() waits.
         advanceTimeBy(ADVANCE_MS)
 
@@ -183,7 +170,7 @@ class DetectorEngineDetectionOrientationTests {
         verify(exactly = 0) { mockScalingManager.refreshScaling() }
 
         // Release the blocked frame. The loop resumes, returns null from acquireLatestBitmap(),
-        // waits through the null-image delay, then checks the flag and exits cleanly.
+        // waits through the null-image delay, then sees the new revision and exits cleanly.
         frameChannel.send(null)
         advanceTimeBy(NO_IMAGE_DELAY_MS + 5)
 
@@ -260,12 +247,8 @@ class DetectorEngineDetectionOrientationTests {
         stopDetection(engine)
     }
 
-    /**
-     * After the first orientation change is fully handled the orientationChangeRequested flag
-     * must be reset, so a subsequent rotation also triggers a resize.
-     */
     @Test
-    fun `orientation change flag resets allowing a second change to also trigger resize`() = runTest {
+    fun `successive orientation changes each trigger a resize`() = runTest {
         val (engine, orientationListener) = startDetectionAndCaptureOrientationListener()
 
         orientationListener(mockContext)
@@ -349,6 +332,39 @@ class DetectorEngineDetectionOrientationTests {
     }
 
     @Test
+    fun `starting during an idle resize produces only one frame loop`() = runTest {
+        val pausedResizeStarted = CompletableDeferred<Unit>()
+        val finishPausedResize = CompletableDeferred<Unit>()
+        var resizeCount = 0
+        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE) } coAnswers {
+            if (++resizeCount == 1) {
+                pausedResizeStarted.complete(Unit)
+                finishPausedResize.await()
+            }
+        }
+        coEvery { mockDisplayRecorder.acquireLatestBitmap() } coAnswers { awaitCancellation() }
+        val (engine, geometryListener) = startRecordingAndCaptureOrientationListener()
+
+        try {
+            geometryListener(mockContext)
+            advanceTimeBy(ADVANCE_MS)
+            assertTrue(pausedResizeStarted.isCompleted)
+            assertTrue(startDetection(engine))
+            advanceTimeBy(1)
+            assertEquals(DetectorState.DETECTING, engine.state.value)
+            coVerify(exactly = 0) { mockDisplayRecorder.acquireLatestBitmap() }
+
+            finishPausedResize.complete(Unit)
+            advanceTimeBy(ADVANCE_MS)
+            coVerify(exactly = 1) { mockDisplayRecorder.acquireLatestBitmap() }
+        } finally {
+            finishPausedResize.complete(Unit)
+            engine.stopScreenRecord()
+            advanceTimeBy(1)
+        }
+    }
+
+    @Test
     fun `projection stop waits for cleanup already requested by pause`() = runTest {
         val (engine, _) = startDetectionAndCaptureOrientationListener()
         clearMocks(mockDisplayRecorder, answers = false)
@@ -409,6 +425,22 @@ class DetectorEngineDetectionOrientationTests {
         advanceToDetecting: Boolean = true,
         beforeDetectionStarts: (DetectorEngine) -> Unit = {},
     ): Pair<DetectorEngine, (Context) -> Unit> {
+        val (engine, geometryListener) = startRecordingAndCaptureOrientationListener()
+        beforeDetectionStarts(engine)
+        check(startDetection(engine))
+        // 1 ms: runs startDetection setup (no internal delays), enters processScreenImages,
+        // emits DETECTING, then suspends on the first null-image delay.
+        if (advanceToDetecting) {
+            advanceTimeBy(1)
+            check(engine.state.value == DetectorState.DETECTING) {
+                "Expected DETECTING after startDetection, got ${engine.state.value}"
+            }
+        }
+
+        return engine to geometryListener
+    }
+
+    private fun TestScope.startRecordingAndCaptureOrientationListener(): Pair<DetectorEngine, (Context) -> Unit> {
         val engine = DetectorEngine(
             ioDispatcher = StandardTestDispatcher(testScheduler),
             displayConfigManager = mockDisplayConfigManager,
@@ -433,7 +465,10 @@ class DetectorEngineDetectionOrientationTests {
         // reaching state = RECORDING without advancing any detection-loop delays.
         advanceTimeBy(1)
 
-        beforeDetectionStarts(engine)
+        return engine to checkNotNull(capturedListener) { "Orientation listener was not registered" }
+    }
+
+    private fun startDetection(engine: DetectorEngine): Boolean =
         engine.startDetection(
             context = mockContext,
             scenario = TEST_SCENARIO,
@@ -442,20 +477,8 @@ class DetectorEngineDetectionOrientationTests {
             counters = emptyList(),
             liveDebugging = false,
             generateReport = false,
-            // Inject a plain ImageDetector mock so NativeDetector is never subclassed or loaded.
             imageDetectorFactory = { mockImageDetector },
         )
-        // 1 ms: runs startDetection setup (no internal delays), enters processScreenImages,
-        // emits DETECTING, then suspends on the first null-image delay.
-        if (advanceToDetecting) {
-            advanceTimeBy(1)
-            check(engine.state.value == DetectorState.DETECTING) {
-                "Expected DETECTING after startDetection, got ${engine.state.value}"
-            }
-        }
-
-        return engine to checkNotNull(capturedListener) { "Orientation listener was not registered" }
-    }
 
     /**
      * Cancels the active detection so the infinite processing loop is gone before runTest's
