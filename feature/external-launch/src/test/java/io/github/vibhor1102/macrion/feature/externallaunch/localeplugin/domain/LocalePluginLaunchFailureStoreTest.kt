@@ -28,7 +28,7 @@ class LocalePluginLaunchFailureStoreTest {
         store.markLaunchPending("first") { true }
         store.markLaunchPending("second") { true }
         store.markLaunchPending("first") { false }
-        store.replacePendingLaunchWithFallback("first", failed = true)
+        store.replacePendingLaunchWithFallback("first", failed = true) { true }
 
         assertFalse(store.consumeFallbackPending("first"))
         assertFalse(store.consumePendingDirectLaunchFailure())
@@ -37,10 +37,20 @@ class LocalePluginLaunchFailureStoreTest {
     }
 
     @Test
+    fun supersededLaunchCannotPersistAFallbackBeforeTheNewLaunchIsStored() = runTest {
+        val store = failureStore()
+        store.markLaunchPending("first") { true }
+        store.replacePendingLaunchWithFallback("first", failed = true) { false }
+
+        assertFalse(store.consumeFallbackPending("first"))
+        assertFalse(store.consumePendingDirectLaunchFailure())
+    }
+
+    @Test
     fun convertingTheCurrentLaunchPersistsOneFallbackAndFailure() = runTest {
         val store = failureStore()
         store.markLaunchPending("current") { true }
-        store.replacePendingLaunchWithFallback("current", failed = true)
+        store.replacePendingLaunchWithFallback("current", failed = true) { true }
 
         assertFalse(store.consumeLaunchPending("current"))
         assertTrue(store.consumeFallbackPending("current"))
@@ -53,7 +63,7 @@ class LocalePluginLaunchFailureStoreTest {
     fun stopClearsPendingRecoveryWithoutClearingANewerLaunch() = runTest {
         val store = failureStore()
         store.markLaunchPending("stopped") { true }
-        store.replacePendingLaunchWithFallback("stopped", failed = false)
+        store.replacePendingLaunchWithFallback("stopped", failed = false) { true }
         store.clearPendingLaunches { true }
         assertFalse(store.consumeFallbackPending("stopped"))
 

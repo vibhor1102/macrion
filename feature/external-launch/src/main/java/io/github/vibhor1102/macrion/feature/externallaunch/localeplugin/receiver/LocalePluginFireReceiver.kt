@@ -18,22 +18,27 @@ import android.os.Bundle
 import android.util.Log
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
+import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.feature.externallaunch.R
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginActionExecutor
+import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginCommandAdmission
+import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfiguration
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfigurationCodec
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginContract
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginDeviceState
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginDirectLaunchTracker
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginLaunchFailureStore
+import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginOperation
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.ResolvedLocalePluginAction
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.notification.LocalePluginNotificationController
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.ui.LocalePluginExecutionActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
 
@@ -46,90 +51,103 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
     @Inject internal lateinit var deviceState: LocalePluginDeviceState
     @Inject internal lateinit var directLaunchTracker: LocalePluginDirectLaunchTracker
     @Inject internal lateinit var launchFailureStore: LocalePluginLaunchFailureStore
+    @Inject internal lateinit var commandAdmission: LocalePluginCommandAdmission
+    @Inject @Dispatcher(Main) internal lateinit var mainDispatcher: CoroutineDispatcher
     @Inject @Dispatcher(IO) internal lateinit var ioDispatcher: CoroutineDispatcher
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != LocalePluginContract.ACTION_FIRE_SETTING) return
         val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+        // Enter the shared admission queue on the broadcast thread, before any async verification.
+        CoroutineScope(mainDispatcher).launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                handleFire(context, intent)
+                handleFire(context, LocalePluginContract.readConfigurationJson(intent))
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
-    private suspend fun handleFire(context: Context, intent: Intent) {
-        val configurationJson = LocalePluginContract.readConfigurationJson(intent)
-        val configuration = codec.decode(configurationJson)
-        if (configuration == null || configurationJson == null) {
-            notifications.showError(R.string.locale_plugin_error_invalid)
+    internal suspend fun handleFire(context: Context, configurationJson: String?) {
+        val command = commandAdmission.inArrivalOrder {
+            val configuration = withContext(ioDispatcher) { codec.decode(configurationJson) }
+            if (configuration == null || configurationJson == null) {
+                notifications.showError(R.string.locale_plugin_error_invalid)
+                return@inArrivalOrder null
+            }
+
+            when (configuration.operation) {
+                LocalePluginOperation.STOP -> {
+                    directLaunchTracker.stopPendingLaunches()
+                    notifications.cancelLaunchFallback()
+                    executor.executeStop()
+                    AdmittedCommand.Stop
+                }
+                LocalePluginOperation.RUN_CURRENT -> {
+                    runCurrent()
+                    null
+                }
+                LocalePluginOperation.LAUNCH -> {
+                    val requestId = UUID.randomUUID().toString()
+                    directLaunchTracker.registerLaunch(requestId)
+                    AdmittedCommand.Launch(configurationJson, configuration, requestId)
+                }
+            }
+        }
+
+        when (command) {
+            AdmittedCommand.Stop ->
+                launchFailureStore.clearPendingLaunches { !directLaunchTracker.hasLatestRequest() }
+            is AdmittedCommand.Launch -> resolveAndLaunch(context, command)
+            null -> Unit
+        }
+    }
+
+    private fun runCurrent() {
+        val awaitingId = directLaunchTracker.getAwaitingProjectionRequestId()
+        if (awaitingId != null) {
+            Log.i(TAG, "RunCurrent received while awaiting media projection for $awaitingId; armed auto-run")
+            directLaunchTracker.markAutoRunPending(awaitingId)
+        } else {
+            notifications.cancelLaunchFallback()
+            executor.executeRunCurrent()
+        }
+    }
+
+    private suspend fun resolveAndLaunch(context: Context, launch: AdmittedCommand.Launch) {
+        val (configurationJson, configuration, requestId) = launch
+        val action = executor.resolve(configuration)
+        if (!directLaunchTracker.isLatest(requestId)) return
+
+        val scenarioName = action?.scenarioName
+        if (scenarioName == null) {
+            notifications.cancelLaunchFallback()
+            notifications.showError(R.string.locale_plugin_error_missing_scenario)
+            launchFailureStore.clearPendingLaunches { directLaunchTracker.isLatest(requestId) }
             return
         }
 
-        when (val action = executor.resolve(configuration)) {
-            null -> {
-                notifications.showError(R.string.locale_plugin_error_missing_scenario)
-            }
-            ResolvedLocalePluginAction.Stop -> {
-                directLaunchTracker.stopPendingLaunches()
-                notifications.cancelLaunchFallback()
-                executor.executeStop()
-                launchFailureStore.clearPendingLaunches { !directLaunchTracker.hasLatestRequest() }
-            }
-            ResolvedLocalePluginAction.RunCurrent -> {
-                val awaitingId = directLaunchTracker.getAwaitingProjectionRequestId()
-                if (awaitingId != null) {
-                    Log.i(TAG, "RunCurrent received while awaiting media projection for $awaitingId; armed auto-run")
-                    directLaunchTracker.markAutoRunPending(awaitingId)
-                } else {
-                    notifications.cancelLaunchFallback()
-                    executor.executeRunCurrent()
-                }
-            }
+        launchFailureStore.markLaunchPending(requestId) { directLaunchTracker.isLatest(requestId) }
+        if (!directLaunchTracker.isLatest(requestId)) return
+
+        if (deferForOpenScenarioConfiguration(configurationJson, scenarioName, requestId)) return
+
+        val launched = when (action) {
             is ResolvedLocalePluginAction.LaunchDumb -> {
-                val requestId = UUID.randomUUID().toString()
-                directLaunchTracker.markPending(requestId)
-                launchFailureStore.markLaunchPending(requestId) { directLaunchTracker.isLatest(requestId) }
-                if (!directLaunchTracker.isLatest(requestId)) {
-                    directLaunchTracker.abandon(requestId)
-                    return
-                }
-
-                if (deferForOpenScenarioConfiguration(configurationJson, action.scenario.name, requestId)) {
-                    return
-                } else if (executor.areBasePermissionsReady(context)) {
-                    directLaunchTracker.abandon(requestId)
-                    if (directLaunchTracker.isLatest(requestId)) notifications.cancelLaunchFallback()
+                if (executor.areBasePermissionsReady(context)) {
                     executor.launchDumb(action)
-                } else requestUserCompletion(context, configurationJson, action.scenario.name, requestId)
+                    true
+                } else false
             }
-            is ResolvedLocalePluginAction.LaunchSmart -> {
-                val requestId = UUID.randomUUID().toString()
-                directLaunchTracker.markPending(requestId)
-                launchFailureStore.markLaunchPending(requestId) { directLaunchTracker.isLatest(requestId) }
-                if (!directLaunchTracker.isLatest(requestId)) {
-                    directLaunchTracker.abandon(requestId)
-                    return
-                }
-
-                if (deferForOpenScenarioConfiguration(configurationJson, action.scenario.name, requestId)) {
-                    return
-                }
-                val switched = executor.launchSmartWithCurrentProjection(action)
-                if (!directLaunchTracker.isLatest(requestId)) {
-                    directLaunchTracker.abandon(requestId)
-                    return
-                }
-                if (switched) {
-                    directLaunchTracker.abandon(requestId)
-                    if (directLaunchTracker.isLatest(requestId)) notifications.cancelLaunchFallback()
-                    return
-                }
-                requestUserCompletion(context, configurationJson, action.scenario.name, requestId)
-            }
+            is ResolvedLocalePluginAction.LaunchSmart -> executor.launchSmartWithCurrentProjection(action)
+            else -> error("Scenario resolution returned a command without a launch target")
         }
+        if (!directLaunchTracker.isLatest(requestId)) return
+        if (launched) {
+            notifications.cancelLaunchFallback()
+            return
+        }
+        requestUserCompletion(context, configurationJson, scenarioName, requestId)
     }
 
     /**
@@ -144,7 +162,6 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
         if (!executor.isScenarioConfigurationOpen()) return false
 
         Log.i(TAG, "Using notification fallback because the user is editing the current scenario")
-        directLaunchTracker.abandon(requestId)
         showPendingLaunchFallback(configurationJson, scenarioName, requestId)
         return true
     }
@@ -157,23 +174,19 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
     ) {
         if (directLaunchTracker.hasAnotherInFlightRequest(requestId)) {
             Log.i(TAG, "Using notification fallback because another Locale launch is awaiting completion")
-            directLaunchTracker.abandon(requestId)
             showPendingLaunchFallback(configurationJson, scenarioName, requestId)
             return
         }
 
         if (!deviceState.canAttemptDirectLaunch()) {
             Log.i(TAG, "Using notification fallback because the device is locked or not interactive")
-            directLaunchTracker.abandon(requestId)
             showPendingLaunchFallback(configurationJson, scenarioName, requestId)
             return
         }
 
-        val activityStarted = tryStartExecutionActivity(context, configurationJson, requestId)
-
-        if (!activityStarted) {
+        directLaunchTracker.markDirectLaunchPending(requestId)
+        if (!tryStartExecutionActivity(context, configurationJson, requestId)) {
             Log.w(TAG, "Direct Locale launch could not be sent; using notification fallback")
-            directLaunchTracker.abandon(requestId)
             showDirectLaunchFallback(configurationJson, scenarioName, requestId)
             return
         }
@@ -205,7 +218,9 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
         requestId: String,
         failed: Boolean = false,
     ) {
-        launchFailureStore.replacePendingLaunchWithFallback(requestId, failed)
+        launchFailureStore.replacePendingLaunchWithFallback(requestId, failed) {
+            directLaunchTracker.isLatest(requestId)
+        }
         if (directLaunchTracker.isLatest(requestId)) {
             notifications.showLaunchFallback(configurationJson, scenarioName, requestId)
         }
@@ -234,6 +249,16 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
         }.onFailure { throwable ->
             Log.w(TAG, "Can't directly open Locale plugin execution activity", throwable)
         }.isSuccess
+
+    private sealed interface AdmittedCommand {
+        data object Stop : AdmittedCommand
+
+        data class Launch(
+            val configurationJson: String,
+            val configuration: LocalePluginConfiguration,
+            val requestId: String,
+        ) : AdmittedCommand
+    }
 
     @Suppress("DEPRECATION") // Android 14–15 require this compatibility mode; Android 16 uses ALLOW_ALWAYS.
     private fun backgroundActivityStartOptions(): Bundle? {

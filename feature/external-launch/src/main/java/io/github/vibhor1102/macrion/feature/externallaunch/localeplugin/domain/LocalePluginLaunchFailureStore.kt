@@ -64,9 +64,13 @@ class LocalePluginLaunchFailureStore @Inject constructor(
         }
     }
 
-    internal suspend fun replacePendingLaunchWithFallback(requestId: String, failed: Boolean) {
+    internal suspend fun replacePendingLaunchWithFallback(
+        requestId: String,
+        failed: Boolean,
+        isCurrent: () -> Boolean,
+    ) {
         dataStore.edit { preferences ->
-            if (preferences[KEY_PENDING_LAUNCH_REQUEST_ID] != requestId) return@edit
+            if (!isCurrent() || preferences[KEY_PENDING_LAUNCH_REQUEST_ID] != requestId) return@edit
             preferences.remove(KEY_PENDING_LAUNCH_REQUEST_ID)
             preferences.remove(KEY_PENDING_LAUNCH_TIMESTAMP)
             if (failed) preferences[KEY_PENDING_FAILURE_REQUEST_ID] = requestId

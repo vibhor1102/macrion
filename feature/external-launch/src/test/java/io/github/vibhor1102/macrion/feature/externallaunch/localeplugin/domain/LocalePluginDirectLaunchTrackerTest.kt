@@ -17,11 +17,25 @@ class LocalePluginDirectLaunchTrackerTest {
 
     private val tracker = LocalePluginDirectLaunchTracker()
 
+    private fun registerDirectLaunch(requestId: String) {
+        tracker.registerLaunch(requestId)
+        tracker.markDirectLaunchPending(requestId)
+    }
+
+    @Test
+    fun `a launch whose lookup is still pending does not occupy the execution activity`() {
+        tracker.registerLaunch("lookup")
+        tracker.registerLaunch("next")
+
+        assertFalse(tracker.hasAnotherInFlightRequest("next"))
+        assertFalse(tracker.claimDirectLaunch("lookup"))
+    }
+
     @Test
     fun `opening one request does not acknowledge another pending request`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         assertTrue(tracker.claimDirectLaunch("first"))
-        tracker.markPending("second")
+        registerDirectLaunch("second")
 
         assertTrue(tracker.consumeOpened("first"))
         assertFalse(tracker.consumeOpened("second"))
@@ -29,7 +43,7 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `an acknowledgement is consumed only once`() {
-        tracker.markPending("request")
+        registerDirectLaunch("request")
         tracker.claimDirectLaunch("request")
 
         assertTrue(tracker.consumeOpened("request"))
@@ -38,7 +52,7 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `a fallback notification acknowledgement does not remain in memory`() {
-        tracker.markPending("request")
+        registerDirectLaunch("request")
         tracker.abandon("request")
         assertFalse(tracker.claimDirectLaunch("request"))
 
@@ -47,8 +61,8 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `a newer request supersedes an older request`() {
-        tracker.markPending("first")
-        tracker.markPending("second")
+        registerDirectLaunch("first")
+        registerDirectLaunch("second")
 
         assertFalse(tracker.isLatest("first"))
         assertTrue(tracker.isLatest("second"))
@@ -56,8 +70,8 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `a late direct launch cannot revive a superseded request`() {
-        tracker.markPending("first")
-        tracker.markPending("second")
+        registerDirectLaunch("first")
+        registerDirectLaunch("second")
 
         assertFalse(tracker.claimDirectLaunch("first"))
         assertTrue(tracker.claimDirectLaunch("second"))
@@ -65,9 +79,9 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `only the latest fallback request can be claimed`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         tracker.abandon("first")
-        tracker.markPending("second")
+        registerDirectLaunch("second")
         tracker.abandon("second")
 
         assertFalse(tracker.claimFallbackLaunch("first"))
@@ -85,7 +99,7 @@ class LocalePluginDirectLaunchTrackerTest {
     @Test
     fun `stored recovery cannot replace a newer request or revive an abandoned launch`() {
         assertTrue(tracker.canRecoverLaunch())
-        tracker.markPending("latest")
+        registerDirectLaunch("latest")
         tracker.abandon("latest")
 
         assertFalse(tracker.canRecoverLaunch())
@@ -97,20 +111,20 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `stopping invalidates direct and fallback requests even if Android delivers them late`() {
-        tracker.markPending("stopped")
+        registerDirectLaunch("stopped")
         tracker.stopPendingLaunches()
 
         assertFalse(tracker.claimDirectLaunch("stopped"))
         assertFalse(tracker.claimFallbackLaunch("stopped"))
         assertFalse(tracker.claimRecoveredLaunch("stopped"))
-        tracker.markPending("new")
+        registerDirectLaunch("new")
         assertTrue(tracker.claimDirectLaunch("new"))
     }
 
     @Test
     fun `a pending request makes a later request in flight`() {
-        tracker.markPending("first")
-        tracker.markPending("second")
+        registerDirectLaunch("first")
+        registerDirectLaunch("second")
 
         assertTrue(tracker.hasAnotherInFlightRequest("second"))
 
@@ -120,9 +134,9 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `an open execution makes a later request in flight until it closes`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         tracker.claimDirectLaunch("first")
-        tracker.markPending("second")
+        registerDirectLaunch("second")
 
         assertTrue(tracker.hasAnotherInFlightRequest("second"))
 
@@ -132,9 +146,9 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `fallback claim does not replace an active execution`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         assertTrue(tracker.claimDirectLaunch("first"))
-        tracker.markPending("second")
+        registerDirectLaunch("second")
         tracker.abandon("second")
 
         assertFalse(tracker.claimFallbackLaunch("second"))
@@ -144,7 +158,7 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `awaiting projection tracks active execution and allows auto-run pending`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         assertTrue(tracker.claimDirectLaunch("first"))
 
         tracker.markAwaitingProjection("first")
@@ -158,7 +172,7 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `awaiting projection is ignored for non-current execution`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         tracker.markAwaitingProjection("first")
 
         assertNull(tracker.getAwaitingProjectionRequestId())
@@ -166,12 +180,12 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `a newer launch request clears in-flight awaiting projection and auto-run`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         assertTrue(tracker.claimDirectLaunch("first"))
         tracker.markAwaitingProjection("first")
         tracker.markAutoRunPending("first")
 
-        tracker.markPending("second")
+        registerDirectLaunch("second")
 
         assertNull(tracker.getAwaitingProjectionRequestId())
         assertFalse(tracker.consumeAutoRun("first"))
@@ -179,7 +193,7 @@ class LocalePluginDirectLaunchTrackerTest {
 
     @Test
     fun `clearAllAutoRun clears awaiting projection and auto run`() {
-        tracker.markPending("first")
+        registerDirectLaunch("first")
         assertTrue(tracker.claimDirectLaunch("first"))
         tracker.markAwaitingProjection("first")
         tracker.markAutoRunPending("first")

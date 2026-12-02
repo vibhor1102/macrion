@@ -23,12 +23,15 @@ internal class LocalePluginDirectLaunchTracker @Inject constructor() {
     private val autoRunRequestIds = mutableSetOf<String>()
 
     @Synchronized
-    fun markPending(requestId: String) {
+    fun registerLaunch(requestId: String) {
         clearAllAutoRun()
         diskRecoveryAllowed = false
         latestRequestId = requestId
-        pendingRequests.add(requestId)
-        openedRequests.remove(requestId)
+    }
+
+    @Synchronized
+    fun markDirectLaunchPending(requestId: String) {
+        if (isLatest(requestId)) pendingRequests.add(requestId)
     }
 
     /**
