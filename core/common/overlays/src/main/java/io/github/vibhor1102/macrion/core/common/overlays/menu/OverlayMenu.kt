@@ -447,6 +447,7 @@ abstract class OverlayMenu(
     final override fun hide() {
         if (destroyOnceHidden) return
         cancelPendingStart()
+        moveTouchEventHandler.reset()
 
         // Commit temporary stack hides synchronously so a restore cannot race a fade-out.
         // Keep a tucked tab at its saved position.
@@ -465,6 +466,7 @@ abstract class OverlayMenu(
     final override fun stop() {
         cancelPendingStart()
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        moveTouchEventHandler.reset()
         tuckedMenuTouchHandler.reset()
         if (animations.hideAnimationIsRunning) return
         val wasTucked = isMenuTucked
@@ -532,6 +534,7 @@ abstract class OverlayMenu(
      * orientation.
      */
     override fun onOrientationChanged() {
+        moveTouchEventHandler.reset()
         tuckedMenuTouchHandler.reset()
         val wasTucked = isMenuTucked
         val currentOrientation = displayConfigManager.displayConfig.orientation
@@ -557,6 +560,7 @@ abstract class OverlayMenu(
     }
 
     override fun onDisplaySizeChanged() {
+        moveTouchEventHandler.reset()
         tuckedMenuTouchHandler.reset()
         val host = menuLayout as? ComposeOverlayMenuHost
         if (isMenuTucked && host != null) {
@@ -758,6 +762,10 @@ abstract class OverlayMenu(
      * @return true if the event is handled, false if not.
      */
     private fun onMoveTouched(event: MotionEvent) : Boolean {
+        if (lifecycle.currentState != Lifecycle.State.RESUMED) {
+            moveTouchEventHandler.reset()
+            return false
+        }
         onUserInteraction()
         return moveTouchEventHandler.onTouchEvent(menuLayout, event)
     }

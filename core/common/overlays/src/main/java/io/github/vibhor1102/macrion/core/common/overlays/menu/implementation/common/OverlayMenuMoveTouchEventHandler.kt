@@ -26,39 +26,46 @@ internal class OverlayMenuMoveTouchEventHandler(
     private val onMenuMoved: (Point) -> Unit,
 ) {
 
-    /** The initial position of the overlay menu when pressing the move menu item. */
-    private var moveInitialViewPosition: Point = Point(0, 0)
-    /** The initial position of the touch event that as initiated the move of the overlay menu. */
-    private var moveInitialTouchPosition: Point = Point(0, 0)
+    private data class Drag(val initialWindowPosition: Point, val initialTouchPosition: Point)
+
+    private var activeDrag: Drag? = null
 
     fun onTouchEvent(viewToMove: View, event: MotionEvent): Boolean =
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                viewToMove.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                onDownEvent(viewToMove, event)
-                true
-            }
-
-            MotionEvent.ACTION_MOVE -> {
-                onMoveEvent(event)
-                true
-            }
-
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> startDrag(viewToMove, event)
+            MotionEvent.ACTION_MOVE -> move(event)
+            MotionEvent.ACTION_UP -> finishDrag(restorePosition = false)
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> finishDrag(restorePosition = true)
             else -> false
         }
 
-    private fun onDownEvent(viewToMove: View, event: MotionEvent) {
-        val layoutParams = (viewToMove.layoutParams as WindowManager.LayoutParams)
-        moveInitialViewPosition = Point(layoutParams.x, layoutParams.y)
-        moveInitialTouchPosition = Point(event.rawX.toInt(), event.rawY.toInt())
+    fun reset() {
+        activeDrag = null
     }
 
-    private fun onMoveEvent(event: MotionEvent) {
+    private fun startDrag(viewToMove: View, event: MotionEvent): Boolean {
+        reset()
+        val layoutParams = viewToMove.layoutParams as? WindowManager.LayoutParams ?: return false
+        activeDrag = Drag(Point(layoutParams.x, layoutParams.y), Point(event.rawX.toInt(), event.rawY.toInt()))
+        viewToMove.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        return true
+    }
+
+    private fun move(event: MotionEvent): Boolean {
+        val drag = activeDrag ?: return false
         onMenuMoved(
             Point(
-                moveInitialViewPosition.x + (event.rawX.toInt() - moveInitialTouchPosition.x),
-                moveInitialViewPosition.y + (event.rawY.toInt() - moveInitialTouchPosition.y),
+                drag.initialWindowPosition.x + (event.rawX.toInt() - drag.initialTouchPosition.x),
+                drag.initialWindowPosition.y + (event.rawY.toInt() - drag.initialTouchPosition.y),
             )
         )
+        return true
+    }
+
+    private fun finishDrag(restorePosition: Boolean): Boolean {
+        val drag = activeDrag ?: return false
+        reset()
+        if (restorePosition) onMenuMoved(drag.initialWindowPosition)
+        return true
     }
 }
