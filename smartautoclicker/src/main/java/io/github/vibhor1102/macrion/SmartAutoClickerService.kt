@@ -46,6 +46,7 @@ import io.github.vibhor1102.macrion.localservice.LocalService
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.localservice.LocalServiceExternalActions
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.FileDescriptor
@@ -81,6 +82,7 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var qualityMetricsMonitor: QualityMetricsMonitor
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var externalLaunchRepository: ExternalLaunchRepository
+    @Inject lateinit var quickSettingsTileRepository: QuickSettingsTileRepository
     @Inject lateinit var appComponentsProvider: AppComponentsProvider
     @Inject lateinit var actionExecutor: AndroidActionExecutor
     @Inject lateinit var debuggingRepository: DebuggingRepository
@@ -159,7 +161,7 @@ class SmartAutoClickerService : AccessibilityService() {
         requestFilterKeyEvents(true)
 
         displayConfigManager.startMonitoring(this)
-        externalLaunchRepository.setTileScenario(scenarioId = scenarioId, isSmart = isSmart)
+        quickSettingsTileRepository.rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
     }
 
     private fun releaseLocalScenarioResources() {
@@ -172,7 +174,7 @@ class SmartAutoClickerService : AccessibilityService() {
     }
 
     private fun onLocalScenarioChanged(scenarioId: Long, isSmart: Boolean) {
-        externalLaunchRepository.setTileScenario(scenarioId = scenarioId, isSmart = isSmart)
+        quickSettingsTileRepository.rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
     }
 
     @Suppress("DEPRECATION")

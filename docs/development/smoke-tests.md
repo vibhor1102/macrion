@@ -51,6 +51,7 @@ Use these only when they help diagnose a failure in the main paths or fit a late
 - With two disposable Smart scenarios and capture active, use the toolbar switcher while paused. Confirm the selected scenario replaces the first and runs when Play is pressed, with no new capture prompt.
 - Capture the same static area in a disposable draft and discard it. Reopen and run the saved Smart scenario to confirm its original image still matches. Capture the result on the same screen used for the saved condition.
 - If checking a fresh Smart scenario, use the foreground notification to pause or stop it once. Open another disposable Smart scenario and verify its own notification controls still work. Use the normal Android notification UI and leave the current notification layout preference as it was.
+- If testing external launch, use the Quick Settings tile to reopen the last disposable scenario and then stop it. Check both a Smart scenario that needs screen-sharing permission and a Simple scenario with an inert Wait.
 
 - If time permits during Smart editor testing, start dragging a location handle in a disposable action preview and cancel with a second finger or a display change. Confirm the preview returns to the saved position, then verify a single-finger release still applies a move. If already editing a swipe in the position picker, repeat with a path node and verify the unfinished move is discarded.
 

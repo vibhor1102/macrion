@@ -5,6 +5,7 @@ The Android app lives in [`smartautoclicker/`](../../smartautoclicker), its inhe
 | To change | Start with | Follow it into |
 | --- | --- | --- |
 | Scenario list, launch, or the active scenario | [`ScenarioActivity`, `ScenarioListHost`, and `LocalService`](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion) | [`core:scenario-session`](../../core/scenario-session) for the connection between the accessibility service and callers |
+| Quick Settings tile or Tasker integration | [`feature:external-launch`](../../feature/external-launch) for the Android entry points and permission flows | `QuickSettingsTileRepository` for the tile's saved selection and engine state. `ExternalLaunchRepository` forwards controls to the accessibility session and publishes Tasker state changes. |
 | Simple scenario actions or playback | [`feature:dumb-config`](../../feature/dumb-config) for editing | [`core:dumb`](../../core/dumb) for models, persistence, and playback. “Dumb” is the inherited name for Simple scenarios. |
 | Smart scenario events, conditions, or actions | [`feature:smart-config`](../../feature/smart-config) for editing | [`core:smart:domain`](../../core/smart/domain) for scenario models and repository operations |
 | What happens when a Smart scenario runs | [`core:smart:processing`](../../core/smart/processing) for screen capture, frame processing, and action dispatch | [`core:smart:detection`](../../core/smart/detection) for native recognition and [`core:common:actions`](../../core/common/actions) for dispatching Android actions |

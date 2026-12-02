@@ -3,8 +3,14 @@ package io.github.vibhor1102.macrion.feature.externallaunch.qstile
 
 import android.content.Context
 import android.os.Build
+import android.service.quicksettings.Tile
 import androidx.test.core.app.ApplicationProvider
-import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
 import io.mockk.coEvery
@@ -13,11 +19,13 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,8 +36,14 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class QuickSettingsTileSelectionTest {
+    private val selection = MutableStateFlow<QSTileScenarioInfo?>(null)
+    private val simpleId = MutableStateFlow<Long?>(null)
+    private val smartId = MutableStateFlow<Identifier?>(null)
+    private val simpleRepository = mockk<DumbRepository>()
+    private val smartRepository = mockk<IRepository>()
+
     private val dataSource = mockk<QsTileConfigDataSource> {
-        every { getQSTileScenarioInfo() } returns emptyFlow()
+        every { getQSTileScenarioInfo() } returns selection
     }
 
     @Test
@@ -45,10 +59,10 @@ class QuickSettingsTileSelectionTest {
         coEvery { dataSource.putQSTileScenarioInfo(latest) } returns mockk()
         val repository = repository()
 
-        repository.setTileScenario(first.id, first.isSmart)
+        repository.rememberScenario(first.id, first.isSmart)
         runCurrent()
-        repository.setTileScenario(skipped.id, skipped.isSmart)
-        repository.setTileScenario(latest.id, latest.isSmart)
+        repository.rememberScenario(skipped.id, skipped.isSmart)
+        repository.rememberScenario(latest.id, latest.isSmart)
         runCurrent()
 
         coVerify(exactly = 1) { dataSource.putQSTileScenarioInfo(first) }
@@ -68,21 +82,63 @@ class QuickSettingsTileSelectionTest {
         coEvery { dataSource.putQSTileScenarioInfo(latest) } returns mockk()
         val repository = repository()
 
-        repository.setTileScenario(first.id, first.isSmart)
+        repository.rememberScenario(first.id, first.isSmart)
         runCurrent()
-        repository.setTileScenario(latest.id, latest.isSmart)
+        repository.rememberScenario(latest.id, latest.isSmart)
         runCurrent()
 
         coVerify(exactly = 1) { dataSource.putQSTileScenarioInfo(latest) }
     }
 
-    private fun TestScope.repository() = ExternalLaunchRepository(
+    @Test
+    fun aLoadedSmartScenarioPreventsLaunchingASelectedSimpleScenarioWithTheSameId() = runTest {
+        val selected = QSTileScenarioInfo(5, isSmart = false)
+        every { simpleRepository.getDumbScenarioFlow(selected.id) } returns flowOf(mockk<DumbScenario> {
+            every { name } returns "Simple"
+        })
+        selection.value = selected
+        val repository = repository()
+        runCurrent()
+        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
+
+        smartId.value = Identifier(databaseId = selected.id)
+        runCurrent()
+        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
+
+        smartId.value = null
+        simpleId.value = selected.id
+        runCurrent()
+        assertEquals(Tile.STATE_ACTIVE, repository.displayInfo.value?.tileState)
+        assertEquals(selected, repository.displayInfo.value?.selection)
+    }
+
+    @Test
+    fun aLoadedSimpleScenarioPreventsLaunchingASelectedSmartScenario() = runTest {
+        val selected = QSTileScenarioInfo(5, isSmart = true)
+        val id = Identifier(databaseId = selected.id)
+        every { smartRepository.getScenarioFlow(selected.id) } returns flowOf(Scenario(id, "Smart", 600))
+        selection.value = selected
+        simpleId.value = 7
+        val repository = repository()
+        runCurrent()
+        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
+
+        simpleId.value = null
+        runCurrent()
+        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
+
+        smartId.value = id
+        runCurrent()
+        assertEquals(Tile.STATE_ACTIVE, repository.displayInfo.value?.tileState)
+    }
+
+    private fun TestScope.repository() = QuickSettingsTileRepository(
         context = ApplicationProvider.getApplicationContext<Context>(),
         ioDispatcher = StandardTestDispatcher(testScheduler),
-        dumbRepository = mockk(),
-        dumbEngine = mockk(),
-        smartRepository = mockk(),
-        smartProcessingRepository = mockk(),
+        dumbRepository = simpleRepository,
+        dumbEngine = mockk { every { loadedScenarioId } returns simpleId },
+        smartRepository = smartRepository,
+        smartProcessingRepository = mockk { every { scenarioId } returns smartId },
         qsTileConfigDataSource = dataSource,
     )
 }

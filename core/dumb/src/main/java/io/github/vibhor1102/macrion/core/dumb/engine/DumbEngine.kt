@@ -73,6 +73,7 @@ class DumbEngine @Inject constructor(
     private var onTryCompletedListener: (() -> Unit)? = null
 
     private val dumbScenarioDbId: MutableStateFlow<Long?> = MutableStateFlow(null)
+    val loadedScenarioId: StateFlow<Long?> = dumbScenarioDbId
     val dumbScenario: Flow<DumbScenario?> =
         dumbScenarioDbId.flatMapLatest { dbId ->
             if (dbId == null) flowOf(null)

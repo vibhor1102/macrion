@@ -17,10 +17,11 @@
  */
 package io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain
 
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
+
 internal data class QSTileDisplayInfo(
     val tileState: Int,
     val tileTitle: String,
     val tileSubTitle: String?,
-    val scenarioId: Long? = null,
-    val isSmart: Boolean? = null,
+    val selection: QSTileScenarioInfo?,
 )

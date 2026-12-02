@@ -7,7 +7,6 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchActionHandler
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
-import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -15,7 +14,6 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -30,14 +28,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [29])
 class ScenarioStatusTests {
     private val context = mockk<Context>(relaxed = true)
-    private val config = mockk<QsTileConfigDataSource> {
-        every { getQSTileScenarioInfo() } returns emptyFlow()
-    }
     private val smart = mockk<IRepository>()
 
     @Test
     fun changingScenarioTypeWithTheSameIdRequestsARequery() {
-        val repository = repository(StandardTestDispatcher())
+        val repository = ExternalLaunchRepository(context)
         repository.setActionHandler(handler(smartId = 5))
         repository.notifyScenarioStateChanged()
         repository.setActionHandler(handler(simpleId = 5))
@@ -50,7 +45,7 @@ class ScenarioStatusTests {
     @Test
     fun queryKeepsTheStateFromBeforeTheNameLookup() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val repository = repository(dispatcher)
+        val repository = ExternalLaunchRepository(context)
         repository.setActionHandler(handler(smartId = 5))
         val nameLookup = CompletableDeferred<Scenario>()
         coEvery { smart.getScenario(5) } coAnswers { nameLookup.await() }
@@ -63,9 +58,6 @@ class ScenarioStatusTests {
 
         assertEquals(ScenarioStateSnapshot("Original", ScenarioState.PAUSED), snapshot.await())
     }
-
-    private fun repository(dispatcher: kotlinx.coroutines.CoroutineDispatcher) =
-        ExternalLaunchRepository(context, dispatcher, mockk(), mockk(), smart, mockk(), config)
 
     private fun handler(smartId: Long? = null, simpleId: Long? = null, running: Boolean = false) =
         mockk<ExternalLaunchActionHandler> {

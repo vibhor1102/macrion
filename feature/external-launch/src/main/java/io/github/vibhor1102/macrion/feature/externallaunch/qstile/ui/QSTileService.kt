@@ -27,12 +27,13 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
 import io.github.vibhor1102.macrion.core.base.extensions.startActivityAndCollapseCompat
-import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QSTileDisplayInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QSTileDisplayInfo
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -59,11 +60,11 @@ class QSTileService : TileService() {
         }
     }
 
-    @Inject internal lateinit var qsTileRepository: ExternalLaunchRepository
+    @Inject internal lateinit var externalLaunchRepository: ExternalLaunchRepository
+    @Inject internal lateinit var tileRepository: QuickSettingsTileRepository
     @Inject @Dispatcher(HiltCoroutineDispatchers.Main) internal lateinit var mainDispatcher: CoroutineDispatcher
 
     private var mainCoroutineScope: CoroutineScope? = null
-    private var collectJob: Job? = null
 
     private var isListening: Boolean = false
 
@@ -72,12 +73,11 @@ class QSTileService : TileService() {
         Log.d(TAG, "onCreate")
 
         mainCoroutineScope = CoroutineScope(SupervisorJob() + mainDispatcher)
-        collectJob?.cancel()
 
         // On some devices, the service can be long lived (i.e following the normal Android implementation),
         // In that case, we need to collect the flow to receive updates while in this state
-        collectJob = mainCoroutineScope?.launch {
-            qsTileRepository.qsTileDisplayInfo.collect(::updateTile)
+        mainCoroutineScope?.launch {
+            tileRepository.displayInfo.collect(::updateTile)
         }
     }
 
@@ -85,7 +85,7 @@ class QSTileService : TileService() {
     override fun onStartListening() {
         Log.d(TAG, "onStartListening")
         isListening = true
-        updateTile(qsTileRepository.qsTileDisplayInfo.value)
+        updateTile(tileRepository.displayInfo.value)
     }
 
     // Called when your app can no longer update your tile.
@@ -97,32 +97,36 @@ class QSTileService : TileService() {
     // Called when the user taps on your tile in an active or inactive state.
     override fun onClick() {
         Log.d(TAG, "onClick")
-        val tile = qsTileRepository.qsTileDisplayInfo.value ?: return
-        val scenarioId = tile.scenarioId ?: return
-        val isSmart = tile.isSmart ?: return
+        val tile = tileRepository.displayInfo.value ?: return
+        val selection = tile.selection ?: return
 
         when (tile.tileState) {
             Tile.STATE_ACTIVE ->
-                qsTileRepository.stopScenarios()
+                externalLaunchRepository.stopScenarios()
             Tile.STATE_INACTIVE ->
-                startLauncherActivity(scenarioId, isSmart)
+                startLauncherActivity(selection)
         }
     }
 
-    private fun startLauncherActivity(scenarioId: Long, isSmart: Boolean) {
-        val launch = {
-            startActivityAndCollapseCompat(QSTileLauncherActivity.getLaunchIntent(this, scenarioId, isSmart))
+    private fun startLauncherActivity(selection: QSTileScenarioInfo) {
+        fun launchIfStillAvailable() {
+            if (mainCoroutineScope == null) return
+            val currentTile = tileRepository.displayInfo.value ?: return
+            if (currentTile.tileState != Tile.STATE_INACTIVE || currentTile.selection != selection) return
+
+            startActivityAndCollapseCompat(
+                QSTileLauncherActivity.getLaunchIntent(this, selection.id, selection.isSmart)
+            )
         }
         // Starting behind the keyguard can stop/restart a permission activity mid-request.
-        if (isLocked) unlockAndRun { launch() } else launch()
+        if (isLocked) unlockAndRun { launchIfStillAvailable() } else launchIfStillAvailable()
     }
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
 
-        collectJob?.cancel()
-        collectJob = null
         mainCoroutineScope?.cancel()
+        mainCoroutineScope = null
 
         super.onDestroy()
     }
