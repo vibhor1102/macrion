@@ -271,11 +271,15 @@ class DetectorEngine @Inject constructor(
                 detector.init()
                 currentCoroutineContext().ensureActive()
 
-                if (!detector.loadRequiredOcrModels(ocrModelsRepository, screenEvents)) {
-                    detector.close()
+                val ocrModelsLoaded = detector.loadRequiredOcrModels(ocrModelsRepository, screenEvents)
+                currentCoroutineContext().ensureActive()
+                if (!ocrModelsLoaded) {
+                    attemptCaptureStep("close the detector after OCR setup failed") { detector.close() }
                     imageDetector = null
                     releaseProcessingOwner()
-                    _state.value = DetectorState.ERROR_OCR_MODEL_NOT_FOUND
+                    synchronized(recordingLock) {
+                        _state.compareAndSet(DetectorState.STARTING_DETECTION, DetectorState.ERROR_OCR_MODEL_NOT_FOUND)
+                    }
                     return@newProcessingJob
                 }
 

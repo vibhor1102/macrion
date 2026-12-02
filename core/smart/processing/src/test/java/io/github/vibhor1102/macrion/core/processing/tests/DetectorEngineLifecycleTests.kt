@@ -27,6 +27,8 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
@@ -35,6 +37,9 @@ import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.data.DetectorEngine
 import io.github.vibhor1102.macrion.core.processing.data.DetectorState
@@ -51,6 +56,7 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.impl.annotations.RelaxedMockK
+import io.mockk.mockk
 import io.mockk.verify
 
 import kotlinx.coroutines.channels.Channel
@@ -82,7 +88,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
-class DetectorEngineDetectionOrientationTests {
+class DetectorEngineLifecycleTests {
 
     private companion object {
         private val TEST_DISPLAY_SIZE = Point(1080, 1920)
@@ -291,6 +297,46 @@ class DetectorEngineDetectionOrientationTests {
     }
 
     @Test
+    fun `a failed OCR load cannot overwrite a pending pause`() = runTest {
+        val (engine, _) = startRecordingAndCaptureOrientationListener()
+        val event = ocrEventWithInstalledModels()
+        every { mockImageDetector.loadTextDetectionModels(any(), any()) } answers {
+            engine.stopDetection()
+            false
+        }
+
+        assertTrue(startDetection(engine, listOf(event)))
+        advanceTimeBy(1)
+
+        verify(exactly = 1) { mockImageDetector.close() }
+        coVerify(exactly = 0) { mockDisplayRecorder.acquireLatestBitmap() }
+        assertEquals(DetectorState.RECORDING, engine.state.value)
+    }
+
+    @Test
+    fun `a failed OCR load without a pause still publishes its error`() = runTest {
+        val (engine, _) = startRecordingAndCaptureOrientationListener()
+        val event = ocrEventWithInstalledModels()
+        every { mockImageDetector.loadTextDetectionModels(any(), any()) } returns false
+
+        assertTrue(startDetection(engine, listOf(event)))
+        advanceTimeBy(1)
+
+        assertEquals(DetectorState.ERROR_OCR_MODEL_NOT_FOUND, engine.state.value)
+        engine.stopScreenRecord()
+        advanceTimeBy(1)
+        verify(exactly = 1) { mockImageDetector.close() }
+        assertEquals(DetectorState.CREATED, engine.state.value)
+    }
+
+    private fun ocrEventWithInstalledModels(): ScreenEvent {
+        coEvery { mockOcrModelsRepository.getDetectionModel() } returns
+            OCRModel.Detection(OCRModelState.Installed("/detect"))
+        coEvery { mockOcrModelsRepository.getRecognitionModelPath(OCRAlphabet.LATIN) } returns "/latin"
+        return mockk { every { conditions } returns listOf(mockk<ScreenCondition.Number>()) }
+    }
+
+    @Test
     fun `pause cancels pending processing before asynchronous cleanup runs`() = runTest {
         var processingContext: kotlin.coroutines.CoroutineContext? = null
         coEvery { mockDisplayRecorder.acquireLatestBitmap() } coAnswers {
@@ -468,11 +514,11 @@ class DetectorEngineDetectionOrientationTests {
         return engine to checkNotNull(capturedListener) { "Orientation listener was not registered" }
     }
 
-    private fun startDetection(engine: DetectorEngine): Boolean =
+    private fun startDetection(engine: DetectorEngine, screenEvents: List<ScreenEvent> = emptyList()): Boolean =
         engine.startDetection(
             context = mockContext,
             scenario = TEST_SCENARIO,
-            screenEvents = emptyList(),
+            screenEvents = screenEvents,
             triggerEvents = emptyList(),
             counters = emptyList(),
             liveDebugging = false,
