@@ -269,8 +269,9 @@ fun createOverlayMenuLayout(
                 val panelVisible = !isTucked && contentAnchor != null && contentAnchor.composeVisibility != View.GONE
                 val panelWidthPx = if (panelVisible) with(density) { contentWidthDp.dp.roundToPx() } else 0
                 val panelHeightPx = if (panelVisible) with(density) { contentHeightDp.dp.roundToPx() } else 0
-                val buttonHeightPx = with(density) { (8 + 48 * root.buttons.count { it.composeVisibility != View.GONE }).dp.roundToPx() }
-                val buttonWidthPx = with(density) { 56.dp.roundToPx() }
+                val visibleButtons = root.buttons.count { it.composeVisibility != View.GONE }
+                val buttonHeightPx = with(density) { menuButtonColumnHeightDp(visibleButtons).dp.roundToPx() }
+                val buttonWidthPx = with(density) { MENU_BUTTON_COLUMN_WIDTH_DP.dp.roundToPx() }
                 val tuckedWidthPx = with(density) { TUCKED_TAB_WIDTH_DP.dp.roundToPx() }
                 val tuckedHeightPx = with(density) { TUCKED_TAB_HEIGHT_DP.dp.roundToPx() }
                 val targetSize = if (isTucked) {
@@ -325,7 +326,7 @@ fun createOverlayMenuLayout(
                     ) {
                         Box(Modifier.wrapContentSize()) {
                             AndroidView(factory = { itemsAnchor }, modifier = Modifier.matchParentSize())
-                            Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.padding(MENU_PADDING_DP.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 root.buttons.forEachIndexed { index, button ->
                                     key(button.id) {
                                         val visible = button.composeVisibility != View.GONE
@@ -338,7 +339,7 @@ fun createOverlayMenuLayout(
                                         ) {
                                             Box(
                                                 Modifier
-                                                    .size(48.dp)
+                                                    .size(MENU_BUTTON_SIZE_DP.dp)
                                                     .then(buttonModifier?.invoke(buttons[index]) { button.performClick() } ?: Modifier),
                                             ) {
                                                 if (visible) {

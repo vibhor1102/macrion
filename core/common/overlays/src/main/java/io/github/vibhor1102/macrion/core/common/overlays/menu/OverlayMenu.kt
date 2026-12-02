@@ -27,7 +27,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import kotlin.math.roundToInt
 
 import androidx.annotation.CallSuper
 import androidx.annotation.IdRes
@@ -798,32 +797,19 @@ abstract class OverlayMenu(
     private fun updateTuckedPositionForNewOrientation(orientation: Int) {
         val host = menuLayout as? ComposeOverlayMenuHost ?: return
         val displaySize = displayConfigManager.displayConfig.sizePx
-        val density = scaledDensity
-
-        val visibleButtons = host.buttons.count { it.composeVisibility != View.GONE }.coerceAtLeast(1)
-        val fullWidthPx = menuLayout.width.takeIf { it > (56 * density).toInt() } ?: (56 * density).roundToInt()
-        val fullHeightPx = ((8 + 48 * visibleButtons) * density).roundToInt()
-
+        val menuSize = expandedSizeEstimate(host)
         val savedPosition = positionDataSource.loadMenuPosition(orientation)
-        val isLeft: Boolean
-        val fullY: Int
-
-        if (savedPosition != null) {
-            val fullX = savedPosition.x.coerceIn(0, (displaySize.x - fullWidthPx).coerceAtLeast(0))
-            fullY = savedPosition.y.coerceIn(0, (displaySize.y - fullHeightPx).coerceAtLeast(0))
-            isLeft = (fullX + fullWidthPx / 2) < (displaySize.x / 2)
-        } else {
-            fullY = ((displaySize.y / 2) - fullHeightPx).coerceIn(0, (displaySize.y - fullHeightPx).coerceAtLeast(0))
-            isLeft = host.isDockedOnLeft
-        }
+        val position = expandedMenuPosition(displaySize, menuSize, savedPosition)
+        val isLeft = if (savedPosition == null) host.isDockedOnLeft
+            else (position.x + menuSize.x / 2) < (displaySize.x / 2)
 
         host.isDockedOnLeft = isLeft
         host.isTucked = true
         isMenuTucked = true
 
-        val geometry = TuckedMenuGeometry(displaySize, density)
+        val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
         menuLayoutParams.x = geometry.dockX(isLeft)
-        menuLayoutParams.y = geometry.dockY(fullY)
+        menuLayoutParams.y = geometry.dockY(position.y)
         menuLayoutParams.disableMoveAnimations()
 
         onMenuTuckedChanged(true)
@@ -847,16 +833,10 @@ abstract class OverlayMenu(
         wasTuckedBeforeStop = false
         host.isTucked = false
 
-        val density = scaledDensity
-        val visibleButtons = host.buttons.count { it.composeVisibility != View.GONE }.coerceAtLeast(1)
-        val fullWidthPx = menuLayout.width.takeIf { it > (56 * density).toInt() } ?: (56 * density).roundToInt()
-        val fullHeightPx = ((8 + 48 * visibleButtons) * density).roundToInt()
-
         val savedPosition = positionDataSource.loadMenuPosition(currentOrientation)
-        menuLayoutParams.x = (savedPosition?.x ?: ((displaySize.x - fullWidthPx) / 2))
-            .coerceIn(0, (displaySize.x - fullWidthPx).coerceAtLeast(0))
-        menuLayoutParams.y = (savedPosition?.y ?: ((displaySize.y / 2) - fullHeightPx))
-            .coerceIn(0, (displaySize.y - fullHeightPx).coerceAtLeast(0))
+        val position = expandedMenuPosition(displaySize, expandedSizeEstimate(host), savedPosition)
+        menuLayoutParams.x = position.x
+        menuLayoutParams.y = position.y
 
         menuLayoutParams.enableMoveAnimations()
         windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
@@ -868,12 +848,11 @@ abstract class OverlayMenu(
     /** Safe setter for the position of the overlay menu ensuring it will not be displayed outside the screen. */
     private fun updateMenuPosition(position: Point) {
         val displaySize = displayConfigManager.displayConfig.sizePx
-        val newX = position.x.coerceIn(0, (displaySize.x - menuLayout.width).coerceAtLeast(0))
-        val newY = position.y.coerceIn(0, (displaySize.y - menuLayout.height).coerceAtLeast(0))
+        val clampedPosition = clampMenuPosition(displaySize, menuLayout.width, menuLayout.height, position)
 
-        if (newX != menuLayoutParams.x || newY != menuLayoutParams.y) {
-            menuLayoutParams.x = newX
-            menuLayoutParams.y = newY
+        if (clampedPosition.x != menuLayoutParams.x || clampedPosition.y != menuLayoutParams.y) {
+            menuLayoutParams.x = clampedPosition.x
+            menuLayoutParams.y = clampedPosition.y
 
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) {
                 Log.d(TAG, "Updating menu window position: ${menuLayoutParams.x}/${menuLayoutParams.y}")
@@ -882,6 +861,12 @@ abstract class OverlayMenu(
         }
     }
 
+    private fun expandedSizeEstimate(host: ComposeOverlayMenuHost): Point = estimatedExpandedMenuSize(
+        menuLayout.width,
+        host.buttons.count { it.composeVisibility != View.GONE },
+        scaledDensity,
+    )
+
     private fun loadMenuPosition(orientation: Int) {
         val savedPosition = positionDataSource.loadMenuPosition(orientation)
         if (savedPosition != null) {
@@ -889,9 +874,10 @@ abstract class OverlayMenu(
         } else {
             menuLayout.doWhenMeasured {
                 updateMenuPosition(
-                    Point(
-                        (displayConfigManager.displayConfig.sizePx.x - menuLayout.width) / 2,
-                        (displayConfigManager.displayConfig.sizePx.y / 2) - menuLayout.height,
+                    expandedMenuPosition(
+                        displayConfigManager.displayConfig.sizePx,
+                        Point(menuLayout.width, menuLayout.height),
+                        savedPosition = null,
                     )
                 )
             }

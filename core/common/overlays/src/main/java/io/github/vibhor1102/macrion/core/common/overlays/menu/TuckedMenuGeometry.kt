@@ -40,7 +40,7 @@ internal class TuckedMenuGeometry(private val displaySize: Point, private val de
         val targetX = target.x - tabWidth / 2f
         val targetY = target.y - tabHeight / 2f
         return DragPosition(
-            x = (edgeX + (targetX - edgeX) * pull).roundToInt(),
+            x = (edgeX + (targetX - edgeX) * pull).roundToInt().coerceIn(0, maxTabX),
             y = dockY((dockedY + (targetY - dockedY) * pull).roundToInt()),
             dockOnLeft = dockOnLeft,
             hoveringDismiss = distance <= dismissRadius,

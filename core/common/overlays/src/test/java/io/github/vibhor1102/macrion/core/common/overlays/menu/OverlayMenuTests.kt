@@ -477,6 +477,27 @@ class OverlayMenuTests {
     }
 
     @Test
+    fun expandedPositionUsesScaledButtonSizeAndKeepsSavedPositionInBounds() {
+        val display = Point(800, 600)
+        val menu = estimatedExpandedMenuSize(measuredWidth = 60, visibleButtons = 3, density = 1.5f)
+
+        assertEquals(Point(84, 228), menu)
+        assertEquals(Point(358, 72), expandedMenuPosition(display, menu, savedPosition = null))
+        assertEquals(Point(716, 372), expandedMenuPosition(display, menu, savedPosition = Point(900, 500)))
+        assertEquals(Point(0, 0), expandedMenuPosition(Point(80, 100), menu, savedPosition = Point(40, 40)))
+    }
+
+    @Test
+    fun dismissalAttractionKeepsTheTabOnScreenWhenTheDisplayIsNarrowerThanTheTab() {
+        val geometry = TuckedMenuGeometry(Point(20, 600), density = 1f)
+
+        val atTarget = geometry.drag(rawX = 10f, rawY = 530f, y = 590f, dismissTargetDensity = 1f)
+
+        assertEquals(0, atTarget.x)
+        assertTrue(atTarget.hoveringDismiss)
+    }
+
+    @Test
     fun setupViewClickListeners() {
         overlayMenuController = OverlayMenuTestImpl(overlayMenuControllerImpl)
         val menuItems = sequenceOf(
