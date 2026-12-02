@@ -8,7 +8,12 @@ import java.io.File
 
 enum class ImportIssueKind { VERSION, FIELD, ACTION, EVENT, SCENARIO, REFERENCE }
 data class ImportIssue(val scenario: String, val item: String, val kind: ImportIssueKind, val detail: String)
-internal data class NormalizedScenario(val json: JsonObject?, val issues: List<ImportIssue>)
+internal data class NormalizedScenario(
+    val json: JsonObject?,
+    val issues: List<ImportIssue>,
+    val name: String,
+    val conditionImageNames: Set<String>,
+)
 
 /** Owns a private snapshot: the bytes imported must be the bytes the user reviewed. */
 internal data class BackupImportPlan(

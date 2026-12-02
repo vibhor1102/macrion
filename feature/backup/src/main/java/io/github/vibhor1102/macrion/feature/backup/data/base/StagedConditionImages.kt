@@ -20,10 +20,7 @@ internal class StagedConditionImages(private val directory: File) {
     fun extract(zip: ZipInputStream, archivePath: String, format: BackupArchiveFormat, context: CoroutineContext) {
         context.ensureActive()
         val folder = archivePath.substringBeforeLast('/')
-        val archiveName = archivePath.substringAfterLast('/')
-        val originalName = if (format == BackupArchiveFormat.MACRION_NATIVE) {
-            archiveName.withoutMacrionSubExtension()
-        } else archiveName
+        val originalName = archivePath.conditionImageName(format)
         val original = resolveContainedFile(directory, originalName)
         val extracted = if (original.createNewFile()) original else directory.reserveConditionImage(original.extension)
         val resolvedName = try {
@@ -42,10 +39,12 @@ internal class StagedConditionImages(private val directory: File) {
         localNamesByOriginalName.getOrPut(originalName) { mutableSetOf() }.add(resolvedName)
     }
 
-    fun resolve(folder: String, originalName: String): String? {
-        // Validate paths stored in the scenario before looking up staged images.
-        resolveContainedFile(directory, originalName)
-        return localNameByArchivePath["$folder/$originalName"]
-            ?: localNamesByOriginalName[originalName]?.singleOrNull()
-    }
+    // Only names recorded during extraction can resolve to a local file.
+    fun resolve(folder: String, originalName: String): String? =
+        localNameByArchivePath["$folder/$originalName"] ?: localNamesByOriginalName[originalName]?.singleOrNull()
+}
+
+internal fun String.conditionImageName(format: BackupArchiveFormat): String {
+    val filename = substringAfterLast('/')
+    return if (format == BackupArchiveFormat.MACRION_NATIVE) filename.withoutMacrionSubExtension() else filename
 }

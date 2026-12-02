@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbScenarioBackup
 import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbScenarioSerializer
 import io.github.vibhor1102.macrion.feature.backup.data.smart.ScenarioBackup
 import io.github.vibhor1102.macrion.feature.backup.data.smart.ScenarioSerializer
+import io.github.vibhor1102.macrion.feature.backup.data.smart.exportedConditionImagePaths
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.*
@@ -22,6 +23,11 @@ import kotlinx.serialization.json.*
 internal class BackupImportAnalyzer {
     private val issues = mutableListOf<ImportIssue>()
     private var scenarioName = ""
+
+    private data class NormalizedContent(
+        val json: JsonObject,
+        val conditionImageNames: Set<String> = emptySet(),
+    )
 
     fun analyze(source: JsonObject, format: BackupArchiveFormat, dumb: Boolean): NormalizedScenario {
         issues.clear()
@@ -35,7 +41,8 @@ internal class BackupImportAnalyzer {
             if (!known) issue("", ImportIssueKind.VERSION, "${if (format == BackupArchiveFormat.MACRION_NATIVE) "Macrion" else "Klick’r"}: $version")
             val rootKeys = setOf("format", "version", "screenWidth", "screenHeight", if (dumb) "dumbScenario" else "scenario")
             (source.keys - rootKeys).forEach { issue("", ImportIssueKind.FIELD, it) }
-            if (dumb) normalizeDumb(source, format, version) else normalizeSmart(source, format, version)
+            if (dumb) normalizeDumb(source, format, version)?.let { NormalizedContent(it) }
+            else normalizeSmart(source, format, version)
         } catch (error: IllegalArgumentException) {
             issue("", ImportIssueKind.SCENARIO, "${error.message.orEmpty().take(160)}")
             null
@@ -44,10 +51,12 @@ internal class BackupImportAnalyzer {
             null
         }
         if (output == null && issues.none { it.kind == ImportIssueKind.SCENARIO }) issue("", ImportIssueKind.SCENARIO, "")
-        return NormalizedScenario(output, issues.toList())
+        return NormalizedScenario(
+            output?.json, issues.toList(), scenarioName, output?.conditionImageNames.orEmpty(),
+        )
     }
 
-    private fun normalizeSmart(source: JsonObject, format: BackupArchiveFormat, version: Int): JsonObject? {
+    private fun normalizeSmart(source: JsonObject, format: BackupArchiveFormat, version: Int): NormalizedContent? {
         val body = source.obj("scenario")
         if (!fields(body, setOf("scenario", "events", "counters") + if (version < 13) setOf("endConditions") else emptySet(), "", ImportIssueKind.SCENARIO) ||
             !audit(JsonObject(body.obj("scenario") - if (version < 13) setOf("endConditionOperator") else emptySet()), ScenarioEntity.serializer().descriptor, "", ImportIssueKind.SCENARIO) ||
@@ -131,7 +140,7 @@ internal class BackupImportAnalyzer {
                 canonical.copy(events = kept))).jsonObject
             val checked = BackupImportAnalyzer().analyze(native, BackupArchiveFormat.MACRION_NATIVE, false)
             issues += checked.issues
-            return checked.json
+            return checked.json?.let { NormalizedContent(it, checked.conditionImageNames) }
         }
         require(canonical.counters.size == ((body["counters"] as? JsonArray)?.size ?: 0)) { "counter definitions" }
         val parsedEventIds = canonical.events.map { it.event.id }.toSet()
@@ -197,8 +206,11 @@ internal class BackupImportAnalyzer {
         val normalized = canonical.copy(events = events.sortedBy { it.event.priority }.mapIndexed { index, event ->
             event.copy(event = event.event.copy(priority = index), actions = event.actions.sortedBy { it.action.priority }.mapIndexed { priority, action -> action.copy(action = action.action.copy(priority = priority)) })
         })
-        return Json.encodeToJsonElement(ScenarioBackup(MACRION_FORMAT_NAME, DATABASE_VERSION,
+        val json = Json.encodeToJsonElement(ScenarioBackup(MACRION_FORMAT_NAME, DATABASE_VERSION,
             source["screenWidth"]?.jsonPrimitive?.int ?: 0, source["screenHeight"]?.jsonPrimitive?.int ?: 0, normalized)).jsonObject
+        // Restore always deserializes normalized JSON as the native format.
+        val imageNames = normalized.exportedConditionImagePaths().map(String::withoutMacrionSubExtension).toSet()
+        return NormalizedContent(json, imageNames)
     }
 
     private fun normalizeDumb(source: JsonObject, format: BackupArchiveFormat, version: Int): JsonObject? {

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.room.Room
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.database.DATABASE_VERSION
 import io.github.vibhor1102.macrion.core.database.dao.ScenarioDao
 import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ActionType
@@ -28,7 +29,10 @@ import io.mockk.*
 import kotlinx.coroutines.flow.toList
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
+import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_FORMAT_NAME
+import io.github.vibhor1102.macrion.feature.backup.data.base.MACRION_MANIFEST_FILE_NAME
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
+import io.github.vibhor1102.macrion.feature.backup.data.smart.ScenarioBackup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -38,6 +42,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -106,6 +112,73 @@ class BackupImportPreparationTests {
             directory.deleteRecursively()
         }
     }
+
+    @Test fun missingImagesAreReviewedBeforeASeparateScenarioCanBeRestored() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("backup-review-missing-image").toFile()
+        try {
+            val archive = directory.resolve("source.zip")
+            val simpleEntry = "dumb-44/44.macrion.json"
+            val missingEntry = "1/1.macrion.json"
+            val fileName = "Condition_17.png"
+            zip(
+                archive,
+                MACRION_MANIFEST_FILE_NAME to nativeManifest(),
+                missingEntry to nativeSmartJson("Condition_17.macrion.png"),
+                simpleEntry to checkNotNull(javaClass.getResource("/smoke-toggle-repair/$simpleEntry")).readText(),
+            )
+
+            BackupImportPreparer(directory, context.contentResolver).prepare(Uri.fromFile(archive)).use { plan ->
+                assertTrue(plan.requiresReview)
+                assertEquals(1, plan.recoverableCount)
+                assertEquals(1, plan.excludedCount)
+                assertNull(plan.scenarios.getValue(missingEntry))
+                assertEquals(ImportIssue("Fixture", "", ImportIssueKind.REFERENCE, fileName), plan.issues.single())
+                val progress = BackupProgress(
+                    onProgressChanged = { _, _ -> },
+                    onError = { fail("Unexpected archive error: $it") },
+                    onCompleted = { simpleScenarios, smartScenarios, _, _, _ ->
+                        assertEquals("Smoke Simple Wait", simpleScenarios.single().scenario.name)
+                        assertTrue(smartScenarios.isEmpty())
+                    },
+                )
+                val appFiles = directory.resolve("files").apply { mkdir() }
+                val restorer = BackupArchiveRestorer(appFiles, ConditionImageWrites()) { fail("No image was published") }
+                assertTrue(runCatching { restorer.restore(plan, Point(1080, 1920), progress) }.isFailure)
+                restorer.restore(plan, Point(1080, 1920), progress, allowPartial = true)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun reviewPreservesLegacyImageSharingAcrossArchiveFolders() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("backup-shared-image-review").toFile()
+        try {
+            val archive = directory.resolve("source.zip")
+            zip(
+                archive,
+                MACRION_MANIFEST_FILE_NAME to nativeManifest(),
+                "1/1.macrion.json" to nativeSmartJson("Condition_17.macrion"),
+                "2/Condition_17.macrion" to "shared raw image",
+            )
+
+            BackupImportPreparer(directory, context.contentResolver).prepare(Uri.fromFile(archive)).use { plan ->
+                assertFalse(plan.issues.toString(), plan.requiresReview)
+                assertEquals(1, plan.recoverableCount)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun nativeManifest() =
+        """{"format":"macrion","containerVersion":1,"databaseVersion":$DATABASE_VERSION}"""
+
+    private fun nativeSmartJson(archiveImageName: String) = Json.encodeToString(
+        ScenarioBackup(MACRION_FORMAT_NAME, DATABASE_VERSION, 1080, 1920, smartScenario(archiveImageName)),
+    )
 
     @Test fun nativeExportLeavesTheDocumentUntouchedWhenASelectedScenarioDisappears() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()

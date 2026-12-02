@@ -8,6 +8,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.*
 import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
@@ -16,6 +17,12 @@ import java.util.UUID
 
 @OptIn(ExperimentalSerializationApi::class)
 internal class BackupImportPreparer(private val cacheDir: File, private val resolver: ContentResolver) {
+    private data class StagedScenario(
+        val file: File?,
+        val name: String,
+        val conditionImageNames: Set<String>,
+    )
+
     suspend fun prepare(uri: Uri): BackupImportPlan {
         val directory = File(cacheDir, "$BACKUP_REVIEW_PREFIX${UUID.randomUUID()}")
         try {
@@ -26,7 +33,8 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                 input.checkingCancellation(coroutineContext).use { source ->
                     snapshot.outputStream().use { source.copyTo(it) }
                 }
-                val scenarios = linkedMapOf<String, File?>()
+                val scenarios = linkedMapOf<String, StagedScenario>()
+                val archivedImages = mutableSetOf<String>()
                 val issues = mutableListOf<ImportIssue>()
                 val analyzer = BackupImportAnalyzer()
                 val format = detectArchiveFormat(
@@ -36,20 +44,30 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                 ) { name, entry, json ->
                     when {
                         entry == null -> issues += ImportIssue("", "", ImportIssueKind.FIELD, name)
+                        entry.kind == BackupEntryKind.CONDITION_IMAGE -> archivedImages += name.conditionImageName(entry.format)
                         json == null -> Unit
                         entry.kind == BackupEntryKind.MANIFEST -> issues += manifestIssues(json)
                         else -> {
                             val result = analyzer.analyze(json, entry.format, entry.kind == BackupEntryKind.SIMPLE_SCENARIO)
                             issues += result.issues
-                            scenarios[name] = result.json?.let { normalized ->
+                            val file = result.json?.let { normalized ->
                                 File(directory, "scenario-${scenarios.size}.json").apply {
                                     outputStream().use { Json.encodeToStream(normalized, it) }
                                 }
                             }
+                            scenarios[name] = StagedScenario(file, result.name, result.conditionImageNames)
                         }
                     }
                 }
-                BackupImportPlan(directory, snapshot, format, scenarios, issues)
+                val reviewedScenarios = scenarios.mapValues { (_, scenario) ->
+                    coroutineContext.ensureActive()
+                    // Old archives can share a basename across scenario folders. Absence is final,
+                    // while restore still compares colliding copies before choosing a shared file.
+                    val missing = scenario.conditionImageNames - archivedImages
+                    missing.forEach { path -> issues += ImportIssue(scenario.name, "", ImportIssueKind.REFERENCE, path) }
+                    scenario.file.takeIf { missing.isEmpty() }
+                }
+                BackupImportPlan(directory, snapshot, format, reviewedScenarios, issues)
             }
         } catch (error: Throwable) {
             withContext(NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }
