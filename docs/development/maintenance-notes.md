@@ -15,4 +15,6 @@
 
 The `b22e46664` pass verified Destination target with Enable selected in the reopened Toggle Event action. Smart detection produced fresh matches after returning to portrait, with the live count increasing from 2 to 13. The debug report showed 23 matches in 85 frames and displayed the matched events and Wait actions in its Timeline.
 
-The `d486a6384` pass exported only the visible Smart scenario after a selected Simple scenario was filtered out. It restored the ZIP with visible thumbnail pixels, saved the expected crop after panning, and verified Simple Wait pause and immediate replay. The Smart evidence shows playback startup. A fresh match for the saved crop and the newer Simple reorder and recording changes remain queued. The following pass is eligible after 2026-12-02 01:39:23 UTC. [Smoke queue and run history](smoke-tests.md)
+The `d486a6384` pass exported only the visible Smart scenario after a selected Simple scenario was filtered out. It restored the ZIP with visible thumbnail pixels, saved the expected crop after panning, and verified Simple Wait pause and immediate replay. [Report](../../.gradle/emulator-qa/tech-debt-d486a6384/REPORT.md)
+
+The `a3122c62e` pass confirmed Simple recording cancellation with toolbar Back and a positive Smart match on Android Settings. The Simple reopen attempt used an empty duplicate, and the notification tap landed just outside the visible Pause button. The next pass can run after 2026-12-02 10:19:21 UTC. [Report](../../.gradle/emulator-qa/tech-debt-a3122c62e/REPORT.md) · [Smoke queue](smoke-tests.md)
