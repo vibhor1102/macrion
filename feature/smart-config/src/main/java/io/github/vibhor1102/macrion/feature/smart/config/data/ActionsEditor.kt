@@ -42,8 +42,7 @@ internal class ActionsEditor<Parent>(
     private var parentSplitAction: SplitAction? = null
     private var editedSubActionIndex: Int = -1
     private var parentReference: Action? = null
-    private var pendingCombination: Set<Identifier> = emptySet()
-    private var sourceBeforeCombination: Pair<Action, Action>? = null
+    private var pendingCombination: PendingCombination? = null
 
     val intentExtraEditor: ListEditor<IntentExtra<out Any>, Action> = ListEditor(
         onListUpdated = ::onEditedActionIntentExtraUpdated,
@@ -62,9 +61,12 @@ internal class ActionsEditor<Parent>(
 
     override fun startItemEdition(item: Action) {
         // The UI opens the parent after creating a pending combination.
-        if (pendingCombination.isNotEmpty() && editedItem.value?.id == item.id) return
-        pendingCombination = emptySet()
-        sourceBeforeCombination = null
+        if (pendingCombination != null && editedItem.value?.id == item.id) return
+        startTopLevelEdition(item)
+    }
+
+    private fun startTopLevelEdition(item: Action, combination: PendingCombination? = null) {
+        pendingCombination = combination
         parentSplitAction = null
         parentReference = null
         editedSubActionIndex = -1
@@ -87,8 +89,7 @@ internal class ActionsEditor<Parent>(
         parentSplitAction = null
         parentReference = null
         editedSubActionIndex = -1
-        pendingCombination = emptySet()
-        sourceBeforeCombination = null
+        pendingCombination = null
         super.stopEdition()
     }
 
@@ -97,13 +98,13 @@ internal class ActionsEditor<Parent>(
             returnToParent(it)
             return
         }
-        sourceBeforeCombination?.takeIf { pendingCombination.isNotEmpty() }?.let { (reference, draft) ->
-            pendingCombination = emptySet()
-            sourceBeforeCombination = null
-            restoreItemEdition(reference, draft)
-            return
-        }
-        pendingCombination = emptySet()
+        val sourceDraft = pendingCombination?.sourceDraft
+        pendingCombination = null
+        sourceDraft?.takeIf { (_, draft) -> editedList.value.orEmpty().any { it.id == draft.id } }
+            ?.let { (reference, draft) ->
+                restoreItemEdition(reference, draft)
+                return
+            }
         intentExtraEditor.stopEdition()
         super.stopItemEdition()
     }
@@ -116,19 +117,18 @@ internal class ActionsEditor<Parent>(
             returnToParent(parent.copy(subActions = children))
             return
         }
-        if (pendingCombination.isNotEmpty()) {
-            val parent = editedItem.value ?: return
-            val current = editedList.value ?: return
-            val index = current.indexOfFirst { it.id in pendingCombination }
-            if (index < 0) return
-            val updated = current.filterNot { it.id in pendingCombination }.toMutableList()
-            updated.add(index, parent)
-            updateList(updated)
-            sourceBeforeCombination = null
-            stopItemEdition()
-        } else {
+        val combination = pendingCombination
+        if (combination == null) {
             super.upsertEditedItem()
+            return
         }
+        val draft = editedItem.value ?: return
+        val updated = combination.replaceSources(editedList.value.orEmpty(), draft)
+        if (updated != null) {
+            pendingCombination = null
+            updateList(updated)
+        }
+        stopItemEdition()
     }
 
     override fun deleteEditedItem() {
@@ -141,7 +141,7 @@ internal class ActionsEditor<Parent>(
             returnToParent(parent.copy(subActions = children))
             return
         }
-        if (pendingCombination.isNotEmpty()) {
+        if (pendingCombination != null) {
             stopItemEdition()
             return
         }
@@ -187,14 +187,14 @@ internal class ActionsEditor<Parent>(
     }
 
     fun combineActions(actionA: Action, actionB: Action, newId: Identifier, childId: () -> Identifier): SplitAction? {
-        val currentList = editedList.value?.toMutableList() ?: return null
+        val currentList = editedList.value ?: return null
         val idxA = currentList.indexOfFirst { it.id == actionA.id }
         val idxB = currentList.indexOfFirst { it.id == actionB.id }
         if (idxA == -1 || idxB == -1 || idxA == idxB) return null
-        val children = listOf(minOf(idxA, idxB), maxOf(idxA, idxB)).map { index ->
-            val stored = currentList[index]
-            if (stored.id == actionA.id) actionA else if (stored.id == actionB.id) actionB else stored
-        }.flatMap { it.touchActions() }
+        val firstChildren = actionA.touchActions()
+        val secondChildren = actionB.touchActions()
+        if (firstChildren.isEmpty() || secondChildren.isEmpty()) return null
+        val children = if (idxA < idxB) firstChildren + secondChildren else secondChildren + firstChildren
         if (children.size !in 2..MAX_TOUCH_STROKES) return null
 
         val insertIndex = minOf(idxA, idxB)
@@ -207,18 +207,16 @@ internal class ActionsEditor<Parent>(
             subActions = children.mapIndexed { index, child -> child.copyBase(id = childId(), priority = index) },
         )
 
-        val originalEdition = combinationSource(actionA)
-        startItemEdition(splitAction)
-        sourceBeforeCombination = originalEdition
-        pendingCombination = setOf(actionA.id, actionB.id)
+        startTopLevelEdition(splitAction, PendingCombination(setOf(actionA.id, actionB.id), combinationSource(actionA)))
         return splitAction
     }
 
     fun combineActionWithNew(action: Action, newSubAction: Action, newId: Identifier, childId: () -> Identifier): SplitAction? {
-        val currentList = editedList.value?.toMutableList() ?: return null
-        val idx = currentList.indexOfFirst { it.id == action.id }
-        if (idx == -1) return null
-        val children = action.touchActions() + newSubAction.touchActions()
+        if (editedList.value.orEmpty().none { it.id == action.id }) return null
+        val existingChildren = action.touchActions()
+        val newChildren = newSubAction.touchActions()
+        if (existingChildren.isEmpty() || newChildren.isEmpty()) return null
+        val children = existingChildren + newChildren
         if (children.size !in 2..MAX_TOUCH_STROKES) return null
 
         val splitAction = SplitAction(
@@ -229,21 +227,16 @@ internal class ActionsEditor<Parent>(
             subActions = children.mapIndexed { index, child -> child.copyBase(id = childId(), priority = index) },
         )
 
-        val originalEdition = combinationSource(action)
-        startItemEdition(splitAction)
-        sourceBeforeCombination = originalEdition
-        pendingCombination = setOf(action.id)
+        startTopLevelEdition(splitAction, PendingCombination(setOf(action.id), combinationSource(action)))
         return splitAction
     }
 
     override fun buildAllItemList(editedList: List<Action>?, editedItem: Action?): List<Action> {
         val draft = parentSplitAction ?: editedItem
-        if (pendingCombination.isNotEmpty() && draft != null) {
+        val combination = pendingCombination
+        if (combination != null && draft != null) {
             val source = editedList.orEmpty()
-            val index = source.indexOfFirst { it.id in pendingCombination }
-            return source.filterNot { it.id in pendingCombination }.toMutableList().apply {
-                add(index.coerceIn(0, size), draft)
-            }
+            return combination.replaceSources(source, draft) ?: source
         }
         return super.buildAllItemList(editedList, draft)
     }
@@ -268,5 +261,19 @@ internal class ActionsEditor<Parent>(
         if (action == null || action !is Intent) return
 
         updateEditedItem(action.copy(extras = extras))
+    }
+
+    private data class PendingCombination(
+        val sourceIds: Set<Identifier>,
+        val sourceDraft: Pair<Action, Action>?,
+    ) {
+        fun replaceSources(actions: List<Action>, draft: Action): List<Action>? {
+            if (!sourceIds.all { id -> actions.any { it.id == id } }) return null
+
+            val firstIndex = actions.indexOfFirst { it.id in sourceIds }
+            return actions.filterNot { it.id in sourceIds }.toMutableList().apply {
+                add(firstIndex, draft)
+            }
+        }
     }
 }

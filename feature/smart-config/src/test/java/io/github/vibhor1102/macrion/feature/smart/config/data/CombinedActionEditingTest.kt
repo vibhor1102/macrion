@@ -109,6 +109,39 @@ class CombinedActionEditingTest {
         assertEquals(listOf(source, other), editor.editedList.value)
     }
 
+    @Test fun missingSourceAbandonsCombinationAndKeepsSurvivingDraft() {
+        val source = swipe(10)
+        val other = swipe(11)
+        val editor = editor(listOf(source, other))
+        editor.startItemEdition(source)
+        val draft = source.copy(name = "Unsaved name")
+        editor.updateEditedItem(draft)
+        val combined = editor.combineActions(draft, other, newId(), ::newId)!!
+        editor.startItemEdition(combined)
+        assertEquals(listOf(combined), editor.getAllEditedItems())
+
+        editor.updateList(listOf(source))
+        assertEquals(listOf(source), editor.getAllEditedItems())
+        editor.upsertEditedItem()
+
+        assertEquals(listOf(source), editor.editedList.value)
+        assertEquals(draft, editor.editedItem.value)
+    }
+
+    @Test fun cancellingCombinationDoesNotRestoreARemovedSourceDraft() {
+        val source = swipe(10)
+        val other = swipe(11)
+        val editor = editor(listOf(source, other))
+        editor.startItemEdition(source)
+        editor.combineActions(source, other, newId(), ::newId)!!
+
+        editor.updateList(listOf(other))
+        editor.stopItemEdition()
+
+        assertNull(editor.editedItem.value)
+        assertEquals(listOf(other), editor.getAllEditedItems())
+    }
+
     @Test fun mergeFlattensExistingGroupsAndCommitsAtOriginalPosition() {
         val group = split()
         val extra = swipe(10)
@@ -154,5 +187,16 @@ class CombinedActionEditingTest {
         assertNull(editor.combineActions(group, group, newId(), ::newId))
         assertNull(editor.combineActions(group, extra, newId(), ::newId))
         assertEquals(listOf(group, extra), editor.editedList.value)
+    }
+
+    @Test fun aWaitCannotBeConsumedByCombiningItWithAnExistingGroup() {
+        val group = split()
+        val wait = Pause(Identifier(databaseId = 10), eventId, "Wait", priority = 1, pauseDuration = 100)
+        val editor = editor(listOf(group, wait))
+
+        assertNull(editor.combineActions(group, wait, newId(), ::newId))
+        assertNull(editor.combineActionWithNew(group, wait, newId(), ::newId))
+        assertEquals(listOf(group, wait), editor.editedList.value)
+        assertNull(editor.editedItem.value)
     }
 }

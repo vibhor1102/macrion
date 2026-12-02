@@ -53,6 +53,21 @@ class ListEditorTest {
     }
 
     @Test
+    fun `a late update cannot replace a different open draft`() = runTest {
+        val editor = ListEditor<TestItem, String>(parentItem = MutableStateFlow("parent"))
+        val first = TestItem(Identifier(databaseId = 1L), "first")
+        val second = TestItem(Identifier(databaseId = 2L), "second")
+        editor.startEdition(listOf(first, second))
+        editor.startItemEdition(first)
+        editor.startItemEdition(second)
+
+        editor.updateEditedItem(first.copy(value = "late"))
+        assertEquals(second, editor.editedItem.value)
+        editor.upsertEditedItem()
+        assertEquals(listOf(first, second), editor.editedList.value)
+    }
+
+    @Test
     fun `allEditedItems immediately reflects in-place updates to an existing edited item`() = runTest {
         val parentFlow = MutableStateFlow<String?>("parent")
         val editor = ListEditor<TestItem, String>(parentItem = parentFlow)

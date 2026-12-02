@@ -118,7 +118,7 @@ internal open class ListEditor<Item , Parent>(
     }
 
     fun updateEditedItem(item: Item) {
-        _editedItem.value ?: return
+        if (_editedItem.value?.id != item.id) return
         _editedItem.value = item
     }
 
