@@ -64,8 +64,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -139,19 +139,19 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         }
         .distinctUntilChanged()
 
-    override val canStartDetection: Flow<Boolean> = scenarioId
-        .filterNotNull()
-        .flatMapLatest { scenarioRepository.getEventsFlow(it.databaseId) }
-        .combine(detectionState) { events, state ->
-            if (state == DetectionState.INACTIVE || state == DetectionState.ERROR_NO_NATIVE_LIB)
-                return@combine false
+    private val scenarioWithEnabledStartEvent = scenarioId.flatMapLatest { id ->
+        if (id == null) flowOf(null)
+        else scenarioRepository.observeHasEnabledStartEvent(id.databaseId).map { enabled -> id.takeIf { enabled } }
+    }
 
-            events.forEach {
-                event -> if (event.enabledOnStart) return@combine true
-            }
-            false
-        }
-
+    override val canStartDetection: Flow<Boolean> = combine(
+        scenarioId,
+        scenarioWithEnabledStartEvent,
+        detectionState,
+    ) { selectedId, enabledId, state ->
+        selectedId != null && selectedId == enabledId &&
+            state != DetectionState.INACTIVE && state != DetectionState.ERROR_NO_NATIVE_LIB
+    }.distinctUntilChanged()
 
     init {
         shouldKeepScreenOn.onEach(::updateWakeLockState).launchIn(coroutineScopeIo)

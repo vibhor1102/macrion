@@ -20,6 +20,8 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -36,6 +38,37 @@ import org.robolectric.shadows.ShadowPowerManager
 @Config(sdk = [34])
 class SmartProcessingScenarioSwitchTests {
     private val conditionImageWrites = ConditionImageWrites()
+
+    @Test
+    fun playbackAvailabilityDoesNotReuseThePreviousScenariosEvents() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        every { detector.state } returns MutableStateFlow(DetectorState.RECORDING)
+        val scenarios = mockk<IRepository>()
+        val first = MutableStateFlow<Boolean?>(true)
+        val second = MutableStateFlow<Boolean?>(null)
+        every { scenarios.observeHasEnabledStartEvent(1) } returns first.filterNotNull()
+        every { scenarios.observeHasEnabledStartEvent(2) } returns second.filterNotNull()
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
+        val availability = mutableListOf<Boolean>()
+        backgroundScope.launch { repository.canStartDetection.collect { availability.add(it) } }
+
+        repository.setScenarioId(Identifier(databaseId = 1))
+        testScheduler.runCurrent()
+        assertEquals(true, availability.last())
+
+        repository.setScenarioId(Identifier(databaseId = 2))
+        testScheduler.runCurrent()
+        assertEquals(false, availability.last())
+
+        second.value = true
+        testScheduler.runCurrent()
+        assertEquals(true, availability.last())
+
+        repository.stopScreenRecord()
+        testScheduler.runCurrent()
+        assertEquals(false, availability.last())
+    }
 
     @Test
     fun stoppingDuringCounterLookupPreventsTheActionFromStarting() = runTest {

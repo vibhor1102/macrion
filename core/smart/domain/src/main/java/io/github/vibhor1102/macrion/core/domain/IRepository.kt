@@ -139,13 +139,8 @@ interface IRepository {
 
     fun observeScenarioName(scenarioId: Long): Flow<String?>
 
-    /**
-     * Get the list of events for a given scenario.
-     *
-     * @param scenarioId the identifier of the scenario.
-     * @return the list of image events.
-     */
-    fun getEventsFlow(scenarioId: Long): Flow<List<Event>>
+    /** Whether at least one event is enabled when this scenario starts. */
+    fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean>
 
     /**
      * Get the list of image events for a given scenario.

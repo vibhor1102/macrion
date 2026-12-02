@@ -110,6 +110,9 @@ internal class ScenarioDataSource @Inject constructor(
     fun observeScenarioName(scenarioId: Long): Flow<String?> =
         database.scenarioDao().observeScenarioName(scenarioId)
 
+    fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean> =
+        database.eventDao().observeHasEnabledStartEvent(scenarioId)
+
     suspend fun getScreenEvents(scenarioId: Long): List<CompleteEventEntity> =
         database.eventDao().getCompleteScreenEvents(scenarioId)
 

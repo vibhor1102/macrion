@@ -43,6 +43,14 @@ abstract class EventDao {
     @Query("SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId ORDER BY priority")
     abstract suspend fun getEvents(scenarioId: Long): List<EventEntity>
 
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM $EVENT_TABLE
+            WHERE scenario_id = :scenarioId AND enabled_on_start = 1 AND type IN ('IMAGE_EVENT', 'TRIGGER_EVENT')
+        )
+    """)
+    abstract fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean>
+
     /**
      * Get the list of image events from all scenarios.
      * @return the flow on the list of events.

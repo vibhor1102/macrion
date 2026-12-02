@@ -15,6 +15,8 @@ import androidx.test.core.app.ApplicationProvider
 
 import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.database.entity.EventEntity
+import io.github.vibhor1102.macrion.core.database.entity.EventType
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
 
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,7 @@ import kotlinx.coroutines.test.runTest
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -70,6 +73,34 @@ class ScenarioDataSourceUsageTests {
     fun scenarioNameIsNullWhenTheScenarioDoesNotExist() = runTest {
         assertEquals("Usage test", dataSource.observeScenarioName(scenarioId).first())
         assertNull(dataSource.observeScenarioName(scenarioId + 1).first())
+    }
+
+    @Test
+    fun startupAvailabilityIncludesScreenAndTriggerEvents() = runTest {
+        val availability = dataSource.observeHasEnabledStartEvent(scenarioId)
+        val events = database.eventDao()
+        assertFalse(availability.first())
+
+        for (type in listOf(EventType.IMAGE_EVENT, EventType.TRIGGER_EVENT)) {
+            val event = EventEntity(
+                id = DATABASE_ID_INSERTION,
+                scenarioId = scenarioId,
+                name = "Starter",
+                conditionOperator = 0,
+                priority = 0,
+                enabledOnStart = false,
+                type = type,
+            )
+            val saved = event.copy(id = events.addEvents(listOf(event)).single())
+            assertFalse(availability.first())
+
+            events.updateEvent(listOf(saved.copy(enabledOnStart = true)))
+            assertTrue(availability.first())
+            assertFalse(dataSource.observeHasEnabledStartEvent(scenarioId + 1).first())
+
+            events.deleteEvents(listOf(saved))
+            assertFalse(availability.first())
+        }
     }
 
     @Test

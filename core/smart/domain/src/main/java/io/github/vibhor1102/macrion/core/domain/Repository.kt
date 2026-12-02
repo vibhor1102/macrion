@@ -49,7 +49,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -119,13 +118,8 @@ internal class Repository @Inject internal constructor(
     override fun observeScenarioName(scenarioId: Long): Flow<String?> =
         dataSource.observeScenarioName(scenarioId)
 
-    override fun getEventsFlow(scenarioId: Long): Flow<List<Event>> =
-        getScreenEventsFlow(scenarioId).combine(getTriggerEventsFlow(scenarioId)) { imgEvts, trigEvts ->
-            buildList {
-                addAll(imgEvts)
-                addAll(trigEvts)
-            }
-        }
+    override fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean> =
+        dataSource.observeHasEnabledStartEvent(scenarioId)
 
     override suspend fun getScreenEvents(scenarioId: Long): List<ScreenEvent> =
         dataSource.getScreenEvents(scenarioId).map { it.toDomainScreenEvent() }
