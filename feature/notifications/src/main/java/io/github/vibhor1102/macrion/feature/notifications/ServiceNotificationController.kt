@@ -128,15 +128,22 @@ class ServiceNotificationController(
         Log.i(TAG, "Updating notification: $state")
 
         builder.updateState(context, state)
-        notificationManager.notify(NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID, builder.build())
+        try {
+            notificationManager.notify(NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID, builder.build())
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Notification permission changed before the foreground update", error)
+        }
     }
 
     fun destroyNotification() {
         notificationActionScope = null
         notificationState = null
-        nightModeReceiver.unregister()
-        notificationActionReceiver.unregister()
         notificationBuilder = null
+        try {
+            nightModeReceiver.unregister()
+        } finally {
+            notificationActionReceiver.unregister()
+        }
 
         Log.i(TAG, "Notification destroyed")
     }
