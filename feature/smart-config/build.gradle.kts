@@ -45,7 +45,6 @@ dependencies {
     implementation(project(":core:common:base"))
     implementation(project(":core:common:bitmaps"))
     implementation(project(":core:common:display"))
-    implementation(project(":core:common:navigation"))
     implementation(project(":core:common:overlays"))
     implementation(project(":core:common:permissions"))
     implementation(project(":core:common:settings"))

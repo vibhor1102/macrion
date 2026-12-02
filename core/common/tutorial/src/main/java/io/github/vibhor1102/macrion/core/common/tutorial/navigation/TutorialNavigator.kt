@@ -14,12 +14,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.common.navigation
+package io.github.vibhor1102.macrion.core.common.tutorial.navigation
 
 import android.content.Context
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import dagger.hilt.EntryPoints
 
+/** Lets scenario overlays open tutorial screens without depending on their implementation. */
 interface TutorialNavigator {
 
     fun startTutorialActivity(context: Context)
@@ -30,5 +31,5 @@ interface TutorialNavigator {
 
 fun Context.getTutorialNavigator(): TutorialNavigator =
     EntryPoints
-        .get(applicationContext, NavigationEntryPoint::class.java)
+        .get(applicationContext, TutorialNavigationEntryPoint::class.java)
         .tutorialNavigator()

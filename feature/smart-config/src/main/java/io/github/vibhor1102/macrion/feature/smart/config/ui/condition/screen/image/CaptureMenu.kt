@@ -27,7 +27,7 @@ import android.widget.Toast
 
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu

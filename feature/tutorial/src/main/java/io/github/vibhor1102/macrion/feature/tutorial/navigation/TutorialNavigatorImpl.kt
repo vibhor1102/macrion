@@ -19,7 +19,7 @@ package io.github.vibhor1102.macrion.feature.tutorial.navigation
 import android.content.Context
 import android.content.Intent
 
-import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip

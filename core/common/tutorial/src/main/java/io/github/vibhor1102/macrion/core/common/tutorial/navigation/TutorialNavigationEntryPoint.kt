@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Copyright (C) 2026 Kevin Buzeau
  *
  * This program is free software: you can redistribute it and/or modify
@@ -14,20 +14,15 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+package io.github.vibhor1102.macrion.core.common.tutorial.navigation
 
-plugins {
-    alias(libs.plugins.buzbuz.androidLibrary)
-    alias(libs.plugins.buzbuz.flavour)
-    alias(libs.plugins.buzbuz.hilt)
-}
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
 
-android {
-    namespace = "io.github.vibhor1102.macrion.core.common.navigation"
-}
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface TutorialNavigationEntryPoint {
 
-dependencies {
-    implementation(libs.androidx.annotation)
-    implementation(libs.androidx.core.ktx)
-
-    implementation(project(":core:common:tutorial"))
+    fun tutorialNavigator(): TutorialNavigator
 }

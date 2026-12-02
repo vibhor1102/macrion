@@ -40,8 +40,8 @@ import androidx.lifecycle.repeatOnLifecycle
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.StopPlaybackKeyHandler
-import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
-import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.tryShowAsOverlay

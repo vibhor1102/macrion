@@ -16,7 +16,7 @@
  */
 package io.github.vibhor1102.macrion.feature.tutorial.di
 
-import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.di.OverlayComponent
 import io.github.vibhor1102.macrion.feature.tutorial.navigation.TutorialNavigatorImpl
 import io.github.vibhor1102.macrion.feature.tutorial.ui.overlay.TutorialOverlayViewModel

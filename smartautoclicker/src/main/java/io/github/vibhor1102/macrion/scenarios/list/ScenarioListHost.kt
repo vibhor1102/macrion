@@ -30,8 +30,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
 import io.github.vibhor1102.macrion.R
-import io.github.vibhor1102.macrion.core.common.navigation.TutorialNavigator
-import io.github.vibhor1102.macrion.core.common.navigation.getTutorialNavigator
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
 import io.github.vibhor1102.macrion.core.common.permissions.ui.PermissionsHost
 import io.github.vibhor1102.macrion.core.common.quality.ui.AccessibilityTroubleshootingDialog
