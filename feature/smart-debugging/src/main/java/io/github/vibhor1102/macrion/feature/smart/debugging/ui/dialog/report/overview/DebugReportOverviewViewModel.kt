@@ -32,12 +32,14 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.act
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.toScreenEventActivitySources
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.toTriggerEventActivitySources
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -63,6 +65,7 @@ class DebugReportOverviewViewModel @Inject constructor(
 
     val uiState: StateFlow<DebugReportOverviewUiState> = reportData
         .map { data -> data.toUiState() }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
