@@ -115,17 +115,64 @@ class DumbEditionRepositoryTest {
         whenever(repository.getDumbScenario(1)).thenReturn(original.copy(dumbActions = listOf(first, second)))
         val edition = DumbEditionRepository(repository)
         assertTrue(edition.startEdition(1))
+        val draft = checkNotNull(edition.currentDraft)
         val split = checkNotNull(edition.combineActions(first, second))
         assertTrue(split.isValid())
         val sourceIds = setOf(first.id, second.id)
 
         edition.deleteDumbAction(second)
-        edition.saveCombination(split, sourceIds)
+        edition.saveCombination(draft, split, sourceIds)
         assertEquals(listOf(first), edition.editedDumbScenario.value?.dumbActions)
 
         edition.addNewDumbAction(second)
-        edition.saveCombination(split, sourceIds)
+        edition.saveCombination(draft, split, sourceIds)
         assertEquals(listOf(split), edition.editedDumbScenario.value?.dumbActions)
+    }
+
+    @Test
+    fun anOldCombinationCannotReplaceActionsInAReopenedScenario() = runTest {
+        val first = DumbAction.DumbClick(
+            Identifier(databaseId = 11), original.id, "First",
+            repeatCount = 1, isRepeatInfinite = false, repeatDelayMs = 0,
+            position = Point(1, 2), pressDurationMs = 100,
+        )
+        val second = first.copy(id = Identifier(databaseId = 12), name = "Second", priority = 1)
+        val scenario = original.copy(dumbActions = listOf(first, second))
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(scenario)
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+        val draft = checkNotNull(edition.currentDraft)
+        val combination = checkNotNull(edition.combineActions(first, second))
+
+        edition.stopEdition()
+        assertTrue(edition.startEdition(1))
+        edition.saveCombination(draft, combination, setOf(first.id, second.id))
+
+        assertEquals(scenario, edition.editedDumbScenario.value)
+    }
+
+    @Test
+    fun aWaitCannotBeConsumedByAddingItToAMultiTouchGroup() = runTest {
+        val click = DumbAction.DumbClick(
+            Identifier(databaseId = 11), original.id, "First",
+            repeatCount = 1, isRepeatInfinite = false, repeatDelayMs = 0,
+            position = Point(1, 2), pressDurationMs = 100,
+        )
+        val group = DumbAction.DumbSplitAction(
+            Identifier(databaseId = 12), original.id, "Group",
+            subActions = listOf(click, click.copy(id = Identifier(databaseId = 13))),
+        )
+        val wait = DumbAction.DumbPause(Identifier(databaseId = 14), original.id, "Wait", pauseDurationMs = 300)
+        val scenario = original.copy(dumbActions = listOf(group, wait))
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(scenario)
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+
+        assertNull(edition.combineActions(group, wait))
+        assertNull(edition.combineActionWithNew(group, wait))
+        assertEquals(scenario, edition.editedDumbScenario.value)
     }
 
     @Test

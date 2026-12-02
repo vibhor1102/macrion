@@ -242,7 +242,8 @@ class DumbEditionRepository @Inject constructor(
     }
 
     /** Apply a combination only after its parent editor is saved. */
-    fun saveCombination(split: DumbAction.DumbSplitAction, sourceIds: Set<Identifier>) {
+    internal fun saveCombination(draft: Draft, split: DumbAction.DumbSplitAction, sourceIds: Set<Identifier>) {
+        if (currentDraft !== draft) return
         val actions = draftFor(split.scenarioId)?.dumbActions ?: return
         val index = actions.indexOfFirst { it.id in sourceIds }
         if (index < 0 || !split.isValid()) return
@@ -255,59 +256,51 @@ class DumbEditionRepository @Inject constructor(
     fun combineActions(actionA: DumbAction, actionB: DumbAction): DumbAction.DumbSplitAction? {
         val editedScenario = draftFor(actionA.scenarioId) ?: return null
         if (actionB.scenarioId != editedScenario.id) return null
-        val currentList = editedScenario.dumbActions.toMutableList()
+        val currentList = editedScenario.dumbActions
         val idxA = currentList.indexOfFirst { it.id == actionA.id }
         val idxB = currentList.indexOfFirst { it.id == actionB.id }
         if (idxA == -1 || idxB == -1 || idxA == idxB) return null
-        val children = listOf(minOf(idxA, idxB), maxOf(idxA, idxB)).map { index ->
-            val stored = currentList[index]
-            if (stored.id == actionA.id) actionA else actionB
-        }.flatMap { it.touchActions() }
-        if (children.size !in 2..MAX_TOUCH_STROKES) return null
-
-        val insertIndex = minOf(idxA, idxB)
-
+        val firstChildren = actionA.touchActions()
+        val secondChildren = actionB.touchActions()
+        if (firstChildren.isEmpty() || secondChildren.isEmpty()) return null
+        val children = if (idxA < idxB) firstChildren + secondChildren else secondChildren + firstChildren
         val existingParent = (actionA as? DumbAction.DumbSplitAction) ?: (actionB as? DumbAction.DumbSplitAction)
-        val splitAction = DumbAction.DumbSplitAction(
-            id = dumbActionBuilder.generateNewIdentifier(),
-            scenarioId = editedScenario.id,
-            name = existingParent?.name ?: "Multi-touch",
-            repeatCount = existingParent?.repeatCount ?: 1,
-            isRepeatInfinite = existingParent?.isRepeatInfinite ?: false,
-            repeatDelayMs = existingParent?.repeatDelayMs ?: 0L,
-            waitBeforeMs = existingParent?.waitBeforeMs,
-            waitAfterMs = existingParent?.waitAfterMs,
-            priority = insertIndex,
-            subActions = children.mapIndexed { index, child -> dumbActionBuilder.createNewDumbActionFrom(child).copyWithNewPriority(index) },
-        )
-
-        return splitAction
+        return buildCombination(editedScenario.id, minOf(idxA, idxB), children, existingParent)
     }
 
     fun combineActionWithNew(action: DumbAction, newSubAction: DumbAction): DumbAction.DumbSplitAction? {
         val editedScenario = draftFor(action.scenarioId) ?: return null
         if (newSubAction.scenarioId != editedScenario.id) return null
-        val currentList = editedScenario.dumbActions.toMutableList()
-        val idx = currentList.indexOfFirst { it.id == action.id }
-        if (idx == -1) return null
-        val children = action.touchActions() + newSubAction.touchActions()
-        if (children.size !in 2..MAX_TOUCH_STROKES) return null
+        if (editedScenario.dumbActions.none { it.id == action.id }) return null
+        val existingChildren = action.touchActions()
+        val newChildren = newSubAction.touchActions()
+        if (existingChildren.isEmpty() || newChildren.isEmpty()) return null
+        return buildCombination(
+            editedScenario.id, action.priority, existingChildren + newChildren, action as? DumbAction.DumbSplitAction,
+        )
+    }
 
-        val existingParent = action as? DumbAction.DumbSplitAction
-        val splitAction = DumbAction.DumbSplitAction(
+    private fun buildCombination(
+        scenarioId: Identifier,
+        priority: Int,
+        children: List<DumbAction>,
+        existingParent: DumbAction.DumbSplitAction?,
+    ): DumbAction.DumbSplitAction? {
+        if (children.size !in 2..MAX_TOUCH_STROKES) return null
+        return DumbAction.DumbSplitAction(
             id = dumbActionBuilder.generateNewIdentifier(),
-            scenarioId = editedScenario.id,
+            scenarioId = scenarioId,
             name = existingParent?.name ?: "Multi-touch",
             repeatCount = existingParent?.repeatCount ?: 1,
             isRepeatInfinite = existingParent?.isRepeatInfinite ?: false,
             repeatDelayMs = existingParent?.repeatDelayMs ?: 0L,
             waitBeforeMs = existingParent?.waitBeforeMs,
             waitAfterMs = existingParent?.waitAfterMs,
-            priority = action.priority,
-            subActions = children.mapIndexed { index, child -> dumbActionBuilder.createNewDumbActionFrom(child).copyWithNewPriority(index) },
+            priority = priority,
+            subActions = children.mapIndexed { index, child ->
+                dumbActionBuilder.createNewDumbActionFrom(child).copyWithNewPriority(index)
+            },
         )
-
-        return splitAction
     }
 
     private fun DumbAction.touchActions(): List<DumbAction> = when (this) {

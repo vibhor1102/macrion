@@ -34,6 +34,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.M
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.di.DumbConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.createDumbBriefOverlayToolbar
@@ -339,10 +340,11 @@ class DumbScenarioBriefMenu(
 
     private fun showCombinationEditor(
         split: DumbAction.DumbSplitAction,
-        sourceIds: Set<io.github.vibhor1102.macrion.core.base.identifier.Identifier>,
+        sourceIds: Set<Identifier>,
     ) {
+        val draft = viewModel.currentDraft ?: return
         overlayManager.startDumbActionEditionUiFlow(context, split, DumbActionUiFlowListener(
-            onDumbActionSaved = { viewModel.saveCombination(it as DumbAction.DumbSplitAction, sourceIds) },
+            onDumbActionSaved = { viewModel.saveCombination(draft, it as DumbAction.DumbSplitAction, sourceIds) },
             onDumbActionDeleted = {},
             onDumbActionCreationCancelled = {},
             closeSourceEditorOnSave = true,

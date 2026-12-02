@@ -227,8 +227,11 @@ class DumbScenarioBriefViewModel @Inject constructor(
         return dumbEditionRepository.combineActionWithNew(action, newSwipe)
     }
 
-    fun saveCombination(split: DumbAction.DumbSplitAction, sourceIds: Set<Identifier>) =
-        dumbEditionRepository.saveCombination(split, sourceIds)
+    internal fun saveCombination(
+        draft: DumbEditionRepository.Draft,
+        split: DumbAction.DumbSplitAction,
+        sourceIds: Set<Identifier>,
+    ) = dumbEditionRepository.saveCombination(draft, split, sourceIds)
 
     fun combineWithNewClick(action: DumbAction): DumbAction.DumbSplitAction? =
         dumbEditionRepository.combineActionWithNew(action,
