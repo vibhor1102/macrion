@@ -136,13 +136,7 @@ interface IRepository {
     /** Whether at least one event is enabled when this scenario starts. */
     fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean>
 
-    /**
-     * Get the list of image events for a given scenario.
-     *
-     * @param scenarioId the identifier of the scenario.
-     * @return the list of image events.
-     */
-    suspend fun getScreenEvents(scenarioId: Long): List<ScreenEvent>
+    suspend fun getEvent(scenarioId: Long, eventId: Long): Event?
 
     /**
      * Get the list of complete image events for a given scenario.
@@ -151,14 +145,6 @@ interface IRepository {
      * @return the list of image events, ordered by execution priority.
      */
     fun getScreenEventsFlow(scenarioId: Long): Flow<List<ScreenEvent>>
-
-    /**
-     * Get the list of trigger events for a given scenario.
-     *
-     * @param scenarioId the identifier of the scenario.
-     * @return the list of trigger events.
-     */
-    suspend fun getTriggerEvents(scenarioId: Long): List<TriggerEvent>
 
     /**
      * Get the list of complete trigger events for a given scenario.

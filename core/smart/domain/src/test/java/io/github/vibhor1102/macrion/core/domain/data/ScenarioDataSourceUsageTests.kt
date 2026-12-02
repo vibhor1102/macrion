@@ -136,6 +136,8 @@ class ScenarioDataSourceUsageTests {
         val saved = event.copy(id = events.addEvents(listOf(event)).single())
         assertEquals(1, counts.receive())
         assertEquals(1, dataSource.getScenario(scenarioId)?.eventCount)
+        assertEquals(saved, dataSource.getEvent(scenarioId, saved.id)?.event)
+        assertNull(dataSource.getEvent(scenarioId + 1, saved.id))
 
         events.deleteEvents(listOf(saved))
         assertEquals(0, counts.receive())

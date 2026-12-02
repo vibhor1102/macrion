@@ -21,8 +21,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.IRepository
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
-import io.github.vibhor1102.macrion.feature.smart.debugging.utils.findWithId
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,18 +41,15 @@ class DebugReportEventOccurrenceDetailsViewModel @Inject constructor(
 ) : ViewModel() {
 
 
-    private data class Request(val scenarioId: Long, val occurrence: DebugReportEventOccurrence)
+    private data class Request(val scenarioId: Long, val eventId: Long, val isScreenEvent: Boolean)
 
     private val request = MutableStateFlow<Request?>(null)
 
     val uiState = request.flatMapLatest { current ->
         flow<DebugReportEventOccurrenceUiState> {
             if (current == null) return@flow
-            val events = when (current.occurrence) {
-                is DebugReportEventOccurrence.ScreenEvent -> smartRepository.getScreenEvents(current.scenarioId)
-                is DebugReportEventOccurrence.TriggerEvent -> smartRepository.getTriggerEvents(current.scenarioId)
-            }
-            val event = events.findWithId(current.occurrence.eventId)
+            val event = smartRepository.getEvent(current.scenarioId, current.eventId)
+                ?.takeIf { (it is ScreenEvent) == current.isScreenEvent }
             emit(event?.let { DebugReportEventOccurrenceUiState.Available(it) }
                 ?: DebugReportEventOccurrenceUiState.Unavailable)
         }.onStart {
@@ -64,6 +61,6 @@ class DebugReportEventOccurrenceDetailsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.Lazily, DebugReportEventOccurrenceUiState.Loading)
 
     fun setOccurrence(scenarioId: Long, occurrence: DebugReportEventOccurrence) {
-        request.value = Request(scenarioId, occurrence)
+        request.value = Request(scenarioId, occurrence.eventId, occurrence is DebugReportEventOccurrence.ScreenEvent)
     }
 }

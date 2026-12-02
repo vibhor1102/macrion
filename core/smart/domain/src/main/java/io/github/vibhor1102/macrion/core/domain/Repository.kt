@@ -36,6 +36,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainTriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -121,14 +122,11 @@ internal class Repository @Inject internal constructor(
     override fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean> =
         dataSource.observeHasEnabledStartEvent(scenarioId)
 
-    override suspend fun getScreenEvents(scenarioId: Long): List<ScreenEvent> =
-        dataSource.getScreenEvents(scenarioId).map { it.toDomainScreenEvent() }
+    override suspend fun getEvent(scenarioId: Long, eventId: Long): Event? =
+        dataSource.getEvent(scenarioId, eventId)?.toDomain()
 
     override fun getScreenEventsFlow(scenarioId: Long): Flow<List<ScreenEvent>> =
         dataSource.getScreenEventsFlow(scenarioId).mapList { it.toDomainScreenEvent() }
-
-    override suspend fun getTriggerEvents(scenarioId: Long): List<TriggerEvent> =
-        dataSource.getTriggerEvents(scenarioId).map { it.toDomainTriggerEvent() }
 
     override fun getTriggerEventsFlow(scenarioId: Long): Flow<List<TriggerEvent>> =
         dataSource.getTriggerEventsFlow(scenarioId).mapList { it.toDomainTriggerEvent() }

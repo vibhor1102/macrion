@@ -51,6 +51,10 @@ abstract class EventDao {
     """)
     abstract fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean>
 
+    @Transaction
+    @Query("SELECT * FROM $EVENT_TABLE WHERE id=:eventId AND scenario_id=:scenarioId")
+    abstract suspend fun getCompleteEvent(scenarioId: Long, eventId: Long): CompleteEventEntity?
+
     /**
      * Get the list of image events from all scenarios.
      * @return the flow on the list of events.

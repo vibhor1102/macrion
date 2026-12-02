@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
@@ -35,25 +34,24 @@ class DebugOccurrenceDetailsViewModelTest {
     )
 
     @Test
-    fun reopeningTheSameOccurrenceReusesTheResolvedMetadata() = runTest {
+    fun anotherOccurrenceOfTheSameEventReusesTheResolvedMetadata() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
             val repository = mock<IRepository>()
             val event = mock<ScreenEvent>()
-            whenever(event.id).thenReturn(Identifier(databaseId = 12))
-            whenever(repository.getScreenEvents(5)).thenReturn(listOf(event))
+            whenever(repository.getEvent(5, 12)).thenReturn(event)
             val factory = viewModelFactory { initializer { DebugReportEventOccurrenceDetailsViewModel(repository) } }
             val model = ViewModelProvider.create(store, factory)[DebugReportEventOccurrenceDetailsViewModel::class]
 
             model.setOccurrence(5, occurrence)
             val resolved = model.uiState.first { it != DebugReportEventOccurrenceUiState.Loading }
-            model.setOccurrence(5, occurrence)
+            model.setOccurrence(5, occurrence.copy(relativeTimestampMs = 20))
             runCurrent()
 
             assertEquals(DebugReportEventOccurrenceUiState.Available(event), resolved)
             assertEquals(resolved, model.uiState.value)
-            verify(repository).getScreenEvents(5)
+            verify(repository).getEvent(5, 12)
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -66,7 +64,7 @@ class DebugOccurrenceDetailsViewModelTest {
         val store = ViewModelStore()
         try {
             val repository = mock<IRepository>()
-            whenever(repository.getScreenEvents(5)).thenReturn(emptyList())
+            whenever(repository.getEvent(5, 12)).thenReturn(null)
             val factory = viewModelFactory { initializer { DebugReportEventOccurrenceDetailsViewModel(repository) } }
             val model = ViewModelProvider.create(store, factory)[DebugReportEventOccurrenceDetailsViewModel::class]
 
