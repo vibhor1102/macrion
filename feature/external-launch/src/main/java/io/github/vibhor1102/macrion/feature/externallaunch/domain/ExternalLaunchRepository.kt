@@ -20,6 +20,7 @@ package io.github.vibhor1102.macrion.feature.externallaunch.domain
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import androidx.annotation.MainThread
 
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
@@ -46,6 +47,7 @@ class ExternalLaunchRepository @Inject constructor(
     }
 
     /** Ask every active Locale/Tasker host to query the current scenario condition again. */
+    @MainThread
     @Synchronized
     fun notifyScenarioStateChanged() {
         val status = readScenarioStatus()
@@ -63,6 +65,7 @@ class ExternalLaunchRepository @Inject constructor(
         }
     }
 
+    @MainThread
     internal fun readScenarioStatus(): PublishedScenarioStatus {
         val handler = actionHandler
         val smartId = handler?.getSmartScenarioId()

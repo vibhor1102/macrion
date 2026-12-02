@@ -10,6 +10,7 @@ package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenari
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
+import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
@@ -20,20 +21,19 @@ import javax.inject.Singleton
 
 @Singleton
 internal class ScenarioStateProvider @Inject constructor(
+    @param:Dispatcher(Main) private val mainDispatcher: CoroutineDispatcher,
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
     private val smartRepository: IRepository,
     private val dumbRepository: DumbRepository,
     private val externalLaunchRepository: ExternalLaunchRepository,
 ) {
-    suspend fun getSnapshot(): ScenarioStateSnapshot = withContext(ioDispatcher) {
-        val status = externalLaunchRepository.readScenarioStatus()
-        val scenario = status.scenario
-        val scenarioName = when {
-            scenario == null -> ""
-            scenario.isSmart -> smartRepository.getScenario(scenario.id)?.name.orEmpty()
-            else -> dumbRepository.getDumbScenario(scenario.id)?.name.orEmpty()
+    suspend fun getSnapshot(): ScenarioStateSnapshot {
+        val status = withContext(mainDispatcher) { externalLaunchRepository.readScenarioStatus() }
+        val scenario = status.scenario ?: return ScenarioStateSnapshot("", status.state)
+        val scenarioName = withContext(ioDispatcher) {
+            if (scenario.isSmart) smartRepository.getScenario(scenario.id)?.name.orEmpty()
+            else dumbRepository.getDumbScenario(scenario.id)?.name.orEmpty()
         }
-
-        ScenarioStateSnapshot(scenarioName, status.state)
+        return ScenarioStateSnapshot(scenarioName, status.state)
     }
 }

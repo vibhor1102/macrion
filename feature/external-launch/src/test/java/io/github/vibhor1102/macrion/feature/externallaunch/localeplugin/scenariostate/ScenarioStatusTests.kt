@@ -65,7 +65,7 @@ class ScenarioStatusTests {
         repository.setActionHandler(handler(smartId = 5))
         val nameLookup = CompletableDeferred<Scenario>()
         coEvery { smart.getScenario(5) } coAnswers { nameLookup.await() }
-        val provider = ScenarioStateProvider(dispatcher, smart, mockk(), repository)
+        val provider = ScenarioStateProvider(dispatcher, dispatcher, smart, mockk(), repository)
 
         val snapshot = async { provider.getSnapshot() }
         runCurrent()

@@ -54,8 +54,8 @@ class QSTileService : TileService() {
 
             try {
                 requestListeningState(context, ComponentName(context, QSTileService::class.java))
-            } catch (iaEx: IllegalArgumentException) {
-                Log.e(TAG, "Can't request tile update, system is denying it")
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Android could not refresh the Quick Settings tile", error)
             }
         }
     }
