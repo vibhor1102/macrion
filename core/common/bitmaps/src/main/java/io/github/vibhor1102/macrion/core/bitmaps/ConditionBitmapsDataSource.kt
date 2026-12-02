@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
 import io.github.vibhor1102.macrion.core.base.extensions.hasSameContents
 import io.github.vibhor1102.macrion.core.base.extensions.safeDelete
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -41,6 +42,7 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import javax.inject.Inject
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 internal class ConditionBitmapsDataSource @Inject constructor(
@@ -50,15 +52,22 @@ internal class ConditionBitmapsDataSource @Inject constructor(
 
     private val imageWriteMutex = Mutex()
 
-    suspend fun saveMigratedBitmap(bitmap: Bitmap): String = withContext(ioDispatcher) {
-        imageWriteMutex.withLock {
-            val staged = File.createTempFile("legacy-condition-", FILE_EXTENSION_PNG, appDataDir)
-            try {
-                writeBitmap(bitmap, staged)
-                publishMigratedBitmap(staged, bitmap.getBitmapIdentifier())
-            } finally {
-                staged.delete()
+    /** Convert raw pixels and keep the source available until the database has committed the new path. */
+    suspend fun migrateLegacyBitmap(path: String, width: Int, height: Int): String? = withContext(ioDispatcher) {
+        val bitmap = loadLegacyBitmap(path, width, height, coroutineContext) ?: return@withContext null
+        try {
+            imageWriteMutex.withLock {
+                val staged = File.createTempFile("legacy-condition-", FILE_EXTENSION_PNG, appDataDir)
+                try {
+                    writeBitmap(bitmap, staged)
+                    coroutineContext.ensureActive()
+                    publishMigratedBitmap(staged, bitmap.getBitmapIdentifier())
+                } finally {
+                    staged.safeDelete()
+                }
             }
+        } finally {
+            bitmap.recycle()
         }
     }
 
@@ -134,42 +143,53 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     suspend fun loadBitmap(path: String, targetWidth: Int, targetHeight: Int): Bitmap? {
         if (!path.endsWith(FILE_EXTENSION_PNG) || targetWidth < 0 || targetHeight < 0) return null
 
-        return withContext(ioDispatcher) {
-            val file = File(appDataDir, path)
-            if (!file.isFile) {
-                Log.e(TAG, "Condition bitmap is missing: $path")
-                return@withContext null
+        var unclaimedBitmap: Bitmap? = null
+        try {
+            withContext(ioDispatcher) {
+                unclaimedBitmap = decodeConditionPng(path, targetWidth, targetHeight)
+            }
+            currentCoroutineContext().ensureActive()
+            return unclaimedBitmap.also { unclaimedBitmap = null }
+        } finally {
+            unclaimedBitmap?.recycle()
+        }
+    }
+
+    private fun decodeConditionPng(path: String, targetWidth: Int, targetHeight: Int): Bitmap? {
+        val file = File(appDataDir, path)
+        if (!file.isFile) {
+            Log.e(TAG, "Condition bitmap is missing: $path")
+            return null
+        }
+
+        return try {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            val fileWidth = options.outWidth
+            val fileHeight = options.outHeight
+            if (fileWidth <= 0 || fileHeight <= 0) {
+                Log.w(TAG, "Invalid condition bitmap dimensions: $path")
+                return null
             }
 
-            try {
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.absolutePath, options)
-                val fileWidth = options.outWidth
-                val fileHeight = options.outHeight
-                if (fileWidth <= 0 || fileHeight <= 0) {
-                    Log.w(TAG, "Invalid condition bitmap dimensions: $path")
-                    return@withContext null
-                }
-
-                options.apply {
-                    inSampleSize = calculateInSampleSize(fileWidth, fileHeight, targetWidth, targetHeight)
-                    inJustDecodeBounds = false
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-
-                val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
-                if (bitmap == null) {
-                    Log.w(TAG, "Could not decode condition bitmap pixels: $path")
-                    return@withContext null
-                }
-
-                Log.d(TAG, "Bitmap loaded: onDisk=[$fileWidth/$fileHeight], " +
-                        "requested=[$targetWidth/$targetHeight], actual=[${bitmap.width}/${bitmap.height}]")
-                bitmap
-            } catch (error: RuntimeException) {
-                Log.w(TAG, "Could not read condition bitmap: $path", error)
-                null
+            options.apply {
+                inSampleSize = calculateInSampleSize(fileWidth, fileHeight, targetWidth, targetHeight)
+                inJustDecodeBounds = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
             }
+
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
+            if (bitmap == null) {
+                Log.w(TAG, "Could not decode condition bitmap pixels: $path")
+                return null
+            }
+
+            Log.d(TAG, "Bitmap loaded: onDisk=[$fileWidth/$fileHeight], " +
+                    "requested=[$targetWidth/$targetHeight], actual=[${bitmap.width}/${bitmap.height}]")
+            bitmap
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not read condition bitmap: $path", error)
+            null
         }
     }
 
@@ -185,40 +205,43 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     }
 
     /** Load a bitmap from pre 3.4.0 format (raw pixel data). */
-    suspend fun loadLegacyBitmap(path: String, width: Int, height: Int): Bitmap? = withContext(ioDispatcher) {
+    private fun loadLegacyBitmap(path: String, width: Int, height: Int, context: CoroutineContext): Bitmap? {
         val file = File(appDataDir, path)
         if (!file.isFile) {
             Log.e(TAG, "Invalid path $path, bitmap file can't be found.")
-            return@withContext null
+            return null
         }
 
-        FileInputStream(file).channel.use { channel ->
+        return FileInputStream(file).channel.use { channel ->
             Log.d(TAG, "Loading $path")
             // Legacy images contain uncompressed ARGB_8888 pixels. Check the minimum size before allocating.
             if (width <= 0 || height <= 0 || channel.size() / 4 < width.toLong() * height) {
                 Log.e(TAG, "Can't load image, size is invalid")
-                return@withContext null
+                return null
             }
 
             val bitmap = try {
                 createBitmap(width, height)
             } catch (invalidSize: IllegalArgumentException) {
                 Log.e(TAG, "Can't allocate legacy image", invalidSize)
-                return@withContext null
+                return null
             }
             var decoded = false
             try {
                 val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
                 while (pixels.hasRemaining()) {
+                    context.ensureActive()
                     if (channel.read(pixels) == -1) {
                         Log.e(TAG, "Can't load image, pixel data is incomplete")
-                        return@withContext null
+                        return null
                     }
                 }
                 pixels.flip()
                 bitmap.copyPixelsFromBuffer(pixels)
                 decoded = true
                 bitmap
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (invalidPixels: RuntimeException) {
                 Log.e(TAG, "Can't decode legacy image", invalidPixels)
                 null

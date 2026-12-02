@@ -61,16 +61,8 @@ internal class BitmapRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): String? {
-        Log.d(TAG, "Migrating legacy bitmap $path")
-
-        val legacyBitmap = conditionBitmapsDataSource.loadLegacyBitmap(path, width, height) ?: return null
-        return try {
-            conditionBitmapsDataSource.saveMigratedBitmap(legacyBitmap)
-        } finally {
-            legacyBitmap.recycle()
-        }
-    }
+    override suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): String? =
+        conditionBitmapsDataSource.migrateLegacyBitmap(path, width, height)
 
     override fun clearCache() {
         bitmapLRUCache.evictAll()
