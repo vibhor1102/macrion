@@ -74,44 +74,19 @@ class DumbScenarioDataSource @Inject constructor(
     }
 
     suspend fun addDumbScenarioCopy(scenarioDbId: Long, copyName: String): Long? =
-        dumbScenarioDao.getDumbScenariosWithAction(scenarioDbId)?.let { scenarioWithActions ->
-            addDumbScenarioCopy(scenarioWithActions, copyName)
-        }
+        copyScenario(copyName) { dumbScenarioDao.getDumbScenariosWithAction(scenarioDbId) }
 
-    suspend fun addDumbScenarioCopy(scenarioWithActions: DumbScenarioWithActions, copyName: String? = null): Long? {
-        Log.d(TAG, "Add dumb scenario to copy ${scenarioWithActions.scenario}")
+    suspend fun addDumbScenarioCopy(scenarioWithActions: DumbScenarioWithActions): Long? =
+        copyScenario { scenarioWithActions }
 
-        return try {
+    private suspend fun copyScenario(
+        copyName: String? = null,
+        readSource: suspend () -> DumbScenarioWithActions?,
+    ): Long? =
+        try {
             database.withTransaction {
-                val scenarioId = dumbScenarioDao.addDumbScenario(
-                    scenarioWithActions.scenario.copy(
-                        id = DATABASE_ID_INSERTION,
-                        name = copyName ?: scenarioWithActions.scenario.name,
-                    )
-                )
-
-                val actionIds = dumbScenarioDao.addDumbActions(
-                    scenarioWithActions.dumbActions.map { dumbAction ->
-                        dumbAction.copy(
-                            id = DATABASE_ID_INSERTION,
-                            dumbScenarioId = scenarioId,
-                        )
-                    }
-                )
-
-                val newActionIdsByOriginalId = scenarioWithActions.dumbActions.map { it.id }.zip(actionIds).toMap()
-                scenarioWithActions.dumbActionsWithSubActions.forEach { actionWithSub ->
-                    if (actionWithSub.splitItems.isNotEmpty()) {
-                        val newActionId = newActionIdsByOriginalId[actionWithSub.action.id] ?: return@forEach
-                        dumbScenarioDao.addSplitActionItems(
-                            actionWithSub.splitItems.map { item ->
-                                item.copy(id = DATABASE_ID_INSERTION, actionId = newActionId)
-                            }
-                        )
-                    }
-                }
-
-                scenarioId
+                val source = readSource() ?: return@withTransaction null
+                insertScenarioCopy(source, copyName ?: source.scenario.name)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -119,6 +94,28 @@ class DumbScenarioDataSource @Inject constructor(
             Log.e(TAG, "Error while inserting scenario copy", ex)
             null
         }
+
+    private suspend fun insertScenarioCopy(source: DumbScenarioWithActions, name: String): Long {
+        val scenarioId = dumbScenarioDao.addDumbScenario(
+            source.scenario.copy(id = DATABASE_ID_INSERTION, name = name),
+        )
+        check(scenarioId > 0) { "Simple scenario copy was not inserted" }
+
+        val actionIds = dumbScenarioDao.addDumbActions(
+            source.dumbActions.map { it.copy(id = DATABASE_ID_INSERTION, dumbScenarioId = scenarioId) },
+        )
+        check(actionIds.all { it > 0 }) { "Simple scenario copy has an action that was not inserted" }
+
+        val newActionIds = source.dumbActions.map { it.id }.zip(actionIds).toMap()
+        val strokes = source.dumbActionsWithSubActions.flatMap { group ->
+            val actionId = newActionIds[group.action.id] ?: return@flatMap emptyList()
+            group.splitItems.map { it.copy(id = DATABASE_ID_INSERTION, actionId = actionId) }
+        }
+        if (strokes.isNotEmpty()) {
+            val strokeIds = dumbScenarioDao.addSplitActionItems(strokes)
+            check(strokeIds.all { it > 0 }) { "Simple scenario copy has a stroke that was not inserted" }
+        }
+        return scenarioId
     }
 
     suspend fun markAsUsed(scenarioDbId: Long) {

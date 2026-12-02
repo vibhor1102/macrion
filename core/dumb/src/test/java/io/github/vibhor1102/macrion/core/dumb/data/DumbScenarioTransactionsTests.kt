@@ -96,6 +96,38 @@ class DumbScenarioTransactionsTests {
     }
 
     @Test
+    fun anIgnoredStrokeInsertRollsBackTheWholeCopy() = runTest {
+        val scenario = newScenario()
+        dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(splitGroup(scenario.id, 10L, "Multi-touch"))))
+        val original = dataSource.getAllDumbScenarios.first().single()
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER ignore_stroke_insert BEFORE INSERT ON dumb_split_action_item_table
+            BEGIN SELECT RAISE(IGNORE); END
+            """.trimIndent(),
+        )
+
+        assertNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
+        assertEquals(listOf(original), dataSource.getAllDumbScenarios.first())
+    }
+
+    @Test
+    fun copiedStrokeRowsBelongToTheNewScenario() = runTest {
+        val scenario = newScenario()
+        dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(splitGroup(scenario.id, 10L, "Multi-touch"))))
+        val original = dataSource.getAllDumbScenarios.first().single()
+        val copyId = checkNotNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
+        dataSource.deleteDumbScenario(original)
+
+        assertNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Another copy"))
+        val copy = checkNotNull(dataSource.getDumbScenario(copyId))
+        val group = copy.dumbActions.single() as DumbAction.DumbSplitAction
+        assertEquals("Copy", copy.name)
+        assertEquals(listOf("Multi-touch tap 1", "Multi-touch tap 2"), group.subActions.map { it.name })
+        assertTrue(group.isValid())
+    }
+
+    @Test
     fun concurrentUsageUpdatesCountEveryStart() = runTest {
         dataSource.addDumbScenario(newScenario())
         val saved = dataSource.getAllDumbScenarios.first().single()
