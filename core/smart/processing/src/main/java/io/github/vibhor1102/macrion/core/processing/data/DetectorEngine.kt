@@ -460,7 +460,7 @@ class DetectorEngine @Inject constructor(
         Log.i(TAG, "stopDetection")
 
         releaseProcessingResources()
-        val displayRestored = attemptCaptureStep("restore capture size") {
+        val displayRestored = !isRecordingStopPending && attemptCaptureStep("restore capture size") {
             displayRecorder.resizeDisplay(displayConfigManager.displayConfig.sizePx)
         }
         resetBitmapCache()

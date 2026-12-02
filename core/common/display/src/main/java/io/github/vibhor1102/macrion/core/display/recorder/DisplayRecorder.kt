@@ -143,6 +143,7 @@ class DisplayRecorder @Inject internal constructor(
      */
     suspend fun startScreenRecord(displaySize: Point): Boolean = mutex.withLock {
         if (!mediaProjectionProxy.isMediaProjectionStarted()) return@withLock false
+        val session = captureSession?.takeUnless { it.stopped.get() } ?: return@withLock false
         if (virtualDisplay != null) {
             Log.w(TAG, "Attempting to start screen record while already started.")
             return@withLock true
@@ -150,9 +151,8 @@ class DisplayRecorder @Inject internal constructor(
 
         Log.i(TAG, "Start screen record with display size $displaySize")
 
-        val session = captureSession?.takeUnless { it.stopped.get() } ?: return@withLock false
         val content = session.content
-        val geometry = ReaderGeometry(displaySize, displayConfigManager.displayConfig.rotation, content.revision)
+        val geometry = ReaderGeometry(Point(displaySize), displayConfigManager.displayConfig.rotation, content.revision)
         imageReaderProxy.resize(displaySize)
         try {
             virtualDisplay = mediaProjectionProxy.createVirtualDisplay(
@@ -169,15 +169,18 @@ class DisplayRecorder @Inject internal constructor(
                 }
             }
         }
+        if (session.stopped.get()) return@withLock false
         readerGeometry = geometry
         true
     }
 
     suspend fun resizeDisplay(displaySize: Point, sourceDisplaySize: Point = displaySize): Unit = mutex.withLock {
-        val vDisplay = virtualDisplay ?: return
-        val content = captureSession?.content ?: return
+        val vDisplay = checkNotNull(virtualDisplay) { "The virtual display is unavailable" }
+        val session = checkNotNull(captureSession?.takeUnless { it.stopped.get() }) {
+            "The screen projection has stopped"
+        }
         readerGeometry = null
-        val geometry = ReaderGeometry(sourceDisplaySize, displayConfigManager.displayConfig.rotation, content.revision)
+        val geometry = ReaderGeometry(Point(sourceDisplaySize), displayConfigManager.displayConfig.rotation, session.content.revision)
 
         Log.i(TAG, "Resizing virtual display to $displaySize")
 
@@ -188,6 +191,7 @@ class DisplayRecorder @Inject internal constructor(
             displaySize.y,
             context.resources.configuration.densityDpi,
         )
+        check(!session.stopped.get()) { "The screen projection stopped during resize" }
         readerGeometry = geometry
     }
 

@@ -423,10 +423,8 @@ class DetectorEngineLifecycleTests {
         engine.stopDetection()
         advanceTimeBy(1)
 
-        coVerifyOrder {
-            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE)
-            mockDisplayRecorder.stopProjection()
-        }
+        coVerify(exactly = 0) { mockDisplayRecorder.resizeDisplay(any(), any()) }
+        coVerify(exactly = 1) { mockDisplayRecorder.stopProjection() }
         assertEquals(DetectorState.CREATED, engine.state.value)
     }
 

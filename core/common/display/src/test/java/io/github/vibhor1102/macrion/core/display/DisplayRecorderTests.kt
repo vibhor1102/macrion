@@ -59,6 +59,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 import org.mockito.ArgumentCaptor
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doThrow
 import org.mockito.Mock
 import org.mockito.Mockito.inOrder
@@ -374,6 +375,34 @@ class DisplayRecorderTests {
         verify(mockVirtualDisplay, never()).release()
         verify(mockImageReader, never()).setOnImageAvailableListener(null, null)
         verify(mockImageReader, never()).close()
+    }
+
+    @Test
+    fun resizeReportsWhenThereIsNoVirtualDisplay() = runBlocking {
+        val failure = runCatching { displayRecorder.resizeDisplay(TEST_DATA_DISPLAY_SIZE) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertFalse(displayRecorder.isCaptureGeometryReady())
+    }
+
+    @Test
+    fun resizeDoesNotPublishGeometryAfterProjectionEnds() = runBlocking {
+        displayRecorder.startProjection(
+            TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped,
+        )
+        assertTrue(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
+        val callback = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
+        verify(mockMediaProjection).registerCallback(callback.capture(), anyNotNull())
+        doAnswer {
+            callback.value.onStop()
+            null
+        }.`when`(mockVirtualDisplay).resize(TEST_DATA_DISPLAY_SIZE.x, TEST_DATA_DISPLAY_SIZE.y, TEST_DATA_DENSITY_DPI)
+
+        val failure = runCatching { displayRecorder.resizeDisplay(TEST_DATA_DISPLAY_SIZE) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertFalse(displayRecorder.isCaptureGeometryReady())
+        verify(mockStoppedListener).onStopped()
     }
 
     @Test
