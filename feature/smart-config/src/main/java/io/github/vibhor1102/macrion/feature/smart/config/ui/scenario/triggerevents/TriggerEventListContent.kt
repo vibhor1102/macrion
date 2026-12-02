@@ -148,7 +148,7 @@ class TriggerEventListContent(appContext: Context) : NavBarDialogContent(appCont
 
     /** Opens the dialog allowing the user to add a new event. */
     private fun showTriggerEventConfigDialog(item: TriggerEvent) {
-        viewModel.startEventEdition(item)
+        if (!viewModel.startEventEdition(item)) return
 
         dialogController.overlayManager.navigateTo(
             context = context,

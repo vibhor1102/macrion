@@ -186,6 +186,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
     }
 
     override fun onReorderClicked() {
+        val draft = viewModel.currentEventDraft ?: return
         overlayManager.navigateTo(
             context = context,
             newOverlay = ItemsReorderDialog(
@@ -216,7 +217,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
                         },
                     )
                 },
-                onSaveOrder = { viewModel.updateActionOrder(it) },
+                onSaveOrder = { viewModel.updateActionOrder(draft, it) },
             ),
             hideCurrent = true,
         )
@@ -263,9 +264,9 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
     private fun onRecordClicked() {
         if (isGestureCaptureStarted()) return
 
-        viewModel.startGestureCaptureState()
+        val capture = viewModel.startGestureCaptureState() ?: return
         startGestureCapture { gesture ->
-            viewModel.endGestureCaptureState(context, gesture)
+            viewModel.endGestureCaptureState(capture, context, gesture)
         }
     }
 

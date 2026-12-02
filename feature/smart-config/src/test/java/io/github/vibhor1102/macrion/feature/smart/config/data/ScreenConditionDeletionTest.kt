@@ -74,7 +74,7 @@ class ScreenConditionDeletionTest {
     @Test
     fun reorderingConditionsDoesNotChangeAnOrClickOrTriggerTheDeleteWarning() {
         val editor = openEvent(OR, listOf(click))
-        editor.updateScreenConditionsOrder(listOf(retained, removed))
+        editor.reorderScreenConditions(checkNotNull(editor.currentEventDraft), listOf(retained.id, removed.id))
         val conditions = checkNotNull(editor.currentEventEditor.value).conditionsEditor
         conditions.startItemEdition(removed)
 

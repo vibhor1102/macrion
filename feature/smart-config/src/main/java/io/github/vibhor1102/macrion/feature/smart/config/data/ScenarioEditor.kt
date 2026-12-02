@@ -16,9 +16,8 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.data
 
-import io.github.vibhor1102.macrion.core.domain.model.action.Action
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
-import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -38,6 +37,12 @@ import kotlinx.coroutines.flow.combine
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ScenarioEditor {
+
+    /** Identity of one open event draft, including when the same saved event is reopened. */
+    class EventDraft
+
+    var currentEventDraft: EventDraft? = null
+        private set
 
     private val referenceScenario: MutableStateFlow<Scenario?> = MutableStateFlow(null)
     private val _editedScenario: MutableStateFlow<Scenario?> = MutableStateFlow(null)
@@ -89,18 +94,22 @@ internal class ScenarioEditor {
     }
 
     @Suppress("UNCHECKED_CAST")
-    fun startEventEdition(event: Event) {
+    fun startEventEdition(event: Event): Boolean {
+        if (editedScenario.value?.id != event.scenarioId) return false
         val nextEditor = when (event) {
             is ScreenEvent -> imageEventsEditor
             is TriggerEvent -> triggerEventsEditor
         } as EventsEditor<Event, Condition>
 
         val previousEditor = _currentEventEditor.value
-        if (previousEditor === nextEditor && nextEditor.editedItem.value?.id == event.id) return
+        if (previousEditor === nextEditor && nextEditor.editedItem.value?.id == event.id) return true
 
+        currentEventDraft = null
         previousEditor?.stopItemEdition()
         nextEditor.startItemEdition(event)
+        currentEventDraft = EventDraft()
         _currentEventEditor.value = nextEditor
+        return true
     }
 
     fun updateEditedEvent(event: Event) =
@@ -129,17 +138,23 @@ internal class ScenarioEditor {
         return true
     }
 
-    fun updateActionsOrder(actions: List<Action>) =
-        currentEventEditor.value?.actionsEditor?.updateList(actions)
+    fun reorderActions(draft: EventDraft, order: List<Identifier>) {
+        if (currentEventDraft !== draft) return
+        currentEventEditor.value?.actionsEditor?.reorderItems(order)
+    }
 
-    fun updateScreenConditionsOrder(screenConditions: List<ScreenCondition>) =
-        currentEventEditor.value?.conditionsEditor?.updateList(screenConditions)
+    fun reorderScreenConditions(draft: EventDraft, order: List<Identifier>) {
+        if (currentEventDraft !== draft) return
+        imageEventsEditor.conditionsEditor.reorderItems(order)
+    }
 
     fun upsertEditedEvent() = preservingFolderPositions {
+        currentEventDraft = null
         currentEventEditor.value?.upsertEditedItem()
     }
 
     fun deleteEditedEvent() = preservingFolderPositions {
+        currentEventDraft = null
         currentEventEditor.value?.deleteEditedItem()
     }
 
@@ -157,11 +172,13 @@ internal class ScenarioEditor {
     }
 
     fun stopEventEdition() {
+        currentEventDraft = null
         currentEventEditor.value?.stopItemEdition()
         _currentEventEditor.value = null
     }
 
     fun stopEdition() {
+        currentEventDraft = null
         imageEventsEditor.stopEdition()
         triggerEventsEditor.stopEdition()
         counterListEditor.stopEdition()
@@ -172,7 +189,7 @@ internal class ScenarioEditor {
     }
 
     fun updateEditedScenario(item: Scenario) {
-        _editedScenario.value ?: return
+        if (_editedScenario.value?.id != item.id) return
         _editedScenario.value = item
     }
 

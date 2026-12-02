@@ -24,7 +24,6 @@ import androidx.annotation.ColorInt
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
-import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
@@ -44,6 +43,7 @@ import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ColorCondi
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ImageConditionBriefRenderingType
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ImageConditionDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.TextConditionDescription
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
@@ -76,6 +76,8 @@ class ScreenConditionsBriefViewModel @Inject constructor(
     bitmapRepository: BitmapRepository,
     private val editionRepository: EditionRepository,
 ) : ViewModel() {
+
+    internal val currentEventDraft: ScenarioEditor.EventDraft? get() = editionRepository.currentEventDraft
 
     private val editedConditions: Flow<EditedListState<ScreenCondition>> =
         editionRepository.editionState.editedEventScreenConditionsState
@@ -161,10 +163,8 @@ class ScreenConditionsBriefViewModel @Inject constructor(
         }
     }
 
-    fun updateConditionsOrder(order: List<Identifier>) {
-        val current = editionRepository.editionState.getEditedEventConditions<ScreenCondition>() ?: return
-        current.reorderedByIds(order)?.let(editionRepository::updateScreenConditionsOrder)
-    }
+    internal fun updateConditionsOrder(draft: ScenarioEditor.EventDraft, order: List<Identifier>) =
+        editionRepository.reorderScreenConditions(draft, order)
 
     fun createColorCondition(context: Context, position: PointF, @ColorInt color: Int): ScreenCondition.Color? {
         if (editionRepository.editionState.getEditedEvent() !is ScreenEvent) return null

@@ -18,6 +18,8 @@ package io.github.vibhor1102.macrion.feature.smart.config.data.base
 
 import androidx.annotation.CallSuper
 
+import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.interfaces.Completable
 import io.github.vibhor1102.macrion.core.base.interfaces.Identifiable
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedElementState
@@ -152,10 +154,12 @@ internal open class ListEditor<Item , Parent>(
         stopItemEdition()
     }
 
-    /**
-     * Update the order of the items in the list.
-     * @param items the items, ordered by their new order.
-     */
+    fun reorderItems(order: List<Identifier>) {
+        val reordered = editedList.value?.reorderedByIds(order) ?: return
+        updateList(reordered)
+    }
+
+    /** Replace the child list and normalize positions for items with priorities. */
     fun updateList(items: List<Item>?) {
         val newList = items?.mapIndexed { index, item -> withPriority(item, index) } ?: return
 

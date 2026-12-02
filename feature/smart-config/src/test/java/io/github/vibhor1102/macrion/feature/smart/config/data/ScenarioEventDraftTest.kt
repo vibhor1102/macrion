@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +40,7 @@ class ScenarioEventDraftTest {
     fun reopeningTheCurrentEventKeepsItsUnsavedFieldsAndAction() {
         val editor = ScenarioEditor().apply { startEdition(scenario, listOf(screen), listOf(trigger), emptyList()) }
         editor.startEventEdition(screen)
+        val openDraft = editor.currentEventDraft
         val draft = screen.copy(name = "Unsaved name")
         editor.updateEditedEvent(draft)
         val action = Pause(Identifier(tempId = 10), screen.id, "Unsaved action", priority = 0, pauseDuration = 1)
@@ -47,6 +50,7 @@ class ScenarioEventDraftTest {
 
         assertEquals(draft, editor.currentEventEditor.value?.editedItem?.value)
         assertEquals(action, editor.currentEventEditor.value?.actionsEditor?.editedItem?.value)
+        assertSame(openDraft, editor.currentEventDraft)
     }
 
     @Test
@@ -116,7 +120,7 @@ class ScenarioEventDraftTest {
         }
         editor.startEventEdition(originalEvent)
 
-        editor.updateActionsOrder(listOf(originalAction))
+        editor.reorderActions(checkNotNull(editor.currentEventDraft), listOf(originalAction.id))
 
         val draft = editor.editedScreenEventState.first()
         assertTrue(draft.hasChanged)
@@ -124,6 +128,50 @@ class ScenarioEventDraftTest {
         assertEquals(9, originalEvent.actions.single().priority)
         editor.stopEventEdition()
         assertEquals(9, editor.getScreenEvents().single().actions.single().priority)
+    }
+
+    @Test
+    fun anOldOrderCannotReorderAReopenedEventWithTheSameActions() {
+        val first = Pause(Identifier(databaseId = 8), screen.id, "First", priority = 0, pauseDuration = 1)
+        val second = first.copy(id = Identifier(databaseId = 9), priority = 1)
+        val original = screen.copy(actions = listOf(first, second))
+        val editor = ScenarioEditor().apply {
+            startEdition(scenario, listOf(original), emptyList(), emptyList())
+            startEventEdition(original)
+        }
+        val oldDraft = checkNotNull(editor.currentEventDraft)
+        val reversed = listOf(second.id, first.id)
+
+        editor.stopEventEdition()
+        editor.startEventEdition(original)
+        val newDraft = checkNotNull(editor.currentEventDraft)
+        assertNotSame(oldDraft, newDraft)
+        editor.reorderActions(oldDraft, reversed)
+        assertEquals(listOf(first, second), editor.currentEventEditor.value?.editedItem?.value?.actions)
+
+        editor.reorderActions(newDraft, reversed)
+        assertEquals(
+            listOf(second.copy(priority = 0), first.copy(priority = 1)),
+            editor.currentEventEditor.value?.editedItem?.value?.actions,
+        )
+    }
+
+    @Test
+    fun aStaleScenarioOrEventCannotReplaceTheCurrentDraft() {
+        val replacement = scenario.copy(id = Identifier(databaseId = 30))
+        val currentEvent = screen.copy(scenarioId = replacement.id)
+        val editor = ScenarioEditor().apply {
+            startEdition(replacement, listOf(currentEvent), emptyList(), emptyList())
+            startEventEdition(currentEvent)
+        }
+        val currentDraft = editor.currentEventDraft
+
+        editor.updateEditedScenario(scenario)
+        editor.startEventEdition(screen)
+
+        assertEquals(replacement, editor.editedScenario.value)
+        assertSame(currentDraft, editor.currentEventDraft)
+        assertEquals(currentEvent, editor.currentEventEditor.value?.editedItem?.value)
     }
 
     @Test

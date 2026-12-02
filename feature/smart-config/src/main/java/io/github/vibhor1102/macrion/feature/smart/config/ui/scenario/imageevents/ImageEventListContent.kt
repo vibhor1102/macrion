@@ -481,7 +481,7 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
 
     /** Opens the dialog allowing the user to add a new event. */
     private fun showEventConfigDialog(item: ScreenEvent) {
-        viewModel.startEventEdition(item)
+        if (!viewModel.startEventEdition(item)) return
 
         dialogController.overlayManager.navigateTo(
             context = context,

@@ -127,8 +127,7 @@ class EventCopyViewModel @Inject constructor(
 
     fun saveCopyEvents(eventCopies: List<Event>) {
         eventCopies.forEach { event ->
-            editionRepository.startEventEdition(event)
-            editionRepository.upsertEditedEvent()
+            if (editionRepository.startEventEdition(event)) editionRepository.upsertEditedEvent()
         }
     }
 

@@ -69,6 +69,7 @@ class EditionRepository @Inject constructor(
 
     /** Keep tracks of all changes in the currently edited scenario. */
     private val scenarioEditor: ScenarioEditor = ScenarioEditor()
+    internal val currentEventDraft: ScenarioEditor.EventDraft? get() = scenarioEditor.currentEventDraft
     private val draftOperationMutex = Mutex()
     private val retainedImages = mutableListOf<ConditionImageWrites.Retained<*>>()
     private val retainedPaths = mutableSetOf<String>()
@@ -241,7 +242,7 @@ class EditionRepository @Inject constructor(
 
     // --- EVENT
 
-    fun startEventEdition(event: Event) =
+    fun startEventEdition(event: Event): Boolean =
         scenarioEditor.startEventEdition(event)
     fun updateEditedEvent(event: Event) =
         scenarioEditor.updateEditedEvent(event)
@@ -250,12 +251,10 @@ class EditionRepository @Inject constructor(
     internal fun applyReviewedEventChildren(review: Event): Boolean =
         scenarioEditor.applyReviewedEventChildren(review)
 
-    fun updateActionsOrder(actions: List<Action>) {
-        scenarioEditor.updateActionsOrder(actions)
-    }
-    fun updateScreenConditionsOrder(screenConditions: List<ScreenCondition>) {
-        scenarioEditor.updateScreenConditionsOrder(screenConditions)
-    }
+    internal fun reorderActions(draft: ScenarioEditor.EventDraft, order: List<Identifier>) =
+        scenarioEditor.reorderActions(draft, order)
+    internal fun reorderScreenConditions(draft: ScenarioEditor.EventDraft, order: List<Identifier>) =
+        scenarioEditor.reorderScreenConditions(draft, order)
 
     fun upsertEditedEvent() =
         scenarioEditor.upsertEditedEvent()

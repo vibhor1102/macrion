@@ -136,6 +136,7 @@ class ScreenConditionsBriefMenu(
     }
 
     override fun onReorderClicked() {
+        val draft = viewModel.currentEventDraft ?: return
         overlayManager.navigateTo(
             context = context,
             newOverlay = ItemsReorderDialog(
@@ -162,7 +163,7 @@ class ScreenConditionsBriefMenu(
                         },
                     )
                 },
-                onSaveOrder = { viewModel.updateConditionsOrder(it) },
+                onSaveOrder = { viewModel.updateConditionsOrder(draft, it) },
             ),
             hideCurrent = true,
         )

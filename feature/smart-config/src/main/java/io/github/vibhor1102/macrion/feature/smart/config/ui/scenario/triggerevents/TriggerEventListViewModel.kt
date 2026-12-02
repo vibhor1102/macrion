@@ -53,7 +53,7 @@ class TriggerEventListViewModel @Inject constructor(
     fun createNewEvent(context: Context): TriggerEvent =
         editionRepository.editedItemsBuilder. createNewTriggerEvent(context)
 
-    fun startEventEdition(event: TriggerEvent) = editionRepository.startEventEdition(event)
+    fun startEventEdition(event: TriggerEvent): Boolean = editionRepository.startEventEdition(event)
 
     /** Add or update an event. If the event id is unset, it will be added. If not, updated. */
     fun saveEventEdition() = editionRepository.upsertEditedEvent()

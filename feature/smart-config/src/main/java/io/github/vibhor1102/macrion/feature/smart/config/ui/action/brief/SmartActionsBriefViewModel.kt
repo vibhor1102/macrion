@@ -20,7 +20,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 import android.content.Context
 import android.graphics.Bitmap
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
-import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 import androidx.core.content.ContextCompat
@@ -60,6 +59,7 @@ import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.PauseDescr
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SplitDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SwipeDescription
 import io.github.vibhor1102.macrion.feature.smart.config.R
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.availability.IsActionCopyAvailableUseCase
@@ -103,6 +103,10 @@ class SmartActionsBriefViewModel @Inject constructor(
     private var actionTestJob: Job? = null
     private var actionTestGeneration = 0
     private val actionTestPending = MutableStateFlow(false)
+
+    internal class GestureCapture(val draft: ScenarioEditor.EventDraft)
+    private var activeGestureCapture: GestureCapture? = null
+    internal val currentEventDraft: ScenarioEditor.EventDraft? get() = editionRepository.currentEventDraft
 
     private val editedActions: Flow<EditedListState<Action>> = editionRepository.editionState.editedEventActionsState
     private val editedEvent: Flow<Event> = editionRepository.editionState.editedEventState.mapNotNull { it.value }
@@ -216,13 +220,20 @@ class SmartActionsBriefViewModel @Inject constructor(
     val isTutorialModeEnabled: Flow<Boolean> =
         tutorialRepository.tutorialState.map { it is TutorialState.Started }
 
-    fun startGestureCaptureState() {
+    internal fun startGestureCaptureState(): GestureCapture? {
+        if (activeGestureCapture != null) return null
+        val draft = currentEventDraft ?: return null
+        val capture = GestureCapture(draft)
+        activeGestureCapture = capture
         briefVisualizationState.value = briefVisualizationState.value
             .copy(gestureCaptureStarted = true)
+        return capture
     }
 
-    fun endGestureCaptureState(context: Context, gesture: ItemBriefDescription?) {
+    internal fun endGestureCaptureState(capture: GestureCapture, context: Context, gesture: ItemBriefDescription?) {
+        if (activeGestureCapture !== capture) return
         cancelGestureCaptureState()
+        if (currentEventDraft !== capture.draft) return
         val action = gesture?.toAction(context) ?: return
         editionRepository.apply {
             startActionEdition(action)
@@ -231,15 +242,13 @@ class SmartActionsBriefViewModel @Inject constructor(
     }
 
     fun cancelGestureCaptureState() {
+        activeGestureCapture = null
         briefVisualizationState.value = briefVisualizationState.value
             .copy(gestureCaptureStarted = false)
     }
 
     fun setFocusedActionIndex(index: Int) {
-        briefVisualizationState.value = briefVisualizationState.value.copy(
-            focusedIndex = index,
-            gestureCaptureStarted = false,
-        )
+        briefVisualizationState.update { it.copy(focusedIndex = index) }
     }
 
     fun toggleShowAllActionPreviews() {
@@ -290,6 +299,7 @@ class SmartActionsBriefViewModel @Inject constructor(
     }
 
     fun playAction(context: Context, target: Action) {
+        val draft = currentEventDraft ?: return
         val state = editionRepository.editionState
         val scenario = state.getScenario() ?: return
         if (findCurrentAction(target) == null) return
@@ -300,7 +310,7 @@ class SmartActionsBriefViewModel @Inject constructor(
         actionTestJob = viewModelScope.launch {
             try {
                 delay(500)
-                if (state.getScenario()?.id != scenario.id) return@launch
+                if (currentEventDraft !== draft) return@launch
                 val action = findCurrentAction(target) ?: return@launch
                 smartProcessingRepository.tryAction(context, scenario, action)
             } finally {
@@ -320,10 +330,8 @@ class SmartActionsBriefViewModel @Inject constructor(
         return pending || detecting
     }
 
-    fun updateActionOrder(order: List<Identifier>) {
-        val current = editionRepository.editionState.getEditedEventActions<Action>() ?: return
-        current.reorderedByIds(order)?.let(editionRepository::updateActionsOrder)
-    }
+    internal fun updateActionOrder(draft: ScenarioEditor.EventDraft, order: List<Identifier>) =
+        editionRepository.reorderActions(draft, order)
 
     private fun findCurrentAction(target: Action): Action? {
         val state = editionRepository.editionState
@@ -342,6 +350,7 @@ class SmartActionsBriefViewModel @Inject constructor(
 
     /** Apply one position edit to the current event draft; return its guarded undo operation. */
     fun moveHandle(move: BriefHandleMove): (() -> Boolean)? {
+        val draft = currentEventDraft ?: return null
         val actions = editionRepository.editionState.getEditedEventActions<Action>() ?: return null
         val before = actions.firstOrNull { it.id == move.actionId } ?: return null
         val bounds = displayConfigManager.displayConfig.sizePx
@@ -357,7 +366,7 @@ class SmartActionsBriefViewModel @Inject constructor(
         return {
             val current = editionRepository.editionState.getEditedEventActions<Action>()
                 ?.firstOrNull { it.id == move.actionId }
-            if (current != after) false
+            if (currentEventDraft !== draft || current != after) false
             else {
                 editionRepository.startActionEdition(current)
                 editionRepository.updateEditedAction(before)

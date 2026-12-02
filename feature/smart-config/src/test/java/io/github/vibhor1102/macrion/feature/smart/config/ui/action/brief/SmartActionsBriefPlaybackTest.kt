@@ -12,12 +12,15 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
+import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ClickDescription
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.model.IEditionState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.availability.IsActionCopyAvailableUseCase
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +31,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -49,7 +53,11 @@ class SmartActionsBriefPlaybackTest {
             every { getEditedEvent() } returns event
             every { getScenario() } returns scenario
         }
-        val repository = mockk<EditionRepository> { every { editionState } returns state }
+        var draft = ScenarioEditor.EventDraft()
+        val repository = mockk<EditionRepository> {
+            every { editionState } returns state
+            every { currentEventDraft } answers { draft }
+        }
         val processing = mockk<SmartProcessingRepository>(relaxed = true) {
             every { detectionState } returns flowOf(DetectionState.INACTIVE)
         }
@@ -72,6 +80,54 @@ class SmartActionsBriefPlaybackTest {
             actions = listOf(other)
             advanceTimeBy(501)
             coVerify(exactly = 1) { processing.tryAction(any(), any(), any()) }
+
+            actions = listOf(action)
+            model.playAction(context, action)
+            draft = ScenarioEditor.EventDraft()
+            advanceTimeBy(501)
+            coVerify(exactly = 1) { processing.tryAction(any(), any(), any()) }
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun staleRecordingCannotCancelTheNextRecordingOrAddAnActionToAnotherDraft() = runTest {
+        val context = mockk<Context>()
+        val state = mockk<IEditionState> {
+            every { editedEventActionsState } returns emptyFlow()
+            every { editedEventState } returns emptyFlow()
+            every { getEditedEventActions<Action>() } returns emptyList()
+        }
+        var draft = ScenarioEditor.EventDraft()
+        val repository = mockk<EditionRepository> {
+            every { editionState } returns state
+            every { currentEventDraft } answers { draft }
+        }
+        val processing = mockk<SmartProcessingRepository> {
+            every { detectionState } returns flowOf(DetectionState.INACTIVE)
+        }
+        val tutorials = mockk<TutorialRepository> {
+            every { tutorialState } returns MutableStateFlow<TutorialState>(TutorialState.Stopped)
+        }
+        val copyCheck = mockk<IsActionCopyAvailableUseCase> { every { this@mockk.invoke() } returns flowOf(false) }
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val model = SmartActionsBriefViewModel(context, copyCheck, mockk(), repository, processing, tutorials, mockk())
+            store.put("actions", model)
+            val first = checkNotNull(model.startGestureCaptureState())
+            model.cancelGestureCaptureState()
+            val second = checkNotNull(model.startGestureCaptureState())
+
+            model.endGestureCaptureState(first, context, null)
+            assertNull(model.startGestureCaptureState())
+
+            draft = ScenarioEditor.EventDraft()
+            model.endGestureCaptureState(second, context, ClickDescription(position = null, pressDurationMs = 100))
+            verify(exactly = 0) { repository.startActionEdition(any()) }
+            checkNotNull(model.startGestureCaptureState())
         } finally {
             store.clear()
             Dispatchers.resetMain()
