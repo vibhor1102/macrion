@@ -18,7 +18,8 @@ package io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceCounterState
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.contains
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -32,11 +33,10 @@ import javax.inject.Inject
 @OptIn(ExperimentalCoroutinesApi::class)
 class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(private val debuggingRepository: DebuggingRepository) {
 
-    operator fun invoke(eventOccurrence: DebugReportEventOccurrence): Flow<List<DebugEventOccurrenceCounterState>> =
+    operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceCounterState>> =
         debuggingRepository.getLastReportActivity().map { report ->
-            if (report == null) return@map emptyList()
-            val occurrenceIndex = report.occurrences.indexOf(eventOccurrence)
-            if (occurrenceIndex < 0) return@map emptyList()
+            if (report == null || !report.contains(selection)) return@map emptyList()
+            val occurrenceIndex = selection.index
             val initialValuesByName = report.initialCounters.associateBy { it.counterName }
 
             // Initialize all counters state using their actual initial values

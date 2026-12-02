@@ -12,6 +12,7 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActionResult.EventStateChange
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -53,7 +54,7 @@ class GetDebugOccurrenceAllEventStateUseCaseTest {
             coEvery { getScenarioContent(7) } returns ScenarioContent(mockk(), listOf(screen), listOf(trigger), emptyList())
         }
 
-        val result = GetDebugOccurrenceAllEventStateUseCase(repository, debugging)(selected).first()
+        val result = GetDebugOccurrenceAllEventStateUseCase(repository, debugging)(DebugReportOccurrenceSelection(7, 1, selected)).first()
 
         assertEquals(listOf(
             DebugEventOccurrenceEventState.Screen(1, "Screen", false, previousValue = false, eventPriority = 3),
@@ -66,7 +67,10 @@ class GetDebugOccurrenceAllEventStateUseCaseTest {
     fun aNewReportUsesTheRecordedNamesAndInitialValuesWithoutReadingTheSavedScenario() = runTest {
         val overlay = DebugInitialEvent(1, "Screen at recording time", screenPriority = 0, enabledOnStart = false)
         val trigger = DebugInitialEvent(2, "Trigger at recording time", screenPriority = null, enabledOnStart = true)
-        val overview = mockk<DebugReportOverview> { every { initialEvents } returns listOf(trigger, overlay) }
+        val overview = mockk<DebugReportOverview> {
+            every { scenarioId } returns 7
+            every { initialEvents } returns listOf(trigger, overlay)
+        }
         val selected = occurrence(20, EventStateChange(1, true), EventStateChange(2, false))
         val debugging = mockk<DebuggingRepository> {
             every { getLastReportActivity() } returns flowOf(
@@ -75,13 +79,31 @@ class GetDebugOccurrenceAllEventStateUseCaseTest {
         }
         val repository = mockk<IRepository>()
 
-        val result = GetDebugOccurrenceAllEventStateUseCase(repository, debugging)(selected).first()
+        val result = GetDebugOccurrenceAllEventStateUseCase(repository, debugging)(DebugReportOccurrenceSelection(7, 0, selected)).first()
 
         assertEquals(listOf(
             DebugEventOccurrenceEventState.Screen(1, overlay.name, true, previousValue = false, eventPriority = 0),
             DebugEventOccurrenceEventState.Trigger(2, trigger.name, false, previousValue = true),
         ), result)
         coVerify(exactly = 0) { repository.getScenarioContent(any()) }
+    }
+
+    @Test
+    fun anIdenticalLaterOccurrenceShowsTheEventStateAtThatPosition() = runTest {
+        val event = occurrence(20)
+        val overview = mockk<DebugReportOverview> {
+            every { scenarioId } returns 7
+            every { initialEvents } returns listOf(DebugInitialEvent(1, "Trigger", null, false))
+        }
+        val debugging = mockk<DebuggingRepository> {
+            every { getLastReportActivity() } returns flowOf(
+                DebugReportActivity(overview, listOf(event, occurrence(20, EventStateChange(1, true)), event.copy()), emptyList()),
+            )
+        }
+        val useCase = GetDebugOccurrenceAllEventStateUseCase(mockk<IRepository>(), debugging)
+
+        assertEquals(false, useCase(DebugReportOccurrenceSelection(7, 0, event)).first().single().currentValue)
+        assertEquals(true, useCase(DebugReportOccurrenceSelection(7, 2, event)).first().single().currentValue)
     }
 
     private fun occurrence(timestamp: Long, vararg changes: EventStateChange) = DebugReportEventOccurrence.TriggerEvent(

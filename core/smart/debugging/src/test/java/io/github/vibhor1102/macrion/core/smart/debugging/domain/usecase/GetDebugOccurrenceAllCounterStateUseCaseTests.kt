@@ -23,6 +23,7 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportCounterInitialValue
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 
@@ -107,7 +108,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
         useCase = GetDebugOccurrenceAllCounterStateUseCase(mockDebuggingRepository)
 
         val event = screenEvent(id = 1L)
-        val result = useCase(event).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 0, event)).first()
 
         assertEquals(emptyList<DebugEventOccurrenceCounterState>(), result)
     }
@@ -120,7 +121,21 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(screenEvent(id = 2)),
         )
 
-        assertEquals(emptyList<DebugEventOccurrenceCounterState>(), useCase(screenEvent(id = 1)).first())
+        assertEquals(emptyList<DebugEventOccurrenceCounterState>(), useCase(DebugReportOccurrenceSelection(1, 0, screenEvent(id = 1))).first())
+    }
+
+    @Test
+    fun anIdenticalLaterOccurrenceShowsTheCounterStateAtThatPosition() = runTest {
+        val event = screenEvent(id = 1)
+        val counterUpdate = screenEvent(id = 2, counterChange("score", 3.0, 9.0))
+        mockRepository(
+            counterNames = setOf("score"),
+            initialValues = listOf(DebugReportCounterInitialValue("score", 3.0)),
+            occurrences = listOf(event, counterUpdate, event.copy()),
+        )
+
+        assertEquals(listOf(counterState("score", 3.0)), useCase(DebugReportOccurrenceSelection(1, 0, event)).first())
+        assertEquals(listOf(counterState("score", 9.0)), useCase(DebugReportOccurrenceSelection(1, 2, event)).first())
     }
 
     @Test
@@ -132,7 +147,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(event),
         )
 
-        val result = useCase(event).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 0, event)).first()
 
         assertEquals(listOf(counterState("score", 0.0)), result)
     }
@@ -149,7 +164,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(event),
         )
 
-        val result = useCase(event).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 0, event)).first()
 
         assertEquals(
             listOf(
@@ -170,7 +185,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(eventBefore, targetEvent),
         )
 
-        val result = useCase(targetEvent).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 1, targetEvent)).first()
 
         assertEquals(listOf(counterState("score", 110.0)), result)
     }
@@ -184,7 +199,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(targetEvent),
         )
 
-        val result = useCase(targetEvent).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 0, targetEvent)).first()
 
         assertEquals(listOf(counterState("score", current = 150.0, previous = 100.0)), result)
     }
@@ -202,7 +217,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(event),
         )
 
-        val result = useCase(event).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 0, event)).first()
 
         assertEquals(
             listOf(
@@ -223,7 +238,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(event),
         )
 
-        val result = useCase(event).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 0, event)).first()
 
         assertEquals(
             listOf(
@@ -247,7 +262,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             occurrences = listOf(targetEvent),
         )
 
-        val result = useCase(targetEvent).first()
+        val result = useCase(DebugReportOccurrenceSelection(1, 0, targetEvent)).first()
 
         assertEquals(listOf(counterState("score", current = 120.0, previous = 100.0)), result)
     }

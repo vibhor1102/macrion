@@ -20,9 +20,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceCounterState
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugOccurrenceAllCounterStateUseCase
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -39,10 +41,10 @@ class DebugCounterStateContentViewModel @Inject constructor(
     private val getAllCounterStateUseCase: GetDebugOccurrenceAllCounterStateUseCase,
 ) : ViewModel() {
 
-    private val eventOccurrence = MutableStateFlow<DebugReportEventOccurrence?>(null)
+    private val selectedOccurrence = MutableStateFlow<DebugReportOccurrenceSelection?>(null)
 
     private val countersState: Flow<List<DebugEventOccurrenceCounterState>?> =
-        eventOccurrence.flatMapLatest { occurrence ->
+        selectedOccurrence.flatMapLatest { occurrence ->
             if (occurrence == null) flowOf(null)
             else getAllCounterStateUseCase(occurrence)
         }
@@ -54,14 +56,16 @@ class DebugCounterStateContentViewModel @Inject constructor(
                 state.isEmpty() -> DebugCounterStateContentUiState.Empty
                 else -> DebugCounterStateContentUiState.Available(state.toUiItems())
             }
-        }.stateIn(
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = DebugCounterStateContentUiState.Loading,
         )
 
-    fun setOccurrence(occurrence: DebugReportEventOccurrence) {
-        eventOccurrence.value = occurrence
+    fun setOccurrence(occurrence: DebugReportOccurrenceSelection) {
+        selectedOccurrence.value = occurrence
     }
 
     private fun List<DebugEventOccurrenceCounterState>.toUiItems(): List<CounterStateItem> =

@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.viewModels
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.di.DebuggingViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportEmptyMessage
@@ -98,7 +99,9 @@ class DebugReportTimelineContent(appContext: Context) : NavBarDialogContent(appC
     private fun onEventOccurrenceClicked(item: DebugReportTimelineEventOccurrenceItem) {
         dialogController.overlayManager.navigateTo(
             context,
-            DebugReportEventOccurrenceDetailsDialog(item.scenarioId, item.occurrence),
+            DebugReportEventOccurrenceDetailsDialog(
+                DebugReportOccurrenceSelection(item.scenarioId, item.id, item.occurrence),
+            ),
             hideCurrent = false,
         )
     }

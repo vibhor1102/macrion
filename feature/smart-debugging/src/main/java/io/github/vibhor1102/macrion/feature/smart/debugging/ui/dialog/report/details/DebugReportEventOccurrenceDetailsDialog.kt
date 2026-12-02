@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.n
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.DialogNavigationItem
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.ui.bindings.dialogs.DialogNavigationButton
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
@@ -47,9 +48,10 @@ import kotlin.getValue
 
 /** Displays the content of the current debug report. */
 class DebugReportEventOccurrenceDetailsDialog(
-    private val scenarioId: Long,
-    private val eventOccurrence: DebugReportEventOccurrence,
+    private val selection: DebugReportOccurrenceSelection,
 ): NavBarDialog(R.style.AppTheme) {
+
+    private val eventOccurrence = selection.occurrence
 
     /** View model for this dialog. */
     private val viewModel: DebugReportEventOccurrenceDetailsViewModel by viewModels(
@@ -87,7 +89,7 @@ class DebugReportEventOccurrenceDetailsDialog(
                 }
             })
 
-            viewModel.setOccurrence(scenarioId, eventOccurrence)
+            viewModel.setOccurrence(selection.scenarioId, eventOccurrence)
         }
     }
 
@@ -107,12 +109,12 @@ class DebugReportEventOccurrenceDetailsDialog(
 
             R.id.page_events_state -> DebugEventsStateContent(
                 appContext = context.applicationContext,
-                eventOccurrence = eventOccurrence,
+                selection = selection,
             )
 
             R.id.page_counters -> DebugCounterStateContent(
                 appContext = context.applicationContext,
-                eventOccurrence = eventOccurrence,
+                selection = selection,
             )
 
             else -> throw IllegalArgumentException("Unknown menu id $navItemId")

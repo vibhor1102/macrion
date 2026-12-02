@@ -20,7 +20,8 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.contains
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -30,11 +31,10 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
     private val smartRepository: IRepository,
     private val debuggingRepository: DebuggingRepository,
 ) {
-    operator fun invoke(occurrence: DebugReportEventOccurrence): Flow<List<DebugEventOccurrenceEventState>> =
+    operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceEventState>> =
         debuggingRepository.getLastReportActivity().map { report ->
-            if (report == null) return@map emptyList()
-            val occurrenceIndex = report.occurrences.indexOf(occurrence)
-            if (occurrenceIndex < 0) return@map emptyList()
+            if (report == null || !report.contains(selection)) return@map emptyList()
+            val occurrenceIndex = selection.index
 
             val initialEvents = report.overview.initialEvents
                 ?: readLegacyReportEvents(report.overview.scenarioId)

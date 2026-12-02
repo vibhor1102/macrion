@@ -20,16 +20,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugOccurrenceAllEventStateUseCase
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -39,9 +41,9 @@ class DebugEventsStateContentViewModel @Inject constructor(
     private val getEventStates: GetDebugOccurrenceAllEventStateUseCase,
 ) : ViewModel() {
 
-    private val eventOccurrence = MutableStateFlow<DebugReportEventOccurrence?>(null)
+    private val selectedOccurrence = MutableStateFlow<DebugReportOccurrenceSelection?>(null)
 
-    val uiState: StateFlow<DebugEventsStateContentUiState> = eventOccurrence
+    val uiState: StateFlow<DebugEventsStateContentUiState> = selectedOccurrence
         .flatMapLatest { occurrence ->
             if (occurrence == null) return@flatMapLatest flowOf(DebugEventsStateContentUiState.Loading)
             getEventStates(occurrence).map { states ->
@@ -53,14 +55,16 @@ class DebugEventsStateContentViewModel @Inject constructor(
                     ),
                 )
             }
-        }.stateIn(
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = DebugEventsStateContentUiState.Loading,
         )
 
-    fun setOccurrence(occurrence: DebugReportEventOccurrence) {
-        eventOccurrence.value = occurrence
+    fun setOccurrence(occurrence: DebugReportOccurrenceSelection) {
+        selectedOccurrence.value = occurrence
     }
 
     private fun List<DebugEventOccurrenceEventState>.toUiItems(): List<DebugEventStateItem.EventState> =

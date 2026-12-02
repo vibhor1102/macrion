@@ -17,7 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.viewModels
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.di.DebuggingViewModelsEntryPoint
@@ -29,14 +29,14 @@ import io.github.vibhor1102.macrion.core.base.extensions.toNaturalString
 
 class DebugCounterStateContent(
     appContext: Context,
-    private val eventOccurrence: DebugReportEventOccurrence,
+    private val selection: DebugReportOccurrenceSelection,
 ) : NavBarDialogContent(appContext) {
     private val viewModel: DebugCounterStateContentViewModel by viewModels(
         entryPoint = DebuggingViewModelsEntryPoint::class.java,
         creator = { debugCounterStateContentViewModel() },
     )
     override fun onCreateView(container: ViewGroup): ViewGroup {
-        viewModel.setOccurrence(eventOccurrence)
+        viewModel.setOccurrence(selection)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@DebugCounterStateContent.Content() } }
