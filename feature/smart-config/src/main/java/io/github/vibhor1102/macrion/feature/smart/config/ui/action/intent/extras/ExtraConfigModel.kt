@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.to
 import androidx.lifecycle.ViewModel
 
 import io.github.vibhor1102.macrion.core.ui.bindings.dropdown.DropdownItem
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.IntentExtra
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
@@ -63,9 +64,11 @@ class ExtraConfigModel @Inject constructor(
                     if (value == true) BOOLEAN_ITEM_TRUE else BOOLEAN_ITEM_FALSE,
                 )
                 else -> ExtraValueInputState.TextInputTypeSelected(
-                    value::class.getTypeItem(),
-                    value.toIntentExtraDisplayString(),
-                    value,
+                    typeItem = value::class.getTypeItem(),
+                    valueStr = value.toIntentExtraDisplayString(),
+                    value = value,
+                    extraId = it.id,
+                    actionId = it.actionId,
                 )
             }
         }
@@ -96,14 +99,17 @@ class ExtraConfigModel @Inject constructor(
         }
     }
 
-    /**
-     * Set the value of the extra.
-     * @param value the new extra value.
-     */
-    fun setValue(value: String) {
-        editionRepository.editionState.getEditedIntentExtra()?.let { extra ->
-            editionRepository.updateEditedIntentExtra(extra.copyFromString(value))
+    /** Accept text only for the extra and input type that drew the current field. */
+    fun setValue(field: ExtraValueInputState.TextInputTypeSelected, text: String): String? {
+        val extra = editionRepository.editionState.getEditedIntentExtra() ?: return null
+        val currentValue = extra.value ?: return null
+        if (extra.id != field.extraId || extra.actionId != field.actionId || currentValue::class != field.value::class) {
+            return null
         }
+
+        val parsed = parseIntentExtraText(currentValue, text) ?: return null
+        editionRepository.updateEditedIntentExtra(extra.changeType(parsed.value))
+        return parsed.text
     }
 
     /** Set the value to true or false. Should be called for a Boolean extra only. */
@@ -143,19 +149,6 @@ class ExtraConfigModel @Inject constructor(
 
 }
 
-/** Copy a IntentExtra and change its value but keep its type. */
-private fun IntentExtra<out Any>.copyFromString(strValue: String): IntentExtra<out Any> = when (value) {
-    is Byte -> changeType(value = if (strValue.isEmpty() || strValue == "-") 0 else strValue.toByte())
-    is Boolean -> changeType(value = strValue.toBoolean())
-    is Char -> changeType(value = if (strValue.isEmpty()) ' ' else strValue.toCharArray()[0])
-    is Double -> changeType(value = if (strValue.isEmpty() || strValue == "-") 0.0 else strValue.toDouble())
-    is Int -> changeType(value = if (strValue.isEmpty() || strValue == "-") 0 else strValue.toInt())
-    is Float -> changeType(value = if (strValue.isEmpty() || strValue == "-") 0f else strValue.toFloat())
-    is Short -> changeType(value = if (strValue.isEmpty() || strValue == "-") 0 else strValue.toShort())
-    is String -> changeType(value = strValue)
-    else -> throw IllegalArgumentException("Unsupported value type")
-}
-
 /** State of the extra value input views. */
 sealed class ExtraValueInputState {
 
@@ -172,6 +165,8 @@ sealed class ExtraValueInputState {
         override val typeItem: DropdownItem,
         val valueStr: String,
         val value: Any,
+        val extraId: Identifier,
+        val actionId: Identifier,
     ): ExtraValueInputState()
 
     /**

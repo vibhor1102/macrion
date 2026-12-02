@@ -151,15 +151,11 @@ class ExtraConfigDialog(
 
     @Composable
     private fun ValueField(state: ExtraValueInputState.TextInputTypeSelected, isError: Boolean) {
-        var text by remember(state.value::class) { mutableStateOf(state.valueStr) }
+        var text by remember(state.actionId, state.extraId, state.value::class) { mutableStateOf(state.valueStr) }
         OutlinedTextField(
             value = text,
             onValueChange = { proposed ->
-                val accepted = acceptedExtraValue(state.value, proposed)
-                if (accepted != null) {
-                    text = accepted
-                    viewModel.setValue(accepted)
-                }
+                viewModel.setValue(state, proposed)?.let { text = it }
             },
             label = { Text(context.getString(R.string.field_intent_extra_value_title)) },
             modifier = Modifier.fillMaxWidth(),
@@ -214,19 +210,6 @@ class ExtraConfigDialog(
         }
     }
 }
-
-internal fun acceptedExtraValue(currentValue: Any, proposed: String): String? = when (currentValue) {
-    is Char -> proposed.take(1)
-    is String -> proposed
-    is Byte -> proposed.takeIf { it.isTransientNumber() || it.toLongOrNull()?.let { value -> value in Byte.MIN_VALUE..Byte.MAX_VALUE } == true }
-    is Short -> proposed.takeIf { it.isTransientNumber() || it.toLongOrNull()?.let { value -> value in Short.MIN_VALUE..Short.MAX_VALUE } == true }
-    is Int -> proposed.takeIf { it.isTransientNumber() || it.toLongOrNull()?.let { value -> value in Int.MIN_VALUE..Int.MAX_VALUE } == true }
-    is Float -> proposed.takeIf { it.isTransientNumber() || it.toDoubleOrNull()?.let { value -> value in -Float.MAX_VALUE..Float.MAX_VALUE } == true }
-    is Double -> proposed.takeIf { it.isTransientNumber() || it.toDoubleOrNull()?.let { value -> value in -Double.MAX_VALUE..Double.MAX_VALUE } == true }
-    else -> null
-}
-
-private fun String.isTransientNumber(): Boolean = isEmpty() || this == "-"
 
 private fun keyboardType(value: Any): KeyboardType = when (value) {
     is Float, is Double -> KeyboardType.Decimal
