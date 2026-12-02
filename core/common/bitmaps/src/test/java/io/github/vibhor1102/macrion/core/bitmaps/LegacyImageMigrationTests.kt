@@ -90,6 +90,19 @@ class LegacyImageMigrationTests {
     }
 
     @Test
+    fun changingAReleasedCaptureDoesNotChangeTheSavedImageInCache() = runTest {
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
+        val image = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        val path = repository.createImageConditionBitmap(image)
+
+        image.eraseColor(Color.CYAN)
+
+        val loaded = requireNotNull(repository.getImageConditionBitmap(path, 3, 2))
+        assertEquals(Color.MAGENTA, loaded.getPixel(1, 1))
+    }
+
+    @Test
     fun incompleteRawImageStaysAvailableForRetryWithoutPublishingAPng() = runTest {
         val pixelData = ByteArray(23)
         val source = directory.newFile("Condition_123").apply { writeBytes(pixelData) }

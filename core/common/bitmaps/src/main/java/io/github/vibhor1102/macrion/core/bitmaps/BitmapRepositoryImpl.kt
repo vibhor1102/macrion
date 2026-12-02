@@ -35,7 +35,8 @@ internal class BitmapRepositoryImpl @Inject constructor(
 
     override suspend fun createImageConditionBitmap(bitmap: Bitmap): String {
         val path = conditionBitmapsDataSource.createConditionBitmap(bitmap)
-        bitmapLRUCache.putImageConditionBitmap(path, bitmap.width, bitmap.height, bitmap)
+        // A caller still owns a mutable input. Populate the cache from the saved PNG in that case.
+        if (!bitmap.isMutable) bitmapLRUCache.putImageConditionBitmap(path, bitmap.width, bitmap.height, bitmap)
         return path
     }
 

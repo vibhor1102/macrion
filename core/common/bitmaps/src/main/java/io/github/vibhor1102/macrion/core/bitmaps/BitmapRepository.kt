@@ -23,7 +23,7 @@ import io.github.vibhor1102.macrion.core.base.FILE_EXTENSION_PNG
 /** Manages the bitmaps for the application. */
 interface BitmapRepository : Dumpable {
 
-    /** Save a new PNG owned by the draft that captured it. */
+    /** Save a new PNG owned by the draft that captured it. Keep the input stable until this call returns. */
     suspend fun createImageConditionBitmap(bitmap: Bitmap): String
 
     /** Check that each path still has a file on disk without decoding the images. */
