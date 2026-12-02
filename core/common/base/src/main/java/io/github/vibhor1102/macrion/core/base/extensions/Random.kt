@@ -20,6 +20,8 @@ import android.graphics.PointF
 import android.graphics.RectF
 
 import kotlin.random.Random
+import kotlin.random.nextInt
+import kotlin.random.nextLong
 
 fun Random.nextFloat(from: Float, until: Float): Float =
     (until - from) * nextFloat() + from
@@ -27,12 +29,17 @@ fun Random.nextFloat(from: Float, until: Float): Float =
 fun Random.nextPositionIn(area: RectF): PointF =
     PointF(nextFloat(area.left, area.right), nextFloat(area.top, area.bottom))
 
-fun Random.nextIntInOffset(value: Int, offset: Int): Int = nextInt(
-    from = value - offset,
-    until = value + offset + 1,
-)
+/** Select from the inclusive offset range, clipped at the bounds of the number type. */
+fun Random.nextIntInOffset(value: Int, offset: Int): Int {
+    require(offset >= 0)
+    val from = (value.toLong() - offset).coerceAtLeast(Int.MIN_VALUE.toLong()).toInt()
+    val to = (value.toLong() + offset).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    return nextInt(from..to)
+}
 
-fun Random.nextLongInOffset(value: Long, offset: Long): Long = nextLong(
-    from = value - offset,
-    until = value + offset + 1,
-)
+fun Random.nextLongInOffset(value: Long, offset: Long): Long {
+    require(offset >= 0)
+    val from = if (value < Long.MIN_VALUE + offset) Long.MIN_VALUE else value - offset
+    val to = if (value > Long.MAX_VALUE - offset) Long.MAX_VALUE else value + offset
+    return nextLong(from..to)
+}
