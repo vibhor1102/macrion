@@ -74,22 +74,22 @@ internal class ScenarioSortSettingsDataSource @Inject constructor(
         }
 
     suspend fun setSortType(type: ScenarioSortType) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences.setEnum(KEY_SORT_TYPE, type)
         }
 
     suspend fun setSortOrder(invertSortOrder: Boolean) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_SORT_INVERTED] = invertSortOrder
         }
 
     suspend fun setShowDumb(show: Boolean) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_FILTER_SHOW_DUMB] = show
         }
 
     suspend fun setShowSmart(show: Boolean) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_FILTER_SHOW_SMART] = show
         }
 }

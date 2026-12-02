@@ -85,7 +85,7 @@ internal class SettingsDataSource @Inject constructor(
         it[KEY_ARE_ADVANCED_SETTINGS_ENABLED] == true && it[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] == true
     }
 
-    internal suspend fun setShowOverlaysOnLockScreen(show: Boolean) = dataStore.edit {
+    internal suspend fun setShowOverlaysOnLockScreen(show: Boolean) = dataStore.editOrThrow {
         it[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] = show
     }
 
@@ -137,7 +137,7 @@ internal class SettingsDataSource @Inject constructor(
         dataStore.data.map { preferences -> preferences[KEY_TOOLBAR_SCALE_PERCENT] ?: 100 }
 
     internal suspend fun setToolbarScalePercent(percent: Int) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_TOOLBAR_SCALE_PERCENT] = percent.coerceIn(50, 150)
         }
 
@@ -145,7 +145,7 @@ internal class SettingsDataSource @Inject constructor(
         dataStore.data.map { preferences -> preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] ?: false }
 
     internal suspend fun setAdvancedSettingsEnabled(enabled: Boolean, restoreDefaults: Boolean = false) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_ARE_ADVANCED_SETTINGS_ENABLED] = enabled
             if (enabled) preferences[KEY_HAS_SEEN_ADVANCED_WARNING] = true
             else preferences[KEY_SHOW_OVERLAYS_ON_LOCK_SCREEN] = false
@@ -165,7 +165,7 @@ internal class SettingsDataSource @Inject constructor(
     }
 
     internal suspend fun setMaxToleratedDifference(difference: Int) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_MAX_TOLERATED_DIFFERENCE] = difference.coerceIn(DEFAULT_MAX_TOLERATED_DIFFERENCE, 50)
         }
 
@@ -177,7 +177,7 @@ internal class SettingsDataSource @Inject constructor(
     }
 
     internal suspend fun configureToolbarAutoHide(delaySeconds: Int?) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[TOOLBAR_AUTO_HIDE.key] = delaySeconds != null
             if (delaySeconds != null) preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] = delaySeconds
         }
@@ -198,7 +198,7 @@ internal class SettingsDataSource @Inject constructor(
     }
 
     internal suspend fun setScreenshotRateLimitPerMinute(limit: Int) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_SCREENSHOT_RATE_LIMIT_PER_MINUTE] = limit.coerceAtLeast(0)
         }
 
@@ -206,7 +206,7 @@ internal class SettingsDataSource @Inject constructor(
         dataStore.data.map { setting.read(it) }
 
     private suspend fun toggle(setting: TogglePreference): Preferences =
-        dataStore.edit { preferences -> preferences[setting.key] = !setting.read(preferences) }
+        dataStore.editOrThrow { preferences -> preferences[setting.key] = !setting.read(preferences) }
 
     private class TogglePreference(name: String, private val default: Boolean) {
         val key = booleanPreferencesKey(name)

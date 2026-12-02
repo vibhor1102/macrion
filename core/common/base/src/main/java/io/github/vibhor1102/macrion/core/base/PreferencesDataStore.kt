@@ -33,8 +33,9 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
 
 import java.io.IOException
 import kotlin.enums.enumEntries
@@ -59,14 +60,13 @@ class PreferencesDataStore(
         }
     )
 
-    /** The raw stream for consumers that handle read failures and decide when to retry. */
-    val dataOrThrow: Flow<Preferences> = dataStore.data
+    val data: Flow<Preferences> = dataStore.data.retryWhen { error, attempt ->
+        if (error !is IOException) return@retryWhen false
 
-    val data: Flow<Preferences> = dataOrThrow.catch { throwable ->
-        if (throwable !is IOException) throw throwable
-
-        Log.e(TAG, "Can't read preferences file $fileName", throwable)
+        if (attempt == 0L) Log.w(TAG, "Can't read preferences file $fileName", error)
         emit(emptyPreferences())
+        delay(PREFERENCES_READ_RETRY_MS)
+        true
     }
 
     suspend fun editOrThrow(transform: suspend (MutablePreferences) -> Unit): Preferences =
@@ -90,3 +90,4 @@ inline fun <reified T : Enum<T>> MutablePreferences.setEnum(key: Preferences.Key
     set(key, value.name)
 
 private const val TAG = "PreferencesDataSource"
+private const val PREFERENCES_READ_RETRY_MS = 5_000L

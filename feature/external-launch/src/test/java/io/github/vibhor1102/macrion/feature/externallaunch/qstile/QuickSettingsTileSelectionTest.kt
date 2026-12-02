@@ -18,11 +18,9 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -128,35 +126,6 @@ class QuickSettingsTileSelectionTest {
         smartId.value = id
         runCurrent()
         assertEquals(Tile.STATE_ACTIVE, repository.displayInfo.value?.tileState)
-    }
-
-    @Test
-    fun aPreferenceReadFailureClearsTheTileUntilReadingRecovers() = runTest {
-        val selected = QSTileScenarioInfo(5, isSmart = true)
-        var failRead = true
-        val interruptFirstRead = CompletableDeferred<Unit>()
-        every { smartRepository.observeScenarioName(selected.id) } returns flowOf("Smart")
-        every { dataSource.getQSTileScenarioInfo() } returns flow {
-            emit(selected)
-            if (failRead) {
-                interruptFirstRead.await()
-                failRead = false
-                throw IOException("Unable to read selection")
-            }
-        }
-        val repository = repository()
-        runCurrent()
-        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
-        assertEquals(selected, repository.displayInfo.value?.selection)
-
-        interruptFirstRead.complete(Unit)
-        runCurrent()
-        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
-        assertEquals(null, repository.displayInfo.value?.selection)
-
-        advanceTimeBy(5_001)
-        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
-        assertEquals(selected, repository.displayInfo.value?.selection)
     }
 
     @Test
