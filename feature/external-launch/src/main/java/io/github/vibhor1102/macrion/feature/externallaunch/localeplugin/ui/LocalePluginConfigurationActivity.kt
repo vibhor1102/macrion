@@ -23,7 +23,7 @@ import io.github.vibhor1102.macrion.core.common.permissions.ui.PermissionsHost
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.externallaunch.R
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfiguration
-import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginContract
+import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginOperation
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -39,12 +39,12 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.action != LocalePluginContract.ACTION_EDIT_SETTING) {
+        if (intent?.action != LocalePluginProtocol.ACTION_EDIT_SETTING) {
             finish()
             return
         }
 
-        restoredConfiguration = viewModel.decodeConfiguration(LocalePluginContract.readConfigurationJson(intent))
+        restoredConfiguration = viewModel.decodeConfiguration(LocalePluginProtocol.readConfigurationJson(intent))
         setContent {
             MacrionTheme {
                 LocalePluginConfigurationScreen(
@@ -109,7 +109,7 @@ class LocalePluginConfigurationActivity : ComponentActivity() {
         )
         setResult(
             Activity.RESULT_OK,
-            LocalePluginContract.createResult(viewModel.encodeConfiguration(configuration), blurb),
+            LocalePluginProtocol.createResult(viewModel.encodeConfiguration(configuration), blurb),
         )
         finish()
     }

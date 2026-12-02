@@ -14,7 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import io.github.vibhor1102.macrion.feature.externallaunch.R
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfiguration
-import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginContract
+import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginOperation
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -25,7 +25,7 @@ class LocalePluginStopConfigurationActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.action != LocalePluginContract.ACTION_EDIT_SETTING) {
+        if (intent?.action != LocalePluginProtocol.ACTION_EDIT_SETTING) {
             finish()
             return
         }
@@ -33,7 +33,7 @@ class LocalePluginStopConfigurationActivity : ComponentActivity() {
         val configuration = LocalePluginConfiguration(operation = LocalePluginOperation.STOP)
         setResult(
             Activity.RESULT_OK,
-            LocalePluginContract.createResult(
+            LocalePluginProtocol.createResult(
                 viewModel.encodeConfiguration(configuration),
                 getString(R.string.locale_plugin_blurb_stop),
             )

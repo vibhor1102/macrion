@@ -24,7 +24,7 @@ import androidx.annotation.MainThread
 
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
-import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginContract
+import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioState
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioStatePluginContract
 
@@ -51,7 +51,7 @@ class ExternalLaunchRepository @Inject constructor(
         Log.d(TAG, "Scenario status changed: $lastPublishedScenarioStatus -> $status; requesting requery")
         try {
             context.sendBroadcast(
-                LocalePluginContract.createRequestQueryIntent(
+                LocalePluginProtocol.createRequestQueryIntent(
                     ScenarioStatePluginContract.CONFIGURATION_ACTIVITY_CLASS_NAME,
                 ),
             )

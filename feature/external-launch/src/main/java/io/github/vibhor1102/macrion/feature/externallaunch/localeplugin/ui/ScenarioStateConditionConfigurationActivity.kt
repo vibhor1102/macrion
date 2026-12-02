@@ -12,21 +12,21 @@ import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import io.github.vibhor1102.macrion.feature.externallaunch.R
-import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginContract
+import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioStatePluginContract
 
 class ScenarioStateConditionConfigurationActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.action != LocalePluginContract.ACTION_EDIT_CONDITION) {
+        if (intent?.action != LocalePluginProtocol.ACTION_EDIT_CONDITION) {
             finish()
             return
         }
 
         setResult(
             Activity.RESULT_OK,
-            LocalePluginContract.createConditionResult(
+            LocalePluginProtocol.createConditionResult(
                 configurationJson = ScenarioStatePluginContract.CONFIGURATION_JSON,
                 blurb = getString(R.string.locale_plugin_scenario_state_blurb),
                 relevantVariables = ScenarioStatePluginContract.relevantVariables,

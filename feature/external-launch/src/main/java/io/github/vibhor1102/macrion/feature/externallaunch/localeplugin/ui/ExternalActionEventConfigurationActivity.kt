@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.vibhor1102.macrion.core.common.actions.external.ExternalActionEventContract
+import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.externallaunch.R
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.externalaction.ExternalActionEventConfigurationViewModel
@@ -44,7 +45,7 @@ class ExternalActionEventConfigurationActivity : ComponentActivity() {
         }
 
         restoredName = viewModel
-            .decodeConfiguration(ExternalActionEventContract.readConfigurationJson(intent))
+            .decodeConfiguration(LocalePluginProtocol.readConfigurationJson(intent))
             ?.externalActionName
 
         setContent {
@@ -94,7 +95,7 @@ class ExternalActionEventConfigurationActivity : ComponentActivity() {
         val name = selectedName?.trim()?.takeIf { it.isNotEmpty() } ?: return
         setResult(
             Activity.RESULT_OK,
-            ExternalActionEventContract.createConfigurationResult(
+            LocalePluginProtocol.createResult(
                 configurationJson = viewModel.encodeConfiguration(name),
                 blurb = getString(R.string.external_action_event_blurb, name),
             ),

@@ -15,7 +15,7 @@ import android.os.Bundle
 import android.os.ResultReceiver
 import android.util.Log
 import io.github.vibhor1102.macrion.core.common.actions.external.ExternalActionEventContract
-import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginContract
+import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.externalaction.ExternalActionEventConfigurationCodec
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioStatePluginContract
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioStateProvider
@@ -34,28 +34,29 @@ class LocalePluginConditionQueryReceiver : BroadcastReceiver() {
     @Inject internal lateinit var stateProvider: ScenarioStateProvider
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ExternalActionEventContract.ACTION_QUERY_CONDITION) {
-            resultCode = ExternalActionEventContract.RESULT_CONDITION_UNKNOWN
+        if (intent.action != LocalePluginProtocol.ACTION_QUERY_CONDITION) {
+            resultCode = LocalePluginProtocol.RESULT_CONDITION_UNKNOWN
             return
         }
 
-        if (LocalePluginContract.readConfigurationJson(intent) == ScenarioStatePluginContract.CONFIGURATION_JSON) {
+        val configurationJson = LocalePluginProtocol.readConfigurationJson(intent)
+        if (configurationJson == ScenarioStatePluginContract.CONFIGURATION_JSON) {
             queryScenarioState(intent)
             return
         }
 
         val configuredName = codec
-            .decode(ExternalActionEventContract.readConfigurationJson(intent))
+            .decode(configurationJson)
             ?.externalActionName
         val firedName = ExternalActionEventContract.readFiredExternalActionName(intent)
 
         resultCode = when {
             configuredName == null || firedName == null ->
-                ExternalActionEventContract.RESULT_CONDITION_UNKNOWN
+                LocalePluginProtocol.RESULT_CONDITION_UNKNOWN
             configuredName == firedName ->
-                ExternalActionEventContract.RESULT_CONDITION_SATISFIED
+                LocalePluginProtocol.RESULT_CONDITION_SATISFIED
             else ->
-                ExternalActionEventContract.RESULT_CONDITION_UNSATISFIED
+                LocalePluginProtocol.RESULT_CONDITION_UNSATISFIED
         }
     }
 
@@ -73,14 +74,14 @@ class LocalePluginConditionQueryReceiver : BroadcastReceiver() {
                     null
                 }
                 val conditionResult = if (snapshot == null) {
-                    ExternalActionEventContract.RESULT_CONDITION_UNKNOWN
+                    LocalePluginProtocol.RESULT_CONDITION_UNKNOWN
                 } else {
-                    ExternalActionEventContract.RESULT_CONDITION_SATISFIED
+                    LocalePluginProtocol.RESULT_CONDITION_SATISFIED
                 }
                 val resultExtras = snapshot?.let {
                     Bundle().apply {
                         putBundle(
-                            LocalePluginContract.EXTRA_VARIABLES_BUNDLE,
+                            LocalePluginProtocol.EXTRA_VARIABLES_BUNDLE,
                             ScenarioStatePluginContract.createVariables(it),
                         )
                     }
@@ -108,7 +109,7 @@ class LocalePluginConditionQueryReceiver : BroadcastReceiver() {
     @Suppress("DEPRECATION")
     private fun getResultReceiver(intent: Intent): ResultReceiver? =
         runCatching {
-            intent.getParcelableExtra<ResultReceiver>(LocalePluginContract.EXTRA_CONDITION_RESULT_RECEIVER)
+            intent.getParcelableExtra<ResultReceiver>(LocalePluginProtocol.EXTRA_CONDITION_RESULT_RECEIVER)
         }.onFailure { Log.w(TAG, "Unable to read the host result receiver", it) }
             .getOrNull()
 }

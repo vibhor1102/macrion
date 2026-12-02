@@ -24,7 +24,7 @@ import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.L
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginCommandAdmission
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfiguration
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfigurationCodec
-import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginContract
+import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginDeviceState
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginDirectLaunchTracker
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginLaunchFailureStore
@@ -56,12 +56,12 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
     @Inject @Dispatcher(IO) internal lateinit var ioDispatcher: CoroutineDispatcher
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != LocalePluginContract.ACTION_FIRE_SETTING) return
+        if (intent.action != LocalePluginProtocol.ACTION_FIRE_SETTING) return
         val pendingResult = goAsync()
         // Enter the shared admission queue on the broadcast thread, before any async verification.
         CoroutineScope(mainDispatcher).launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                handleFire(context, LocalePluginContract.readConfigurationJson(intent))
+                handleFire(context, LocalePluginProtocol.readConfigurationJson(intent))
             } finally {
                 pendingResult.finish()
             }

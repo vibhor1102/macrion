@@ -6,12 +6,14 @@
  * the Free Software Foundation, either version 3 of the License, or
  * (at your option) any later version.
  */
-package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain
+package io.github.vibhor1102.macrion.core.common.actions.external
 
 import android.content.Intent
+import android.os.BadParcelableException
 import android.os.Bundle
 
-internal object LocalePluginContract {
+/** The Android intent envelope shared by Locale and Tasker settings and conditions. */
+object LocalePluginProtocol {
     const val ACTION_EDIT_SETTING = "com.twofortyfouram.locale.intent.action.EDIT_SETTING"
     const val ACTION_EDIT_CONDITION = "com.twofortyfouram.locale.intent.action.EDIT_CONDITION"
     const val ACTION_FIRE_SETTING = "com.twofortyfouram.locale.intent.action.FIRE_SETTING"
@@ -25,8 +27,21 @@ internal object LocalePluginContract {
     const val EXTRA_VARIABLES_BUNDLE = "net.dinglisch.android.tasker.extras.VARIABLES"
     const val EXTRA_CONDITION_RESULT_RECEIVER = "net.dinglisch.android.tasker.EXTRA_RESULT_RECEIVER"
 
+    const val RESULT_CONDITION_SATISFIED = 16
+    const val RESULT_CONDITION_UNSATISFIED = 17
+    const val RESULT_CONDITION_UNKNOWN = 18
+
     fun readConfigurationJson(intent: Intent?): String? =
-        intent?.getBundleExtra(EXTRA_BUNDLE)?.getString(EXTRA_STRING_JSON)
+        readBundledString(intent, EXTRA_BUNDLE, EXTRA_STRING_JSON)
+
+    internal fun readBundledString(intent: Intent?, bundleKey: String, stringKey: String): String? =
+        try {
+            intent?.getBundleExtra(bundleKey)?.getString(stringKey)
+        } catch (_: BadParcelableException) {
+            null
+        } catch (_: ClassCastException) {
+            null
+        }
 
     fun createResult(configurationJson: String, blurb: String): Intent =
         Intent()
