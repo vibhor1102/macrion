@@ -77,16 +77,28 @@ internal class ImageReaderProxy @Inject constructor(
             return null
         }
 
+        var unclaimedScreenshot: Bitmap? = null
         try {
-            return reader.acquireLatestImage()
-                ?.use { image -> image.toBitmap(reuseRecorderBitmap).also { lastFrame = it } }
-                ?: lastFrame
-        } catch (uoEx: UnsupportedOperationException) {
-            Log.e(TAG, "Unsupported screen format", uoEx)
+            val frame = reader.acquireLatestImage()?.use { image ->
+                image.toBitmap(reuseRecorderBitmap).also {
+                    if (!reuseRecorderBitmap) unclaimedScreenshot = it
+                }
+            } ?: return lastFrame
+
+            // A frame is usable only after its Image has been closed successfully.
+            lastFrame = frame
+            unclaimedScreenshot = null
+            return frame
+        } catch (error: UnsupportedOperationException) {
+            lastFrame = null
+            Log.e(TAG, "Unsupported screen format", error)
             return null
-        } catch (rtEx: RuntimeException) {
-            Log.e(TAG, "Failed to lock image buffer", rtEx)
-            throw ScreenCaptureException(rtEx)
+        } catch (error: RuntimeException) {
+            lastFrame = null
+            Log.e(TAG, "Failed to lock image buffer", error)
+            throw ScreenCaptureException(error)
+        } finally {
+            unclaimedScreenshot?.recycle()
         }
     }
 
@@ -103,20 +115,35 @@ internal class ImageReaderProxy @Inject constructor(
 
         val bitmap = if (reuseRecorderBitmap) bitmapRepository.getDisplayRecorderBitmap(width, height)
             else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        require(bitmap.width == width && bitmap.height == height)
+        try {
+            require(bitmap.width == width && bitmap.height == height)
+            copyFramePixels(bitmap, pixels, rowBytes, rowStride, pixelStride)
+            return bitmap
+        } catch (error: Throwable) {
+            if (!reuseRecorderBitmap) bitmap.recycle()
+            throw error
+        }
+    }
+
+    private fun copyFramePixels(
+        bitmap: Bitmap,
+        pixels: ByteBuffer,
+        rowBytes: Long,
+        rowStride: Int,
+        pixelStride: Int,
+    ) {
         if (pixelStride == BYTES_PER_PIXEL && rowStride.toLong() == rowBytes) {
             try {
                 bitmap.copyPixelsFromBuffer(pixels.duplicate())
-                return bitmap
+                return
             } catch (error: RuntimeException) {
                 Log.w(TAG, "Failed to copy a packed screen frame. Using row copies.", error)
             }
         }
 
-        val row = copyImageRow?.takeIf { it.size == width }
-            ?: IntArray(width).also { copyImageRow = it }
+        val row = copyImageRow?.takeIf { it.size == bitmap.width }
+            ?: IntArray(bitmap.width).also { copyImageRow = it }
         copyRgbaRows(pixels, rowStride, pixelStride, row, bitmap)
-        return bitmap
     }
 
     private fun copyRgbaRows(pixels: ByteBuffer, rowStride: Int, pixelStride: Int, row: IntArray, bitmap: Bitmap) {

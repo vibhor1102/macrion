@@ -38,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 import org.mockito.Mock
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
@@ -230,6 +231,23 @@ class ImageReaderProxyTests {
         imageReaderProxy.resize(SIZE)
 
         assertNull(imageReaderProxy.getLastFrame())
+    }
+
+    @Test
+    fun failureToCloseAnImageInvalidatesTheCachedFrame() {
+        setupImageMock(mockImage, 1, 1)
+        val incomplete = mock(Image::class.java)
+        setupImageMock(incomplete, 1, 1)
+        doThrow(UnsupportedOperationException("Unable to release image")).`when`(incomplete).close()
+        val output = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        mockWhen(mockBitmapRepository.getDisplayRecorderBitmap(1, 1)).thenReturn(output)
+        mockWhen(mockImageReader.acquireLatestImage()).thenReturn(mockImage, incomplete, null, mockImage)
+        imageReaderProxy.resize(Point(1, 1))
+
+        assertEquals(output, imageReaderProxy.getLastFrame())
+        assertNull(imageReaderProxy.getLastFrame())
+        assertNull(imageReaderProxy.getLastFrame())
+        assertEquals(output, imageReaderProxy.getLastFrame())
     }
 
     @Test
