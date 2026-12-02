@@ -35,17 +35,23 @@ import org.robolectric.annotation.Config
 class GestureFailurePauseTest {
     private lateinit var service: AccessibilityService
     private lateinit var executor: AndroidActionExecutorImpl
+    private lateinit var notifications: NotificationRequestExecutor
+    private lateinit var sound: SoundExecutor
+    private lateinit var screenshots: ScreenshotExecutor
     private var pauseCount = 0
 
     @Before fun setup() {
         Dispatchers.setMain(StandardTestDispatcher())
         service = mock(AccessibilityService::class.java)
+        notifications = mock(NotificationRequestExecutor::class.java)
+        sound = mock(SoundExecutor::class.java)
+        screenshots = mock(ScreenshotExecutor::class.java)
         executor = AndroidActionExecutorImpl(
             GestureExecutor(GestureInteractionGuard()),
-            mock(NotificationRequestExecutor::class.java),
+            notifications,
             mock(TextExecutor::class.java),
-            mock(SoundExecutor::class.java),
-            mock(ScreenshotExecutor::class.java),
+            sound,
+            screenshots,
         )
         executor.init(service) { pauseCount++ }
     }
@@ -89,6 +95,43 @@ class GestureFailurePauseTest {
 
         assertEquals(0, pauseCount)
         verify(service, never()).dispatchGesture(any(), any(), any())
+    }
+
+    @Test fun replacingTheConnectionDoesNotPauseItForThePreviousGesture() = runTest {
+        `when`(service.dispatchGesture(any(), any(), any())).thenReturn(true)
+        val previousGesture = launch { executor.dispatchGesture(gesture()) }
+        runCurrent()
+
+        val replacement = mock(AccessibilityService::class.java)
+        executor.init(replacement) { pauseCount++ }
+        runCurrent()
+
+        assertTrue(previousGesture.isCancelled)
+        assertEquals(0, pauseCount)
+    }
+
+    @Test fun resettingTheScenarioPreventsThePreviousGestureFromRetrying() = runTest {
+        val previousGesture = launch { executor.dispatchGesture(gesture()) }
+        runCurrent()
+        executor.resetState()
+
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertTrue(previousGesture.isCancelled)
+        assertEquals(0, pauseCount)
+        verify(service, times(1)).dispatchGesture(any(), any(), any())
+    }
+
+    @Test fun clearingTheConnectionContinuesAfterNotificationCleanupFails() {
+        doThrow(SecurityException("Notifications unavailable")).`when`(notifications).clear()
+
+        executor.clear()
+        executor.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+
+        verify(sound).stopSound()
+        verify(screenshots).resetState()
+        verify(service, never()).performGlobalAction(anyInt())
     }
 
     private fun gesture(): GestureDescription = GestureDescription.Builder()

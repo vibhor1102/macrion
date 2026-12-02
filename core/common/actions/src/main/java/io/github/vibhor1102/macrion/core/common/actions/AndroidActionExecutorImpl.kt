@@ -55,43 +55,52 @@ internal class AndroidActionExecutorImpl @Inject constructor(
     private val screenshotExecutor: ScreenshotExecutor,
 ) : AndroidActionExecutor {
 
-    /** Keep the service in a week reference to avoid potential leak. */
-    private var accessibilityServiceRef: WeakReference<AccessibilityService>? = null
+    private data class Connection(
+        val service: WeakReference<AccessibilityService>,
+        val onGestureFailure: (AccessibilityService) -> Unit,
+    )
+
+    @Volatile private var connection: Connection? = null
     @Volatile private var intentFailureReported = false
-    private var onGestureFailure: ((AccessibilityService) -> Unit)? = null
+
     private val accessibilityService: AccessibilityService?
-        get() {
-            val ref = accessibilityServiceRef ?: let {
-                Log.w(TAG, "Can't get accessibility service, init has not been called")
-                return null
-            }
-            return ref.get() ?: let {
-                Log.w(TAG, "Can't get accessibility service, it has been destroyed")
-                null
-            }
+        get() = serviceFor(connection)
+
+    private fun serviceFor(owner: Connection?): AccessibilityService? =
+        owner?.service?.get() ?: run {
+            Log.w(TAG, "Accessibility service is unavailable")
+            null
         }
 
     override fun init(service: AccessibilityService, onGestureFailure: (AccessibilityService) -> Unit) {
+        connection = null
         gestureExecutor.resetConnection()
-        accessibilityServiceRef = WeakReference(service)
-        this.onGestureFailure = onGestureFailure
         notificationRequestExecutor.init(service)
+        connection = Connection(WeakReference(service), onGestureFailure)
     }
 
     override fun resetState() {
+        // An old gesture can still return while Android is keeping the same accessibility service.
+        connection = connection?.copy()
         intentFailureReported = false
-        gestureExecutor.clear()
-        notificationRequestExecutor.clear()
-        soundExecutor.stopSound()
-        screenshotExecutor.resetState()
+        cleanup("reset gesture counters", gestureExecutor::clear)
+        cleanup("clear action notifications", notificationRequestExecutor::clear)
+        cleanup("stop action audio", soundExecutor::stopSound)
+        cleanup("reset screenshot capture", screenshotExecutor::resetState)
     }
 
     override fun clear() {
-        gestureExecutor.resetConnection()
+        connection = null
+        cleanup("reset the gesture connection", gestureExecutor::resetConnection)
         resetState()
-        soundExecutor.clear()
-        accessibilityServiceRef = null
-        onGestureFailure = null
+    }
+
+    private inline fun cleanup(description: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not $description", error)
+        }
     }
 
     override suspend fun dispatchGesture(gestureDescription: GestureDescription) {
@@ -102,13 +111,17 @@ internal class AndroidActionExecutorImpl @Inject constructor(
         gestureDescription: GestureDescription,
         canDispatch: () -> Boolean,
     ): Boolean = withContext(Dispatchers.Main.immediate) {
-        val service = accessibilityService
-        val result = service?.let { gestureExecutor.dispatchGesture(it, gestureDescription, canDispatch) }
+        val owner = connection
+        val service = serviceFor(owner)
+        val result = service?.let {
+            gestureExecutor.dispatchGesture(it, gestureDescription) { connection === owner && canDispatch() }
+        }
         currentCoroutineContext().ensureActive()
+        if (connection !== owner) throw CancellationException("Gesture belongs to a previous scenario or connection")
         if (result == GestureDispatchResult.SKIPPED) Log.d(TAG, "Skipped gesture after capture changed")
         if (result != GestureDispatchResult.COMPLETED && result != GestureDispatchResult.SKIPPED) {
             Log.w(TAG, "Pausing execution after unresolved gesture result: $result")
-            if (service != null) onGestureFailure?.invoke(service)
+            if (service != null) owner?.onGestureFailure?.invoke(service)
             // Do not advance to later actions, and do not turn a user Stop into an automatic retry.
             throw CancellationException("Gesture did not complete: $result")
         }

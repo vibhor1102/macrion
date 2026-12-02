@@ -125,8 +125,6 @@ internal class SoundExecutor internal constructor(
         activePlayer = null
         player.release()
     }
-
-    fun clear() = stopSound()
 }
 
 private const val TAG = "SoundExecutor"
