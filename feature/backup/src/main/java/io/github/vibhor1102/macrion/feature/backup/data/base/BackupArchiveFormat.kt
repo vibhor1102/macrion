@@ -23,42 +23,42 @@ internal enum class BackupArchiveEntry(
     NATIVE_SMART(
         BackupArchiveFormat.MACRION_NATIVE,
         BackupEntryKind.SMART_SCENARIO,
-        MACRION_SMART_SCENARIO_BACKUP_MATCH_REGEX.toRegex(),
+        macrionSmartScenarioBackupPath,
     ),
     NATIVE_SIMPLE(
         BackupArchiveFormat.MACRION_NATIVE,
         BackupEntryKind.SIMPLE_SCENARIO,
-        MACRION_DUMB_SCENARIO_BACKUP_MATCH_REGEX.toRegex(),
+        macrionDumbScenarioBackupPath,
     ),
     NATIVE_IMAGE(
         BackupArchiveFormat.MACRION_NATIVE,
         BackupEntryKind.CONDITION_IMAGE,
-        MACRION_CONDITION_BACKUP_MATCH_REGEX.toRegex(),
+        macrionConditionBackupPath,
     ),
     NATIVE_RAW_IMAGE(
         BackupArchiveFormat.MACRION_NATIVE,
         BackupEntryKind.CONDITION_IMAGE,
-        MACRION_RAW_CONDITION_BACKUP_MATCH_REGEX.toRegex(),
+        macrionRawConditionBackupPath,
     ),
     KLICKR_SMART(
         BackupArchiveFormat.KLICKR_COMPATIBLE,
         BackupEntryKind.SMART_SCENARIO,
-        SMART_SCENARIO_BACKUP_MATCH_REGEX.toRegex(),
+        smartScenarioBackupPath,
     ),
     KLICKR_SIMPLE(
         BackupArchiveFormat.KLICKR_COMPATIBLE,
         BackupEntryKind.SIMPLE_SCENARIO,
-        DUMB_SCENARIO_BACKUP_MATCH_REGEX.toRegex(),
+        dumbScenarioBackupPath,
     ),
     KLICKR_IMAGE(
         BackupArchiveFormat.KLICKR_COMPATIBLE,
         BackupEntryKind.CONDITION_IMAGE,
-        CONDITION_BACKUP_MATCH_REGEX.toRegex(),
+        conditionBackupPath,
     ),
     KLICKR_RAW_IMAGE(
         BackupArchiveFormat.KLICKR_COMPATIBLE,
         BackupEntryKind.CONDITION_IMAGE,
-        LEGACY_CONDITION_BACKUP_MATCH_REGEX.toRegex(),
+        legacyConditionBackupPath,
     ),
     ;
 

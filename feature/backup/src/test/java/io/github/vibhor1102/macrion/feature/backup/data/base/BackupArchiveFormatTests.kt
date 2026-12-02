@@ -25,6 +25,10 @@ class BackupArchiveFormatTests {
     @Test
     fun unrelatedEntriesAreIgnored() {
         assertNull(BackupArchiveEntry.recognize("notes.txt"))
+        assertNull(BackupArchiveEntry.recognize("12/12xjson"))
+        assertNull(BackupArchiveEntry.recognize("dumb-56/56.macrionxjson"))
+        assertNull(BackupArchiveEntry.recognize("12/Condition_-34xpng"))
+        assertNull(BackupArchiveEntry.recognize("12/Condition_-34.macrionxpng"))
     }
 
     @Test(expected = MalformedBackupArchiveException::class)

@@ -61,7 +61,7 @@ internal fun detectArchiveFormat(
 
                 val entry = BackupArchiveEntry.recognize(name)
                 archiveFormat = mergeDetectedFormat(archiveFormat, entry?.format)
-                val json = if (entry != null && name.endsWith(".json")) {
+                val json = if (entry != null && entry.kind != BackupEntryKind.CONDITION_IMAGE) {
                     zipStream.checkingCancellation(context).readBackupJson()
                 } else null
 
