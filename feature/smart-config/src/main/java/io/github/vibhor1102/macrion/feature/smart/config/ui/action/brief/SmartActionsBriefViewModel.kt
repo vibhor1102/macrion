@@ -20,7 +20,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 import android.content.Context
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 import androidx.core.graphics.toPoint
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +29,7 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.bri
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.ItemBrief
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleKind
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.editSwipe
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
@@ -324,24 +324,8 @@ class SmartActionsBriefViewModel @Inject constructor(
                         action.position != move.handle.position.toPoint()
                     ) null else action.copy(position = move.newPosition.toPoint())
                 }
-                is Swipe -> {
-                    val index = move.handle.nodeIndex ?: return null
-                    val lastIndex = action.path?.nodes?.lastIndex ?: 1
-                    if (index !in 0..lastIndex) return null
-                    val old = action.path?.nodes?.get(index)?.position
-                        ?: when (index) {
-                            0 -> action.from?.let(::SwipePoint)
-                            1 -> action.to?.let(::SwipePoint)
-                            else -> null
-                        }
-                    if (old != SwipePoint(move.handle.position)) return null
-                    val path = action.path?.moveNode(index, SwipePoint(move.newPosition))
-                    if (path != null && !path.isValid()) return null
-                    action.copy(
-                        from = if (index == 0) move.newPosition.toPoint() else action.from,
-                        to = if (index == lastIndex) move.newPosition.toPoint() else action.to,
-                        path = path,
-                    )
+                is Swipe -> move.editSwipe(action.from, action.to, action.path)?.let {
+                    action.copy(from = it.from, to = it.to, path = it.path)
                 }
                 else -> null
             }

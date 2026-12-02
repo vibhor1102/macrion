@@ -26,6 +26,7 @@ import org.robolectric.annotation.Config
 class DumbScenarioBriefPlaybackTest {
     private val action = DumbAction.DumbPause(Identifier(databaseId = 2), Identifier(databaseId = 1), "Pause", pauseDurationMs = 100)
     private lateinit var draft: MutableStateFlow<DumbScenario?>
+    private lateinit var draftIdentity: DumbEditionRepository.Draft
     private lateinit var engine: DumbEngine
     private lateinit var viewModel: DumbScenarioBriefViewModel
     private lateinit var store: ViewModelStore
@@ -36,8 +37,10 @@ class DumbScenarioBriefPlaybackTest {
         engine = mock { on { isRunning } doReturn MutableStateFlow(false) }
         val scenario = DumbScenario(Identifier(databaseId = 1), "Test", listOf(action), 1, false, 1, true, false)
         draft = MutableStateFlow(scenario)
+        draftIdentity = DumbEditionRepository.Draft()
         val edition = mock<DumbEditionRepository> {
             on { editedDumbScenario } doReturn draft
+            on { currentDraft } doAnswer { draftIdentity }
         }
         viewModel = DumbScenarioBriefViewModel(mock<Context>(), dispatcher, edition, engine)
         store = ViewModelStore().apply { put("test", viewModel) }
@@ -109,5 +112,16 @@ class DumbScenarioBriefPlaybackTest {
         assertTrue(completed)
         verify(engine, never()).tryDumbAction(any(), any())
         assertFalse(viewModel.playAction(action) { error("Rejected requests have no completion callback") })
+    }
+
+    @Test fun reopeningTheSameScenarioBeforeTryDoesNotDispatch() = runTest {
+        var completed = false
+        assertTrue(viewModel.playAction(action) { completed = true })
+
+        draftIdentity = DumbEditionRepository.Draft()
+        advanceTimeBy(501)
+
+        assertTrue(completed)
+        verify(engine, never()).tryDumbAction(any(), any())
     }
 }

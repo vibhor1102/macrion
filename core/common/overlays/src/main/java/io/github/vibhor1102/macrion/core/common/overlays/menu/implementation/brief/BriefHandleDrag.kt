@@ -1,6 +1,9 @@
 package io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief
 
+import android.graphics.Point
 import android.graphics.PointF
+import androidx.core.graphics.toPoint
+import io.github.vibhor1102.macrion.core.base.gesture.SwipePath
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
@@ -32,6 +35,30 @@ data class BriefHandleMove(
     val handle: BriefHandle,
     val newPosition: PointF,
 )
+
+data class SwipeHandleEdit(val from: Point?, val to: Point?, val path: SwipePath?)
+
+/** Apply a swipe drag only if its original anchor still matches the action being edited. */
+fun BriefHandleMove.editSwipe(from: Point?, to: Point?, path: SwipePath?): SwipeHandleEdit? {
+    val index = handle.nodeIndex ?: return null
+    val lastIndex = path?.nodes?.lastIndex ?: 1
+    if (index !in 0..lastIndex || !newPosition.x.isFinite() || !newPosition.y.isFinite()) return null
+
+    val currentPosition = path?.nodes?.get(index)?.position ?: when (index) {
+        0 -> from?.let(::SwipePoint)
+        1 -> to?.let(::SwipePoint)
+        else -> null
+    }
+    if (currentPosition != SwipePoint(handle.position)) return null
+    val movedPath = path?.moveNode(index, SwipePoint(newPosition))
+    if (movedPath != null && !movedPath.isValid()) return null
+
+    return SwipeHandleEdit(
+        from = if (index == 0) newPosition.toPoint() else from,
+        to = if (index == lastIndex) newPosition.toPoint() else to,
+        path = movedPath,
+    )
+}
 
 internal fun BriefActionPreview.beginHandleMove(focusedActionId: Identifier?, handle: BriefHandle): BriefHandleMove? {
     val target = actionId?.takeIf { it == focusedActionId } ?: return null

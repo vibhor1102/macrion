@@ -1,5 +1,6 @@
 package io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief
 
+import android.graphics.Point
 import android.graphics.PointF
 import io.github.vibhor1102.macrion.core.base.gesture.SwipeNode
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePath
@@ -88,5 +89,27 @@ class BriefHandleDragTest {
         val moved = swipe.withFocusedHandleMoved(handle, PointF(110f, 110f)) as SwipeDescription
         assertEquals(SwipePoint(90f, 90f), moved.path?.nodes?.get(1)?.position)
         assertEquals(SwipePoint(110f, 110f), moved.path?.end)
+    }
+
+    @Test fun legacySwipeEndpointMovesOnlyWhenTheOriginalCoordinatesMatch() {
+        val from = Point(40, 40)
+        val to = Point(90, 90)
+        val description = SwipeDescription(from = PointF(40f, 40f), to = PointF(90f, 90f))
+        val handle = checkNotNull(description.findFocusedHandle(PointF(90f, 90f), 32f))
+        val move = BriefHandleMove(Identifier(databaseId = 1), null, handle, PointF(130f, 120f))
+
+        assertEquals(SwipeHandleEdit(from, Point(130, 120), null), move.editSwipe(from, to, null))
+        assertNull(move.editSwipe(from, Point(110, 110), null))
+    }
+
+    @Test fun swipeDragCannotCommitACollapsedPath() {
+        val from = Point(40, 40)
+        val to = Point(90, 90)
+        val path = SwipePath.line(SwipePoint(from), SwipePoint(to))
+        val description = SwipeDescription(from = PointF(40f, 40f), to = PointF(90f, 90f), path = path)
+        val handle = checkNotNull(description.findFocusedHandle(PointF(90f, 90f), 32f))
+        val move = BriefHandleMove(Identifier(databaseId = 1), null, handle, PointF(40f, 40f))
+
+        assertNull(move.editSwipe(from, to, path))
     }
 }
