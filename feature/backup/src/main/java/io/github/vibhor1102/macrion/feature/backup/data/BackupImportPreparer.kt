@@ -59,15 +59,16 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                         }
                     }
                 }
+                val referencedImages = mutableSetOf<String>()
                 val reviewedScenarios = scenarios.mapValues { (_, scenario) ->
                     coroutineContext.ensureActive()
                     // Old archives can share a basename across scenario folders. Absence is final,
                     // while restore still compares colliding copies before choosing a shared file.
                     val missing = scenario.conditionImageNames - archivedImages
                     missing.forEach { path -> issues += ImportIssue(scenario.name, "", ImportIssueKind.REFERENCE, path) }
-                    scenario.file.takeIf { missing.isEmpty() }
+                    scenario.file?.takeIf { missing.isEmpty() }?.also { referencedImages += scenario.conditionImageNames }
                 }
-                BackupImportPlan(directory, snapshot, format, reviewedScenarios, issues)
+                BackupImportPlan(directory, snapshot, format, reviewedScenarios, referencedImages, issues)
             }
         } catch (error: Throwable) {
             withContext(NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }

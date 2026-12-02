@@ -162,11 +162,29 @@ class BackupImportPreparationTests {
                 MACRION_MANIFEST_FILE_NAME to nativeManifest(),
                 "1/1.macrion.json" to nativeSmartJson("Condition_17.macrion"),
                 "2/Condition_17.macrion" to "shared raw image",
+                "3/Condition_18.macrion" to "unreferenced raw image",
             )
 
             BackupImportPreparer(directory, context.contentResolver).prepare(Uri.fromFile(archive)).use { plan ->
                 assertFalse(plan.issues.toString(), plan.requiresReview)
                 assertEquals(1, plan.recoverableCount)
+                val appFiles = directory.resolve("files").apply { mkdir() }
+                val restorer = BackupArchiveRestorer(appFiles, ConditionImageWrites()) {}
+                restorer.restore(
+                    plan, Point(1080, 1920),
+                    BackupProgress(
+                        onProgressChanged = { _, _ -> },
+                        onVerification = {
+                            val stage = plan.directory.listFiles().orEmpty().single { it.name.startsWith("restore-") }
+                            assertEquals(setOf("Condition_17"), stage.list().orEmpty().toSet())
+                        },
+                        onError = { fail("Unexpected archive error: $it") },
+                        onCompleted = { _, smartScenarios, _, _, _ ->
+                            assertEquals("Condition_17", smartScenarios.single().events.single().conditions.single().path)
+                            assertEquals("shared raw image", appFiles.resolve("Condition_17").readText())
+                        },
+                    ),
+                )
             }
         } finally {
             directory.deleteRecursively()

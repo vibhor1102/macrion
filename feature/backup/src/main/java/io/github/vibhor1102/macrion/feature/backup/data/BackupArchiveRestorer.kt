@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.smart.SmartBackupDataSou
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveEntry
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupEntryKind
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
+import io.github.vibhor1102.macrion.feature.backup.data.base.conditionImageName
 
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.feature.backup.data.ext.checkingCancellation
@@ -84,7 +85,9 @@ internal class BackupArchiveRestorer(
                         when (entry.kind) {
                             BackupEntryKind.MANIFEST -> Unit
                             BackupEntryKind.CONDITION_IMAGE -> {
-                                importSmartDataSource.stageConditionImage(zipStream, name, entry.format, coroutineContext)
+                                if (name.conditionImageName(entry.format) in prepared.conditionImageNames) {
+                                    importSmartDataSource.stageConditionImage(zipStream, name, entry.format, coroutineContext)
+                                }
                             }
                             BackupEntryKind.SIMPLE_SCENARIO, BackupEntryKind.SMART_SCENARIO -> {
                                 val normalized = prepared.scenarios[name] ?: continue

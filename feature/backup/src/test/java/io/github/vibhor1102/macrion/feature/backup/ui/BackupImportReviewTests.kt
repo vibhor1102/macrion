@@ -150,6 +150,7 @@ class BackupImportReviewTests {
         val source = directory.resolve("source.zip").apply { writeText("private snapshot") }
         return BackupImportPlan(directory, source, BackupArchiveFormat.KLICKR_COMPATIBLE,
             mapOf("1/1.json" to directory.resolve("scenario.json").apply { writeText("{}") }),
+            emptySet(),
             if (warning) listOf(ImportIssue("Scenario", "", ImportIssueKind.VERSION, "999")) else emptyList())
     }
 }

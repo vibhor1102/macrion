@@ -21,6 +21,7 @@ internal data class BackupImportPlan(
     val source: File,
     val format: BackupArchiveFormat,
     val scenarios: Map<String, File?>,
+    val conditionImageNames: Set<String>,
     val issues: List<ImportIssue>,
 ) : Closeable {
     val recoverableCount: Int get() = scenarios.values.count { it != null }
