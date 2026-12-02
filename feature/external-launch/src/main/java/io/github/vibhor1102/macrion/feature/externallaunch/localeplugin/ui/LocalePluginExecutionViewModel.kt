@@ -10,21 +10,22 @@ package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.ui
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
+import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginActionExecutor
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfigurationCodec
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.ResolvedLocalePluginAction
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.launch
-import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import javax.inject.Inject
 
 @HiltViewModel
 internal class LocalePluginExecutionViewModel @Inject constructor(
@@ -36,19 +37,30 @@ internal class LocalePluginExecutionViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
-    fun resolve(configurationJson: String?, onResult: (ResolvedLocalePluginAction?) -> Unit) {
-        val configuration = codec.decode(configurationJson)
-        if (configuration == null) {
-            onResult(null)
-            return
+    private val pendingProjection = PendingProjectionGrant<Unit>()
+    val projectionGrant = pendingProjection.grant
+    var resolvedAction: ResolvedLocalePluginAction? = null
+        private set
+    var smartLaunchJob: Job? = null
+        private set
+
+    suspend fun resolve(configurationJson: String?): ResolvedLocalePluginAction? {
+        val configuration = codec.decode(configurationJson) ?: return null
+        return try {
+            executor.resolve(configuration).also { resolvedAction = it }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not resolve the Tasker launch", error)
+            null
         }
-        viewModelScope.launch { onResult(executor.resolve(configuration)) }
     }
 
     fun requestPermissions(
         activity: Context,
         onAllGranted: () -> Unit,
         onMandatoryDenied: () -> Unit,
+        resumeExisting: Boolean,
     ) {
         permissionController.startPermissionsUiFlow(
             activity = activity,
@@ -61,18 +73,25 @@ internal class LocalePluginExecutionViewModel @Inject constructor(
             ),
             onAllGranted = onAllGranted,
             onMandatoryDenied = onMandatoryDenied,
+            resumeExisting = resumeExisting,
         )
     }
 
     fun launchDumb(action: ResolvedLocalePluginAction.LaunchDumb) = executor.launchDumb(action)
 
-    fun launchSmart(
-        resultCode: Int,
-        data: Intent,
+    fun storeProjectionGrant(resultCode: Int, data: Intent) {
+        pendingProjection.record(Unit, resultCode, data)
+    }
+
+    fun launchGrantedSmartScenario(
+        grant: PendingProjectionGrant.Grant<Unit>,
         action: ResolvedLocalePluginAction.LaunchSmart,
-        autoRun: Boolean = false,
-    ): Job? =
-        executor.launchSmart(resultCode, data, action, autoRun = autoRun)
+        autoRun: () -> Boolean,
+    ): Boolean {
+        if (!pendingProjection.consume(grant)) return false
+        smartLaunchJob = executor.launchSmart(grant.resultCode, grant.data, action, autoRun = autoRun())
+        return true
+    }
 
     fun executeStop() = executor.executeStop()
 
@@ -80,3 +99,5 @@ internal class LocalePluginExecutionViewModel @Inject constructor(
 
     fun isEntireScreenCaptureForced(): Boolean = settingsRepository.isEntireScreenCaptureForced()
 }
+
+private const val TAG = "LocalePluginExecution"

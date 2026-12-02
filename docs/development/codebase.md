@@ -40,6 +40,8 @@ The tutorial games share one Activity lifecycle host for toolbar visibility, men
 
 The Tasker launch receiver gives each request an ID. The execution Activity can recover a pending ID from preferences after a process restart. Once the process tracks a launch or handles Stop, it rejects recovery of older IDs. A timeout can replace only its own pending launch with a fallback notification. [Tasker launch tracker](../../feature/external-launch/src/main/java/io/github/vibhor1102/macrion/feature/externallaunch/localeplugin/domain/LocalePluginDirectLaunchTracker.kt)
 
+The Tasker execution Activity cancels scenario lookup when it closes. After rotation, the new Activity reconnects to the open permission prompt. Its retained view model dispatches screen-sharing consent once and holds the service startup job until the Activity can finish. [Tasker execution Activity](../../feature/external-launch/src/main/java/io/github/vibhor1102/macrion/feature/externallaunch/localeplugin/ui/LocalePluginExecutionActivity.kt)
+
 A Smart scenario switch keeps the existing screen projection. The switch and playback share a transition lock. A switch remembers its service session before waiting for that lock and checks the session again after loading the target from Room. [Smart scenario switcher](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/localservice/SmartScenarioSwitcher.kt)
 
 ## Overlays and editors

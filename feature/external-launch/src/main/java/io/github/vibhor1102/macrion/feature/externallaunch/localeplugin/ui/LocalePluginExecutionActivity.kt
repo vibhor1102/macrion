@@ -10,12 +10,14 @@ package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.ui
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.vibhor1102.macrion.core.common.permissions.PermissionUiState
 import io.github.vibhor1102.macrion.core.common.permissions.ui.PermissionsHost
 import io.github.vibhor1102.macrion.core.display.recorder.MediaProjectionRequest
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -25,6 +27,8 @@ import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.L
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.ResolvedLocalePluginAction
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.notification.LocalePluginNotificationController
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -32,6 +36,8 @@ import javax.inject.Inject
 class LocalePluginExecutionActivity : ComponentActivity() {
 
     companion object {
+        private const val STATE_PROJECTION_REQUESTED = "taskerProjectionRequested"
+
         private const val EXTRA_CONFIGURATION_JSON =
             "io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.CONFIGURATION_JSON"
         private const val EXTRA_REQUEST_ID =
@@ -65,27 +71,45 @@ class LocalePluginExecutionActivity : ComponentActivity() {
     @Inject internal lateinit var launchFailureStore: LocalePluginLaunchFailureStore
     private val viewModel: LocalePluginExecutionViewModel by viewModels()
     private val mediaProjectionRequest = MediaProjectionRequest()
-    private var smartAction: ResolvedLocalePluginAction.LaunchSmart? = null
     private var configurationJson: String? = null
     private var requestId: String? = null
     private var launchedFromFallback = false
+    private var projectionRequested = false
+    private var isRecreated = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isRecreated = savedInstanceState != null
+        projectionRequested = savedInstanceState?.getBoolean(STATE_PROJECTION_REQUESTED) == true
+        configurationJson = intent.getStringExtra(EXTRA_CONFIGURATION_JSON)
+        requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+        launchedFromFallback = intent.getBooleanExtra(EXTRA_FROM_FALLBACK, false)
         setContent {
             MacrionTheme {
                 PermissionsHost(viewModel.permissionController)
             }
         }
         mediaProjectionRequest.registerForActivityResult(this)
-        handleLaunchIntent(intent)
+        if (projectionRequested && viewModel.projectionGrant.value == null && viewModel.smartLaunchJob == null) {
+            bindProjectionResult(launchRequest = false)
+        }
+        // Rebind before ActivityResult can deliver an in-flight permission response to the old callbacks.
+        val permissionAction = viewModel.resolvedAction
+        if (isRecreated && permissionAction != null && isCurrentRequest() &&
+            viewModel.permissionController.uiState.value != PermissionUiState.Idle
+        ) {
+            handleResolvedAction(permissionAction)
+        } else {
+            handleLaunchIntent()
+        }
     }
 
-    private fun handleLaunchIntent(launchIntent: Intent) {
-        configurationJson = launchIntent.getStringExtra(EXTRA_CONFIGURATION_JSON)
-        requestId = launchIntent.getStringExtra(EXTRA_REQUEST_ID)
-        launchedFromFallback = launchIntent.getBooleanExtra(EXTRA_FROM_FALLBACK, false)
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_PROJECTION_REQUESTED, projectionRequested)
+        super.onSaveInstanceState(outState)
+    }
 
+    private fun handleLaunchIntent() {
         lifecycleScope.launch {
             val accepted = requestId?.let { claimLaunch(it) } ?: true
             if (!accepted) {
@@ -99,7 +123,13 @@ class LocalePluginExecutionActivity : ComponentActivity() {
                 launchFailureStore.consumeFallbackPending(id)
                 if (!launchedFromFallback) launchFailureStore.clearDirectLaunchFailure(id)
             }
-            viewModel.resolve(configurationJson, ::handleResolvedAction)
+            val startedLaunch = viewModel.smartLaunchJob
+            if (startedLaunch != null) {
+                startedLaunch.join()
+                close()
+            } else {
+                handleResolvedAction(viewModel.resolve(configurationJson))
+            }
         }
     }
 
@@ -137,40 +167,62 @@ class LocalePluginExecutionActivity : ComponentActivity() {
                     close()
                 }
             }
-            is ResolvedLocalePluginAction.LaunchSmart -> {
-                smartAction = action
-                requestPermissions {
-                    val currentRequestId = requestId
-                    if (!launchedFromFallback && currentRequestId != null) {
-                        directLaunchTracker.markAwaitingProjection(currentRequestId)
-                    }
-                    mediaProjectionRequest.showMediaProjectionWarning(
-                        context = this,
-                        forceEntireScreen = viewModel.isEntireScreenCaptureForced(),
-                        onSuccess = success@{ resultCode, data ->
-                            val autoRun = currentRequestId?.let { directLaunchTracker.consumeAutoRun(it) } ?: false
-                            directLaunchTracker.clearAwaitingProjection(currentRequestId)
-                            if (!isCurrentRequest()) {
-                                close()
-                                return@success
-                            }
-                            lifecycleScope.launch {
-                                // Keep the consent initiator visible until the service is promoted.
-                                viewModel.launchSmart(resultCode, data, action, autoRun = autoRun)?.join()
-                                close()
-                            }
-                        },
-                        onFailure = {
-                            directLaunchTracker.clearAwaitingProjection(currentRequestId)
-                            currentRequestId?.let { directLaunchTracker.consumeAutoRun(it) }
-                            close()
-                        },
-                        onError = ::handleProjectionLaunchError,
-                    )
+            is ResolvedLocalePluginAction.LaunchSmart -> handleSmartAction(action)
+        }
+    }
+
+    private fun handleSmartAction(action: ResolvedLocalePluginAction.LaunchSmart) {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val startedLaunch = viewModel.smartLaunchJob
+                if (startedLaunch != null) {
+                    startedLaunch.join()
+                    close()
+                    return@repeatOnLifecycle
+                }
+
+                val grant = viewModel.projectionGrant.filterNotNull().first()
+                if (!isCurrentRequest()) {
+                    close()
+                    return@repeatOnLifecycle
+                }
+                if (viewModel.launchGrantedSmartScenario(grant, action, ::consumeAutoRun)) {
+                    // Keep the consent initiator visible until the service is promoted.
+                    viewModel.smartLaunchJob?.join()
+                    close()
                 }
             }
         }
+
+        if (projectionRequested || viewModel.projectionGrant.value != null) return
+        requestPermissions {
+            val id = requestId
+            if (!launchedFromFallback && id != null) directLaunchTracker.markAwaitingProjection(id)
+            bindProjectionResult(launchRequest = true)
+        }
     }
+
+    private fun bindProjectionResult(launchRequest: Boolean) {
+        projectionRequested = true
+        mediaProjectionRequest.showMediaProjectionWarning(
+            context = this,
+            forceEntireScreen = viewModel.isEntireScreenCaptureForced(),
+            onSuccess = viewModel::storeProjectionGrant,
+            onFailure = {
+                projectionRequested = false
+                consumeAutoRun()
+                close()
+            },
+            onError = {
+                projectionRequested = false
+                handleProjectionLaunchError()
+            },
+            launchRequest = launchRequest,
+        )
+    }
+
+    private fun consumeAutoRun(): Boolean =
+        requestId?.let(directLaunchTracker::consumeAutoRun) ?: false
 
     private fun requestPermissions(onGranted: () -> Unit) {
         viewModel.requestPermissions(
@@ -180,6 +232,7 @@ class LocalePluginExecutionActivity : ComponentActivity() {
                 if (isCurrentRequest()) fail(R.string.locale_plugin_error_permissions)
                 else close()
             },
+            resumeExisting = isRecreated,
         )
     }
 
@@ -193,7 +246,7 @@ class LocalePluginExecutionActivity : ComponentActivity() {
         directLaunchTracker.clearAwaitingProjection(id)
         id?.let { directLaunchTracker.consumeAutoRun(it) }
         val configuration = configurationJson
-        val action = smartAction
+        val action = viewModel.resolvedAction as? ResolvedLocalePluginAction.LaunchSmart
         if (!isCurrentRequest()) {
             close()
             return
@@ -225,5 +278,5 @@ class LocalePluginExecutionActivity : ComponentActivity() {
     }
 
     private fun isCurrentRequest(): Boolean =
-        requestId == null || directLaunchTracker.isCurrentExecution(requestId)
+        !isFinishing && !isDestroyed && (requestId == null || directLaunchTracker.isCurrentExecution(requestId))
 }
