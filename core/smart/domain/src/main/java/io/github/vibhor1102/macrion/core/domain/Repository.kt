@@ -116,6 +116,9 @@ internal class Repository @Inject internal constructor(
     override fun getScenarioFlow(scenarioId: Long): Flow<Scenario?> =
         dataSource.getScenarioFlow(scenarioId).map { it?.toDomain() }
 
+    override fun observeScenarioName(scenarioId: Long): Flow<String?> =
+        dataSource.observeScenarioName(scenarioId)
+
     override fun getEventsFlow(scenarioId: Long): Flow<List<Event>> =
         getScreenEventsFlow(scenarioId).combine(getTriggerEventsFlow(scenarioId)) { imgEvts, trigEvts ->
             buildList {

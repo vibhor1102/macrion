@@ -58,6 +58,9 @@ class DumbScenarioDataSource @Inject constructor(
         dumbScenarioDao.getDumbScenariosWithActionFlow(dbId)
             .map { it?.toDomain() }
 
+    fun observeScenarioName(dbId: Long): Flow<String?> =
+        dumbScenarioDao.observeScenarioName(dbId)
+
     fun getAllDumbActionsExcept(scenarioDbId: Long): Flow<List<DumbAction>> =
         dumbScenarioDao.getAllDumbActionsExcept(scenarioDbId)
             .mapList { it.toDomain() }

@@ -57,6 +57,9 @@ interface DumbScenarioDao {
     @Query("SELECT * FROM dumb_scenario_table WHERE id=:dbId")
     fun getDumbScenariosWithActionFlow(dbId: Long): Flow<DumbScenarioWithActions?>
 
+    @Query("SELECT name FROM dumb_scenario_table WHERE id=:dbId")
+    fun observeScenarioName(dbId: Long): Flow<String?>
+
     /** Get copyable actions from other scenarios, including the strokes of multi-touch actions. */
     @Transaction
     @Query("SELECT * FROM dumb_action_table WHERE dumb_scenario_id!=:dumbScenarioId")

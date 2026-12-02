@@ -70,6 +70,9 @@ interface ScenarioDao {
     @Query("SELECT * FROM scenario_table WHERE id=:scenarioId ORDER BY name ASC")
     fun getScenarioFlow(scenarioId: Long): Flow<ScenarioWithEvents?>
 
+    @Query("SELECT name FROM scenario_table WHERE id=:scenarioId")
+    fun observeScenarioName(scenarioId: Long): Flow<String?>
+
     /**
      * Get a complete scenario
      *

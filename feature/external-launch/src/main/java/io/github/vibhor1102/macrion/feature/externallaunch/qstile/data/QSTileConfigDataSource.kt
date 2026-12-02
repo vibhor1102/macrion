@@ -53,7 +53,7 @@ class QsTileConfigDataSource @Inject internal constructor(
         PreferencesDataStore(context, ioDispatcher, PREFERENCES_FILE_NAME)
 
     internal fun getQSTileScenarioInfo(): Flow<QSTileScenarioInfo?> =
-        dataStore.data.map { preferences ->
+        dataStore.dataOrThrow.map { preferences ->
             val scenarioDbId = preferences[KEY_SCENARIO_DATABASE_ID]
             val isSmartScenario = preferences[KEY_IS_SMART_SCENARIO]
 
@@ -62,7 +62,7 @@ class QsTileConfigDataSource @Inject internal constructor(
         }
 
     internal suspend fun putQSTileScenarioInfo(scenarioInfo: QSTileScenarioInfo) =
-        dataStore.edit { preferences ->
+        dataStore.editOrThrow { preferences ->
             preferences[KEY_SCENARIO_DATABASE_ID] = scenarioInfo.id
             preferences[KEY_IS_SMART_SCENARIO] = scenarioInfo.isSmart
         }

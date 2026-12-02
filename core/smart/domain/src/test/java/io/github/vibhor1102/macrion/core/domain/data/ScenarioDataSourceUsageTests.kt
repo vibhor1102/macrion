@@ -21,10 +21,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,7 +34,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Database-backed tests for durable scenario usage accounting. */
+/** Database-backed tests for scenario metadata and usage accounting. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class ScenarioDataSourceUsageTests {
@@ -62,6 +64,12 @@ class ScenarioDataSourceUsageTests {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun scenarioNameIsNullWhenTheScenarioDoesNotExist() = runTest {
+        assertEquals("Usage test", dataSource.observeScenarioName(scenarioId).first())
+        assertNull(dataSource.observeScenarioName(scenarioId + 1).first())
     }
 
     @Test

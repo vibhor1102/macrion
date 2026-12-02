@@ -40,6 +40,9 @@ class DumbRepository @Inject constructor(
     override fun getDumbScenarioFlow(dbId: Long): Flow<DumbScenario?> =
         dumbScenarioDataSource.getDumbScenarioFlow(dbId)
 
+    fun observeScenarioName(dbId: Long): Flow<String?> =
+        dumbScenarioDataSource.observeScenarioName(dbId)
+
     override fun getAllDumbActionsFlowExcept(scenarioDbId: Long): Flow<List<DumbAction>> =
         dumbScenarioDataSource.getAllDumbActionsExcept(scenarioDbId)
 

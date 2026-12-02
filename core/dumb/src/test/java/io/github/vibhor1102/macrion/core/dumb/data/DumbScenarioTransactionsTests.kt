@@ -128,6 +128,21 @@ class DumbScenarioTransactionsTests {
     }
 
     @Test
+    fun scenarioNameCanBeReadAfterRenameAndDeletion() = runTest {
+        dataSource.addDumbScenario(newScenario())
+        val saved = dataSource.getAllDumbScenarios.first().single()
+        val observedName = dataSource.observeScenarioName(saved.id.databaseId)
+
+        assertEquals(saved.name, observedName.first())
+        val renamed = saved.copy(name = "Renamed")
+        dataSource.updateDumbScenario(renamed)
+        assertEquals(renamed.name, observedName.first())
+
+        dataSource.deleteDumbScenario(renamed)
+        assertNull(observedName.first())
+    }
+
+    @Test
     fun concurrentUsageUpdatesCountEveryStart() = runTest {
         dataSource.addDumbScenario(newScenario())
         val saved = dataSource.getAllDumbScenarios.first().single()

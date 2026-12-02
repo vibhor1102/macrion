@@ -7,9 +7,7 @@ import android.service.quicksettings.Tile
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.DumbRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
@@ -20,9 +18,11 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -93,9 +93,7 @@ class QuickSettingsTileSelectionTest {
     @Test
     fun aLoadedSmartScenarioPreventsLaunchingASelectedSimpleScenarioWithTheSameId() = runTest {
         val selected = QSTileScenarioInfo(5, isSmart = false)
-        every { simpleRepository.getDumbScenarioFlow(selected.id) } returns flowOf(mockk<DumbScenario> {
-            every { name } returns "Simple"
-        })
+        every { simpleRepository.observeScenarioName(selected.id) } returns flowOf("Simple")
         selection.value = selected
         val repository = repository()
         runCurrent()
@@ -116,7 +114,7 @@ class QuickSettingsTileSelectionTest {
     fun aLoadedSimpleScenarioPreventsLaunchingASelectedSmartScenario() = runTest {
         val selected = QSTileScenarioInfo(5, isSmart = true)
         val id = Identifier(databaseId = selected.id)
-        every { smartRepository.getScenarioFlow(selected.id) } returns flowOf(Scenario(id, "Smart", 600))
+        every { smartRepository.observeScenarioName(selected.id) } returns flowOf("Smart")
         selection.value = selected
         simpleId.value = 7
         val repository = repository()
@@ -130,6 +128,55 @@ class QuickSettingsTileSelectionTest {
         smartId.value = id
         runCurrent()
         assertEquals(Tile.STATE_ACTIVE, repository.displayInfo.value?.tileState)
+    }
+
+    @Test
+    fun aPreferenceReadFailureClearsTheTileUntilReadingRecovers() = runTest {
+        val selected = QSTileScenarioInfo(5, isSmart = true)
+        var failRead = true
+        val interruptFirstRead = CompletableDeferred<Unit>()
+        every { smartRepository.observeScenarioName(selected.id) } returns flowOf("Smart")
+        every { dataSource.getQSTileScenarioInfo() } returns flow {
+            emit(selected)
+            if (failRead) {
+                interruptFirstRead.await()
+                failRead = false
+                throw IOException("Unable to read selection")
+            }
+        }
+        val repository = repository()
+        runCurrent()
+        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
+        assertEquals(selected, repository.displayInfo.value?.selection)
+
+        interruptFirstRead.complete(Unit)
+        runCurrent()
+        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
+        assertEquals(null, repository.displayInfo.value?.selection)
+
+        advanceTimeBy(5_001)
+        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
+        assertEquals(selected, repository.displayInfo.value?.selection)
+    }
+
+    @Test
+    fun aRenamedOrDeletedScenarioUpdatesTheTile() = runTest {
+        val selected = QSTileScenarioInfo(5, isSmart = false)
+        val names = MutableStateFlow<String?>("Simple")
+        every { simpleRepository.observeScenarioName(selected.id) } returns names
+        selection.value = selected
+        val repository = repository()
+        runCurrent()
+        assertEquals("Simple", repository.displayInfo.value?.tileSubTitle)
+
+        names.value = "Renamed"
+        runCurrent()
+        assertEquals("Renamed", repository.displayInfo.value?.tileSubTitle)
+
+        names.value = null
+        runCurrent()
+        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
+        assertEquals(null, repository.displayInfo.value?.selection)
     }
 
     private fun TestScope.repository() = QuickSettingsTileRepository(

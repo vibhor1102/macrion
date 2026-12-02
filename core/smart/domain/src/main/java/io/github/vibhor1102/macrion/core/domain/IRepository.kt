@@ -137,6 +137,8 @@ interface IRepository {
      */
     fun getScenarioFlow(scenarioId: Long): Flow<Scenario?>
 
+    fun observeScenarioName(scenarioId: Long): Flow<String?>
+
     /**
      * Get the list of events for a given scenario.
      *

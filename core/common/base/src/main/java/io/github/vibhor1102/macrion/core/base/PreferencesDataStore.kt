@@ -59,16 +59,22 @@ class PreferencesDataStore(
         }
     )
 
-    val data: Flow<Preferences> = dataStore.data.catch { throwable ->
+    /** The raw stream for consumers that handle read failures and decide when to retry. */
+    val dataOrThrow: Flow<Preferences> = dataStore.data
+
+    val data: Flow<Preferences> = dataOrThrow.catch { throwable ->
         if (throwable !is IOException) throw throwable
 
         Log.e(TAG, "Can't read preferences file $fileName", throwable)
         emit(emptyPreferences())
     }
 
+    suspend fun editOrThrow(transform: suspend (MutablePreferences) -> Unit): Preferences =
+        dataStore.edit(transform)
+
     suspend fun edit(transform: suspend (MutablePreferences) -> Unit): Preferences =
         try {
-            dataStore.edit(transform)
+            editOrThrow(transform)
         } catch (ioEx: IOException) {
             Log.e(TAG, "Can't write preferences file $fileName", ioEx)
             emptyPreferences()

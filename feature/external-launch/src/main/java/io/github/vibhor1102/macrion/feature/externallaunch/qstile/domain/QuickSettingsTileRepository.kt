@@ -36,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -66,14 +68,23 @@ class QuickSettingsTileRepository @Inject constructor(
     private val pendingTileSelections = Channel<QSTileScenarioInfo>(Channel.CONFLATED)
 
     private val selectedScenario = qsTileConfigDataSource.getQSTileScenarioInfo()
+        .retryWhen { error, attempt ->
+            if (error !is IOException) return@retryWhen false
+
+            if (attempt == 0L) Log.w(TAG, "Could not read Quick Settings tile selection", error)
+            emit(null)
+            delay(TILE_PREFERENCES_RETRY_MS)
+            true
+        }
         .flatMapLatest { selection ->
-            when {
-                selection == null -> flowOf(null)
-                selection.isSmart -> smartRepository.getScenarioFlow(selection.id)
-                    .map { scenario -> scenario?.name?.let { SelectedScenario(selection, it) } }
-                else -> dumbRepository.getDumbScenarioFlow(selection.id)
-                    .map { scenario -> scenario?.name?.let { SelectedScenario(selection, it) } }
+            if (selection == null) return@flatMapLatest flowOf(null)
+
+            val names = if (selection.isSmart) {
+                smartRepository.observeScenarioName(selection.id)
+            } else {
+                dumbRepository.observeScenarioName(selection.id)
             }
+            names.map { name -> name?.let { SelectedScenario(selection, it) } }
         }
 
     internal val displayInfo: StateFlow<QSTileDisplayInfo?> = combine(
@@ -131,3 +142,4 @@ class QuickSettingsTileRepository @Inject constructor(
 }
 
 private const val TAG = "QuickSettingsTileRepository"
+private const val TILE_PREFERENCES_RETRY_MS = 5_000L
