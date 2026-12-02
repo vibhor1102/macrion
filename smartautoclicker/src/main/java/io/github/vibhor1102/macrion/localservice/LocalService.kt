@@ -285,12 +285,15 @@ class LocalService(
             hasDumbScenario = dumbEngine.isInitialized(),
         )
 
-    override fun stopScenario() {
+    override fun stopScenario() = enqueueStop(expectedSessionId = state.sessionId)
+
+    override fun stopScenarioAfterPendingChanges() = enqueueStop(expectedSessionId = null)
+
+    private fun enqueueStop(expectedSessionId: Long?) {
         CrashDiagnostics.record(CrashDiagnostics.Event.SCENARIO_STOP_REQUESTED)
-        val sessionId = state.sessionId
         serviceScope.launch {
             scenarioChangeMutex.withLock {
-                if (state.sessionId == sessionId) stopAndWait()
+                if (expectedSessionId == null || state.sessionId == expectedSessionId) stopAndWait()
             }
         }
     }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -115,6 +116,28 @@ class LocalServiceStopDuringStartupTest {
 
     @Test
     fun queuedPlaybackAndStopCannotAffectAReplacementSession() = runTest {
+        withQueuedReplacement { service, stops ->
+            service.runCurrentScenario()
+            service.stopScenario()
+            runCurrent()
+
+            assertEquals(1, stops())
+            assertEquals(2L, service.getDumbScenarioId())
+        }
+    }
+
+    @Test
+    fun externalStopAlsoStopsTheAlreadyQueuedReplacement() = runTest {
+        withQueuedReplacement { service, stops ->
+            service.stopScenarioAfterPendingChanges()
+            runCurrent()
+
+            assertEquals(2, stops())
+            assertFalse(service.isStarted)
+        }
+    }
+
+    private fun TestScope.withQueuedReplacement(check: (LocalService, () -> Int) -> Unit) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val overlays = mockk<OverlayManager>(relaxed = true)
         every { overlays.isEmpty() } returns true
@@ -150,12 +173,7 @@ class LocalServiceStopDuringStartupTest {
         try {
             assertTrue(service.launchDumbScenario(first))
             service.replaceDumbScenario(replacement)
-            service.runCurrentScenario()
-            service.stopScenario()
-            runCurrent()
-
-            assertEquals(1, stopped)
-            assertEquals(2L, service.getDumbScenarioId())
+            check(service) { stopped }
             verify(exactly = 0) { dumb.startDumbScenario() }
         } finally {
             service.release()

@@ -81,7 +81,9 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
                     directLaunchTracker.stopPendingLaunches()
                     notifications.cancelLaunchFallback()
                     executor.executeStop()
-                    AdmittedCommand.Stop
+                    // Clear the stopped request on disk before admitting a newer launch.
+                    launchFailureStore.clearPendingLaunches { true }
+                    null
                 }
                 LocalePluginOperation.RUN_CURRENT -> {
                     runCurrent()
@@ -90,17 +92,12 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
                 LocalePluginOperation.LAUNCH -> {
                     val requestId = UUID.randomUUID().toString()
                     directLaunchTracker.registerLaunch(requestId)
-                    AdmittedCommand.Launch(configurationJson, configuration, requestId)
+                    AdmittedLaunch(configurationJson, configuration, requestId)
                 }
             }
         }
 
-        when (command) {
-            AdmittedCommand.Stop ->
-                launchFailureStore.clearPendingLaunches { !directLaunchTracker.hasLatestRequest() }
-            is AdmittedCommand.Launch -> resolveAndLaunch(context, command)
-            null -> Unit
-        }
+        if (command != null) resolveAndLaunch(context, command)
     }
 
     private fun runCurrent() {
@@ -114,7 +111,7 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun resolveAndLaunch(context: Context, launch: AdmittedCommand.Launch) {
+    private suspend fun resolveAndLaunch(context: Context, launch: AdmittedLaunch) {
         val (configurationJson, configuration, requestId) = launch
         val action = executor.resolve(configuration)
         if (!directLaunchTracker.isLatest(requestId)) return
@@ -250,15 +247,11 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
             Log.w(TAG, "Can't directly open Locale plugin execution activity", throwable)
         }.isSuccess
 
-    private sealed interface AdmittedCommand {
-        data object Stop : AdmittedCommand
-
-        data class Launch(
-            val configurationJson: String,
-            val configuration: LocalePluginConfiguration,
-            val requestId: String,
-        ) : AdmittedCommand
-    }
+    private data class AdmittedLaunch(
+        val configurationJson: String,
+        val configuration: LocalePluginConfiguration,
+        val requestId: String,
+    )
 
     @Suppress("DEPRECATION") // Android 14–15 require this compatibility mode; Android 16 uses ALLOW_ALWAYS.
     private fun backgroundActivityStartOptions(): Bundle? {

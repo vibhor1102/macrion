@@ -81,9 +81,6 @@ internal class LocalePluginDirectLaunchTracker @Inject constructor() {
     }
 
     @Synchronized
-    fun hasLatestRequest(): Boolean = latestRequestId != null
-
-    @Synchronized
     fun consumeOpened(requestId: String): Boolean {
         pendingRequests.remove(requestId)
         return openedRequests.remove(requestId)

@@ -37,6 +37,10 @@ interface LocalAccessibilityService {
     suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean
     fun runCurrentScenario()
     fun stopScenario()
+
+    /** Stops the scenario that is loaded after already queued replacements finish. */
+    fun stopScenarioAfterPendingChanges()
+
     fun shutdownForAccessibilityLoss()
     fun release()
 

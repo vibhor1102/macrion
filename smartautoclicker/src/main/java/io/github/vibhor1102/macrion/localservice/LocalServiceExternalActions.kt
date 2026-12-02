@@ -43,6 +43,6 @@ internal class LocalServiceExternalActions(
         localServiceConnection.getLocalService()?.runCurrentScenario()
     }
     override fun stop() {
-        localServiceConnection.getLocalService()?.stopScenario()
+        localServiceConnection.getLocalService()?.stopScenarioAfterPendingChanges()
     }
 }
