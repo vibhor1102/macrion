@@ -18,7 +18,11 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.coroutines.EmptyCoroutineContext
 
 class OCRModelInstallationTests {
     @get:Rule
@@ -68,6 +72,48 @@ class OCRModelInstallationTests {
 
         assertTrue(model.containsModel(RECOGNITION_MODEL_FILES))
         assertEquals("retried $OCR_RECOGNITION_MODEL_FILE", model.resolve(OCR_RECOGNITION_MODEL_FILE).readText())
+    }
+
+    @Test
+    fun extractsARecognitionModelInsideAnArchiveFolder() {
+        val archive = modelArchive(RECOGNITION_MODEL_FILES.map { "model/$it" })
+        val model = directory.root.resolve("arabic")
+        var progress = 0
+
+        model.installModel(RECOGNITION_MODEL_FILES) { staging ->
+            extractRecognitionModelArchive(archive, staging, EmptyCoroutineContext) { progress = it }
+        }
+
+        assertTrue(model.containsModel(RECOGNITION_MODEL_FILES))
+        assertEquals("model/$OCR_RECOGNITION_MODEL_DICTIONARY_FILE", model.resolve(OCR_RECOGNITION_MODEL_DICTIONARY_FILE).readText())
+        assertEquals(100, progress)
+    }
+
+    @Test
+    fun duplicateRequiredFilesDoNotReplaceThePreviousModelDirectory() {
+        val names = RECOGNITION_MODEL_FILES.map { "model/$it" } + "second/$OCR_RECOGNITION_MODEL_DICTIONARY_FILE"
+        val archive = modelArchive(names)
+        val model = directory.newFolder("arabic")
+        val oldDictionary = model.resolve(OCR_RECOGNITION_MODEL_DICTIONARY_FILE).apply { writeText("old dictionary") }
+
+        assertThrows(IOException::class.java) {
+            model.installModel(RECOGNITION_MODEL_FILES) { staging ->
+                extractRecognitionModelArchive(archive, staging, EmptyCoroutineContext) {}
+            }
+        }
+
+        assertEquals("old dictionary", oldDictionary.readText())
+        assertFalse(model.containsModel(RECOGNITION_MODEL_FILES))
+    }
+
+    private fun modelArchive(entryNames: List<String>): File = directory.newFile("recognition.zip").also { archive ->
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            for (name in entryNames) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(name.toByteArray())
+                zip.closeEntry()
+            }
+        }
     }
 
     @Test

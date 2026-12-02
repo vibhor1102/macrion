@@ -33,12 +33,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.CoroutineContext
@@ -77,7 +73,7 @@ internal class DirectDownloadModelRemoteDataSource @Inject constructor(
                         download(alphabet.getRecognitionModelUrl(), zip, coroutineContext) {
                             updateProgress(it * 85 / 100)
                         }
-                        extract(zip, staging, coroutineContext) { updateProgress(85 + it * 15 / 100) }
+                        extractRecognitionModelArchive(zip, staging, coroutineContext) { updateProgress(85 + it * 15 / 100) }
                     } finally {
                         zip.delete()
                     }
@@ -111,51 +107,6 @@ internal class DirectDownloadModelRemoteDataSource @Inject constructor(
         } finally {
             connection.disconnect()
         }
-    }
-
-    private fun extract(zipFile: File, staging: File, context: CoroutineContext, onProgress: (Int) -> Unit) {
-        context.ensureActive()
-        val totalEntries = ZipFile(zipFile).use { it.size() }
-        if (totalEntries == 0) throw IOException("The recognition model archive is empty")
-
-        val stagingPath = staging.canonicalPath + File.separator
-        ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
-            var processed = 0
-            while (true) {
-                context.ensureActive()
-                val entry = zip.nextEntry ?: break
-                if (!entry.isDirectory) {
-                    // The model files may be wrapped in a directory in the archive.
-                    val name = entry.name.substringAfterLast('/').substringAfterLast('\\')
-                    val destination = staging.resolve(name).canonicalFile
-                    if (!destination.path.startsWith(stagingPath)) {
-                        throw IOException("Archive entry resolves outside the model directory: ${entry.name}")
-                    }
-                    destination.outputStream().use { zip.copyModelBytes(it, context) }
-                }
-                zip.closeEntry()
-                processed++
-                onProgress((processed * 100L / totalEntries).coerceAtMost(100).toInt())
-            }
-        }
-    }
-}
-
-private fun InputStream.copyModelBytes(
-    output: OutputStream,
-    context: CoroutineContext,
-    onProgress: (Long) -> Unit = {},
-) {
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    var copied = 0L
-    while (true) {
-        context.ensureActive()
-        val count = read(buffer)
-        if (count == -1) return
-        context.ensureActive()
-        output.write(buffer, 0, count)
-        copied += count
-        onProgress(copied)
     }
 }
 
