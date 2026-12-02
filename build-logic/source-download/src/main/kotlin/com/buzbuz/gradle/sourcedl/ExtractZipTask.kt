@@ -31,6 +31,8 @@ import org.gradle.api.tasks.TaskAction
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.zip.ZipFile
 
 abstract class ExtractZipTask : DefaultTask() {
@@ -81,22 +83,50 @@ internal fun extractSourceZip(
                 if (filters.isNotEmpty() && filters.none { it.matches(path) }) continue
 
                 val rule = mapping.entries.firstOrNull { path.startsWith(it.key) }
-                val mappedPath = if (rule == null) path else path.replace(rule.key, rule.value)
+                val mappedPath = if (rule == null) path else rule.value + path.removePrefix(rule.key)
                 val output = staging.resolve(mappedPath).normalize()
                 if (output == staging || !output.startsWith(staging)) {
                     throw IOException("Invalid source archive output path: ${entry.name}")
                 }
                 Files.createDirectories(output.parent)
                 zip.getInputStream(entry).use { input ->
-                    Files.newOutputStream(output).use { stream -> input.copyTo(stream) }
+                    Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                        .use { stream -> input.copyTo(stream) }
                 }
             }
         }
         Files.writeString(staging.resolve("version.txt"), version)
 
-        if (!destination.deleteRecursively()) throw IOException("Could not replace generated sources at $destination")
-        Files.move(staging, destination.toPath())
+        publishSourceTree(staging, destination.toPath().toAbsolutePath())
     } finally {
         staging.toFile().deleteRecursively()
+    }
+}
+
+internal fun publishSourceTree(staging: Path, destination: Path) {
+    if (!Files.exists(destination)) {
+        Files.move(staging, destination)
+        return
+    }
+
+    val backupDirectory = Files.createTempDirectory(destination.toAbsolutePath().parent, ".source-previous-")
+    val previous = backupDirectory.resolve("tree")
+    var keepPrevious = false
+    try {
+        Files.move(destination, previous)
+        try {
+            Files.move(staging, destination)
+        } catch (publicationFailure: Exception) {
+            try {
+                Files.move(previous, destination)
+            } catch (restoreFailure: Exception) {
+                keepPrevious = true
+                throw IOException("Could not publish sources. The previous tree is at $previous", publicationFailure)
+                    .apply { addSuppressed(restoreFailure) }
+            }
+            throw publicationFailure
+        }
+    } finally {
+        if (!keepPrevious) backupDirectory.toFile().deleteRecursively()
     }
 }

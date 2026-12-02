@@ -43,14 +43,43 @@ class SourceArchiveTest {
         val destination = directory.root.resolve("generated")
         archive.writeZip(
             "project-1/include/native.h" to "header",
+            "project-1/include/sub/include/nested.h" to "nested header",
             "project-1/docs/readme.md" to "documentation",
         )
 
         extractSourceZip(archive, destination, "1", listOf(Regex("include/.*")), mapOf("include/" to "headers/"))
 
         assertEquals("header", destination.resolve("headers/native.h").readText())
+        assertEquals("nested header", destination.resolve("headers/sub/include/nested.h").readText())
         assertFalse(destination.resolve("docs").exists())
         assertFalse(destination.resolve("include").exists())
+    }
+
+    @Test
+    fun aFailedPublicationRestoresThePreviousSourceTree() {
+        val destination = directory.newFolder("generated")
+        destination.resolve("native.h").writeText("previous")
+
+        assertThrows(java.nio.file.NoSuchFileException::class.java) {
+            publishSourceTree(directory.root.resolve("missing-staging").toPath(), destination.toPath())
+        }
+
+        assertEquals("previous", destination.resolve("native.h").readText())
+        assertEquals(listOf("generated"), directory.root.list().orEmpty().toList())
+    }
+
+    @Test
+    fun mappedFilesCannotOverwriteEachOther() {
+        val archive = directory.newFile("source.zip")
+        val destination = directory.newFolder("generated")
+        destination.resolve("native.h").writeText("previous")
+        archive.writeZip("project-1/include/native.h" to "first", "project-1/headers/native.h" to "second")
+
+        assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+            extractSourceZip(archive, destination, "1", emptyList(), mapOf("include/" to "headers/"))
+        }
+
+        assertEquals("previous", destination.resolve("native.h").readText())
     }
 
     @Test
