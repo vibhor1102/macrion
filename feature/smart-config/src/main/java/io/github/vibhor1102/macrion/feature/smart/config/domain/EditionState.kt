@@ -102,7 +102,7 @@ internal class EditionState internal constructor(
 
     override val editedEventState: Flow<EditedElementState<Event>> =
         editor.currentEventEditor.flatMapLatest { eventEditor ->
-            eventEditor?.editedItemState ?: emptyFlow()
+            eventEditor?.editedItemState ?: flowOf(EditedElementState(null, hasChanged = false, canBeSaved = false))
         }
 
     override val editedEventConditionsState: Flow<EditedListState<Condition>> =
@@ -155,11 +155,6 @@ internal class EditionState internal constructor(
             if (editor is TriggerEventsEditor)
                 editor.conditionsEditor.editedItemState
             else emptyFlow()
-        }
-
-    override val editedEventActionsState: Flow<EditedListState<Action>> =
-        editor.currentEventEditor.flatMapLatest { eventEditor ->
-            eventEditor?.actionsEditor?.listState ?: emptyFlow()
         }
 
     override val editedActionState: Flow<EditedElementState<Action>> =

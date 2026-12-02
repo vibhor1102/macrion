@@ -18,14 +18,10 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 
 import android.content.Context
-import android.graphics.Bitmap
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.toPoint
-import androidx.core.graphics.toPointF
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
@@ -35,36 +31,24 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.bri
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleKind
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefHandleMove
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
-import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
-import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
-import io.github.vibhor1102.macrion.core.domain.model.OR
-import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
-import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.state.TutorialState
-import io.github.vibhor1102.macrion.core.ui.utils.createColorIndicatorDrawable
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.ItemBriefDescription
-import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ActionCarouselDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.ClickDescription
-import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.DefaultDescription
-import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.NumberedActionPreview
-import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.PauseDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SplitDescription
 import io.github.vibhor1102.macrion.core.ui.views.itembrief.renderers.SwipeDescription
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
-import io.github.vibhor1102.macrion.feature.smart.config.domain.model.EditedListState
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.availability.IsActionCopyAvailableUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.selection.ActionTypeChoice
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.getIconRes
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.toUiAction
 
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -79,11 +63,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -93,7 +75,7 @@ import javax.inject.Inject
 class SmartActionsBriefViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     isActionCopyAvailableUseCase: IsActionCopyAvailableUseCase,
-    private val bitmapRepository: BitmapRepository,
+    bitmapRepository: BitmapRepository,
     private val editionRepository: EditionRepository,
     private val smartProcessingRepository: SmartProcessingRepository,
     tutorialRepository: TutorialRepository,
@@ -108,18 +90,18 @@ class SmartActionsBriefViewModel @Inject constructor(
     private var activeGestureCapture: GestureCapture? = null
     internal val currentEventDraft: ScenarioEditor.EventDraft? get() = editionRepository.currentEventDraft
 
-    private val editedActions: Flow<EditedListState<Action>> = editionRepository.editionState.editedEventActionsState
-    private val editedEvent: Flow<Event> = editionRepository.editionState.editedEventState.mapNotNull { it.value }
+    private val previews = SmartActionPreviews(context, bitmapRepository)
+    private val editedEvent: Flow<Event?> = editionRepository.editionState.editedEventState.map { it.value }
 
     private val briefVisualizationState: MutableStateFlow<BriefVisualizationState> =
         MutableStateFlow(BriefVisualizationState(0, false, true))
 
-    private val initialCanCompareActionPreviews = editionRepository.editionState
-        .getEditedEventActions<Action>().orEmpty().hasMultipleSpatialPreviews()
+    private val initialCanCompareActionPreviews =
+        previews.hasMultipleSpatialPreviews(editionRepository.editionState.getEditedEvent()?.actions.orEmpty())
 
     /** Multiple cards with fixed screen positions are needed for a comparison preview. */
-    val canCompareActionPreviews: StateFlow<Boolean> = editedActions
-        .map { it.value.orEmpty().hasMultipleSpatialPreviews() }
+    val canCompareActionPreviews: StateFlow<Boolean> = editedEvent
+        .map { previews.hasMultipleSpatialPreviews(it?.actions.orEmpty()) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialCanCompareActionPreviews)
 
@@ -132,13 +114,11 @@ class SmartActionsBriefViewModel @Inject constructor(
         .map { it.gestureCaptureStarted }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val actionBriefList: Flow<List<ItemBrief>> =
-        combine(editedEvent, editedActions) { event, actions ->
-            val actionList = actions.value ?: emptyList()
-            actionList.mapIndexed { index, action ->
-                ItemBrief(action.id, action.toUiAction(context, event, inError = !actions.itemValidity[index]) )
-            }
+    val actionBriefList: Flow<List<ItemBrief>> = editedEvent.map { event ->
+        event?.actions.orEmpty().map { action ->
+            ItemBrief(action.id, action.toUiAction(context, event))
         }
+    }
 
     val isTestingAction: Flow<Boolean> = combine(
         smartProcessingRepository.detectionState, actionTestPending,
@@ -147,52 +127,11 @@ class SmartActionsBriefViewModel @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val actionVisualization: Flow<BriefActionPreview?> =
-        combine(briefVisualizationState, editedActions, editedEvent) { state, actions, event ->
-            if (state.gestureCaptureStarted) null else Triple(state, actions.value.orEmpty(), event)
-        }
-            .filterNotNull()
-            .mapLatest { (state, actions, event) ->
-                val focusedOrder = state.focusedIndex + 1
-                val focusedAction = actions.getOrNull(state.focusedIndex)
-                val description = if (state.showAllPreviews && actions.hasMultipleSpatialPreviews()) {
-                    val focusedSpatial = focusedAction?.toSpatialDescription()
-                    val focusedFallback = when {
-                        focusedAction == null -> null
-                        focusedSpatial == null -> focusedAction.toActionDescription(context, event)
-                        focusedAction is SplitAction && focusedAction.subActions.any {
-                            it is Click && it.positionType == Click.PositionType.ON_DETECTED_CONDITION
-                        } -> {
-                            val fullSplit = focusedAction.toActionDescription(context, event) as SplitDescription
-                            fullSplit.subDescriptions.filterIsInstance<ClickDescription>()
-                                .filter { it.position == null && it.imageConditionBitmap != null }
-                                .takeIf { it.isNotEmpty() }?.let(::SplitDescription)
-                        }
-                        else -> null
-                    }
-                    ActionCarouselDescription(
-                        previews = actions.mapIndexedNotNull { index, action ->
-                            val spatial = if (index == state.focusedIndex) focusedSpatial else action.toSpatialDescription()
-                            spatial?.let { NumberedActionPreview(index + 1, it) }
-                        },
-                        focusedOrder = focusedOrder,
-                        focusedFallback = focusedFallback,
-                    )
-                } else {
-                    if (focusedAction == null) return@mapLatest null
-                    val focusedDescription = focusedAction.toActionDescription(context, event)
-                    when (focusedDescription) {
-                        is ClickDescription, is SwipeDescription, is SplitDescription -> ActionCarouselDescription(
-                            previews = listOf(NumberedActionPreview(focusedOrder, focusedDescription)),
-                            focusedOrder = focusedOrder,
-                        )
-                        else -> focusedDescription
-                    }
-                }
-                BriefActionPreview(
-                    description = description,
-                    actionId = focusedAction?.id,
-                    strokeIds = (focusedAction as? SplitAction)?.subActions.orEmpty().map(Action::id),
-                )
+        combine(briefVisualizationState, editedEvent) { state, event -> state to event }
+            .transformLatest { (state, event) ->
+                // Starting a recording cancels a preview that is still loading its bitmap.
+                if (state.gestureCaptureStarted) return@transformLatest
+                emit(event?.let { previews.render(it, state.focusedIndex, state.showAllPreviews) })
             }
 
     val canCopyActions: Flow<Boolean> = isActionCopyAvailableUseCase()
@@ -497,83 +436,6 @@ class SmartActionsBriefViewModel @Inject constructor(
             else -> null
         }
 
-    private suspend fun Action.toActionDescription(context: Context, event: Event): ItemBriefDescription = when (this) {
-        is Click -> if (positionCounters != null) DefaultDescription(icon = ContextCompat.getDrawable(context, getIconRes())) else ClickDescription(
-            // Switching to a detected-condition target can retain the former fixed position.
-            // Runtime ignores it, so the preview must ignore it too.
-            position = position?.takeIf { positionType == Click.PositionType.USER_SELECTED }?.toPointF(),
-            pressDurationMs = pressDuration ?: 1,
-            imageConditionBitmap = findClickOnConditionBitmap(context, event),
-        )
-
-        is Swipe -> if (fromCounters != null || toCounters != null) DefaultDescription(icon = ContextCompat.getDrawable(context, getIconRes())) else SwipeDescription(
-            from = from?.toPointF(),
-            to = to?.toPointF(),
-            path = path,
-            swipeDurationMs = swipeDuration ?: 1,
-        )
-
-        is Pause -> PauseDescription(
-            pauseDurationMs = pauseDuration ?: 1,
-        )
-
-        is SplitAction -> SplitDescription(
-            subDescriptions = subActions.map { child ->
-                when (val desc = child.toActionDescription(context, event)) {
-                    is SwipeDescription -> desc.copy(startOffsetMs = (child as Swipe).waitBeforeMs ?: 0L)
-                    is ClickDescription -> desc.copy(startOffsetMs = (child as Click).waitBeforeMs ?: 0L)
-                    else -> desc
-                }
-            }
-        )
-
-        else -> DefaultDescription(
-            icon = ContextCompat.getDrawable(context, getIconRes())
-        )
-    }
-
-    private fun List<Action>.hasMultipleSpatialPreviews(): Boolean =
-        count { it.toSpatialDescription() != null } >= 2
-
-    /** Only fixed screen positions belong in the combined overlay. Condition-target clicks have no fixed point. */
-    private fun Action.toSpatialDescription(): ItemBriefDescription? = when (this) {
-        is Click -> position?.takeIf { positionType == Click.PositionType.USER_SELECTED && positionCounters == null }?.let {
-            ClickDescription(position = it.toPointF(), pressDurationMs = pressDuration ?: 1L)
-        }
-        is Swipe -> if (fromCounters == null && toCounters == null && (from != null || to != null)) SwipeDescription(
-            from = from?.toPointF(),
-            to = to?.toPointF(),
-            path = path,
-            swipeDurationMs = swipeDuration ?: 1L,
-        ) else null
-        is SplitAction -> subActions.mapIndexedNotNull { index, child ->
-            when (val description = child.toSpatialDescription()) {
-                is ClickDescription -> description.copy(startOffsetMs = (child as Click).waitBeforeMs ?: 0L)
-                is SwipeDescription -> description.copy(startOffsetMs = (child as Swipe).waitBeforeMs ?: 0L)
-                else -> null
-            }?.let { index to it }
-        }.takeIf { it.isNotEmpty() }?.let { children ->
-            SplitDescription(children.map { it.second }, children.map { it.first })
-        }
-        else -> null
-    }
-
-    private suspend fun Click.findClickOnConditionBitmap(context: Context, event: Event): Bitmap? {
-        if (positionType != Click.PositionType.ON_DETECTED_CONDITION) return null
-        // OR clicks use whichever condition fulfills the event first, regardless of any saved ID.
-        if (event is ScreenEvent && event.conditionOperator == OR) return null
-
-        return editionRepository.editionState.getEditedEventConditions<ScreenCondition>()
-            ?.find { it.id == clickOnConditionId }
-            ?.let { condition ->
-                when (condition) {
-                    is ScreenCondition.Color -> context.createColorIndicatorDrawable(condition.color)?.toBitmap()
-                    is ScreenCondition.Image -> bitmapRepository.getConditionBitmap(condition)
-                    is ScreenCondition.Number -> ContextCompat.getDrawable(context, R.drawable.ic_number_condition)?.toBitmap()
-                    is ScreenCondition.Text -> ContextCompat.getDrawable(context, R.drawable.ic_text_condition)?.toBitmap()
-                }
-            }
-    }
 }
 
 private data class BriefVisualizationState(

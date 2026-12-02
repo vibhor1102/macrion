@@ -56,7 +56,6 @@ interface IEditionState {
     val editedTriggerConditionState: Flow<EditedElementState<TriggerCondition>>
 
     // Edited Event child Actions
-    val editedEventActionsState: Flow<EditedListState<Action>>
     val editedActionState: Flow<EditedElementState<Action>>
 
     // Edited Intent action extras
