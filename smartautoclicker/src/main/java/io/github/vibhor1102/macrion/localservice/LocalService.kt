@@ -18,6 +18,7 @@
 package io.github.vibhor1102.macrion.localservice
 
 import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 
 import android.app.Notification
 import android.content.Context
@@ -31,7 +32,6 @@ import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServic
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
@@ -165,12 +165,12 @@ class LocalService(
             .launchIn(serviceScope)
     }
 
-    override fun launchDumbScenario(dumbScenario: DumbScenario): Boolean =
-        startScenarioSession(dumbScenario.id.databaseId, isSmart = false, notification = { null }) { sessionId ->
+    override fun launchDumbScenario(scenarioId: Long): Boolean =
+        startScenarioSession(scenarioId, isSmart = false, notification = { null }) { sessionId ->
             delay(500)
 
             val menu = DumbMainMenu(
-                dumbScenarioId = dumbScenario.id,
+                dumbScenarioId = Identifier(databaseId = scenarioId),
                 shouldConfirmStop = settingsRepository::isStopConfirmationEnabled,
                 onStopClicked = { stopScenario(sessionId) },
             )
@@ -178,7 +178,7 @@ class LocalService(
                 stopFailedStartup(sessionId)
                 return@startScenarioSession
             }
-            dumbEngine.init(dumbScenario)
+            dumbEngine.init(scenarioId)
         }
 
     /**
@@ -328,10 +328,10 @@ class LocalService(
         }
     }
 
-    override fun replaceDumbScenario(dumbScenario: DumbScenario) {
+    override fun replaceDumbScenario(scenarioId: Long) {
         serviceScope.launch {
             scenarioChangeMutex.withLock {
-                if (stopAndWait()) launchDumbScenario(dumbScenario)
+                if (stopAndWait()) launchDumbScenario(scenarioId)
             }
         }
     }

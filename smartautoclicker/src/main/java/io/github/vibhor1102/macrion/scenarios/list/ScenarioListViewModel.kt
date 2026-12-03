@@ -191,7 +191,7 @@ class ScenarioListViewModel @Inject constructor(
     fun deleteScenario(item: ScenarioListUiState.Item.ScenarioItem) {
         viewModelScope.launch(Dispatchers.IO) {
             when (val scenario = item.scenario) {
-                is DumbScenario -> dumbRepository.deleteDumbScenario(scenario)
+                is DumbScenario -> dumbRepository.deleteDumbScenario(scenario.id)
                 is Scenario -> smartRepository.deleteScenario(scenario.id)
             }
         }

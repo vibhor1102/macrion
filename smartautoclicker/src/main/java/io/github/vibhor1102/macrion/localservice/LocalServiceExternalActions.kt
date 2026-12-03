@@ -32,13 +32,13 @@ internal class LocalServiceExternalActions @Inject constructor(
     override fun getDumbScenarioId(): Long? =
         localServiceConnection.getLocalService()?.getDumbScenarioId()
     override fun launchDumbScenario(dumbScenario: DumbScenario): Boolean =
-        localServiceConnection.getLocalService()?.launchDumbScenario(dumbScenario) == true
+        localServiceConnection.getLocalService()?.launchDumbScenario(dumbScenario.id.databaseId) == true
 
     override fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario): Boolean =
         localServiceConnection.getLocalService()?.launchSmartScenario(resultCode, data, scenario) == true
 
     override fun replaceDumbScenario(dumbScenario: DumbScenario) {
-        localServiceConnection.getLocalService()?.replaceDumbScenario(dumbScenario)
+        localServiceConnection.getLocalService()?.replaceDumbScenario(dumbScenario.id.databaseId)
     }
     override fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean) =
         localServiceConnection.getLocalService()?.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)

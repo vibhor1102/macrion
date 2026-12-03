@@ -28,6 +28,5 @@ android {
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
-    implementation(project(":core:dumb"))
     implementation(project(":core:smart:domain"))
 }

@@ -33,7 +33,6 @@ import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServic
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityRepository
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
 import io.github.vibhor1102.macrion.core.common.permissions.scenarioLaunchPermissions
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -162,8 +161,8 @@ class ScenarioViewModel @Inject constructor(
         serviceConnection.getLocalService()?.launchSmartScenario(resultCode, data, scenario) == true
     }
 
-    internal fun loadDumbScenario(context: Context, scenario: DumbScenario): ScenarioStartResult =
-        startScenario(context) { serviceConnection.getLocalService()?.launchDumbScenario(scenario) == true }
+    internal fun loadDumbScenario(context: Context, scenarioId: Long): ScenarioStartResult =
+        startScenario(context) { serviceConnection.getLocalService()?.launchDumbScenario(scenarioId) == true }
 
     private inline fun startScenario(context: Context, requestStart: () -> Boolean): ScenarioStartResult {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

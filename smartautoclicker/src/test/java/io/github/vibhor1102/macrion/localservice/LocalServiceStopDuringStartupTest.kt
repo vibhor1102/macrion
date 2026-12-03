@@ -12,7 +12,6 @@ import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
@@ -59,8 +58,7 @@ class LocalServiceStopDuringStartupTest {
         every { smart.detectionState } returns flowOf(DetectionState.INACTIVE)
         val dumb = mockk<DumbEngine>(relaxed = true)
         every { dumb.isRunning } returns MutableStateFlow(false)
-        val scenario = mockk<DumbScenario>()
-        every { scenario.id } returns Identifier(databaseId = 1L)
+        val scenarioId = 1L
         var attemptOnStop = false
         var rejectStart = true
         var launchedDuringStop: Boolean? = null
@@ -80,7 +78,7 @@ class LocalServiceStopDuringStartupTest {
             onScenarioStateChanged = {
                 if (attemptOnStop) {
                     attemptOnStop = false
-                    launchedDuringStop = service.launchDumbScenario(scenario)
+                    launchedDuringStop = service.launchDumbScenario(scenarioId)
                 }
             },
             onStop = {},
@@ -88,13 +86,13 @@ class LocalServiceStopDuringStartupTest {
         )
         try {
             runCurrent()
-            assertFalse(service.launchDumbScenario(scenario))
+            assertFalse(service.launchDumbScenario(scenarioId))
             runCurrent()
             assertFalse(service.isStarted)
             assertEquals(null, service.getDumbScenarioId())
 
             rejectStart = false
-            assertTrue(service.launchDumbScenario(scenario))
+            assertTrue(service.launchDumbScenario(scenarioId))
             runCurrent()
             attemptOnStop = true
 
@@ -103,12 +101,18 @@ class LocalServiceStopDuringStartupTest {
 
             assertEquals(false, launchedDuringStop)
             verify(exactly = 0) { dumb.init(any()) }
-            assertTrue(service.launchDumbScenario(scenario))
+            assertTrue(service.launchDumbScenario(scenarioId))
             advanceTimeBy(501)
 
             verify(exactly = 1) { overlays.navigateToRoot(any(), any()) }
             verify(exactly = 0) { dumb.init(any()) }
             assertFalse(service.isStarted)
+
+            every { overlays.navigateToRoot(any(), any()) } returns true
+            assertTrue(service.launchDumbScenario(scenarioId))
+            advanceTimeBy(501)
+            assertEquals(scenarioId, service.getDumbScenarioId())
+            verify(exactly = 1) { dumb.init(scenarioId) }
         } finally {
             service.release()
             Dispatchers.resetMain()
@@ -171,10 +175,8 @@ class LocalServiceStopDuringStartupTest {
         every { smart.detectionState } returns flowOf(DetectionState.INACTIVE)
         val dumb = mockk<DumbEngine>(relaxed = true)
         every { dumb.isRunning } returns MutableStateFlow(false)
-        val first = mockk<DumbScenario>()
-        val replacement = mockk<DumbScenario>()
-        every { first.id } returns Identifier(databaseId = 1L)
-        every { replacement.id } returns Identifier(databaseId = 2L)
+        val first = 1L
+        val replacement = 2L
         var stopped = 0
         val service = LocalService(
             context = ApplicationProvider.getApplicationContext<Application>(),
@@ -220,9 +222,7 @@ class LocalServiceStopDuringStartupTest {
         val dumb = mockk<DumbEngine>(relaxed = true) {
             every { isRunning } returns MutableStateFlow(false)
         }
-        val scenario = mockk<DumbScenario> {
-            every { id } returns Identifier(databaseId = 1L)
-        }
+        val scenarioId = 1L
         var stopped = false
         val service = LocalService(
             context = ApplicationProvider.getApplicationContext<Application>(),
@@ -241,7 +241,7 @@ class LocalServiceStopDuringStartupTest {
             onAccessibilityLoss = {},
         )
         try {
-            assertTrue(service.launchDumbScenario(scenario))
+            assertTrue(service.launchDumbScenario(scenarioId))
             service.stopScenario()
             runCurrent()
 

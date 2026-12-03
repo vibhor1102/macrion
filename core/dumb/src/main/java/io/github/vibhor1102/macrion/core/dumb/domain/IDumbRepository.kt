@@ -43,7 +43,7 @@ interface IDumbRepository {
 
     suspend fun updateDumbScenario(scenario: DumbScenario)
 
-    suspend fun deleteDumbScenario(scenario: DumbScenario)
+    suspend fun deleteDumbScenario(scenarioId: Identifier)
 
     suspend fun markAsUsed(scenarioId: Identifier)
 }

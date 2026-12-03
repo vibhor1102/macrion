@@ -250,7 +250,7 @@ class ScenarioActivity : ComponentActivity() {
             ScenarioLaunchRequest.Step.Ready -> {
                 if (!scenarioViewModel.consumeLaunch(request)) return
                 when (val scenario = request.item.scenario) {
-                    is DumbScenario -> launchDumbScenario(scenario)
+                    is DumbScenario -> launchDumbScenario(scenario.id.databaseId)
                     is Scenario -> requestSmartProjection(scenario.id.databaseId)
                 }
             }
@@ -289,10 +289,10 @@ class ScenarioActivity : ComponentActivity() {
         createNoMediaProjectionDialog { finish() }.show()
     }
 
-    private fun launchDumbScenario(scenario: DumbScenario) {
+    private fun launchDumbScenario(scenarioId: Long) {
         handleScenarioStartResult(scenarioViewModel.loadDumbScenario(
             context = this,
-            scenario = scenario,
+            scenarioId = scenarioId,
         ))
     }
 

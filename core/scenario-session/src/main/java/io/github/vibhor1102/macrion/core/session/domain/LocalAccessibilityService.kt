@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.core.session.domain
 
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import kotlinx.coroutines.Job
 
 interface LocalAccessibilityService {
@@ -28,9 +27,9 @@ interface LocalAccessibilityService {
     fun isSmartScreenRecordActive(): Boolean
     fun getSmartScenarioId(): Long?
     fun getDumbScenarioId(): Long?
-    fun launchDumbScenario(dumbScenario: DumbScenario): Boolean
+    fun launchDumbScenario(scenarioId: Long): Boolean
     fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Boolean
-    fun replaceDumbScenario(dumbScenario: DumbScenario)
+    fun replaceDumbScenario(scenarioId: Long)
     fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job?
 
     /** Returns true once this session has the requested scenario loaded with its existing capture grant. */

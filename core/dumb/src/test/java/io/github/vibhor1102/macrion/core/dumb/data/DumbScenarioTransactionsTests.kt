@@ -89,7 +89,7 @@ class DumbScenarioTransactionsTests {
     fun savingADraftAfterDeletionReportsFailureEvenWhenItHasNoActions() = runTest {
         dataSource.addDumbScenario(newScenario())
         val draft = dataSource.getAllDumbScenarios.first().single()
-        dataSource.deleteDumbScenario(draft)
+        dataSource.deleteDumbScenario(draft.id.databaseId)
 
         val failure = runCatching {
             dataSource.updateDumbScenario(draft.copy(dumbActions = emptyList()))
@@ -148,7 +148,7 @@ class DumbScenarioTransactionsTests {
         dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(splitGroup(scenario.id, 10L, "Multi-touch"))))
         val original = dataSource.getAllDumbScenarios.first().single()
         val copyId = checkNotNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
-        dataSource.deleteDumbScenario(original)
+        dataSource.deleteDumbScenario(original.id.databaseId)
 
         assertNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Another copy"))
         val copy = checkNotNull(dataSource.getDumbScenario(copyId))
@@ -216,7 +216,7 @@ class DumbScenarioTransactionsTests {
         dataSource.updateDumbScenario(renamed)
         assertEquals(renamed.name, observedName.first())
 
-        dataSource.deleteDumbScenario(renamed)
+        dataSource.deleteDumbScenario(renamed.id.databaseId)
         assertNull(observedName.first())
     }
 

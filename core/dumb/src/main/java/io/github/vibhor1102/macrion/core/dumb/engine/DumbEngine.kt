@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
@@ -98,14 +99,14 @@ class DumbEngine @Inject constructor(
     val isRunning: StateFlow<Boolean> = _isRunning
 
     @Synchronized
-    fun init(dumbScenario: DumbScenario) {
+    fun init(scenarioId: Long) {
         release()
         dumbActionExecutor.setUnblockWorkaround(settingsRepository.isInputBlockWorkaroundEnabled())
         val scope = CoroutineScope(ioDispatcher + SupervisorJob() + logProcessingFailure)
         processingScope = scope
-        dumbScenarioDbId.value = dumbScenario.id.databaseId
+        dumbScenarioDbId.value = scenarioId
         scope.launch {
-            dumbRepository.markAsUsed(dumbScenario.id)
+            dumbRepository.markAsUsed(Identifier(databaseId = scenarioId))
         }
     }
 

@@ -42,18 +42,18 @@ class DumbEngineStartTest {
         val observed = mutableListOf<DumbScenario?>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.dumbScenario.collect { observed.add(it) } }
         try {
-            engine.init(scenario)
+            engine.init(scenario.id.databaseId)
             runCurrent()
             assertEquals(scenario, observed.last())
 
-            engine.init(failed)
+            engine.init(failed.id.databaseId)
             runCurrent()
             assertNull(observed.last())
             finishRead.complete(Unit)
             runCurrent()
             assertNull(observed.last())
 
-            engine.init(replacement)
+            engine.init(replacement.id.databaseId)
             runCurrent()
             assertEquals(replacement, observed.last())
         } finally {
@@ -67,7 +67,7 @@ class DumbEngineStartTest {
         val loaded = CompletableDeferred<DumbScenario?>()
         whenever(repository.getDumbScenario(1)).doSuspendableAnswer { loaded.await() }
         val engine = DumbEngine(repository, executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         engine.startDumbScenario()
         assertTrue(engine.isRunning.value)
         runCurrent()
@@ -84,7 +84,7 @@ class DumbEngineStartTest {
         val loaded = CompletableDeferred<DumbScenario?>()
         whenever(repository.getDumbScenario(1)).doSuspendableAnswer { loaded.await() }
         val engine = DumbEngine(repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         engine.startDumbScenario()
         engine.startDumbScenario()
         runCurrent()
@@ -104,7 +104,7 @@ class DumbEngineStartTest {
         }
         val executor = mock<DumbActionExecutor>()
         val engine = DumbEngine(repository, executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         engine.startDumbScenario()
         runCurrent()
         engine.stopDumbScenario()
@@ -120,7 +120,7 @@ class DumbEngineStartTest {
     @Test fun missingScenarioReleasesStartingState() = runTest {
         val repository = mock<IDumbRepository>()
         val engine = DumbEngine(repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         engine.startDumbScenario()
         runCurrent()
         assertFalse(engine.isRunning.value)
@@ -136,7 +136,7 @@ class DumbEngineStartTest {
         }
         val executor = mock<DumbActionExecutor>()
         val engine = DumbEngine(repository, executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         engine.startDumbScenario()
         runCurrent()
 
@@ -166,7 +166,7 @@ class DumbEngineStartTest {
         val engine = DumbEngine(
             repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
         )
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             engine.isRunning.collect { running -> if (running) engine.stopDumbScenario() }
         }
@@ -186,7 +186,7 @@ class DumbEngineStartTest {
         val engine = DumbEngine(
             mock<IDumbRepository>(), executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
         )
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             engine.isRunning.collect { running -> if (running) engine.stopDumbScenario() }
         }
@@ -210,7 +210,7 @@ class DumbEngineStartTest {
         val engine = DumbEngine(
             repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
         )
-        engine.init(scenario)
+        engine.init(scenario.id.databaseId)
         try {
             val preview = checkNotNull(engine.tryDumbAction(action) {})
             runCurrent()
@@ -236,7 +236,7 @@ class DumbEngineStartTest {
             .thenReturn(Unit)
         val engine = DumbEngine(repository, executor, mock<SettingsRepository>(), StandardTestDispatcher(testScheduler))
         try {
-            engine.init(scenario)
+            engine.init(scenario.id.databaseId)
             repeat(3) {
                 engine.startDumbScenario()
                 assertTrue(engine.isRunning.value)

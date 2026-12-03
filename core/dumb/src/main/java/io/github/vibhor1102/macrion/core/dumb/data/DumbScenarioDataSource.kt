@@ -200,10 +200,9 @@ class DumbScenarioDataSource @Inject constructor(
         )
     }
 
-    suspend fun deleteDumbScenario(scenario: DumbScenario) {
-        Log.d(TAG, "Delete dumb scenario $scenario")
-
-        dumbScenarioDao.deleteDumbScenario(scenario.id.databaseId)
+    suspend fun deleteDumbScenario(scenarioId: Long) {
+        Log.d(TAG, "Delete Simple scenario $scenarioId")
+        dumbScenarioDao.deleteDumbScenario(scenarioId)
     }
 }
 

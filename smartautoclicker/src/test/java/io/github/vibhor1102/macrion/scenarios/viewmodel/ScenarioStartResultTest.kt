@@ -6,7 +6,6 @@ import android.app.AppOpsManager
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.mockk.every
 import io.mockk.mockk
@@ -29,19 +28,19 @@ class ScenarioStartResultTest {
             every { opPackageName } returns "io.github.vibhor1102.macrion.debug"
             every { getSystemService(AppOpsManager::class.java) } returns mockk(relaxed = true)
         }
-        val scenario = mockk<DumbScenario>()
+        val scenarioId = 42L
         every {
             context.checkPermission(Manifest.permission.FOREGROUND_SERVICE, any(), any())
         } returns PackageManager.PERMISSION_DENIED
         every { serviceConnection.getLocalService() } returns null
 
-        assertEquals(ScenarioStartResult.ForegroundPermissionDenied, viewModel.loadDumbScenario(context, scenario))
+        assertEquals(ScenarioStartResult.ForegroundPermissionDenied, viewModel.loadDumbScenario(context, scenarioId))
         verify(exactly = 0) { serviceConnection.getLocalService() }
 
         every {
             context.checkPermission(Manifest.permission.FOREGROUND_SERVICE, any(), any())
         } returns PackageManager.PERMISSION_GRANTED
-        assertEquals(ScenarioStartResult.Failed, viewModel.loadDumbScenario(context, scenario))
+        assertEquals(ScenarioStartResult.Failed, viewModel.loadDumbScenario(context, scenarioId))
         verify(exactly = 1) { serviceConnection.getLocalService() }
     }
 }
