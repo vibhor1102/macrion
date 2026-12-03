@@ -100,6 +100,7 @@
       -->
     <string name="toast_screen_sharing_not_started">Разрешите трансляцию экрана, чтобы продолжить</string>
     <string name="toast_scenario_launch_failed">Не удалось запустить сценарий. Попробуйте ещё раз.</string>
+    <string name="toast_scenario_editor_open_failed">Не удалось открыть редактор сценариев. Попробуйте ещё раз.</string>
     <string name="toast_configure_single_click">Коснитесь там, где нужно расположить нажатие</string>
     <string name="toast_configure_swipe_from">Коснитесь там, откуда должно начаться смахивание</string>
     <string name="toast_configure_swipe_to">Коснитесь там, где смахивание должно окончиться</string>

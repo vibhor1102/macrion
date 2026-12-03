@@ -63,6 +63,25 @@ class EditionRepositoryTests {
     }
 
     @Test
+    fun aFailedReadLeavesTheCurrentDraftAvailableAndAllowsRetry() = runTest {
+        val current = Scenario(Identifier(databaseId = 3), "Draft", 600)
+        val next = Scenario(Identifier(databaseId = 4), "Next", 600)
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(3) } returns ScenarioContent(current, emptyList(), emptyList(), emptyList())
+            coEvery { getScenarioContent(4) } throws IllegalStateException("Test read failure")
+        }
+        val edition = EditionRepository(repository, mockk(), ConditionImageWrites())
+        assertTrue(edition.startEdition(3))
+
+        assertFalse(edition.startEdition(4))
+        assertEquals(current, edition.editionState.getScenario())
+
+        coEvery { repository.getScenarioContent(4) } returns ScenarioContent(next, emptyList(), emptyList(), emptyList())
+        assertTrue(edition.startEdition(4))
+        assertEquals(next, edition.editionState.getScenario())
+    }
+
+    @Test
     fun applyingAChildCopyReviewUpdatesBothListsAndPreservesTheParentDraft() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val scenario = Scenario(Identifier(databaseId = 3), "Draft", 600)

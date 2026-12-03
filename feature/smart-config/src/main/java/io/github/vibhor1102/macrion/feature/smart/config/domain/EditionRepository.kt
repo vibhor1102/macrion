@@ -46,6 +46,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -108,11 +109,19 @@ class EditionRepository @Inject constructor(
 
     /** Set the scenario to be configured. */
     suspend fun startEdition(scenarioId: Long, isStillRequested: () -> Boolean = { true }): Boolean = draftOperationMutex.withLock {
-        if (scenarioEditor.editedScenario.value?.id?.databaseId == scenarioId) return@withLock isStillRequested()
-        val retained = conditionImageWrites.retainForRead(
-            paths = { content -> content?.screenEvents.orEmpty().flatMap { it.conditions }.imagePaths() },
-            read = { repository.getScenarioContent(scenarioId) },
-        )
+        if (!isStillRequested()) return@withLock false
+        if (scenarioEditor.editedScenario.value?.id?.databaseId == scenarioId) return@withLock true
+        val retained = try {
+            conditionImageWrites.retainForRead(
+                paths = { content -> content?.screenEvents.orEmpty().flatMap { it.conditions }.imagePaths() },
+                read = { repository.getScenarioContent(scenarioId) },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not read Smart scenario $scenarioId", error)
+            return@withLock false
+        }
         var opened = false
         try {
             val content = retained.value ?: run {

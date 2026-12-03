@@ -284,9 +284,17 @@ class MainMenu(
             return
         }
 
-        viewModel.startScenarioEdition(isToolbarCurrent = { overlayManager.isCurrentOverlay(this) }) {
-            showScenarioConfigDialog()
-        }
+        viewModel.startScenarioEdition(
+            isToolbarCurrent = { overlayManager.isCurrentOverlay(this) },
+            onFailed = {
+                Toast.makeText(
+                    context,
+                    io.github.vibhor1102.macrion.core.ui.R.string.toast_scenario_editor_open_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onEditionStarted = ::showScenarioConfigDialog,
+        )
     }
 
     private fun onPlayPauseClicked() {

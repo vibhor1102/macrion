@@ -25,6 +25,7 @@ import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -87,7 +88,14 @@ class DumbEditionRepository @Inject constructor(
         if (!isStillRequested()) return@withLock false
         if (_editedDumbScenario.value?.id?.databaseId == scenarioId) return@withLock true
 
-        val scenario = dumbRepository.getDumbScenario(scenarioId) ?: run {
+        val scenario = try {
+            dumbRepository.getDumbScenario(scenarioId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not read Simple scenario $scenarioId", error)
+            return@withLock false
+        } ?: run {
             Log.e(TAG, "Can't start edition, dumb scenario $scenarioId not found")
             return@withLock false
         }

@@ -24,6 +24,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -213,6 +214,7 @@ class DumbMainMenu(
         viewModel.startEdition(
             dumbScenarioId,
             isToolbarCurrent = { overlayManager.isCurrentOverlay(this) },
+            onFailed = ::showEditorOpenError,
             onStarted = ::showBriefEditor,
         )
     }
@@ -221,8 +223,17 @@ class DumbMainMenu(
         viewModel.startEdition(
             dumbScenarioId,
             isToolbarCurrent = { overlayManager.isCurrentOverlay(this) },
+            onFailed = ::showEditorOpenError,
             onStarted = ::showConfigEditor,
         )
+    }
+
+    private fun showEditorOpenError() {
+        Toast.makeText(
+            context,
+            io.github.vibhor1102.macrion.core.ui.R.string.toast_scenario_editor_open_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     private fun showBriefEditor() {

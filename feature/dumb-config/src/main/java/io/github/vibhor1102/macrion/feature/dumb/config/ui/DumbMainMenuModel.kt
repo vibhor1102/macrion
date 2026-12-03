@@ -61,13 +61,15 @@ class DumbMainMenuModel @Inject constructor(
     fun startEdition(
         dumbScenarioId: Identifier,
         isToolbarCurrent: () -> Boolean = { true },
+        onFailed: () -> Unit = {},
         onStarted: () -> Unit,
     ) {
         if (editionJob?.isActive == true) return
         editionJob = viewModelScope.launch(Dispatchers.Main) {
-            if (dumbEditionRepository.startEdition(dumbScenarioId.databaseId, isToolbarCurrent)) {
-                onStarted()
-            }
+            val opened = dumbEditionRepository.startEdition(dumbScenarioId.databaseId, isToolbarCurrent)
+            ensureActive()
+            if (!isToolbarCurrent()) return@launch
+            if (opened) onStarted() else onFailed()
         }
     }
 

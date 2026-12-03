@@ -32,6 +32,7 @@
     <string name="dropdown_label_time_unit">时间单位</string>
     <string name="toast_screen_sharing_not_started">请允许屏幕共享以继续</string>
     <string name="toast_scenario_launch_failed">无法启动场景。请重试。</string>
+    <string name="toast_scenario_editor_open_failed">无法打开场景编辑器。请重试。</string>
     <string name="toast_configure_single_click">请触摸要点击的位置</string>
     <string name="toast_configure_swipe_from">请触摸滑动起点</string>
     <string name="toast_configure_swipe_to">请触摸滑动终点</string>

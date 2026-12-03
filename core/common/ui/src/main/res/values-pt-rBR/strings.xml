@@ -98,6 +98,7 @@
       -->
     <string name="toast_screen_sharing_not_started">Permita o compartilhamento de tela para continuar</string>
     <string name="toast_scenario_launch_failed">Não foi possível iniciar o cenário. Tente novamente.</string>
+    <string name="toast_scenario_editor_open_failed">Não foi possível abrir o editor de cenários. Tente novamente.</string>
     <string name="toast_configure_single_click">Toque na posição para clicar</string>
     <string name="toast_configure_swipe_from">Toque na posição para iniciar o swipe</string>
     <string name="toast_configure_swipe_to">Toque na posição para terminar o swipe</string>

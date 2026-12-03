@@ -99,6 +99,7 @@
       -->
     <string name="toast_screen_sharing_not_started">Permite compartir la pantalla para continuar</string>
     <string name="toast_scenario_launch_failed">No se pudo iniciar el escenario. Inténtalo de nuevo.</string>
+    <string name="toast_scenario_editor_open_failed">No se pudo abrir el editor de escenarios. Inténtalo de nuevo.</string>
     <string name="toast_configure_single_click">Toque la posición para hacer clic</string>
     <string name="toast_configure_swipe_from">Toque la posición para iniciar el deslizamiento desde</string>
     <string name="toast_configure_swipe_to">Toque la posición para finalizar el deslizamiento para</string>

@@ -53,6 +53,49 @@ class DumbMainMenuModelTest {
     }
 
     @Test
+    fun aFailedReadCanBeRetriedWithoutOpeningAnEditorForAnInactiveToolbar() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val scenario = DumbScenario(Identifier(databaseId = 1), "Original", emptyList(), 1, false, 1, true, false)
+        val repository = mock<IDumbRepository>()
+        val edition = DumbEditionRepository(repository)
+        val store = ViewModelStore()
+        try {
+            whenever(repository.getDumbScenario(1))
+                .thenThrow(IllegalStateException("Test read failure"))
+                .thenReturn(scenario)
+            val engine = mock<DumbEngine> {
+                on { isRunning } doReturn MutableStateFlow(false)
+                on { dumbScenario } doReturn MutableStateFlow(scenario)
+            }
+            val tutorial = mock<TutorialRepository> { on { shouldShowTip(any()) } doReturn flowOf(false) }
+            val model = DumbMainMenuModel(edition, engine, tutorial)
+            store.put("test", model)
+            var failures = 0
+            var openings = 0
+
+            model.startEdition(scenario.id, onFailed = { failures++ }) { openings++ }
+            runCurrent()
+            assertEquals(1, failures)
+            assertEquals(0, openings)
+            assertNull(edition.editedDumbScenario.value)
+
+            model.startEdition(scenario.id, isToolbarCurrent = { false }, onFailed = { failures++ }) { openings++ }
+            runCurrent()
+            assertEquals(1, failures)
+            assertEquals(0, openings)
+
+            model.startEdition(scenario.id, onFailed = { failures++ }) { openings++ }
+            runCurrent()
+            assertEquals(1, failures)
+            assertEquals(1, openings)
+            assertEquals(scenario, edition.editedDumbScenario.value)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun duplicateOpenIsIgnoredAndFailedSaveKeepsDraftForRetry() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val scenario = DumbScenario(Identifier(databaseId = 1), "Original", emptyList(), 1, false, 1, true, false)
