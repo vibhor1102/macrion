@@ -40,9 +40,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.reorderable)
 
-    implementation(project(":core:common:actions"))
     implementation(project(":core:common:base"))
-    implementation(project(":core:common:display"))
     implementation(project(":core:common:overlays"))
     implementation(project(":core:common:tutorial"))
     implementation(project(":core:common:ui"))
