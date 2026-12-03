@@ -16,6 +16,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import androidx.annotation.StringRes
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
@@ -33,6 +34,7 @@ import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.R
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.notification.LocalePluginNotificationController
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.ui.LocalePluginExecutionActivity
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -41,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @AndroidEntryPoint
 class LocalePluginFireReceiver : BroadcastReceiver() {
@@ -62,6 +65,10 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
         CoroutineScope(mainDispatcher).launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 handleFire(context, LocalePluginProtocol.readConfigurationJson(intent))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not handle the Tasker command", error)
             } finally {
                 pendingResult.finish()
             }
@@ -113,14 +120,20 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
 
     private suspend fun resolveAndLaunch(context: Context, launch: AdmittedLaunch) {
         val (configurationJson, configuration, requestId) = launch
-        val action = executor.resolve(configuration)
+        val action = try {
+            executor.resolve(configuration)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not look up the Tasker scenario", error)
+            reportLaunchProblem(requestId, UiR.string.toast_scenario_launch_failed)
+            return
+        }
         if (!directLaunchTracker.isLatest(requestId)) return
 
         val scenarioName = action?.scenarioName
         if (scenarioName == null) {
-            notifications.cancelLaunchFallback()
-            notifications.showError(R.string.locale_plugin_error_missing_scenario)
-            launchFailureStore.clearPendingLaunches { directLaunchTracker.isLatest(requestId) }
+            reportLaunchProblem(requestId, R.string.locale_plugin_error_missing_scenario)
             return
         }
 
@@ -145,6 +158,13 @@ class LocalePluginFireReceiver : BroadcastReceiver() {
             return
         }
         requestUserCompletion(context, configurationJson, scenarioName, requestId)
+    }
+
+    private suspend fun reportLaunchProblem(requestId: String, @StringRes message: Int) {
+        if (!directLaunchTracker.isLatest(requestId)) return
+        notifications.cancelLaunchFallback()
+        notifications.showError(message)
+        launchFailureStore.clearPendingLaunches { directLaunchTracker.isLatest(requestId) }
     }
 
     /**

@@ -32,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import io.github.vibhor1102.macrion.core.ui.R as UiR
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
@@ -77,7 +78,42 @@ class LocalePluginFireReceiverTest {
         coVerify(exactly = 1) { failureStore.markLaunchPending(any(), any()) }
     }
 
-    private suspend fun TestScope.pauseFirstLookup(): CompletableDeferred<Unit> {
+    @Test
+    fun `a failed lookup reports a retry and the next launch can proceed`() = runTest {
+        val configuration = launchConfiguration(1)
+        val action = ResolvedLocalePluginAction.LaunchDumb(1L, "Simple")
+        every { codec.decode("launch") } returns configuration
+        every { executor.areBasePermissionsReady(context) } returns true
+        coEvery { executor.resolve(configuration) } throws IllegalStateException("Cannot read the database")
+
+        receiver().handleFire(context, "launch")
+
+        verify(exactly = 1) { notifications.showError(UiR.string.toast_scenario_launch_failed) }
+        verify(exactly = 0) { executor.launchDumb(any()) }
+        coVerify(exactly = 1) { failureStore.clearPendingLaunches(any()) }
+
+        coEvery { executor.resolve(configuration) } returns action
+        receiver().handleFire(context, "launch")
+
+        verify(exactly = 1) { executor.launchDumb(action) }
+    }
+
+    @Test
+    fun `a late lookup failure cannot report an error after Stop`() = runTest {
+        val finishLookup = pauseFirstLookup { throw IllegalStateException("Cannot read the database") }
+        every { codec.decode("stop") } returns LocalePluginConfiguration(operation = LocalePluginOperation.STOP)
+        receiver().handleFire(context, "stop")
+
+        finishLookup.complete(Unit)
+        testScheduler.runCurrent()
+
+        verify(exactly = 0) { notifications.showError(any()) }
+        coVerify(exactly = 1) { failureStore.clearPendingLaunches(any()) }
+    }
+
+    private suspend fun TestScope.pauseFirstLookup(
+        result: () -> ResolvedLocalePluginAction = { ResolvedLocalePluginAction.LaunchDumb(1L, "First") },
+    ): CompletableDeferred<Unit> {
         val first = launchConfiguration(1)
         val firstStarted = CompletableDeferred<Unit>()
         val resolveFirst = CompletableDeferred<Unit>()
@@ -86,7 +122,7 @@ class LocalePluginFireReceiverTest {
         coEvery { executor.resolve(first) } coAnswers {
             firstStarted.complete(Unit)
             resolveFirst.await()
-            ResolvedLocalePluginAction.LaunchDumb(1L, "First")
+            result()
         }
         launch { receiver().handleFire(context, "first") }
         firstStarted.await()
