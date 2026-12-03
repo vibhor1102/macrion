@@ -14,11 +14,18 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.ui.utils
+package io.github.vibhor1102.macrion.core.base.notifications
 
+import android.app.NotificationManager
+import android.content.Context
 import android.os.Build
 import androidx.annotation.DrawableRes
-import io.github.vibhor1102.macrion.core.ui.R
+import io.github.vibhor1102.macrion.core.extensions.R
 
 @DrawableRes
 fun notificationIconResId(): Int = R.drawable.ic_notification_vector
+
+/** Android 13 introduced the runtime permission to post notifications. */
+fun Context.hasNotificationPostingPermission(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        getSystemService(NotificationManager::class.java).areNotificationsEnabled()

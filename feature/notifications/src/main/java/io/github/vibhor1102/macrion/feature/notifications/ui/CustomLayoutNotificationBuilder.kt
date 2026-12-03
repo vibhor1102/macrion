@@ -26,7 +26,7 @@ import androidx.annotation.IdRes
 import androidx.core.app.NotificationCompat
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.feature.notifications.R
-import io.github.vibhor1102.macrion.core.ui.utils.notificationIconResId
+import io.github.vibhor1102.macrion.core.base.notifications.notificationIconResId
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationAction
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationState
 

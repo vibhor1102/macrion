@@ -69,11 +69,16 @@ class NotificationRequestExecutorTests {
         executor.postNotification(second)
         runCurrent()
 
-        val groups = manager.activeNotifications.groupBy { it.notification.group }
+        val notifications = manager.activeNotifications.map { it.notification }
+        assertEquals(
+            setOf("ic_notification_vector"),
+            notifications.map { context.resources.getResourceEntryName(it.smallIcon.resId) }.toSet(),
+        )
+        val groups = notifications.groupBy { it.group }
         assertEquals(2, groups.size)
         groups.values.forEach { group ->
-            val summary = group.single { it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
-            assertEquals("Shared name", summary.notification.extras.getString(Notification.EXTRA_TITLE))
+            val summary = group.single { it.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+            assertEquals("Shared name", summary.extras.getString(Notification.EXTRA_TITLE))
             assertEquals(2, group.size)
         }
     }

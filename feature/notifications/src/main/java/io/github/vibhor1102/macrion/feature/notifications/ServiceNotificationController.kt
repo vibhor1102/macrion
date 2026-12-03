@@ -27,9 +27,9 @@ import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
+import io.github.vibhor1102.macrion.core.base.notifications.hasNotificationPostingPermission
 import io.github.vibhor1102.macrion.feature.notifications.model.SERVICE_CHANNEL_ID
 import io.github.vibhor1102.macrion.feature.notifications.model.ServiceNotificationState
 import io.github.vibhor1102.macrion.feature.notifications.model.createMacrionServiceNotificationChannel
@@ -123,7 +123,7 @@ class ServiceNotificationController(
         // restored, the next regular update must use the scenario name and state that were last selected.
         notificationState = state
         val builder = notificationBuilder ?: return
-        if (!PermissionPostNotification().checkIfGranted(context)) return
+        if (!context.hasNotificationPostingPermission()) return
 
         Log.i(TAG, "Updating notification: $state")
 

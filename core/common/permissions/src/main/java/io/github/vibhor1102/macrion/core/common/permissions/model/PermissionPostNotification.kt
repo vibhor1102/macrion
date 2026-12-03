@@ -19,11 +19,11 @@ package io.github.vibhor1102.macrion.core.common.permissions.model
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.github.vibhor1102.macrion.core.base.data.getNotificationSettingsIntent
+import io.github.vibhor1102.macrion.core.base.notifications.hasNotificationPostingPermission
 
 @SuppressLint("InlinedApi")
 data class PermissionPostNotification(
@@ -47,5 +47,5 @@ data class PermissionPostNotification(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.getNotificationSettingsIntent() else null
 
     override fun isGranted(context: Context): Boolean =
-        context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        context.hasNotificationPostingPermission()
 }

@@ -27,12 +27,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.NotificationManagerCompat.NotificationWithIdAndTag
 
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
+import io.github.vibhor1102.macrion.core.base.notifications.hasNotificationPostingPermission
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
-import io.github.vibhor1102.macrion.core.ui.utils.notificationIconResId
+import io.github.vibhor1102.macrion.core.base.notifications.notificationIconResId
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -76,7 +76,7 @@ internal class NotificationRequestExecutor @Inject constructor(
 
     @Synchronized
     fun postNotification(request: ActionNotificationRequest) {
-        if (!PermissionPostNotification().checkIfGranted(context)) return
+        if (!context.hasNotificationPostingPermission()) return
 
         val channelId = getActionNotificationChannelId(request.importance) ?: let {
             Log.w(TAG, "Invalid channel id for importance ${request.importance}")
@@ -128,7 +128,7 @@ internal class NotificationRequestExecutor @Inject constructor(
     @SuppressLint("MissingPermission")
     private fun deliverPending() {
         try {
-            if (PermissionPostNotification().checkIfGranted(context)) {
+            if (context.hasNotificationPostingPermission()) {
                 notificationManager.notify(pending.map { (id, notification) -> NotificationWithIdAndTag(id, notification) })
                 lastPostedAt = SystemClock.elapsedRealtime()
             }
