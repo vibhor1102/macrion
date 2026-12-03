@@ -19,6 +19,7 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
+import io.github.vibhor1102.macrion.feature.dumb.config.domain.withPriority
 import io.github.vibhor1102.macrion.feature.dumb.config.data.getDumbConfigPreferences
 import io.github.vibhor1102.macrion.feature.dumb.config.data.putClickPressDurationConfig
 import io.github.vibhor1102.macrion.feature.dumb.config.data.putSwipeDurationConfig
@@ -126,28 +127,16 @@ class DumbSplitActionViewModel @Inject constructor(
         return newClick.id
     }
 
-    private fun removeSubAction(index: Int) {
-        val current = _editedDumbSplit.value ?: return
-        if (current.subActions.size <= 2) return
-        val list = current.subActions.toMutableList()
-        if (index in list.indices) {
-            list.removeAt(index)
-            val reindexed = list.mapIndexed { idx, act ->
-                when (act) {
-                    is DumbAction.DumbSwipe -> act.copy(priority = idx)
-                    is DumbAction.DumbClick -> act.copy(priority = idx)
-                    is DumbAction.DumbPause -> act.copy(priority = idx)
-                    is DumbAction.DumbSplitAction -> act.copy(priority = idx)
-                }
-            }
-            _editedDumbSplit.value = current.copy(subActions = reindexed)
-        }
-    }
-
     fun removeSubActionByKey(parentId: Identifier, key: String) {
         val parent = getEditedDumbSplit()?.takeIf { it.id == parentId } ?: return
+        if (parent.subActions.size <= 2) return
         val index = parent.subActions.indexOfFirst { it.id.toString() == key }
-        if (index >= 0) removeSubAction(index)
+        if (index < 0) return
+
+        val remaining = parent.subActions.toMutableList().apply { removeAt(index) }
+        _editedDumbSplit.value = parent.copy(
+            subActions = remaining.mapIndexed { priority, action -> action.withPriority(priority) },
+        )
     }
 
     fun getEditedSubAction(parentId: Identifier, childId: Identifier): DumbAction? =

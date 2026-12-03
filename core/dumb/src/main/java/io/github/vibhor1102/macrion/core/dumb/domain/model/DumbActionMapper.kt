@@ -26,25 +26,10 @@ import io.github.vibhor1102.macrion.core.dumb.data.database.DumbActionType
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbActionWithSubActions
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbSplitActionItemEntity
 
-internal fun DumbActionEntity.toDomain(asDomain: Boolean = false): DumbAction = when (type) {
-    DumbActionType.CLICK -> toDomainClick(asDomain)
-    DumbActionType.SWIPE -> toDomainSwipe(asDomain)
-    DumbActionType.PAUSE -> toDomainPause(asDomain)
-    DumbActionType.SPLIT_ACTION -> DumbAction.DumbSplitAction(
-        id = Identifier(id = id, asTemporary = asDomain),
-        scenarioId = Identifier(id = dumbScenarioId, asTemporary = asDomain),
-        name = name.trim(),
-        priority = priority,
-        repeatCount = repeatCount ?: 1,
-        isRepeatInfinite = isRepeatInfinite ?: false,
-        repeatDelayMs = repeatDelay ?: 0L,
-        waitBeforeMs = waitBeforeMs,
-        waitAfterMs = waitAfterMs,
-        subActions = emptyList(),
-    )
-}
-
 internal fun DumbActionWithSubActions.toDomain(asDomain: Boolean = false): DumbAction = when (action.type) {
+    DumbActionType.CLICK -> action.toDomainClick(asDomain)
+    DumbActionType.SWIPE -> action.toDomainSwipe(asDomain)
+    DumbActionType.PAUSE -> action.toDomainPause(asDomain)
     DumbActionType.SPLIT_ACTION -> DumbAction.DumbSplitAction(
         id = Identifier(id = action.id, asTemporary = asDomain),
         scenarioId = Identifier(id = action.dumbScenarioId, asTemporary = asDomain),
@@ -57,7 +42,6 @@ internal fun DumbActionWithSubActions.toDomain(asDomain: Boolean = false): DumbA
         waitAfterMs = action.waitAfterMs,
         subActions = splitItems.sortedBy { it.priority }.map { it.toDomain(asDomain, action.dumbScenarioId) },
     )
-    else -> action.toDomain(asDomain)
 }
 
 internal fun DumbSplitActionItemEntity.toDomain(asDomain: Boolean, scenarioDbId: Long): DumbAction =

@@ -140,7 +140,7 @@ class DumbEditionRepository @Inject constructor(
         _editedDumbScenario.value = editedScenario.copy(
             dumbActions = previousActions.toMutableList().apply {
                 if (insertionIndex == null || insertionIndex == (previousActions.lastIndex + 1)) {
-                    add(dumbAction.copyWithNewPriority(previousActions.lastIndex + 1))
+                    add(dumbAction.withPriority(previousActions.lastIndex + 1))
                     return@apply
                 }
 
@@ -149,7 +149,7 @@ class DumbEditionRepository @Inject constructor(
                     return@apply
                 }
 
-                add(insertionIndex, dumbAction.copyWithNewPriority(insertionIndex))
+                add(insertionIndex, dumbAction.withPriority(insertionIndex))
                 updatePriorities((insertionIndex + 1)..lastIndex)
             }
         )
@@ -165,7 +165,7 @@ class DumbEditionRepository @Inject constructor(
 
         _editedDumbScenario.value = editedScenario.copy(
             dumbActions = editedScenario.dumbActions.toMutableList().apply {
-                set(actionIndex, dumbAction.copyWithNewPriority(get(actionIndex).priority))
+                set(actionIndex, dumbAction.withPriority(get(actionIndex).priority))
             }
         )
     }
@@ -298,7 +298,7 @@ class DumbEditionRepository @Inject constructor(
             waitAfterMs = existingParent?.waitAfterMs,
             priority = priority,
             subActions = children.mapIndexed { index, child ->
-                dumbActionBuilder.createNewDumbActionFrom(child).copyWithNewPriority(index)
+                dumbActionBuilder.createNewDumbActionFrom(child).withPriority(index)
             },
         )
     }
@@ -312,18 +312,10 @@ class DumbEditionRepository @Inject constructor(
     private fun draftFor(scenarioId: Identifier): DumbScenario? =
         _editedDumbScenario.value?.takeIf { it.id == scenarioId }
 
-    private fun DumbAction.copyWithNewPriority(priority: Int): DumbAction =
-        when (this) {
-            is DumbAction.DumbClick -> copy(priority = priority)
-            is DumbAction.DumbPause -> copy(priority = priority)
-            is DumbAction.DumbSwipe -> copy(priority = priority)
-            is DumbAction.DumbSplitAction -> copy(priority = priority)
-        }
-
     private fun MutableList<DumbAction>.updatePriorities(range: IntRange = indices) {
         for (index in range) {
             Log.d(TAG, "Updating priority to $index for action ${get(index)}")
-            set(index, get(index).copyWithNewPriority(index))
+            set(index, get(index).withPriority(index))
         }
     }
 }
