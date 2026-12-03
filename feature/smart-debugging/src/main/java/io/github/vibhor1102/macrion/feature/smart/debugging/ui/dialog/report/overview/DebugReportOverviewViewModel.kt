@@ -22,6 +22,7 @@ import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.recoverReportRead
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -64,6 +65,7 @@ class DebugReportOverviewViewModel @Inject constructor(
     val uiState: StateFlow<DebugReportOverviewUiState> = reportData
         .map { data -> data.toUiState() }
         .flowOn(Dispatchers.Default)
+        .recoverReportRead(DebugReportOverviewUiState.NotAvailable)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

@@ -21,6 +21,7 @@ import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.recoverReportRead
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,6 +63,7 @@ class EventActivityViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
+        .recoverReportRead(EventActivityUiState.NotAvailable)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

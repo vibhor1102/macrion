@@ -23,6 +23,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.recoverReportRead
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFilter
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,7 @@ class DebugReportTimelineViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
+        .recoverReportRead(DebugReportTimelineUiState.NotAvailable)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
