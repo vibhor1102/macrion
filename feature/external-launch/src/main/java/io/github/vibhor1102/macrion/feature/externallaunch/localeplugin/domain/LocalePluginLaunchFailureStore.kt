@@ -9,6 +9,8 @@
 package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain
 
 import android.content.Context
+import android.util.Log
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -18,6 +20,7 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -88,31 +91,35 @@ class LocalePluginLaunchFailureStore @Inject constructor(
         }
     }
 
-    internal suspend fun consumeLaunchPending(requestId: String): Boolean {
-        var matches = false
-        dataStore.edit { preferences ->
-            val requestMatches = preferences[KEY_PENDING_LAUNCH_REQUEST_ID] == requestId
+    internal suspend fun consumeLaunchPending(requestId: String): Boolean =
+        consumePending { preferences ->
+            if (preferences[KEY_PENDING_LAUNCH_REQUEST_ID] != requestId) return@consumePending false
+
             val timestamp = preferences[KEY_PENDING_LAUNCH_TIMESTAMP]
             val now = System.currentTimeMillis()
-            val isRecent = timestamp != null && timestamp in (now - PENDING_LAUNCH_MAX_AGE_MS)..now
-            if (requestMatches && isRecent) matches = true
-            if (requestMatches) {
-                preferences.remove(KEY_PENDING_LAUNCH_REQUEST_ID)
-                preferences.remove(KEY_PENDING_LAUNCH_TIMESTAMP)
-            }
+            preferences.remove(KEY_PENDING_LAUNCH_REQUEST_ID)
+            preferences.remove(KEY_PENDING_LAUNCH_TIMESTAMP)
+            timestamp != null && timestamp in (now - PENDING_LAUNCH_MAX_AGE_MS)..now
         }
-        return matches
-    }
 
-    internal suspend fun consumeFallbackPending(requestId: String): Boolean {
-        var matches = false
-        dataStore.edit { preferences ->
-            if (preferences[KEY_PENDING_FALLBACK_REQUEST_ID] == requestId) {
-                preferences.remove(KEY_PENDING_FALLBACK_REQUEST_ID)
-                matches = true
-            }
+    internal suspend fun consumeFallbackPending(requestId: String): Boolean =
+        consumePending { preferences ->
+            if (preferences[KEY_PENDING_FALLBACK_REQUEST_ID] != requestId) return@consumePending false
+
+            preferences.remove(KEY_PENDING_FALLBACK_REQUEST_ID)
+            true
         }
-        return matches
+
+    /** Recovery can claim a pending launch only after its removal commits. */
+    private suspend fun consumePending(consume: (MutablePreferences) -> Boolean): Boolean {
+        var consumed = false
+        return try {
+            dataStore.editOrThrow { preferences -> consumed = consume(preferences) }
+            consumed
+        } catch (error: IOException) {
+            Log.w(TAG, "Could not consume the pending Tasker launch", error)
+            false
+        }
     }
 
     /** Keep the failure pending until its explanation is dismissed or the same launch recovers. */
@@ -121,6 +128,7 @@ class LocalePluginLaunchFailureStore @Inject constructor(
 }
 
 private const val PREFERENCES_FILE_NAME = "locale_plugin_launch_failures"
+private const val TAG = "LocalePluginLaunchStore"
 
 private val KEY_PENDING_FAILURE_REQUEST_ID: Preferences.Key<String> =
     stringPreferencesKey("pendingDirectLaunchFailureRequestId")

@@ -88,9 +88,42 @@ class LocalePluginLaunchFailureStoreTest {
         assertTrue(store.consumeLaunchPending("new"))
     }
 
+    @Test
+    fun recoveryWaitsForThePendingRequestRemovalToCommit() = runTest {
+        val store = failureStore()
+        store.markLaunchPending("direct") { true }
+
+        blockPreferenceWrites { assertFalse(store.consumeLaunchPending("direct")) }
+
+        assertTrue(store.consumeLaunchPending("direct"))
+        assertFalse(store.consumeLaunchPending("direct"))
+
+        store.markLaunchPending("fallback") { true }
+        store.replacePendingLaunchWithFallback("fallback", failed = false) { true }
+
+        blockPreferenceWrites { assertFalse(store.consumeFallbackPending("fallback")) }
+
+        assertTrue(store.consumeFallbackPending("fallback"))
+        assertFalse(store.consumeFallbackPending("fallback"))
+    }
+
+    private inline fun blockPreferenceWrites(check: () -> Unit) {
+        val preferenceDirectory = directory.root.resolve("datastore")
+        val preservedDirectory = directory.root.resolve("preserved-datastore")
+        assertTrue("Could not move the test preferences aside", preferenceDirectory.renameTo(preservedDirectory))
+        try {
+            assertTrue(preferenceDirectory.createNewFile())
+            check()
+        } finally {
+            assertTrue(preferenceDirectory.delete())
+            assertTrue(preservedDirectory.renameTo(preferenceDirectory))
+        }
+    }
+
     private fun TestScope.failureStore(): LocalePluginLaunchFailureStore {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
             override fun getFilesDir(): File = directory.root
         }
         return LocalePluginLaunchFailureStore(context, StandardTestDispatcher(testScheduler))
