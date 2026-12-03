@@ -26,3 +26,16 @@ data class DumbScenarioWithActions(
     val stats: DumbScenarioStatsEntity?,
     val dumbActionsWithSubActions: List<DumbActionWithSubActions> = emptyList(),
 )
+
+/** Reattach archived stroke groups to their base actions before handing them to the Room writer. */
+internal fun DumbScenarioWithActions.toScenarioRecord(): DumbScenarioRecord {
+    val groupsByActionId = dumbActionsWithSubActions.groupBy { it.action.id }
+    return DumbScenarioRecord(
+        scenario = scenario,
+        stats = stats,
+        actions = dumbActions.map { action ->
+            val strokes = groupsByActionId[action.id].orEmpty().flatMap { it.splitItems }
+            DumbActionWithSubActions(action, strokes)
+        },
+    )
+}

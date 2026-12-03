@@ -181,6 +181,31 @@ class DumbScenarioTransactionsTests {
     }
 
     @Test
+    fun restoringAnArchiveReattachesStrokesByActionIdEvenWhenTheGroupOrderDiffers() = runTest {
+        val original = newScenario()
+        val first = splitGroup(original.id, 10L, "First").copy(priority = 1)
+        val second = splitGroup(original.id, 20L, "Second").copy(priority = 2)
+        dataSource.addDumbScenario(original.copy(dumbActions = original.dumbActions + listOf(first, second)))
+        val saved = dataSource.getAllDumbScenarios.first().single()
+        val snapshot = checkNotNull(
+            database.dumbScenarioDao().getScenarioWithActions(saved.id.databaseId),
+        ).toSnapshot()
+        val archived = snapshot.copy(
+            dumbActionsWithSubActions = snapshot.dumbActionsWithSubActions.filter { it.splitItems.isNotEmpty() }.reversed(),
+        )
+
+        val restoredId = checkNotNull(dataSource.addDumbScenarioCopy(archived))
+        val restored = checkNotNull(dataSource.getDumbScenario(restoredId))
+
+        assertEquals(listOf("Pause", "First", "Second"), restored.dumbActions.map { it.name })
+        assertEquals(
+            mapOf("First" to listOf("First tap 1", "First tap 2"), "Second" to listOf("Second tap 1", "Second tap 2")),
+            restored.dumbActions.filterIsInstance<DumbAction.DumbSplitAction>()
+                .associate { group -> group.name to group.subActions.map { it.name } },
+        )
+    }
+
+    @Test
     fun scenarioNameCanBeReadAfterRenameAndDeletion() = runTest {
         dataSource.addDumbScenario(newScenario())
         val saved = dataSource.getAllDumbScenarios.first().single()

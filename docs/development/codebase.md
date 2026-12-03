@@ -110,7 +110,7 @@ Condition deletion warns before removing an action that needs the condition's po
 
 Copying a saved Smart scenario reads the source and writes the copy in the same Room transaction. Both scenarios can reference the same condition image. The transaction ensures a concurrent source deletion sees the copy's reference, or the copy sees that the source is already gone. [Scenario data source](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioDataSource.kt)
 
-Copying a saved Simple scenario also reads and writes in one Room transaction. The copy assigns new IDs to the scenario, actions, and multi-touch strokes. If Room skips any insert, the transaction rolls back the copy. ZIP restore uses the same insertion path with a scenario already read from the archive. [Simple scenario data source](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/DumbScenarioDataSource.kt)
+Copying a saved Simple scenario reads and writes the Room record in one transaction. ZIP restore reattaches the archive’s stroke groups by action ID before calling the same writer. The writer assigns new IDs to the scenario, actions, and strokes. If Room skips any insert, the transaction rolls back the copy. [Simple scenario data source](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/DumbScenarioDataSource.kt)
 
 The Smart and Simple editors check Room's insert results before using new IDs or removing existing rows. If a parent or child insert is skipped, or the draft contains a missing or repeated child ID, the transaction rolls back the scenario write. [Database list updates](../../core/common/base/src/main/java/io/github/vibhor1102/macrion/core/base/DatabaseListUpdate.kt)
 

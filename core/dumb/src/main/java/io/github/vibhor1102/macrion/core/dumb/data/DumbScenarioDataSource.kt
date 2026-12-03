@@ -25,8 +25,10 @@ import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
 import io.github.vibhor1102.macrion.core.base.prepareDatabaseListUpdate
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioDao
+import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioRecord
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActions
+import io.github.vibhor1102.macrion.core.dumb.data.database.toScenarioRecord
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.toDomain
@@ -77,15 +79,15 @@ class DumbScenarioDataSource @Inject constructor(
 
     suspend fun addDumbScenarioCopy(scenarioDbId: Long, copyName: String): Long? =
         copyScenario(copyName) {
-            dumbScenarioDao.getScenarioWithActions(scenarioDbId)?.toSnapshot()
+            dumbScenarioDao.getScenarioWithActions(scenarioDbId)
         }
 
     suspend fun addDumbScenarioCopy(scenarioWithActions: DumbScenarioWithActions): Long? =
-        copyScenario { scenarioWithActions }
+        copyScenario { scenarioWithActions.toScenarioRecord() }
 
     private suspend fun copyScenario(
         copyName: String? = null,
-        readSource: suspend () -> DumbScenarioWithActions?,
+        readSource: suspend () -> DumbScenarioRecord?,
     ): Long? =
         try {
             database.withTransaction {
@@ -99,25 +101,27 @@ class DumbScenarioDataSource @Inject constructor(
             null
         }
 
-    private suspend fun insertScenarioCopy(source: DumbScenarioWithActions, name: String): Long {
+    private suspend fun insertScenarioCopy(source: DumbScenarioRecord, name: String): Long {
         val scenarioId = dumbScenarioDao.addDumbScenario(
             source.scenario.copy(id = DATABASE_ID_INSERTION, name = name),
         )
         check(scenarioId > 0) { "Simple scenario copy was not inserted" }
 
         val actionIds = dumbScenarioDao.addDumbActions(
-            source.dumbActions.map { it.copy(id = DATABASE_ID_INSERTION, dumbScenarioId = scenarioId) },
+            source.actions.map { it.action.copy(id = DATABASE_ID_INSERTION, dumbScenarioId = scenarioId) },
         )
-        check(actionIds.all { it > 0 }) { "Simple scenario copy has an action that was not inserted" }
+        check(actionIds.size == source.actions.size && actionIds.all { it > 0 }) {
+            "Simple scenario copy has an action that was not inserted"
+        }
 
-        val newActionIds = source.dumbActions.map { it.id }.zip(actionIds).toMap()
-        val strokes = source.dumbActionsWithSubActions.flatMap { group ->
-            val actionId = newActionIds[group.action.id] ?: return@flatMap emptyList()
+        val strokes = source.actions.zip(actionIds).flatMap { (group, actionId) ->
             group.splitItems.map { it.copy(id = DATABASE_ID_INSERTION, actionId = actionId) }
         }
         if (strokes.isNotEmpty()) {
             val strokeIds = dumbScenarioDao.addSplitActionItems(strokes)
-            check(strokeIds.all { it > 0 }) { "Simple scenario copy has a stroke that was not inserted" }
+            check(strokeIds.size == strokes.size && strokeIds.all { it > 0 }) {
+                "Simple scenario copy has a stroke that was not inserted"
+            }
         }
         return scenarioId
     }
