@@ -18,14 +18,14 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.co
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Point
 import android.graphics.PointF
 import android.os.Build
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.IntSize
 
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 
@@ -63,7 +63,6 @@ class ColorCaptureViewModelTest {
     private val testScheduler = TestCoroutineScheduler()
     private val testDispatcher = UnconfinedTestDispatcher(testScheduler)
 
-    private val mockDisplayConfigManager: DisplayConfigManager = mockk()
     private val mockDisplayRecorder: DisplayRecorder = mockk()
     private val mockMonitoredViewsManager: MonitoredViewsManager = mockk(relaxed = true)
 
@@ -72,11 +71,9 @@ class ColorCaptureViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        every { mockDisplayConfigManager.displayConfig } returns displayConfig(1080, 1920)
         viewModel = ColorCaptureViewModel(
             mainDispatcher = testDispatcher,
             ioDispatcher = testDispatcher,
-            displayConfigManager = mockDisplayConfigManager,
             displayRecorder = mockDisplayRecorder,
             smartProcessingRepository = mockk(),
             monitoredViewsManager = mockMonitoredViewsManager,
@@ -203,16 +200,13 @@ class ColorCaptureViewModelTest {
     }
 
     @Test
-    fun captureScreen_usesCenterOfDisplay() = runTest(testDispatcher) {
-        val displaySize = Point(1080, 1920)
-        every { mockDisplayConfigManager.displayConfig } returns displayConfig(displaySize.x, displaySize.y)
-        coEvery { mockDisplayRecorder.takeScreenshot() } returns mockBitmap()
+    fun captureScreen_usesCenterOfScreenshot() = runTest(testDispatcher) {
+        coEvery { mockDisplayRecorder.takeScreenshot() } returns mockBitmap(bitmapWidth = 800, bitmapHeight = 1200)
 
         viewModel.captureScreen()
         advanceTimeBy(201)
 
-        val expected = PointF(displaySize.x / 2f, displaySize.y / 2f)
-        assertEquals(expected, viewModel.uiState.value.pixelSelectionUiState?.selectedPosition)
+        assertEquals(PointF(400f, 600f), viewModel.uiState.value.pixelSelectionUiState?.selectedPosition)
     }
 
     @Test
@@ -224,6 +218,32 @@ class ColorCaptureViewModelTest {
         advanceTimeBy(201)
 
         assertEquals(initialPosition, viewModel.uiState.value.pixelSelectionUiState?.selectedPosition)
+    }
+
+    @Test
+    fun outOfBoundsPositionAndItsColorUseTheSamePixel() = runTest(testDispatcher) {
+        val screenshot = mockBitmap(bitmapWidth = 800, bitmapHeight = 1200)
+        every { screenshot.getPixel(799, 0) } returns Color.BLUE
+        coEvery { mockDisplayRecorder.takeScreenshot() } returns screenshot
+
+        viewModel.captureScreen(PointF(1000f, -100f))
+        advanceTimeBy(201)
+
+        assertEquals(PointF(799f, 0f) to Color.BLUE, viewModel.getPixelSelection())
+    }
+
+    @Test
+    fun aScaledPreviewUsesThePixelUnderThePointer() {
+        val screenshot = mockBitmap(bitmapWidth = 800, bitmapHeight = 1200)
+        val previewSize = IntSize(400, 300)
+        val screenshotSize = IntSize(800, 1200)
+        val pointer = Offset(100f, 75f)
+
+        val pixel = pointer.toScreenshotPixel(previewSize, screenshotSize)
+
+        assertEquals(PointF(200f, 300f), pixel)
+        assertEquals(pointer, PixelSelectionUiState(screenshot, pixel).positionInPreview(Size(400f, 300f)))
+        assertEquals(PointF(799f, 0f), Offset(400f, -1f).toScreenshotPixel(previewSize, screenshotSize))
     }
 
     @Test
@@ -366,14 +386,14 @@ class ColorCaptureViewModelTest {
 
     // region helpers
 
-    private fun mockBitmap(pixelColor: Int = Color.RED): Bitmap = mockk {
-        every { width } returns 1080
-        every { height } returns 1920
+    private fun mockBitmap(
+        pixelColor: Int = Color.RED,
+        bitmapWidth: Int = 1080,
+        bitmapHeight: Int = 1920,
+    ): Bitmap = mockk {
+        every { width } returns bitmapWidth
+        every { height } returns bitmapHeight
         every { getPixel(any(), any()) } returns pixelColor
-    }
-
-    private fun displayConfig(width: Int, height: Int): DisplayConfig = mockk {
-        every { sizePx } returns Point(width, height)
     }
 
     // endregion

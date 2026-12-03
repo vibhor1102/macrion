@@ -19,6 +19,9 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.co
 import android.graphics.Bitmap
 import android.graphics.PointF
 import androidx.annotation.ColorInt
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.IntSize
 
 
 data class ColorCaptureUiState(
@@ -45,3 +48,18 @@ enum class ColorCaptureMenuStep {
     /** User is selecting the pixel on the capture. */
     PIXEL_SELECTION,
 }
+
+/** A tap is in preview coordinates, while the saved condition samples the screenshot's pixels. */
+internal fun Offset.toScreenshotPixel(previewSize: IntSize, screenshotSize: IntSize): PointF =
+    PointF(
+        (x * screenshotSize.width / previewSize.width).toInt().coerceIn(0, screenshotSize.width - 1).toFloat(),
+        (y * screenshotSize.height / previewSize.height).toInt().coerceIn(0, screenshotSize.height - 1).toFloat(),
+    )
+
+internal fun PixelSelectionUiState.positionInPreview(previewSize: Size): Offset? =
+    selectedPosition?.let { point ->
+        Offset(
+            point.x * previewSize.width / screenshot.width,
+            point.y * previewSize.height / screenshot.height,
+        )
+    }

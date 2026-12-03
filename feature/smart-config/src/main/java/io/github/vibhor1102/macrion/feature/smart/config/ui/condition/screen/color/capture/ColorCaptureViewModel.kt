@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.co
 
 import android.graphics.Bitmap
 import android.graphics.PointF
-import androidx.annotation.ColorInt
 import androidx.core.graphics.get
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -27,7 +26,6 @@ import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingReposi
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.Main
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsManager
@@ -47,7 +45,6 @@ import javax.inject.Inject
 class ColorCaptureViewModel @Inject constructor(
     @param:Dispatcher(Main) private val mainDispatcher: CoroutineDispatcher,
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
-    private val displayConfigManager: DisplayConfigManager,
     private val displayRecorder: DisplayRecorder,
     private val smartProcessingRepository: SmartProcessingRepository,
     private val monitoredViewsManager: MonitoredViewsManager,
@@ -93,20 +90,11 @@ class ColorCaptureViewModel @Inject constructor(
 
     fun updateSelectedPosition(position: PointF?) {
         _uiState.update { currentState ->
-            val currentPixelSelectionState = currentState.pixelSelectionUiState
-            if (currentState.captureStep != ColorCaptureMenuStep.PIXEL_SELECTION || currentPixelSelectionState == null)
-                currentState
-            else {
-                val selectorColor = currentState.pixelSelectionUiState.screenshot.getPixelColor(position)
-                currentState.copy(
-                    topButtonEnabled = position != null,
-                    pixelSelectionUiState = currentState.pixelSelectionUiState.copy(
-                        selectedPosition = position,
-                        selectedColor = selectorColor,
-                        selectedColorDisplayText = selectorColor.toRgbaHexString(),
-                    )
-                )
-            }
+            val selection = currentState.pixelSelectionUiState ?: return@update currentState
+            currentState.copy(
+                topButtonEnabled = position != null,
+                pixelSelectionUiState = selection.withPosition(position),
+            )
         }
     }
 
@@ -129,9 +117,7 @@ class ColorCaptureViewModel @Inject constructor(
         )
 
     private fun pixelSelectionState(screenshot: Bitmap, initialPosition: PointF?): ColorCaptureUiState {
-        val displaySize = displayConfigManager.displayConfig.sizePx
-        val position = initialPosition ?: PointF(displaySize.x / 2f, displaySize.y / 2f)
-        val selectorColor = screenshot.getPixelColor(position)
+        val position = initialPosition ?: PointF(screenshot.width / 2f, screenshot.height / 2f)
 
         return ColorCaptureUiState(
             captureStep = ColorCaptureMenuStep.PIXEL_SELECTION,
@@ -139,21 +125,22 @@ class ColorCaptureViewModel @Inject constructor(
             topButtonIcon = R.drawable.ic_color_validate,
             topButtonEnabled = true,
             showHideButtonEnabled = true,
-            pixelSelectionUiState = PixelSelectionUiState(
-                screenshot = screenshot,
-                selectedPosition = position,
-                selectedColor = selectorColor,
-                selectedColorDisplayText = selectorColor.toRgbaHexString(),
-            ),
+            pixelSelectionUiState = PixelSelectionUiState(screenshot).withPosition(position),
         )
     }
 
-    /** @return the color of the pixel in the screenshot as a [ColorInt]. */
-    @ColorInt
-    private fun Bitmap.getPixelColor(position: PointF?): Int =
-        if (position == null) 0
-        else get(
-            position.x.toInt().coerceIn(0, width - 1),
-            position.y.toInt().coerceIn(0, height - 1),
+    private fun PixelSelectionUiState.withPosition(position: PointF?): PixelSelectionUiState {
+        val pixel = position?.let {
+            PointF(
+                it.x.coerceIn(0f, (screenshot.width - 1).toFloat()),
+                it.y.coerceIn(0f, (screenshot.height - 1).toFloat()),
+            )
+        }
+        val color = pixel?.let { screenshot[it.x.toInt(), it.y.toInt()] }
+        return copy(
+            selectedPosition = pixel,
+            selectedColor = color,
+            selectedColorDisplayText = color?.toRgbaHexString(),
         )
+    }
 }

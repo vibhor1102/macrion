@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -61,6 +62,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -174,7 +176,7 @@ class ColorCaptureMenu (
         Box(Modifier.fillMaxSize().onSizeChanged { overlaySize = Size(it.width.toFloat(), it.height.toFloat()) }) {
             PixelSelector(uiState, Modifier.fillMaxSize())
 
-            val position = uiState?.selectedPosition
+            val position = uiState?.positionInPreview(overlaySize)
             if (uiState != null && position != null && overlaySize != Size.Zero) {
                 ZoomCard(
                     uiState = uiState,
@@ -187,7 +189,7 @@ class ColorCaptureMenu (
         }
     }
 
-    private fun zoomCardAlignment(position: PointF, overlaySize: Size): Alignment =
+    private fun zoomCardAlignment(position: Offset, overlaySize: Size): Alignment =
         if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
             if (position.x < overlaySize.width / 2f) Alignment.CenterEnd else Alignment.CenterStart
         } else {
@@ -226,15 +228,16 @@ class ColorCaptureMenu (
     @Composable
     private fun PixelSelector(uiState: PixelSelectionUiState?, modifier: Modifier) {
         val screenshot = uiState?.screenshot
-        val selectedPosition = uiState?.selectedPosition
+        val screenshotSize = screenshot?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
         val selectorColor = colorResource(R.color.overlayViewPrimary)
         val selectorThickness = dimensionResource(R.dimen.overlay_pixel_selector_thickness)
         Canvas(
-            modifier.pointerInput(Unit) {
+            modifier.pointerInput(screenshotSize) {
+                if (screenshotSize == IntSize.Zero) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    fun select(position: androidx.compose.ui.geometry.Offset) =
-                        viewModel.updateSelectedPosition(PointF(position.x.toInt().toFloat(), position.y.toInt().toFloat()))
+                    fun select(position: Offset) =
+                        viewModel.updateSelectedPosition(position.toScreenshotPixel(size, screenshotSize))
                     select(down.position)
                     drag(down.id) { change -> select(change.position); change.consume() }
                 }
@@ -243,13 +246,13 @@ class ColorCaptureMenu (
             screenshot?.let { bitmap ->
                 drawImage(
                     image = bitmap.asImageBitmap(),
-                    dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+                    dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                     filterQuality = FilterQuality.None,
                 )
             }
-            selectedPosition?.let { position ->
-                drawLine(selectorColor, androidx.compose.ui.geometry.Offset(0f, position.y), androidx.compose.ui.geometry.Offset(size.width, position.y), selectorThickness.toPx())
-                drawLine(selectorColor, androidx.compose.ui.geometry.Offset(position.x, 0f), androidx.compose.ui.geometry.Offset(position.x, size.height), selectorThickness.toPx())
+            uiState?.positionInPreview(size)?.let { position ->
+                drawLine(selectorColor, Offset(0f, position.y), Offset(size.width, position.y), selectorThickness.toPx())
+                drawLine(selectorColor, Offset(position.x, 0f), Offset(position.x, size.height), selectorThickness.toPx())
             }
         }
     }
