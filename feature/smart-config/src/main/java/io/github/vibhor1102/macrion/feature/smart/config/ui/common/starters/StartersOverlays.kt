@@ -67,8 +67,8 @@ private class NotificationPermissionStarterOverlay(context: Context) :
     OwnedActivityStarterOverlay(intent = { RequestNotificationPermissionActivity.getStartIntent(context, it) })
 
 @RequiresApi(Build.VERSION_CODES.O)
-internal fun newNotificationSettingsStarterOverlay() = ActivityStarterOverlayMenu(
-    intent = getNotificationSettingsIntent(),
+internal fun newNotificationSettingsStarterOverlay(context: Context) = ActivityStarterOverlayMenu(
+    intent = context.getNotificationSettingsIntent(),
 )
 
 internal fun newPickFolderStarterOverlay(context: Context) = OwnedActivityStarterOverlay {

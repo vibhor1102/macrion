@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.core.base.data
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -35,8 +36,8 @@ fun getOpenWebBrowserPickerIntent(uri: Uri): Intent =
     }
 
 @RequiresApi(Build.VERSION_CODES.O)
-fun getNotificationSettingsIntent(): Intent =
+fun Context.getNotificationSettingsIntent(): Intent =
     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        putExtra(Settings.EXTRA_APP_PACKAGE, "io.github.vibhor1102.macrion")
+        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
     }

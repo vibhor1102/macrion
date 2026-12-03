@@ -60,10 +60,10 @@ sealed class Permission(internal val isOptional: Boolean) {
         /** The Android permission string value. */
         abstract val permissionString: String
 
-        open val fallbackSettingsIntent: Intent? = null
+        protected open fun fallbackSettingsIntent(context: Context): Intent? = null
 
         override fun onStartRequestFlow(context: Context): Boolean {
-            fallbackSettingsIntent?.let { intent ->
+            fallbackSettingsIntent(context)?.let { intent ->
                 try {
                     context.startActivity(intent)
                     return true

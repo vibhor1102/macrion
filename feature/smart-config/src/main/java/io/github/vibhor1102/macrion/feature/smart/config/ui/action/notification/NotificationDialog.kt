@@ -212,7 +212,7 @@ class NotificationDialog(
 
     private fun showNotificationSettings() {
         if (viewModel.shouldShowSettingsButton()) {
-            overlayManager.navigateTo(context, newNotificationSettingsStarterOverlay(), hideCurrent = true)
+            overlayManager.navigateTo(context, newNotificationSettingsStarterOverlay(context), hideCurrent = true)
         }
     }
 

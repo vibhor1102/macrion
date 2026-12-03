@@ -43,12 +43,8 @@ data class PermissionPostNotification(
     override val permissionString: String
         get() = Manifest.permission.POST_NOTIFICATIONS
 
-    override val fallbackSettingsIntent: Intent?
-        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getNotificationSettingsIntent()
-        } else {
-            null
-        }
+    override fun fallbackSettingsIntent(context: Context): Intent? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.getNotificationSettingsIntent() else null
 
     override fun isGranted(context: Context): Boolean =
         context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()

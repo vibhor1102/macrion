@@ -1,6 +1,9 @@
 package io.github.vibhor1102.macrion.core.common.permissions
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.provider.Settings
 import android.content.ComponentName
 import android.app.NotificationManager
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
@@ -124,6 +127,22 @@ class PermissionsControllerLifecycleTests {
 
         assertEquals(PermissionUiState.Idle, controller.uiState.value)
         assertEquals(1, completions)
+    }
+
+    @Test fun notificationSettingsOpenForTheRunningPackage() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        var launchedIntent: Intent? = null
+        val context = object : ContextWrapper(app) {
+            override fun getPackageName(): String = "io.github.vibhor1102.macrion.debug"
+            override fun startActivity(intent: Intent) {
+                launchedIntent = intent
+            }
+        }
+
+        assertTrue(PermissionPostNotification().startRequestFlowIfNeeded(context))
+        val settings = requireNotNull(launchedIntent)
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, settings.action)
+        assertEquals(context.packageName, settings.getStringExtra(Settings.EXTRA_APP_PACKAGE))
     }
 
     @Test fun grantingOnePermissionDoesNotPublishIdleWhileAnotherIsPending() = runBlocking {
