@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.core.domain.model.scenario
 
 import io.github.vibhor1102.macrion.core.base.ScenarioStats
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioFolderEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
@@ -30,6 +31,8 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
+import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomain
 
 /** @return the entity equivalent of this scenario. */
@@ -90,3 +93,15 @@ private fun ScenarioStatsEntity?.toDomain() =
         lastStartTimestampMs = lastStartTimestampMs,
         startCount = startCount,
     )
+
+internal fun List<CompleteEventEntity>.toScenarioEvents(): ScenarioEvents {
+    val screenEvents = mutableListOf<ScreenEvent>()
+    val triggerEvents = mutableListOf<TriggerEvent>()
+    for (entity in this) {
+        when (val event = entity.toDomain()) {
+            is ScreenEvent -> screenEvents.add(event)
+            is TriggerEvent -> triggerEvents.add(event)
+        }
+    }
+    return ScenarioEvents(screenEvents, triggerEvents)
+}

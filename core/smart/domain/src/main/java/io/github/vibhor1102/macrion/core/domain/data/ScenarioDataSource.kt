@@ -35,12 +35,11 @@ import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
-import io.github.vibhor1102.macrion.core.domain.model.event.toDomainScreenEvent
-import io.github.vibhor1102.macrion.core.domain.model.event.toDomainTriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toEntity
+import io.github.vibhor1102.macrion.core.domain.model.scenario.toScenarioEvents
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -93,10 +92,11 @@ internal class ScenarioDataSource @Inject constructor(
 
     suspend fun getScenarioContent(scenarioId: Long): ScenarioContent? = database.withTransaction {
         val scenario = getScenario(scenarioId) ?: return@withTransaction null
+        val events = database.eventDao().getCompleteEvents(scenarioId).toScenarioEvents()
         ScenarioContent(
             scenario = scenario.toDomain(),
-            screenEvents = getScreenEvents(scenarioId).map { it.toDomainScreenEvent() },
-            triggerEvents = getTriggerEvents(scenarioId).map { it.toDomainTriggerEvent() },
+            screenEvents = events.screenEvents,
+            triggerEvents = events.triggerEvents,
             counters = getCounters(scenarioId).map { it.toDomain() },
         )
     }
@@ -116,14 +116,11 @@ internal class ScenarioDataSource @Inject constructor(
     suspend fun getEvent(scenarioId: Long, eventId: Long): CompleteEventEntity? =
         database.eventDao().getCompleteEvent(scenarioId, eventId)
 
-    suspend fun getScreenEvents(scenarioId: Long): List<CompleteEventEntity> =
-        database.eventDao().getCompleteScreenEvents(scenarioId)
+    fun observeScenarioEvents(scenarioId: Long): Flow<List<CompleteEventEntity>> =
+        database.eventDao().observeCompleteEvents(scenarioId)
 
     fun getScreenEventsFlow(scenarioId: Long): Flow<List<CompleteEventEntity>> =
         database.eventDao().getCompleteScreenEventsFlow(scenarioId)
-
-    suspend fun getTriggerEvents(scenarioId: Long): List<CompleteEventEntity> =
-        database.eventDao().getCompleteTriggerEvents(scenarioId)
 
     fun getTriggerEventsFlow(scenarioId: Long): Flow<List<CompleteEventEntity>> =
         database.eventDao().getCompleteTriggerEventsFlow(scenarioId)

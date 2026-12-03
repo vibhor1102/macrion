@@ -49,10 +49,9 @@ class EventActivityViewModel @Inject constructor(
             if (recording == null) return@flatMapLatest flowOf(EventActivityUiState.NotAvailable)
 
             combine(
-                smartRepository.getScreenEventsFlow(recording.overview.scenarioId),
-                smartRepository.getTriggerEventsFlow(recording.overview.scenarioId),
+                smartRepository.observeScenarioEvents(recording.overview.scenarioId),
                 sort,
-            ) { screenEvents, triggerEvents, selectedSort ->
+            ) { (screenEvents, triggerEvents), selectedSort ->
                 val report = buildEventActivityReport(
                     screenEvents = screenEvents.toScreenEventActivitySources(),
                     triggerEvents = triggerEvents.toTriggerEventActivitySources(),

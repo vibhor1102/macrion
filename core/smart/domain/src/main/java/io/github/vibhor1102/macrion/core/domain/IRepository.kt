@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEvents
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 
 import kotlinx.coroutines.flow.Flow
@@ -137,6 +138,8 @@ interface IRepository {
     fun observeHasEnabledStartEvent(scenarioId: Long): Flow<Boolean>
 
     suspend fun getEvent(scenarioId: Long, eventId: Long): Event?
+
+    fun observeScenarioEvents(scenarioId: Long): Flow<ScenarioEvents>
 
     /**
      * Get the list of complete image events for a given scenario.

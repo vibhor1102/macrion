@@ -41,8 +41,10 @@ import io.github.vibhor1102.macrion.core.domain.model.event.toDomainScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomainTriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioContent
+import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioEvents
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toDomain
+import io.github.vibhor1102.macrion.core.domain.model.scenario.toScenarioEvents
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellationException
@@ -124,6 +126,9 @@ internal class Repository @Inject internal constructor(
 
     override suspend fun getEvent(scenarioId: Long, eventId: Long): Event? =
         dataSource.getEvent(scenarioId, eventId)?.toDomain()
+
+    override fun observeScenarioEvents(scenarioId: Long): Flow<ScenarioEvents> =
+        dataSource.observeScenarioEvents(scenarioId).map { it.toScenarioEvents() }
 
     override fun getScreenEventsFlow(scenarioId: Long): Flow<List<ScreenEvent>> =
         dataSource.getScreenEventsFlow(scenarioId).mapList { it.toDomainScreenEvent() }

@@ -15,3 +15,9 @@ data class ScenarioContent(
     val triggerEvents: List<TriggerEvent>,
     val counters: List<Counter>,
 )
+
+/** Screen and trigger events from the same database read, ordered by priority within each type. */
+data class ScenarioEvents(
+    val screenEvents: List<ScreenEvent>,
+    val triggerEvents: List<TriggerEvent>,
+)

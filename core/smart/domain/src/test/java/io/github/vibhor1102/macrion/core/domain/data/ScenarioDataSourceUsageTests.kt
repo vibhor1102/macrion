@@ -18,6 +18,7 @@ import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.database.entity.EventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventType
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
+import io.github.vibhor1102.macrion.core.domain.model.scenario.toScenarioEvents
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -141,6 +142,27 @@ class ScenarioDataSourceUsageTests {
 
         events.deleteEvents(listOf(saved))
         assertEquals(0, counts.receive())
+    }
+
+    @Test
+    fun jointEventReadsRetainPriorityWithinEachEventType() = runTest {
+        val screenEvent = EventEntity(DATABASE_ID_INSERTION, scenarioId, "Screen 1", 0, 1, type = EventType.IMAGE_EVENT)
+        val triggerEvent = EventEntity(DATABASE_ID_INSERTION, scenarioId, "Trigger 1", 0, 1, type = EventType.TRIGGER_EVENT)
+        database.eventDao().addEvents(listOf(
+            screenEvent,
+            triggerEvent,
+            triggerEvent.copy(name = "Trigger 0", priority = 0),
+            screenEvent.copy(name = "Screen 0", priority = 0),
+        ))
+
+        val observed = dataSource.observeScenarioEvents(scenarioId).first().toScenarioEvents()
+        val snapshot = checkNotNull(dataSource.getScenarioContent(scenarioId))
+
+        assertEquals(listOf("Screen 0", "Screen 1"), observed.screenEvents.map { it.name })
+        assertEquals(listOf("Trigger 0", "Trigger 1"), observed.triggerEvents.map { it.name })
+        assertEquals(observed.screenEvents, snapshot.screenEvents)
+        assertEquals(observed.triggerEvents, snapshot.triggerEvents)
+        assertEquals(4, snapshot.scenario.eventCount)
     }
 
     @Test

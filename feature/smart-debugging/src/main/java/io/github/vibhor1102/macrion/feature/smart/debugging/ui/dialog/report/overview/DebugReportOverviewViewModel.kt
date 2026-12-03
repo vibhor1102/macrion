@@ -55,9 +55,8 @@ class DebugReportOverviewViewModel @Inject constructor(
 
         combine(
             smartRepository.observeScenarioName(recording.overview.scenarioId),
-            smartRepository.getScreenEventsFlow(recording.overview.scenarioId),
-            smartRepository.getTriggerEventsFlow(recording.overview.scenarioId),
-        ) { scenarioName, screenEvents, triggerEvents ->
+            smartRepository.observeScenarioEvents(recording.overview.scenarioId),
+        ) { scenarioName, (screenEvents, triggerEvents) ->
             OverviewReportData(recording.overview, scenarioName, screenEvents, triggerEvents, recording.occurrences)
         }
     }

@@ -51,10 +51,9 @@ class ConditionPerformanceViewModel @Inject constructor(
             if (recording == null) return@flatMapLatest flowOf(ConditionPerformanceUiState.NotAvailable)
 
             combine(
-                smartRepository.getScreenEventsFlow(recording.overview.scenarioId),
-                smartRepository.getTriggerEventsFlow(recording.overview.scenarioId),
+                smartRepository.observeScenarioEvents(recording.overview.scenarioId),
                 sort,
-            ) { screenEvents, triggerEvents, selectedSort ->
+            ) { (screenEvents, triggerEvents), selectedSort ->
                 val screenConditions = screenEvents.toScreenConditionPerformanceSources()
                 val triggerConditions = triggerEvents.toTriggerConditionPerformanceSources(screenConditions.size)
                 val entries = buildConditionPerformanceReport(

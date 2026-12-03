@@ -55,6 +55,14 @@ abstract class EventDao {
     @Query("SELECT * FROM $EVENT_TABLE WHERE id=:eventId AND scenario_id=:scenarioId")
     abstract suspend fun getCompleteEvent(scenarioId: Long, eventId: Long): CompleteEventEntity?
 
+    @Transaction
+    @Query("$SELECT_SCENARIO_EVENTS")
+    abstract suspend fun getCompleteEvents(scenarioId: Long): List<CompleteEventEntity>
+
+    @Transaction
+    @Query("$SELECT_SCENARIO_EVENTS")
+    abstract fun observeCompleteEvents(scenarioId: Long): Flow<List<CompleteEventEntity>>
+
     /**
      * Get the list of image events from all scenarios.
      * @return the flow on the list of events.
@@ -62,16 +70,6 @@ abstract class EventDao {
     @Transaction
     @Query("SELECT * FROM $EVENT_TABLE WHERE type='IMAGE_EVENT' ORDER BY name")
     abstract fun getAllScreenEventsFlow(): Flow<List<CompleteEventEntity>>
-
-    /**
-     * Get the list of complete events for a scenario ordered by priority.
-     *
-     * @param scenarioId the identifier of the scenario to get the events from.
-     * @return the flow on the list of complete events.
-     */
-    @Transaction
-    @Query("SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='IMAGE_EVENT' ORDER BY priority")
-    abstract suspend fun getCompleteScreenEvents(scenarioId: Long): List<CompleteEventEntity>
 
     /**
      * Get the list of complete events for a scenario ordered by priority.
@@ -90,16 +88,6 @@ abstract class EventDao {
     @Transaction
     @Query("SELECT * FROM $EVENT_TABLE WHERE type='TRIGGER_EVENT' ORDER BY name")
     abstract fun getAllTriggerEventsFlow(): Flow<List<CompleteEventEntity>>
-
-    /**
-     * Get the list of complete events for a scenario ordered by priority.
-     *
-     * @param scenarioId the identifier of the scenario to get the events from.
-     * @return the flow on the list of complete events.
-     */
-    @Transaction
-    @Query("SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='TRIGGER_EVENT' ORDER BY name")
-    abstract suspend fun getCompleteTriggerEvents(scenarioId: Long): List<CompleteEventEntity>
 
     /**
      * Get the list of complete events for a scenario ordered by priority.
@@ -151,3 +139,6 @@ abstract class EventDao {
     @Delete
     abstract suspend fun deleteEvents(events: List<EventEntity>)
 }
+
+private const val SELECT_SCENARIO_EVENTS =
+    "SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type IN ('IMAGE_EVENT', 'TRIGGER_EVENT') ORDER BY priority"
