@@ -120,6 +120,20 @@ class CombinedActionEditingTest {
         assertEquals(listOf(source, other), editor.editedList.value)
     }
 
+    @Test fun combiningUsesTheCurrentTargetAndKeepsTheOpenSourceDraft() {
+        val source = swipe(10)
+        val oldTarget = swipe(11)
+        val currentTarget = oldTarget.copy(name = "Updated target")
+        val editor = editor(listOf(currentTarget, source))
+        editor.startItemEdition(source)
+        val draft = source.copy(name = "Unsaved source")
+        editor.updateEditedItem(draft)
+
+        val combined = checkNotNull(editor.combineActions(draft, oldTarget, newId(), ::newId))
+
+        assertEquals(listOf("Updated target", "Unsaved source"), combined.subActions.map { it.name })
+    }
+
     @Test fun deletingChildOfPendingCombinationKeepsParentDraft() {
         val source = swipe(10)
         val other = swipe(11)

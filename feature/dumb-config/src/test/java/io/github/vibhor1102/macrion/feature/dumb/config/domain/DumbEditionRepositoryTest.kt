@@ -130,6 +130,25 @@ class DumbEditionRepositoryTest {
     }
 
     @Test
+    fun combiningUsesTheCurrentTargetAndKeepsTheOpenSourceDraft() = runTest {
+        val source = DumbAction.DumbClick(
+            Identifier(databaseId = 11), original.id, "Source",
+            repeatCount = 1, isRepeatInfinite = false, repeatDelayMs = 0,
+            position = Point(1, 2), pressDurationMs = 100,
+        )
+        val oldTarget = source.copy(id = Identifier(databaseId = 12), name = "Target")
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(original.copy(dumbActions = listOf(oldTarget, source)))
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+        edition.updateDumbAction(oldTarget.copy(name = "Updated target"))
+
+        val combined = checkNotNull(edition.combineActions(source.copy(name = "Unsaved source"), oldTarget))
+
+        assertEquals(listOf("Updated target", "Unsaved source"), combined.subActions.map { it.name })
+    }
+
+    @Test
     fun anOldCombinationCannotReplaceActionsInAReopenedScenario() = runTest {
         val first = DumbAction.DumbClick(
             Identifier(databaseId = 11), original.id, "First",

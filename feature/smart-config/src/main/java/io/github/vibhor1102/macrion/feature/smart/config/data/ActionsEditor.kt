@@ -191,7 +191,7 @@ internal class ActionsEditor<Parent>(
         val idxB = currentList.indexOfFirst { it.id == actionB.id }
         if (idxA == -1 || idxB == -1 || idxA == idxB) return null
         val firstChildren = actionA.touchActions()
-        val secondChildren = actionB.touchActions()
+        val secondChildren = currentList[idxB].touchActions()
         if (firstChildren.isEmpty() || secondChildren.isEmpty()) return null
         val children = if (idxA < idxB) firstChildren + secondChildren else secondChildren + firstChildren
         if (children.size !in 2..MAX_TOUCH_STROKES) return null
@@ -201,7 +201,7 @@ internal class ActionsEditor<Parent>(
         val splitAction = SplitAction(
             id = newId,
             eventId = actionA.eventId,
-            name = (actionA as? SplitAction)?.name ?: (actionB as? SplitAction)?.name ?: "Multi-touch",
+            name = (actionA as? SplitAction)?.name ?: (currentList[idxB] as? SplitAction)?.name ?: "Multi-touch",
             priority = insertIndex,
             subActions = children.mapIndexed { index, child -> child.copyBase(id = childId(), priority = index) },
         )
@@ -211,7 +211,8 @@ internal class ActionsEditor<Parent>(
     }
 
     fun combineActionWithNew(action: Action, newSubAction: Action, newId: Identifier, childId: () -> Identifier): SplitAction? {
-        if (editedList.value.orEmpty().none { it.id == action.id }) return null
+        val index = editedList.value.orEmpty().indexOfFirst { it.id == action.id }
+        if (index < 0) return null
         val existingChildren = action.touchActions()
         val newChildren = newSubAction.touchActions()
         if (existingChildren.isEmpty() || newChildren.isEmpty()) return null
@@ -222,7 +223,7 @@ internal class ActionsEditor<Parent>(
             id = newId,
             eventId = action.eventId,
             name = (action as? SplitAction)?.name ?: "Multi-touch",
-            priority = action.priority,
+            priority = index,
             subActions = children.mapIndexed { index, child -> child.copyBase(id = childId(), priority = index) },
         )
 

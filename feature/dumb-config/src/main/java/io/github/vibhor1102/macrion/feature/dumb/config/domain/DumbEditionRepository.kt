@@ -269,22 +269,23 @@ class DumbEditionRepository @Inject constructor(
         val idxB = currentList.indexOfFirst { it.id == actionB.id }
         if (idxA == -1 || idxB == -1 || idxA == idxB) return null
         val firstChildren = actionA.touchActions()
-        val secondChildren = actionB.touchActions()
+        val secondChildren = currentList[idxB].touchActions()
         if (firstChildren.isEmpty() || secondChildren.isEmpty()) return null
         val children = if (idxA < idxB) firstChildren + secondChildren else secondChildren + firstChildren
-        val existingParent = (actionA as? DumbAction.DumbSplitAction) ?: (actionB as? DumbAction.DumbSplitAction)
+        val existingParent = (actionA as? DumbAction.DumbSplitAction) ?: (currentList[idxB] as? DumbAction.DumbSplitAction)
         return buildCombination(editedScenario.id, minOf(idxA, idxB), children, existingParent)
     }
 
     fun combineActionWithNew(action: DumbAction, newSubAction: DumbAction): DumbAction.DumbSplitAction? {
         val editedScenario = draftFor(action.scenarioId) ?: return null
         if (newSubAction.scenarioId != editedScenario.id) return null
-        if (editedScenario.dumbActions.none { it.id == action.id }) return null
+        val index = editedScenario.dumbActions.indexOfFirst { it.id == action.id }
+        if (index < 0) return null
         val existingChildren = action.touchActions()
         val newChildren = newSubAction.touchActions()
         if (existingChildren.isEmpty() || newChildren.isEmpty()) return null
         return buildCombination(
-            editedScenario.id, action.priority, existingChildren + newChildren, action as? DumbAction.DumbSplitAction,
+            editedScenario.id, index, existingChildren + newChildren, action as? DumbAction.DumbSplitAction,
         )
     }
 
