@@ -19,7 +19,7 @@ package io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -53,6 +53,13 @@ class QSTileLauncherActivity : ComponentActivity() {
         fun getLaunchIntent(context: Context, scenarioId: Long, isSmartScenario: Boolean): Intent =
             Intent(context, QSTileLauncherActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                // Android compares intent data when finding a PendingIntent. Extras are ignored.
+                .setData(Uri.Builder()
+                    .scheme("macrion")
+                    .authority("quick-settings")
+                    .appendPath(if (isSmartScenario) "smart" else "simple")
+                    .appendPath(scenarioId.toString())
+                    .build())
                 .putExtra(EXTRA_SCENARIO_ID, scenarioId)
                 .putExtra(EXTRA_IS_SMART_SCENARIO, isSmartScenario)
     }
@@ -82,7 +89,7 @@ class QSTileLauncherActivity : ComponentActivity() {
             return
         }
 
-        Log.i(TAG, "Start scenario from tile...")
+        Log.i(TAG, "Received Quick Settings launch for scenario $scenarioId (smart=$isSmartScenario)")
         if (isSmartScenario) onCreateSmartScenarioLauncher(scenarioId)
         else onCreateDumbScenarioLauncher(scenarioId)
     }

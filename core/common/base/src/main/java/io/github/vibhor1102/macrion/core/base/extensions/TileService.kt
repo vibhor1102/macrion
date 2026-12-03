@@ -28,7 +28,7 @@ fun TileService.startActivityAndCollapseCompat(intent: Intent) {
                 this,
                 0,
                 intent,
-                PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT,
             )
         )
     } else {

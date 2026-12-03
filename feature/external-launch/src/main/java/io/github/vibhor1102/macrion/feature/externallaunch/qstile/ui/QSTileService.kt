@@ -114,6 +114,7 @@ class QSTileService : TileService() {
             val currentTile = tileRepository.displayInfo.value ?: return
             if (currentTile.tileState != Tile.STATE_INACTIVE || currentTile.selection != selection) return
 
+            Log.d(TAG, "Requesting Activity for scenario ${selection.id} (smart=${selection.isSmart})")
             startActivityAndCollapseCompat(
                 QSTileLauncherActivity.getLaunchIntent(this, selection.id, selection.isSmart)
             )
