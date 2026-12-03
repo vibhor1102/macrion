@@ -35,6 +35,7 @@ import io.github.vibhor1102.macrion.core.base.StopPlaybackKeyHandler
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.tryShowAsOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
@@ -262,7 +263,9 @@ class MainMenu(
 
     private fun onStopButtonClicked() {
         lifecycleScope.launch {
-            if (!shouldConfirmStop()) {
+            val confirmStop = shouldConfirmStop()
+            if (lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
+            if (!confirmStop) {
                 onStopClicked()
                 return@launch
             }
@@ -273,7 +276,7 @@ class MainMenu(
                 confirmLabel = R.string.dialog_stop_confirmation_stop,
                 cancelLabel = android.R.string.cancel,
                 onConfirm = { onStopClicked() },
-            ).showAsOverlay()
+            ).showAsOwnedOverlay(lifecycle)
         }
     }
 

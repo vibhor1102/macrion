@@ -1,14 +1,17 @@
 /* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.core.common.overlays.dialog
 
+import android.app.Dialog
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.tryShowAsOverlay
 import io.github.vibhor1102.macrion.core.ui.compose.createMacrionMessageDialog
@@ -55,4 +58,24 @@ fun OverlayMessageDialog(
             dialog.dismiss()
         }
     }
+}
+
+/** Hides an imperative message with its overlay and dismisses it when the overlay is destroyed. */
+fun Dialog.showAsOwnedOverlay(lifecycle: Lifecycle) {
+    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+
+    val observer = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            if (!tryShowAsOverlay()) {
+                lifecycle.removeObserver(this)
+                dismiss()
+            }
+        }
+
+        override fun onStop(owner: LifecycleOwner) = hide()
+
+        override fun onDestroy(owner: LifecycleOwner) = dismiss()
+    }
+    setOnDismissListener { lifecycle.removeObserver(observer) }
+    lifecycle.addObserver(observer)
 }

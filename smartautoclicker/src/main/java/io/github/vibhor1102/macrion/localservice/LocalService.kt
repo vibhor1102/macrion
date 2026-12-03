@@ -172,7 +172,7 @@ class LocalService(
             val menu = DumbMainMenu(
                 dumbScenarioId = dumbScenario.id,
                 shouldConfirmStop = settingsRepository::isStopConfirmationEnabled,
-                onStopClicked = ::stopScenario,
+                onStopClicked = { stopScenario(sessionId) },
             )
             if (!overlayManager.navigateToRoot(context, menu)) {
                 stopFailedStartup(sessionId)
@@ -215,8 +215,8 @@ class LocalService(
         val isScenarioSwitcherEnabled = !isTutorial && settingsRepository.isScenarioSwitcherEnabled()
         val isHomeButtonEnabled = !isTutorial && settingsRepository.isHomeButtonEnabled()
         val mainMenu = MainMenu(
-            onStopClicked = ::stopScenario,
-            onOpenHomeClicked = ::stopScenarioAndOpenHome,
+            onStopClicked = { stopScenario(sessionId) },
+            onOpenHomeClicked = { stopScenarioAndOpenHome(sessionId) },
             onSwitchScenarioClicked = ::openScenarioSwitcher,
             isSwitchButtonInitiallyVisible = isScenarioSwitcherEnabled,
             isHomeButtonInitiallyVisible = isHomeButtonEnabled,
@@ -285,10 +285,9 @@ class LocalService(
             hasDumbScenario = dumbEngine.isInitialized(),
         )
 
-    override fun stopScenario() {
-        val sessionId = state.sessionId
-        enqueueStop { state.sessionId == sessionId }
-    }
+    override fun stopScenario() = stopScenario(state.sessionId)
+
+    private fun stopScenario(sessionId: Long) = enqueueStop { state.sessionId == sessionId }
 
     override fun stopScenarioIfLoaded(scenarioId: Long, isSmart: Boolean) {
         val selected = if (isSmart) LoadedScenario.Smart(scenarioId) else LoadedScenario.Simple(scenarioId)
@@ -316,8 +315,7 @@ class LocalService(
         }
     }
 
-    private fun stopScenarioAndOpenHome() {
-        val sessionId = state.sessionId
+    private fun stopScenarioAndOpenHome(sessionId: Long) {
         serviceScope.launch {
             scenarioChangeMutex.withLock {
                 if (state.sessionId != sessionId) return@withLock

@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.core.common.overlays.dialog
 
+import android.app.Dialog
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -86,6 +87,29 @@ class OverlayMessageDialogTests {
                 owner.registry.currentState = Lifecycle.State.DESTROYED
             }
             compose.runOnIdle { assertFalse(dialog.isShowing) }
+        }
+    }
+
+    @Test fun imperativeMessageFollowsTheToolbarLifecycle() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val owner = ParentOwner().apply { registry.currentState = Lifecycle.State.STARTED }
+            val dialog = Dialog(controller.get())
+
+            dialog.showAsOwnedOverlay(owner.lifecycle)
+            assertTrue(dialog.isShowing)
+            assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, dialog.window!!.attributes.type)
+
+            owner.registry.currentState = Lifecycle.State.CREATED
+            assertEquals(View.GONE, dialog.window!!.decorView.visibility)
+            owner.registry.currentState = Lifecycle.State.STARTED
+            assertTrue(dialog.isShowing)
+            assertEquals(View.VISIBLE, dialog.window!!.decorView.visibility)
+
+            owner.registry.currentState = Lifecycle.State.DESTROYED
+            assertFalse(dialog.isShowing)
+        } finally {
+            controller.pause().stop().destroy()
         }
     }
 
