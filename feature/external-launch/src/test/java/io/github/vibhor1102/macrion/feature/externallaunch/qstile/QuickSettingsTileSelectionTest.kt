@@ -18,6 +18,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -126,6 +127,46 @@ class QuickSettingsTileSelectionTest {
         smartId.value = id
         runCurrent()
         assertEquals(Tile.STATE_ACTIVE, repository.displayInfo.value?.tileState)
+    }
+
+    @Test
+    fun changingSelectionsWithdrawsTheOldActionWhileTheNewNameIsLoading() = runTest {
+        val original = QSTileScenarioInfo(1, isSmart = false)
+        val replacement = QSTileScenarioInfo(2, isSmart = true)
+        val name = CompletableDeferred<String>()
+        every { simpleRepository.observeScenarioName(original.id) } returns flowOf("Original")
+        every { smartRepository.observeScenarioName(replacement.id) } returns flow { emit(name.await()) }
+        selection.value = original
+        val repository = repository()
+        runCurrent()
+        assertEquals(original, repository.displayInfo.value?.selection)
+
+        selection.value = replacement
+        runCurrent()
+        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
+        assertEquals(null, repository.displayInfo.value?.selection)
+
+        name.complete("Replacement")
+        runCurrent()
+        assertEquals(replacement, repository.displayInfo.value?.selection)
+        assertEquals("Replacement", repository.displayInfo.value?.tileSubTitle)
+    }
+
+    @Test
+    fun aFailedNameReadDoesNotStopTheTileFromObservingLaterSelections() = runTest {
+        val missing = QSTileScenarioInfo(1, isSmart = false)
+        val available = QSTileScenarioInfo(2, isSmart = true)
+        every { simpleRepository.observeScenarioName(missing.id) } returns flow { error("Test name read failure") }
+        every { smartRepository.observeScenarioName(available.id) } returns flowOf("Available")
+        selection.value = missing
+        val repository = repository()
+        runCurrent()
+        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
+
+        selection.value = available
+        runCurrent()
+        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
+        assertEquals(available, repository.displayInfo.value?.selection)
     }
 
     @Test

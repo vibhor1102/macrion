@@ -31,6 +31,7 @@ import io.github.vibhor1102.macrion.feature.externallaunch.R
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui.QSTileService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,8 +39,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -69,12 +73,20 @@ class QuickSettingsTileRepository @Inject constructor(
         .flatMapLatest { selection ->
             if (selection == null) return@flatMapLatest flowOf(null)
 
-            val names = if (selection.isSmart) {
-                smartRepository.observeScenarioName(selection.id)
-            } else {
-                dumbRepository.observeScenarioName(selection.id)
+            flow {
+                // While waiting for the new name, the previous scenario is no longer actionable.
+                emit(null)
+                val names = if (selection.isSmart) {
+                    smartRepository.observeScenarioName(selection.id)
+                } else {
+                    dumbRepository.observeScenarioName(selection.id)
+                }
+                emitAll(names.map { name -> name?.let { SelectedScenario(selection, it) } })
+            }.catch { error ->
+                if (error !is Exception || error is CancellationException) throw error
+                Log.w(TAG, "Could not read the Quick Settings scenario ${selection.id}", error)
+                emit(null)
             }
-            names.map { name -> name?.let { SelectedScenario(selection, it) } }
         }
 
     internal val displayInfo: StateFlow<QSTileDisplayInfo?> = combine(
