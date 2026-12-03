@@ -40,9 +40,9 @@ internal class GestureRecordingSession(
             strokes.add(newStroke)
             active[id] = newStroke
         } else {
-            val moved = stroke.current.distanceTo(position)
-            stroke.distance += moved
-            if (moved >= 1f || !pressed) stroke.points.add(position)
+            stroke.distance += stroke.current.distanceTo(position)
+            // Measure from the last retained sample so small consecutive moves still trace a slow swipe.
+            if (stroke.points.last().distanceTo(position) >= 1f || !pressed) stroke.points.add(position)
             stroke.current = position
             stroke.end = uptime
             if (!pressed) active.remove(id)
@@ -51,7 +51,10 @@ internal class GestureRecordingSession(
     }
 
     fun finishAtDeadline() {
-        active.values.forEach { it.end = startTime + MAX_TOUCH_DURATION_MS; if (it.points.last() != it.current) it.points.add(it.current) }
+        active.values.forEach { stroke ->
+            stroke.end = startTime + MAX_TOUCH_DURATION_MS
+            if (stroke.points.last() != stroke.current) stroke.points.add(stroke.current)
+        }
         active.clear()
     }
 
