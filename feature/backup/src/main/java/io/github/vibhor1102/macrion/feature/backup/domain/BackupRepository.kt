@@ -30,11 +30,11 @@ import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.feature.backup.data.BackupError
 import io.github.vibhor1102.macrion.feature.backup.data.BackupExportPlan
 import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
 import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPreparer
-import io.github.vibhor1102.macrion.feature.backup.data.BackupProgress
+import io.github.vibhor1102.macrion.feature.backup.data.BackupRestoreCallbacks
+import io.github.vibhor1102.macrion.feature.backup.data.BackupRestoreError
 import io.github.vibhor1102.macrion.feature.backup.data.KlickrCompatibilityProjector
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
 import io.github.vibhor1102.macrion.feature.backup.data.clearAbandonedBackupCache
@@ -157,52 +157,47 @@ class BackupRepository @Inject constructor(
             plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
         ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
         abandonedCacheCleanup.await()
-        archiveWriter.write(
-            zipFileUri = zipFileUri,
-            plan = plan,
-            screenSize = screenSize,
-            progress = BackupProgress(
-                onError = { send(Backup.Error()) },
-                onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
-                onCompleted = { dumbs, smarts, failureCount, compatWarning, omittedComponentCount ->
-                    send(Backup.Completed(
-                        successCount = dumbs.size + smarts.size,
-                        failureCount = failureCount,
-                        compatWarning = compatWarning,
-                        klickrCompatibleExport = plan.format == BackupArchiveFormat.KLICKR_COMPATIBLE,
-                        omittedComponentCount = omittedComponentCount,
-                    ))
-                },
-            ),
-        )
+        val written = archiveWriter.write(zipFileUri, plan, screenSize) { current, total ->
+            send(Backup.Loading(current, total))
+        }
+        if (written) {
+            send(Backup.Completed(
+                successCount = plan.dumbScenarios.size + plan.smartScenarios.size,
+                failureCount = 0,
+                compatWarning = false,
+                klickrCompatibleExport = plan.format == BackupArchiveFormat.KLICKR_COMPATIBLE,
+                omittedComponentCount = plan.omittedComponentCount,
+            ))
+        } else {
+            send(Backup.Error())
+        }
     }
 
     internal fun restorePreparedScenarioBackup(plan: BackupImportPlan, screenSize: Point, allowPartial: Boolean = false) = channelFlow {
         archiveRestorer.restore(
             plan,
             screenSize,
-            BackupProgress(
+            callbacks = BackupRestoreCallbacks(
                 onError = { error ->
-                    send(Backup.Error(
-                        malformedArchive = error == BackupError.MALFORMED_ARCHIVE,
-                    ))
+                    send(Backup.Error(malformedArchive = error == BackupRestoreError.MALFORMED_ARCHIVE))
                 },
-                onProgressChanged = { current, max -> send(Backup.Loading(current, max)) },
+                onProgressChanged = { current -> send(Backup.Loading(current)) },
                 onVerification = { send(Backup.Verification) },
-                onCompleted = { dumbs, smarts, failureCount, compatWarning, _ ->
-                    val simpleCopies = dumbs.count { scenario ->
+                onVerified = { verified ->
+                    val simpleCopies = verified.simpleScenarios.count { scenario ->
                         insertScenarioCopy(dumbDatabase) { dumbRepository.addDumbScenarioCopy(scenario) }
                     }
-                    val smartCopies = smarts.count { scenario ->
+                    val smartCopies = verified.smartScenarios.count { scenario ->
                         insertScenarioCopy(smartDatabase) { smartRepository.addScenarioCopy(scenario) }
                     }
                     val successCount = simpleCopies + smartCopies
+                    val failedCopies = verified.simpleScenarios.size + verified.smartScenarios.size - successCount
                     send(Backup.Completed(
                         successCount = successCount,
-                        failureCount = failureCount + dumbs.size + smarts.size - successCount,
-                        compatWarning = compatWarning,
+                        failureCount = verified.failureCount + failedCopies,
+                        compatWarning = verified.compatWarning,
                     ))
-                }
+                },
             ),
             allowPartial = allowPartial,
         )

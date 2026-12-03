@@ -70,16 +70,13 @@ class BackupImportPreparationTests {
             val sourceImages = directory.resolve("source-images").apply { mkdir() }
             sourceImages.resolve(path).writeBytes(pixels)
             val archive = directory.resolve("legacy-image.zip")
-            BackupArchiveWriter(sourceImages, directory, context.contentResolver).write(
+            val written = BackupArchiveWriter(sourceImages, directory, context.contentResolver).write(
                 Uri.fromFile(archive),
                 BackupExportPlan(emptyList(), listOf(smartScenario(path, path)), BackupArchiveFormat.MACRION_NATIVE),
                 screenSize,
-                BackupProgress(
-                    onProgressChanged = { _, _ -> },
-                    onError = { fail("Unexpected export error: $it") },
-                    onCompleted = { _, _, _, _, _ -> },
-                ),
+                onProgressChanged = { _, _ -> },
             )
+            assertTrue(written)
             ZipFile(archive).use { zip ->
                 val images = zip.entries().asSequence().filter { it.name.contains("Condition_") }.toList()
                 assertEquals(listOf("1/$path.macrion"), images.map { it.name })
@@ -93,12 +90,12 @@ class BackupImportPreparationTests {
                 var restoredPaths = emptyList<String?>()
                 BackupArchiveRestorer(appFiles, ConditionImageWrites()) {}.restore(
                     plan, screenSize,
-                    BackupProgress(
-                        onProgressChanged = { _, _ -> },
+                    BackupRestoreCallbacks(
+                        onProgressChanged = {},
                         onError = { fail("Unexpected restore error: $it") },
-                        onCompleted = { _, smartScenarios, failures, _, _ ->
-                            assertEquals(0, failures)
-                            restoredPaths = smartScenarios.single().events.single().conditions.map { it.path }
+                        onVerified = { verified ->
+                            assertEquals(0, verified.failureCount)
+                            restoredPaths = verified.smartScenarios.single().events.single().conditions.map { it.path }
                         },
                     ),
                 )
@@ -134,12 +131,12 @@ class BackupImportPreparationTests {
                 assertEquals(1, plan.excludedCount)
                 assertNull(plan.scenarios.getValue(missingEntry))
                 assertEquals(ImportIssue("Fixture", "", ImportIssueKind.REFERENCE, fileName), plan.issues.single())
-                val progress = BackupProgress(
-                    onProgressChanged = { _, _ -> },
+                val progress = BackupRestoreCallbacks(
+                    onProgressChanged = {},
                     onError = { fail("Unexpected archive error: $it") },
-                    onCompleted = { simpleScenarios, smartScenarios, _, _, _ ->
-                        assertEquals("Smoke Simple Wait", simpleScenarios.single().scenario.name)
-                        assertTrue(smartScenarios.isEmpty())
+                    onVerified = { verified ->
+                        assertEquals("Smoke Simple Wait", verified.simpleScenarios.single().scenario.name)
+                        assertTrue(verified.smartScenarios.isEmpty())
                     },
                 )
                 val appFiles = directory.resolve("files").apply { mkdir() }
@@ -172,15 +169,16 @@ class BackupImportPreparationTests {
                 val restorer = BackupArchiveRestorer(appFiles, ConditionImageWrites()) {}
                 restorer.restore(
                     plan, Point(1080, 1920),
-                    BackupProgress(
-                        onProgressChanged = { _, _ -> },
+                    BackupRestoreCallbacks(
+                        onProgressChanged = {},
                         onVerification = {
                             val stage = plan.directory.listFiles().orEmpty().single { it.name.startsWith("restore-") }
                             assertEquals(setOf("Condition_17"), stage.list().orEmpty().toSet())
                         },
                         onError = { fail("Unexpected archive error: $it") },
-                        onCompleted = { _, smartScenarios, _, _, _ ->
-                            assertEquals("Condition_17", smartScenarios.single().events.single().conditions.single().path)
+                        onVerified = { verified ->
+                            val condition = verified.smartScenarios.single().events.single().conditions.single()
+                            assertEquals("Condition_17", condition.path)
                             assertEquals("shared raw image", appFiles.resolve("Condition_17").readText())
                         },
                     ),
@@ -227,18 +225,12 @@ class BackupImportPreparationTests {
             val exporter = BackupArchiveWriter(directory, directory, context.contentResolver)
             val destination = File(directory, "cancelled.zip").apply { writeText("original contents") }
             val cancellation = CancellationException("Export screen closed")
-            val progress = BackupProgress(
-                onProgressChanged = { _, _ -> throw cancellation },
-                onCompleted = { _, _, _, _, _ -> fail("Cancelled export completed") },
-                onError = { fail("Cancellation was reported as an archive error: $it") },
-            )
-
             val failure = runCatching {
                 exporter.write(
                     Uri.fromFile(destination),
                     BackupExportPlan(emptyList(), emptyList(), BackupArchiveFormat.MACRION_NATIVE),
                     Point(1080, 1920),
-                    progress,
+                    onProgressChanged = { _, _ -> throw cancellation },
                 )
             }.exceptionOrNull()
 
@@ -279,12 +271,9 @@ class BackupImportPreparationTests {
                         emptyList(), listOf(smartScenario(image.name)), BackupArchiveFormat.MACRION_NATIVE,
                     ),
                     Point(1080, 1920),
-                    BackupProgress(
-                        onProgressChanged = { _, _ -> },
-                        onCompleted = { _, _, _, _, _ -> fail("Cancelled dialog received a completion") },
-                        onError = { fail("Publication failed: $it") },
-                    ),
+                    onProgressChanged = { _, _ -> },
                 )
+                fail("Cancelled dialog received a completion")
             }
             exportJob.join()
 
@@ -308,20 +297,15 @@ class BackupImportPreparationTests {
             val plan = BackupExportPlan(
                 emptyList(), listOf(smartScenario("Condition_1.png")), BackupArchiveFormat.MACRION_NATIVE,
             )
-            val errors = mutableListOf<BackupError>()
-            exporter.write(
+            val written = exporter.write(
                 Uri.parse("content://backup.test/destination"),
                 plan,
                 Point(1080, 1920),
-                BackupProgress(
-                    onProgressChanged = { _, _ -> },
-                    onCompleted = { _, _, _, _, _ -> fail("Export completed with a missing image") },
-                    onError = { errors += it },
-                ),
+                onProgressChanged = { _, _ -> },
             )
 
             verify(exactly = 0) { resolver.openOutputStream(any(), any()) }
-            assertEquals(listOf(BackupError.GENERIC), errors)
+            assertFalse(written)
             assertTrue(cache.listFiles().orEmpty().isEmpty())
         } finally {
             cache.deleteRecursively()
@@ -343,9 +327,9 @@ class BackupImportPreparationTests {
             val appFiles = directory.resolve("app-files").apply { mkdirs() }
             val engine = BackupArchiveRestorer(appFiles, ConditionImageWrites()) { fail("No Smart images were published") }
             var restoredCount = 0
-            val progress = BackupProgress(
-                onProgressChanged = { _, _ -> },
-                onCompleted = { dumb, _, _, _, _ -> restoredCount += dumb.size },
+            val progress = BackupRestoreCallbacks(
+                onProgressChanged = {},
+                onVerified = { restoredCount += it.simpleScenarios.size },
                 onError = { fail("Unexpected import error: $it") },
                 onVerification = {
                     assertTrue(appFiles.listFiles().orEmpty().isEmpty())
@@ -412,16 +396,13 @@ class BackupImportPreparationTests {
             val smart = smartScenario(sharedPath, newPath)
             val source = directory.resolve("source.zip").apply { createNewFile() }
             val exporter = BackupArchiveWriter(backupFiles, directory, context.contentResolver)
-            exporter.write(
+            val written = exporter.write(
                 Uri.fromFile(source),
                 BackupExportPlan(emptyList(), listOf(smart), BackupArchiveFormat.MACRION_NATIVE),
                 screenSize,
-                BackupProgress(
-                    onProgressChanged = { _, _ -> },
-                    onError = { fail("Unexpected export error: $it") },
-                    onCompleted = { _, _, _, _, _ -> },
-                ),
+                onProgressChanged = { _, _ -> },
             )
+            assertTrue(written)
             val appFiles = directory.resolve("app-files").apply { mkdir() }
             appFiles.resolve(sharedPath).writeBytes(sharedBytes)
             val imageWrites = ConditionImageWrites()
@@ -437,11 +418,11 @@ class BackupImportPreparationTests {
             val plan = BackupImportPreparer(directory, context.contentResolver).prepare(Uri.fromFile(source))
             try {
                 assertFalse(plan.issues.toString(), plan.requiresReview)
-                val progress = BackupProgress(
-                    onProgressChanged = { _, _ -> },
+                val progress = BackupRestoreCallbacks(
+                    onProgressChanged = {},
                     onError = { fail("Unexpected archive error: $it") },
-                    onCompleted = { _, smartScenarios, _, _, _ ->
-                        assertEquals(1, smartScenarios.size)
+                    onVerified = { verified ->
+                        assertEquals(1, verified.smartScenarios.size)
                         assertArrayEquals(newBytes, appFiles.resolve(newPath).readBytes())
                         currentCoroutineContext().cancel()
                         currentCoroutineContext().ensureActive()
@@ -537,11 +518,13 @@ class BackupImportPreparationTests {
                 val restorer = BackupArchiveRestorer(files, ConditionImageWrites()) { fail("The fixture has no images") }
                 var verified = false
                 restorer.restore(
-                    plan, Point(1080, 1920), BackupProgress(
-                        onProgressChanged = { _, _ -> },
+                    plan, Point(1080, 1920), BackupRestoreCallbacks(
+                        onProgressChanged = {},
                         onError = { fail("Could not restore the smoke fixture: $it") },
-                        onCompleted = { simple, smart, failures, _, _ ->
-                            assertEquals(0, failures)
+                        onVerified = { scenarios ->
+                            val simple = scenarios.simpleScenarios
+                            val smart = scenarios.smartScenarios
+                            assertEquals(0, scenarios.failureCount)
                             assertEquals("Smoke Simple Wait", simple.single().scenario.name)
                             assertEquals(2000L, simple.single().dumbActions.single().pauseDuration)
                             val source = smart.single { it.scenario.name == "Smoke Toggle Source" }

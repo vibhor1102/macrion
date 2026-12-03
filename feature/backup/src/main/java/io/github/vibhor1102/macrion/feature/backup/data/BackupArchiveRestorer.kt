@@ -50,17 +50,17 @@ internal class BackupArchiveRestorer(
      *
      * @param prepared the snapshot selected for restore after any required review.
      * @param screenSize the size of this device screen.
-     * @param progress the object notified about the backup import progress.
+     * @param callbacks the import progress callbacks and the consumer of verified scenarios.
      */
     suspend fun restore(
-        prepared: BackupImportPlan, screenSize: Point, progress: BackupProgress, allowPartial: Boolean = false,
+        prepared: BackupImportPlan, screenSize: Point, callbacks: BackupRestoreCallbacks, allowPartial: Boolean = false,
     ) {
         require(!prepared.requiresReview || allowPartial)
 
         withContext(Dispatchers.IO) {
             val importStagingDir = File(prepared.directory, "restore-${UUID.randomUUID()}")
             if (!importStagingDir.mkdirs()) {
-                progress.onError(BackupError.GENERIC)
+                callbacks.onError(BackupRestoreError.GENERIC)
                 return@withContext
             }
 
@@ -69,7 +69,7 @@ internal class BackupArchiveRestorer(
                 val importDumbDataSource = DumbBackupDataSource(importStagingDir)
                 val importSmartDataSource = SmartBackupDataSource(importStagingDir)
                 var currentProgress = 0
-                progress.onProgressChanged(currentProgress, null)
+                callbacks.onProgressChanged(currentProgress)
 
                 val archiveFormat = prepared.format
                 val input = prepared.source.inputStream()
@@ -97,14 +97,14 @@ internal class BackupArchiveRestorer(
                                     importSmartDataSource
                                 }
                                 if (source.loadNormalizedScenario(normalized, name)) {
-                                    progress.onProgressChanged(++currentProgress, null)
+                                    callbacks.onProgressChanged(++currentProgress)
                                 }
                             }
                         }
                     }
                 }
 
-                progress.onVerification?.invoke()
+                callbacks.onVerification()
                 importDumbDataSource.verifyExtractedScenarios(screenSize)
                 importSmartDataSource.verifyExtractedScenarios(screenSize)
                 coroutineContext.ensureActive()
@@ -113,29 +113,30 @@ internal class BackupArchiveRestorer(
                     createdImagePaths = publication.createdImagePaths
                     coroutineContext.ensureActive()
                     Log.i(TAG, "Inserting extracted scenarios into database")
-                    progress.onCompleted(
-                        importDumbDataSource.validBackups,
-                        publication.scenarios,
-                        importDumbDataSource.failureCount + importSmartDataSource.failureCount,
-                        importSmartDataSource.screenCompatWarning,
-                        0,
+                    callbacks.onVerified(
+                        VerifiedBackupScenarios(
+                            simpleScenarios = importDumbDataSource.validBackups,
+                            smartScenarios = publication.scenarios,
+                            failureCount = importDumbDataSource.failureCount + importSmartDataSource.failureCount,
+                            compatWarning = importSmartDataSource.screenCompatWarning,
+                        ),
                     )
                 }
             } catch (malformed: MalformedBackupArchiveException) {
                 Log.e(TAG, "Backup archive is malformed or mixes formats", malformed)
-                progress.onError(BackupError.MALFORMED_ARCHIVE)
+                callbacks.onError(BackupRestoreError.MALFORMED_ARCHIVE)
             } catch (ioEx: IOException) {
                 Log.e(TAG, "Error while loading backup archive", ioEx)
-                progress.onError(BackupError.GENERIC)
+                callbacks.onError(BackupRestoreError.GENERIC)
             } catch (secEx: SecurityException) {
                 Log.e(TAG, "Error while loading backup archive, permission is denied", secEx)
-                progress.onError(BackupError.GENERIC)
+                callbacks.onError(BackupRestoreError.GENERIC)
             } catch (iaEx: IllegalArgumentException) {
                 Log.e(TAG, "Error while loading backup archive, file is invalid", iaEx)
-                progress.onError(BackupError.GENERIC)
+                callbacks.onError(BackupRestoreError.GENERIC)
             } catch (npEx: NullPointerException) {
                 Log.e(TAG, "Error while loading backup archive, file path is null", npEx)
-                progress.onError(BackupError.GENERIC)
+                callbacks.onError(BackupRestoreError.GENERIC)
             } finally {
                 // The repository checks Room under the same lock. Re-enter it only after import leaves it.
                 try {

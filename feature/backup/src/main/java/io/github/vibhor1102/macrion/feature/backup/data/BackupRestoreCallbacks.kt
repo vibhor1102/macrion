@@ -19,28 +19,22 @@ package io.github.vibhor1102.macrion.feature.backup.data
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActions
 
-/**
- * Notifies for a backup progress and state.
- *
- * @param onProgressChanged called for each scenario processed.
- * @param onCompleted called when the backup is completed.
- * @param onError called when the backup has encountered an error.
- * @param onVerification called when the backup is verifying the imported data.
- */
-class BackupProgress(
-    val onProgressChanged: suspend (current: Int?, max: Int?) -> Unit,
-    val onCompleted: suspend (
-        dumbScenario: List<DumbScenarioWithActions>,
-        smartScenario: List<CompleteScenario>,
-        failureCount: Int,
-        compatWarning: Boolean,
-        omittedComponentCount: Int,
-    ) -> Unit,
-    val onError: suspend (BackupError) -> Unit,
-    val onVerification: (suspend () -> Unit)? = null,
+internal data class VerifiedBackupScenarios(
+    val simpleScenarios: List<DumbScenarioWithActions>,
+    val smartScenarios: List<CompleteScenario>,
+    val failureCount: Int,
+    val compatWarning: Boolean,
 )
 
-enum class BackupError {
+internal class BackupRestoreCallbacks(
+    val onProgressChanged: suspend (current: Int) -> Unit,
+    val onError: suspend (BackupRestoreError) -> Unit,
+    /** Receives verified scenarios while the image lock still protects their published files. */
+    val onVerified: suspend (VerifiedBackupScenarios) -> Unit,
+    val onVerification: suspend () -> Unit = {},
+)
+
+internal enum class BackupRestoreError {
     GENERIC,
     MALFORMED_ARCHIVE,
 }

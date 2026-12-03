@@ -30,14 +30,14 @@ internal class BackupArchiveWriter(
         zipFileUri: Uri,
         plan: BackupExportPlan,
         screenSize: Point,
-        progress: BackupProgress,
-    ) = withContext(Dispatchers.IO) {
+        onProgressChanged: suspend (current: Int, total: Int) -> Unit,
+    ): Boolean = withContext(Dispatchers.IO) {
         var stagedArchive: File? = null
         try {
             val archive = File.createTempFile(BACKUP_EXPORT_PREFIX, ".zip", cacheDir)
             stagedArchive = archive
             ZipOutputStream(archive.outputStream().buffered()).use { zip ->
-                writeEntries(zip, plan, screenSize, progress)
+                writeEntries(zip, plan, screenSize, onProgressChanged)
             }
 
             coroutineContext.ensureActive()
@@ -55,16 +55,13 @@ internal class BackupArchiveWriter(
             throw cancelled
         } catch (error: IOException) {
             Log.e(TAG, "Could not write the backup archive", error)
-            progress.onError(BackupError.GENERIC)
-            return@withContext
+            return@withContext false
         } catch (error: IllegalStateException) {
             Log.e(TAG, "Could not create the backup archive", error)
-            progress.onError(BackupError.GENERIC)
-            return@withContext
+            return@withContext false
         } catch (error: SecurityException) {
             Log.e(TAG, "Access denied while writing the backup archive", error)
-            progress.onError(BackupError.GENERIC)
-            return@withContext
+            return@withContext false
         } finally {
             try {
                 if (stagedArchive != null && !stagedArchive.delete()) {
@@ -75,21 +72,21 @@ internal class BackupArchiveWriter(
             }
         }
 
-        progress.onCompleted(plan.dumbScenarios, plan.smartScenarios, 0, false, plan.omittedComponentCount)
+        true
     }
 
     private suspend fun writeEntries(
         zip: ZipOutputStream,
         plan: BackupExportPlan,
         screenSize: Point,
-        progress: BackupProgress,
+        onProgressChanged: suspend (current: Int, total: Int) -> Unit,
     ) {
         val dumbBackupDataSource = DumbBackupDataSource(appDataDir)
         val smartBackupDataSource = SmartBackupDataSource(appDataDir)
         val scenarioCount = plan.dumbScenarios.size + plan.smartScenarios.size
         var written = 0
         Log.d(TAG, "Exporting $scenarioCount scenarios as ${plan.format}")
-        progress.onProgressChanged(written, scenarioCount)
+        onProgressChanged(written, scenarioCount)
 
         if (plan.format == BackupArchiveFormat.MACRION_NATIVE) {
             zip.putNextEntry(ZipEntry(MACRION_MANIFEST_FILE_NAME))
@@ -98,14 +95,14 @@ internal class BackupArchiveWriter(
 
         for (scenario in plan.dumbScenarios) {
             dumbBackupDataSource.addScenarioToZipFile(zip, scenario, screenSize, plan.format)
-            progress.onProgressChanged(++written, scenarioCount)
+            onProgressChanged(++written, scenarioCount)
         }
 
         for (scenario in plan.smartScenarios) {
             smartBackupDataSource.addScenarioToZipFile(
                 zip, scenario, screenSize, plan.format, plan.profile?.portableDatabaseVersion,
             )
-            progress.onProgressChanged(++written, scenarioCount)
+            onProgressChanged(++written, scenarioCount)
         }
     }
 }
