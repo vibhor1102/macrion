@@ -48,8 +48,8 @@ class DumbMainMenuModel @Inject constructor(
     private var editionJob: Job? = null
 
     val canPlay: Flow<Boolean> =
-        combine(dumbEditionRepository.isEditionSynchronized, dumbEngine.dumbScenario) { isSync, scenario ->
-            isSync && scenario?.isValid() ?: false
+        combine(dumbEditionRepository.isEditionSynchronized, dumbEngine.canStartScenario) { isSync, canStart ->
+            isSync && canStart
         }
     val isPlaying: StateFlow<Boolean> =
         dumbEngine.isRunning

@@ -7,6 +7,7 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -25,41 +26,50 @@ class DumbEngineStartTest {
     private val action = DumbAction.DumbPause(Identifier(databaseId = 2), Identifier(databaseId = 1), "Pause", pauseDurationMs = 100)
     private val scenario = DumbScenario(Identifier(databaseId = 1), "Test", listOf(action), 1, false, 1, true, false)
 
-    @Test fun scenarioObservationRecoversFromAReadFailureForTheSameSelection() = runTest {
+    @Test fun playbackReadinessRecoversAndValidatesTheCurrentScenario() = runTest {
         val repository = mock<IDumbRepository>()
         val temporarilyUnavailable = scenario.copy(id = Identifier(databaseId = 2))
         val replacement = scenario.copy(id = Identifier(databaseId = 3))
+        val replacementContent = MutableStateFlow<DumbScenario?>(replacement.copy(dumbActions = emptyList()))
         val finishRead = CompletableDeferred<Unit>()
         whenever(repository.getDumbScenarioFlow(1)).thenReturn(flowOf(scenario))
         whenever(repository.getDumbScenarioFlow(2)).thenReturn(flow {
             finishRead.await()
             error("Test Room observation failure")
         }).thenReturn(flowOf(temporarilyUnavailable))
-        whenever(repository.getDumbScenarioFlow(3)).thenReturn(flowOf(replacement))
+        whenever(repository.getDumbScenarioFlow(3)).thenReturn(replacementContent)
         val engine = DumbEngine(
             repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
         )
-        val observed = mutableListOf<DumbScenario?>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.dumbScenario.collect { observed.add(it) } }
+        val readiness = mutableListOf<Boolean>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.canStartScenario.collect { readiness.add(it) } }
         try {
             engine.init(scenario.id.databaseId)
             runCurrent()
-            assertEquals(scenario, observed.last())
+            assertTrue(readiness.last())
 
             engine.init(temporarilyUnavailable.id.databaseId)
             runCurrent()
-            assertNull(observed.last())
+            assertFalse(readiness.last())
             finishRead.complete(Unit)
             runCurrent()
-            assertNull(observed.last())
+            assertFalse(readiness.last())
 
             advanceTimeBy(5_000L)
             runCurrent()
-            assertEquals(temporarilyUnavailable, observed.last())
+            assertTrue(readiness.last())
 
             engine.init(replacement.id.databaseId)
             runCurrent()
-            assertEquals(replacement, observed.last())
+            assertFalse(readiness.last())
+
+            replacementContent.value = replacement
+            runCurrent()
+            assertTrue(readiness.last())
+
+            replacementContent.value = null
+            runCurrent()
+            assertFalse(readiness.last())
         } finally {
             engine.release()
         }

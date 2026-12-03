@@ -65,7 +65,7 @@ class DumbMainMenuModelTest {
                 .thenReturn(scenario)
             val engine = mock<DumbEngine> {
                 on { isRunning } doReturn MutableStateFlow(false)
-                on { dumbScenario } doReturn MutableStateFlow(scenario)
+                on { canStartScenario } doReturn flowOf(false)
             }
             val tutorial = mock<TutorialRepository> { on { shouldShowTip(any()) } doReturn flowOf(false) }
             val model = DumbMainMenuModel(edition, engine, tutorial)
@@ -106,7 +106,7 @@ class DumbMainMenuModelTest {
             whenever(repository.getDumbScenario(1)).thenReturn(scenario)
             val engine = mock<DumbEngine> {
                 on { isRunning } doReturn MutableStateFlow(false)
-                on { dumbScenario } doReturn MutableStateFlow(scenario)
+                on { canStartScenario } doReturn flowOf(false)
             }
             val tutorial = mock<TutorialRepository> { on { shouldShowTip(any()) } doReturn flowOf(false) }
             val model = DumbMainMenuModel(edition, engine, tutorial)

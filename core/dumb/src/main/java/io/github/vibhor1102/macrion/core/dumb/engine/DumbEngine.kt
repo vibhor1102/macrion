@@ -43,10 +43,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.minutes
 
@@ -79,16 +83,16 @@ class DumbEngine @Inject constructor(
 
     private val dumbScenarioDbId: MutableStateFlow<Long?> = MutableStateFlow(null)
     val loadedScenarioId: StateFlow<Long?> = dumbScenarioDbId
-    val dumbScenario: Flow<DumbScenario?> =
-        dumbScenarioDbId.flatMapLatest { dbId ->
-            if (dbId == null) flowOf(null)
-            else flow {
-                emit(null)
-                emitAll(dumbRepository.getDumbScenarioFlow(dbId))
-            }.retryFailedRead { error ->
-                Log.w(TAG, "Could not observe Simple scenario $dbId", error)
-            }
-        }
+    val canStartScenario: Flow<Boolean> = dumbScenarioDbId.flatMapLatest { dbId ->
+        if (dbId == null) return@flatMapLatest flowOf(false)
+
+        flow { emitAll(dumbRepository.getDumbScenarioFlow(dbId)) }
+            .map { it?.isValid() }
+            .retryFailedRead { error -> Log.w(TAG, "Could not observe Simple scenario $dbId", error) }
+            .flowOn(ioDispatcher)
+            .map { it == true }
+            .onStart { emit(false) }
+    }.distinctUntilChanged()
 
     fun isInitialized(): Boolean = dumbScenarioDbId.value != null
 
