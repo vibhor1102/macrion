@@ -358,10 +358,21 @@ class LocalService(
     override fun replaceSmartScenario(
         resultCode: Int,
         data: Intent,
-        scenario: Scenario,
+        scenarioId: Long,
         autoStart: Boolean,
     ): Job = serviceScope.launch {
         scenarioChangeMutex.withLock {
+            // Consent can outlive the scenario the caller originally resolved.
+            val scenario = try {
+                smartRepository.getScenario(scenarioId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not look up Smart scenario $scenarioId", error)
+                null
+            } ?: return@withLock
+
+            currentCoroutineContext().ensureActive()
             if (stopAndWait()) launchSmartScenario(resultCode, data, scenario, autoStart = autoStart)
         }
     }

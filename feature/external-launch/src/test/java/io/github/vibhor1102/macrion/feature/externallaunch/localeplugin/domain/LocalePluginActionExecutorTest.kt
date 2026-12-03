@@ -62,7 +62,7 @@ class LocalePluginActionExecutorTest {
 
     @Test
     fun `smart launch resolves and uses atomic replacement with fresh projection`() = runTest {
-        val scenario = mockk<Scenario>()
+        val scenario = scenario(42L)
         coEvery { smartRepository.getScenario(42L) } returns scenario
 
         val action = executor.resolve(
@@ -76,22 +76,22 @@ class LocalePluginActionExecutorTest {
         assertTrue(action is ResolvedLocalePluginAction.LaunchSmart)
         assertSame(scenario, (action as ResolvedLocalePluginAction.LaunchSmart).scenario)
         val projectionData = mockk<Intent>()
-        every { externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, scenario, autoStart = false) } returns null
+        every { externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, 42L, autoStart = false) } returns null
         executor.launchSmart(RESULT_OK, projectionData, action)
         verify(exactly = 1) {
-            externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, scenario, autoStart = false)
+            externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, 42L, autoStart = false)
         }
     }
 
     @Test
     fun `smart launch forwards autoRun to repository`() = runTest {
-        val scenario = mockk<Scenario>()
+        val scenario = scenario(42L)
         val action = ResolvedLocalePluginAction.LaunchSmart(scenario)
         val projectionData = mockk<Intent>()
-        every { externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, scenario, autoStart = true) } returns null
+        every { externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, 42L, autoStart = true) } returns null
         executor.launchSmart(RESULT_OK, projectionData, action, autoRun = true)
         verify(exactly = 1) {
-            externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, scenario, autoStart = true)
+            externalLaunchRepository.replaceSmartScenario(RESULT_OK, projectionData, 42L, autoStart = true)
         }
     }
 

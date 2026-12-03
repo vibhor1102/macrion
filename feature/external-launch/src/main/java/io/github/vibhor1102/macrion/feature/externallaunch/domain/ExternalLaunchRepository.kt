@@ -98,8 +98,8 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun replaceDumbScenario(scenarioId: Long) =
         actionHandler.replaceDumbScenario(scenarioId)
 
-    internal fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job? =
-        actionHandler.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)
+    internal fun replaceSmartScenario(resultCode: Int, data: Intent, scenarioId: Long, autoStart: Boolean = false): Job? =
+        actionHandler.replaceSmartScenario(resultCode, data, scenarioId, autoStart = autoStart)
 
     internal suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean =
         actionHandler.replaceSmartScenarioWithCurrentProjection(scenario)

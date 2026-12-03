@@ -40,12 +40,9 @@ internal class SmartScenarioSwitcher(
             if (activeSmartSessionId() != switchingSessionId) {
                 return@transitionLock ScenarioSwitchResult.ServiceUnavailable
             }
-            val isPaused = pauseDetection?.invoke() ?: true
-            if (activeSmartSessionId() != switchingSessionId) {
-                return@transitionLock ScenarioSwitchResult.ServiceUnavailable
+            if (pauseDetection == null) {
+                validatePausedRecordingState()?.let { return@transitionLock it }
             }
-            validatePausedRecordingState()?.let { return@transitionLock it }
-            if (!isPaused) return@transitionLock ScenarioSwitchResult.InvalidProcessingState
 
             val currentScenarioId = smartProcessingRepository.scenarioId.value
                 ?: return@transitionLock ScenarioSwitchResult.InvalidProcessingState
@@ -67,12 +64,16 @@ internal class SmartScenarioSwitcher(
                 return@transitionLock ScenarioSwitchResult.CurrentScenario
             }
 
-            // The database lookup above suspends. Revalidate both the session and projection afterwards so neither a
-            // quick service restart nor a projection loss can install a scenario into an unrelated session.
+            // The target may have disappeared. Only pause playback once a saved target is available.
+            if (activeSmartSessionId() != switchingSessionId) {
+                return@transitionLock ScenarioSwitchResult.ServiceUnavailable
+            }
+            val isPaused = pauseDetection?.invoke() ?: true
             if (activeSmartSessionId() != switchingSessionId) {
                 return@transitionLock ScenarioSwitchResult.ServiceUnavailable
             }
             validatePausedRecordingState()?.let { return@transitionLock it }
+            if (!isPaused) return@transitionLock ScenarioSwitchResult.InvalidProcessingState
 
             try {
                 // This is the only usage-marking call for a switch. It completes before Success is returned and

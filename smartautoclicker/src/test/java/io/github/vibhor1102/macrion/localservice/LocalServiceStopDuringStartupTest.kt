@@ -192,8 +192,21 @@ class LocalServiceStopDuringStartupTest {
         }
     }
 
+    @Test
+    fun aDeletedSmartReplacementLeavesTheLoadedSimpleScenarioInPlace() = runTest {
+        withQueuedReplacement(queueReplacement = { service, scenarioId ->
+            service.replaceSmartScenario(Activity.RESULT_OK, Intent(), scenarioId)
+        }) { service, stops ->
+            runCurrent()
+
+            assertEquals(0, stops())
+            assertEquals(1L, service.getDumbScenarioId())
+        }
+    }
+
     private fun TestScope.withQueuedReplacement(
         replacementExists: Boolean = true,
+        queueReplacement: (LocalService, Long) -> Unit = LocalService::replaceDumbScenario,
         check: (LocalService, () -> Int) -> Unit,
     ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -215,7 +228,7 @@ class LocalServiceStopDuringStartupTest {
             overlayManager = overlays,
             appComponentsProvider = mockk(),
             settingsRepository = mockk(),
-            smartRepository = mockk(),
+            smartRepository = mockk { coEvery { getScenario(replacement) } returns null },
             simpleRepository = mockk {
                 coEvery { getScenarioName(first) } returns "Original"
                 coEvery { getScenarioName(replacement) } returns "Replacement".takeIf { replacementExists }
@@ -232,7 +245,7 @@ class LocalServiceStopDuringStartupTest {
         )
         try {
             assertTrue(service.launchDumbScenario(first))
-            service.replaceDumbScenario(replacement)
+            queueReplacement(service, replacement)
             check(service) { stopped }
             verify(exactly = 0) { dumb.startDumbScenario() }
         } finally {

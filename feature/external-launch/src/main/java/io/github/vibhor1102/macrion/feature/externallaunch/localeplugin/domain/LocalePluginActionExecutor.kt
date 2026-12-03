@@ -66,7 +66,7 @@ internal class LocalePluginActionExecutor @Inject constructor(
         action: ResolvedLocalePluginAction.LaunchSmart,
         autoRun: Boolean = false,
     ): Job? =
-        externalLaunchRepository.replaceSmartScenario(resultCode, data, action.scenario, autoStart = autoRun)
+        externalLaunchRepository.replaceSmartScenario(resultCode, data, action.scenario.id.databaseId, autoStart = autoRun)
 
     suspend fun launchSmartWithCurrentProjection(action: ResolvedLocalePluginAction.LaunchSmart): Boolean =
         externalLaunchRepository.replaceSmartScenarioWithCurrentProjection(action.scenario)

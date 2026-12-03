@@ -36,7 +36,7 @@ interface ExternalLaunchActionHandler {
     fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario): Boolean
 
     fun replaceDumbScenario(scenarioId: Long)
-    fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job?
+    fun replaceSmartScenario(resultCode: Int, data: Intent, scenarioId: Long, autoStart: Boolean = false): Job?
     suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean
     fun runCurrentScenario()
     fun stopScenarioIfLoaded(scenarioId: Long, isSmart: Boolean)

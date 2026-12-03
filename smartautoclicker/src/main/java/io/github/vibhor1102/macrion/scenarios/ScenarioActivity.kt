@@ -129,12 +129,13 @@ class ScenarioActivity : ComponentActivity() {
             ?.takeIf { it.step == ScenarioLaunchRequest.Step.Permissions }
             ?.let { startLaunchPermissions(it, resumeExisting = true) }
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 scenarioViewModel.launchRequest.filterNotNull().collect(::continueScenarioLaunch)
             }
         }
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Activity results can arrive at STARTED. Promote the capture service from the resumed screen.
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 scenarioViewModel.projectionGrant.filterNotNull().collect { grant ->
                     val result = scenarioViewModel.resolveProjectionGrant(grant)
                     if (result == ProjectionTargetResolution.Superseded) return@collect

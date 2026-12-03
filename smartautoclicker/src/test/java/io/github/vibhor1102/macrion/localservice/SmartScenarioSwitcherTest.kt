@@ -117,6 +117,19 @@ class SmartScenarioSwitcherTest {
     }
 
     @Test
+    fun `a deleted target leaves detection running`() = runTest {
+        processingRepository.detectionStateValue.value = DetectionState.DETECTING
+
+        val outcome = switcher.switchTo(scenario(3L, "Deleted")) {
+            error("A missing target should never pause playback")
+        }
+
+        assertEquals(ScenarioSwitchResult.ScenarioUnavailable, outcome)
+        assertEquals(DetectionState.DETECTING, processingRepository.detectionStateValue.value)
+        assertEquals(currentScenarioId, processingRepository.scenarioId.value)
+    }
+
+    @Test
     fun `duplicate switch requests are serialized and mark target once`() = runTest {
         val setStarted = CompletableDeferred<Unit>()
         val releaseSet = CompletableDeferred<Unit>()
