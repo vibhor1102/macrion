@@ -52,8 +52,8 @@ import java.time.Duration
 class DebugEngineTests {
     @Test
     fun aSlowReportWriterPausesNewFramesWithoutDroppingQueuedRecords() = runTest {
-        val writer = CompletableDeferred<Unit>()
-        val storage = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val writer = CompletableDeferred<Boolean>()
+        val storage = reportStorage()
         coEvery { storage.startReportWrite() } coAnswers { writer.await() }
         val reports = mutableListOf<DebugReportOverview>()
         coEvery { storage.stopReportWrite(any()) } coAnswers {
@@ -74,7 +74,7 @@ class DebugEngineTests {
         runCurrent()
         assertFalse(nextFrame.isCompleted)
 
-        writer.complete(Unit)
+        writer.complete(true)
         nextFrame.await()
         engine.onSessionEnded()
         runCurrent()
@@ -87,7 +87,7 @@ class DebugEngineTests {
         val firstWriteReached = CompletableDeferred<Unit>()
         val finishFirstWrite = CompletableDeferred<Unit>()
         val completedReports = mutableListOf<DebugReportOverview>()
-        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val dataSource = reportStorage()
         coEvery { dataSource.stopReportWrite(any()) } coAnswers {
             val overview = firstArg<DebugReportOverview>()
             if (overview.scenarioId == 1L) {
@@ -128,9 +128,12 @@ class DebugEngineTests {
     @Test
     fun disablingReportsDiscardsTheOldWriteBeforeTheNextRecordingStarts() = runTest {
         val ioDispatcher = StandardTestDispatcher(testScheduler)
-        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val dataSource = reportStorage()
         val storageOperations = mutableListOf<String>()
-        coEvery { dataSource.startReportWrite() } coAnswers { storageOperations += "start" }
+        coEvery { dataSource.startReportWrite() } coAnswers {
+            storageOperations += "start"
+            true
+        }
         coEvery { dataSource.deleteReport() } coAnswers { storageOperations += "discard" }
         coEvery { dataSource.stopReportWrite(any()) } coAnswers {
             storageOperations += "finish ${firstArg<DebugReportOverview>().scenarioId}"
@@ -160,7 +163,7 @@ class DebugEngineTests {
 
     @Test
     fun aQueuedStartChecksTheSettingBeforeOpeningAReport() = runTest {
-        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val dataSource = reportStorage()
         val config = mockk<DebugConfigurationLocalDataSource>()
         every { config.isDebugReportEnabled() } returnsMany listOf(true, false)
         val engine = engine(StandardTestDispatcher(testScheduler), dataSource, config)
@@ -174,11 +177,61 @@ class DebugEngineTests {
     }
 
     @Test
+    fun failedReportWritesLeaveLiveDebuggingAndLaterRecordingsAvailable() = runTest {
+        val dataSource = reportStorage()
+        coEvery { dataSource.startReportWrite() } returnsMany listOf(false, true, true)
+        coEvery { dataSource.writeEventOccurrenceToReport(any()) } returnsMany listOf(false, true)
+        val config = mockk<DebugConfigurationLocalDataSource> {
+            every { isDebugReportEnabled() } returns true
+        }
+        val engine = engine(StandardTestDispatcher(testScheduler), dataSource, config)
+        val scenario = Scenario(Identifier(databaseId = 1), "Match test", 600)
+        val event = ScreenEvent(
+            id = Identifier(databaseId = 2), scenarioId = scenario.id, name = "Match", conditionOperator = AND,
+            priority = 0, keepDetecting = false, cooldownMs = 0,
+        )
+        fun recordMatch() {
+            engine.onEventProcessingStarted(event)
+            engine.onEventProcessingCompleted(event, true, emptyList())
+            engine.onEventActionsExecuted(event, emptyList())
+        }
+
+        engine.onSessionStarted(scenario, emptyList(), true, true, listOf(event))
+        recordMatch()
+        runCurrent()
+        assertEquals(1, checkNotNull(engine.lastEventProcessed.value).fulfilledCount)
+        engine.onSessionEnded()
+        runCurrent()
+        coVerify(exactly = 0) { dataSource.writeMessageToReport(any()) }
+        coVerify(exactly = 0) { dataSource.writeEventOccurrenceToReport(any()) }
+
+        engine.onSessionStarted(scenario, emptyList(), true, true, listOf(event))
+        recordMatch()
+        recordMatch()
+        runCurrent()
+        assertEquals(2, checkNotNull(engine.lastEventProcessed.value).fulfilledCount)
+        engine.onSessionEnded()
+        runCurrent()
+        coVerify(exactly = 1) { dataSource.writeMessageToReport(any()) }
+        coVerify(exactly = 1) { dataSource.writeEventOccurrenceToReport(any()) }
+        coVerify(exactly = 0) { dataSource.stopReportWrite(any()) }
+
+        engine.onSessionStarted(scenario, emptyList(), true, true, listOf(event))
+        recordMatch()
+        engine.onSessionEnded()
+        runCurrent()
+        coVerify(exactly = 3) { dataSource.writeMessageToReport(any()) }
+        coVerify(exactly = 2) { dataSource.writeEventOccurrenceToReport(any()) }
+        coVerify(exactly = 1) { dataSource.stopReportWrite(any()) }
+    }
+
+    @Test
     fun recordsProcessingTimeEvenWhenTheWriterHandlesTheWholeFrameLater() = runTest {
-        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val dataSource = reportStorage()
         val occurrences = mutableListOf<DebugReportEventOccurrence>()
         coEvery { dataSource.writeEventOccurrenceToReport(any()) } coAnswers {
             occurrences += firstArg<DebugReportEventOccurrence>()
+            true
         }
         val reports = mutableListOf<DebugReportOverview>()
         coEvery { dataSource.stopReportWrite(any()) } coAnswers {
@@ -236,7 +289,7 @@ class DebugEngineTests {
 
     @Test
     fun captureChangeClearsThePreviousMatchWithLiveDebugOnly() = runTest {
-        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val dataSource = reportStorage()
         val config = mockk<DebugConfigurationLocalDataSource>()
         val engine = engine(StandardTestDispatcher(testScheduler), dataSource, config)
         val scenario = Scenario(Identifier(databaseId = 1), "Rotate", 600)
@@ -260,7 +313,7 @@ class DebugEngineTests {
 
     @Test
     fun captureChangeClearsTheMatchButKeepsTheSessionCountDuringReportRecording() = runTest {
-        val dataSource = mockk<DebugReportLocalDataSource>(relaxed = true)
+        val dataSource = reportStorage()
         val config = mockk<DebugConfigurationLocalDataSource> {
             every { isDebugReportEnabled() } returns true
         }
@@ -292,6 +345,12 @@ class DebugEngineTests {
         engine.onEventProcessingCompleted(event, true, emptyList())
         runCurrent()
         assertEquals(1, checkNotNull(engine.lastEventProcessed.value).fulfilledCount)
+    }
+
+    private fun reportStorage(): DebugReportLocalDataSource = mockk(relaxed = true) {
+        coEvery { startReportWrite() } returns true
+        coEvery { writeMessageToReport(any()) } returns true
+        coEvery { writeEventOccurrenceToReport(any()) } returns true
     }
 
     private fun engine(

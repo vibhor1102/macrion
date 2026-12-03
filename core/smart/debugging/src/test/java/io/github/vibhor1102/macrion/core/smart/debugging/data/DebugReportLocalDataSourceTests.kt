@@ -195,7 +195,8 @@ class DebugReportLocalDataSourceTests {
         cache.newFolder("DebugReportMessages.pb")
         val store = store()
 
-        store.startReportWrite()
+        assertFalse(store.startReportWrite())
+        assertFalse(store.writeMessageToReport(DebugReportMessage.getDefaultInstance()))
         store.stopReportWrite(overview)
 
         assertFalse(store.isReportAvailable.value)

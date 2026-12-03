@@ -125,6 +125,10 @@ internal class DebugEngine @Inject constructor(
         if (recordingWork.trySend(operation).isFailure) finishOperation()
     }
 
+    private fun recordToOpenReport(operation: suspend () -> Unit) {
+        record { if (hasOpenReport) operation() }
+    }
+
     private fun finishOperation() {
         pendingOperations.update { (it - 1).coerceAtLeast(0) }
     }
@@ -168,9 +172,8 @@ internal class DebugEngine @Inject constructor(
                 overviewRecorder.onSessionStart(scenario, startedAtMs, events)
                 counterValuesRecorder.onSessionStarted(counters)
 
-                debugReportLocalDataSource.startReportWrite()
-                hasOpenReport = true
-                writeCountersInitToReport(counters)
+                hasOpenReport = debugReportLocalDataSource.startReportWrite() &&
+                    debugReportLocalDataSource.writeMessageToReport(counters.toCountersInitProtobuf())
             }
         }
     }
@@ -197,7 +200,7 @@ internal class DebugEngine @Inject constructor(
     override fun onFrameProcessingStarted() {
         if (!isReportEnabled) return
         val startedAtMs = SystemClock.elapsedRealtime()
-        record {
+        recordToOpenReport {
             overviewRecorder.onFrameProcessingStarted(startedAtMs)
         }
     }
@@ -208,9 +211,9 @@ internal class DebugEngine @Inject constructor(
         val startedAtMs = SystemClock.elapsedRealtime()
         record {
             eventOccurrencesRecorder.onEventProcessingStarted(startedAtMs)
-            screenConditionOccurrenceRecorder.onEventProcessingStarted()
 
-            if (!writeReport) return@record
+            if (!writeReport || !hasOpenReport) return@record
+            screenConditionOccurrenceRecorder.onEventProcessingStarted()
             counterValuesRecorder.onEventProcessingStarted()
             eventStateRecorder.onEventProcessingStarted()
         }
@@ -254,17 +257,17 @@ internal class DebugEngine @Inject constructor(
     ) {
         if (!isReportEnabled) return
         val completedAtMs = SystemClock.elapsedRealtime()
-        record {
-            if (!hasOpenReport) return@record
+        recordToOpenReport {
             overviewRecorder.onActionsExecuted(event)
             val relativeTimestampMs = timing?.detectedAtNs?.div(NANOSECONDS_PER_MILLISECOND)
                 ?: overviewRecorder.sessionDurationMs(completedAtMs)
 
             @Suppress("UNCHECKED_CAST")
-            when (event) {
+            hasOpenReport = when (event) {
                 is ScreenEvent -> {
-                    writeImageEventToReport(event, timing, relativeTimestampMs)
+                    val written = writeImageEventToReport(event, timing, relativeTimestampMs)
                     screenConditionOccurrenceRecorder.reset()
+                    written
                 }
 
                 is TriggerEvent ->
@@ -279,7 +282,7 @@ internal class DebugEngine @Inject constructor(
     override fun onFrameProcessingCompleted() {
         if (!isReportEnabled) return
         val completedAtMs = SystemClock.elapsedRealtime()
-        record {
+        recordToOpenReport {
             overviewRecorder.onFrameProcessingStopped(completedAtMs)
         }
     }
@@ -297,7 +300,7 @@ internal class DebugEngine @Inject constructor(
     override fun onScreenConditionProcessingStarted() {
         if (!isReportEnabled) return
         val startedAtMs = SystemClock.elapsedRealtime()
-        record {
+        recordToOpenReport {
             screenConditionOccurrenceRecorder.onImageConditionProcessingStarted(startedAtMs)
         }
     }
@@ -306,21 +309,21 @@ internal class DebugEngine @Inject constructor(
     override fun onScreenConditionProcessingCompleted(result: ProcessedConditionResult.Screen) {
         if (!isReportEnabled) return
         val completedAtMs = SystemClock.elapsedRealtime()
-        record {
+        recordToOpenReport {
             screenConditionOccurrenceRecorder.onImageConditionProcessingCompleted(result, completedAtMs)
         }
     }
 
     override fun onCounterValueChanged(counterName: String, previousValue: Double, newValue: Double) {
         if (!isReportEnabled) return
-        record {
+        recordToOpenReport {
             counterValuesRecorder.onCounterValueChanged(counterName, previousValue, newValue)
         }
     }
 
     override fun onEventStateChanged(event: Event, newValue: Boolean) {
         if (!isReportEnabled) return
-        record {
+        recordToOpenReport {
             eventStateRecorder.onEventStateChanged(event, newValue)
         }
     }
@@ -336,8 +339,9 @@ internal class DebugEngine @Inject constructor(
 
         record {
             try {
-                if (writeReport && hasOpenReport) {
+                if (writeReport && hasOpenReport &&
                     debugReportLocalDataSource.writeMessageToReport(conditionProfile.toProtobuf())
+                ) {
                     debugReportLocalDataSource.stopReportWrite(
                         overview = DebugReportOverview(
                             scenarioId = overviewRecorder.scenarioId,
@@ -415,15 +419,11 @@ internal class DebugEngine @Inject constructor(
             },
         )
 
-    private suspend fun writeCountersInitToReport(counters: List<Counter>) {
-        debugReportLocalDataSource.writeMessageToReport(counters.toCountersInitProtobuf())
-    }
-
     private suspend fun writeImageEventToReport(
         event: ScreenEvent,
         timing: EventOccurrenceTiming?,
         relativeTimestampMs: Long,
-    ) {
+    ): Boolean =
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.ScreenEvent(
                 eventId = event.id.databaseId,
@@ -436,14 +436,13 @@ internal class DebugEngine @Inject constructor(
                 eventStateChanges = eventStateRecorder.changes.toList(),
             )
         )
-    }
 
     private suspend fun writeTriggerEventToReport(
         event: TriggerEvent,
         results: List<ProcessedConditionResult.Trigger>,
         timing: EventOccurrenceTiming?,
         relativeTimestampMs: Long,
-    ) {
+    ): Boolean =
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.TriggerEvent(
                 eventId = event.id.databaseId,
@@ -460,7 +459,6 @@ internal class DebugEngine @Inject constructor(
                 }
             )
         )
-    }
 
 }
 

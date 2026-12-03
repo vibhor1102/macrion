@@ -74,7 +74,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
     }
 
     /** Start writing messages. The completed overview will be published only after they close. */
-    suspend fun startReportWrite() {
+    suspend fun startReportWrite(): Boolean =
         filesMutex.withLock {
             Log.i(LOG_TAG, "Start debug report writing")
             updateReportAvailability(available = false)
@@ -85,13 +85,15 @@ internal class DebugReportLocalDataSource @Inject constructor(
                 // If a stale marker could not be removed, keep its messages intact.
                 if (overviewFile.exists()) throw IOException("Could not remove the previous report overview")
                 messagesOutputStream = messagesFile.outputStream().buffered()
+                true
             } catch (error: IOException) {
                 Log.e(LOG_TAG, "Cannot start debug report", error)
+                false
             } catch (error: SecurityException) {
                 Log.e(LOG_TAG, "Cannot access debug report files", error)
+                false
             }
         }
-    }
 
     suspend fun writeMessageToReport(message: ProtoDebugReportMessage) =
         appendMessage { message }
@@ -99,19 +101,20 @@ internal class DebugReportLocalDataSource @Inject constructor(
     suspend fun writeEventOccurrenceToReport(occurrence: DebugReportEventOccurrence) =
         appendMessage { occurrence.toProtobuf() }
 
-    private suspend fun appendMessage(message: () -> MessageLite) {
+    private suspend fun appendMessage(message: () -> MessageLite): Boolean =
         filesMutex.withLock {
-            val output = messagesOutputStream ?: return
+            val output = messagesOutputStream ?: return@withLock false
             try {
                 // Readers can only open a completed report. Close flushes the remaining messages before publication.
                 message().writeDelimitedTo(output)
+                true
             } catch (error: IOException) {
                 Log.e(LOG_TAG, "Cannot write debug report message", error)
                 closeUnfinishedMessages()
                 messagesFile.safeDelete()
+                false
             }
         }
-    }
 
     /** Close the messages before publishing the overview that makes the report visible. */
     suspend fun stopReportWrite(overview: DebugReportOverview) {
