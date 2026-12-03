@@ -34,14 +34,24 @@ import io.mockk.mockk
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilteredScenarioListUseCaseTest {
 
@@ -64,12 +74,39 @@ class FilteredScenarioListUseCaseTest {
         every { mockSmartRepository.scenarioOverviews } returns smartScenariosFlow
         every { mockSettingsRepository.scenarioSortSettings } returns sortSettingsFlow
         every { mockSettingsRepository.isFilterScenarioUiEnabledFlow } returns filterUiEnabledFlow
-        useCase = FilteredScenarioListUseCase(
-            context = mockContext,
-            dumbRepository = mockDumbRepository,
-            settingsRepository = mockSettingsRepository,
-            smartRepository = mockSmartRepository,
-        )
+        useCase = createUseCase()
+    }
+
+    private fun createUseCase() = FilteredScenarioListUseCase(
+        context = mockContext,
+        dumbRepository = mockDumbRepository,
+        settingsRepository = mockSettingsRepository,
+        smartRepository = mockSmartRepository,
+    )
+
+    @Test
+    fun `a failed database read withdraws the combined list and recovers with current scenarios`() = runTest {
+        val old = smartScenario(id = 1, name = "Deleted while unavailable")
+        val current = smartScenario(id = 2, name = "Current")
+        val storedSmartScenarios = MutableStateFlow<List<ScenarioOverview>?>(listOf(old))
+        every { mockSmartRepository.scenarioOverviews } returns flow {
+            storedSmartScenarios.collect { emit(checkNotNull(it) { "Database unavailable" }) }
+        }
+        dumbScenariosFlow.value = listOf(dumbScenario(id = 1, name = "Simple"))
+        val rows = mutableListOf<List<ScenarioListUiState.Item>?>()
+        val retryingUseCase = createUseCase()
+        backgroundScope.launch { retryingUseCase(searchQueryFlow).collect(rows::add) }
+        runCurrent()
+        assertEquals(listOf("Simple", old.scenario.name), scenarioItems(checkNotNull(rows.last())).map { it.displayName })
+
+        storedSmartScenarios.value = null
+        runCurrent()
+        assertEquals(null, rows.last())
+
+        storedSmartScenarios.value = listOf(current)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(listOf("Simple", current.scenario.name), scenarioItems(checkNotNull(rows.last())).map { it.displayName })
     }
 
     // region filter ui disabled
@@ -80,7 +117,7 @@ class FilteredScenarioListUseCaseTest {
         dumbScenariosFlow.value = emptyList()
         smartScenariosFlow.value = emptyList()
 
-        val result = useCase(searchQueryFlow).first()
+        val result = useCase(searchQueryFlow).filterNotNull().first()
 
         assertTrue(result.isEmpty())
     }
@@ -91,7 +128,7 @@ class FilteredScenarioListUseCaseTest {
         dumbScenariosFlow.value = listOf(dumbScenario(id = 1, name = "Bravo"))
         smartScenariosFlow.value = listOf(smartScenario(id = 2, name = "Alpha"))
 
-        val result = useCase(searchQueryFlow).first()
+        val result = useCase(searchQueryFlow).filterNotNull().first()
 
         assertEquals(2, result.size)
         assertTrue(result.none { it is ScenarioListUiState.Item.SortItem })
@@ -101,7 +138,7 @@ class FilteredScenarioListUseCaseTest {
     fun `multi-touch only Simple scenarios remain available from the list`() = runTest {
         dumbScenariosFlow.value = listOf(dumbScenario(id = 9, name = "Multi-touch").copy(actionCount = 1))
 
-        val item = useCase(searchQueryFlow).first().single() as ScenarioListUiState.Item.ScenarioItem.Valid.Dumb
+        val item = useCase(searchQueryFlow).filterNotNull().first().single() as ScenarioListUiState.Item.ScenarioItem.Valid.Dumb
 
         assertEquals(9L, item.scenarioId)
         assertEquals(0, item.clickCount)
@@ -118,7 +155,7 @@ class FilteredScenarioListUseCaseTest {
         filterUiEnabledFlow.value = true
         smartScenariosFlow.value = listOf(smartScenario(id = 1, name = "Alpha"))
 
-        val result = useCase(searchQueryFlow).first()
+        val result = useCase(searchQueryFlow).filterNotNull().first()
 
         assertTrue(result.first() is ScenarioListUiState.Item.SortItem)
     }
@@ -129,7 +166,7 @@ class FilteredScenarioListUseCaseTest {
         dumbScenariosFlow.value = emptyList()
         smartScenariosFlow.value = emptyList()
 
-        val result = useCase(searchQueryFlow).first()
+        val result = useCase(searchQueryFlow).filterNotNull().first()
 
         assertTrue(result.none { it is ScenarioListUiState.Item.SortItem })
     }
@@ -145,7 +182,7 @@ class FilteredScenarioListUseCaseTest {
             showDumbScenario = false,
         )
 
-        val sortItem = useCase(searchQueryFlow).first()
+        val sortItem = useCase(searchQueryFlow).filterNotNull().first()
             .filterIsInstance<ScenarioListUiState.Item.SortItem>().first()
 
         assertEquals(ScenarioSortType.RECENT, sortItem.sortType)
@@ -165,7 +202,7 @@ class FilteredScenarioListUseCaseTest {
         dumbScenariosFlow.value = listOf(dumbScenario(id = 1, name = "Dumb"))
         smartScenariosFlow.value = listOf(smartScenario(id = 2, name = "Smart"))
 
-        val scenarios = scenarioItems(useCase(searchQueryFlow).first())
+        val scenarios = scenarioItems(useCase(searchQueryFlow).filterNotNull().first())
 
         assertTrue(scenarios.all { !it.isSmart })
     }
@@ -177,7 +214,7 @@ class FilteredScenarioListUseCaseTest {
         dumbScenariosFlow.value = listOf(dumbScenario(id = 1, name = "Dumb"))
         smartScenariosFlow.value = listOf(smartScenario(id = 2, name = "Smart"))
 
-        val scenarios = scenarioItems(useCase(searchQueryFlow).first())
+        val scenarios = scenarioItems(useCase(searchQueryFlow).filterNotNull().first())
 
         assertTrue(scenarios.all { it.isSmart })
     }
@@ -189,7 +226,7 @@ class FilteredScenarioListUseCaseTest {
         dumbScenariosFlow.value = listOf(dumbScenario(id = 1, name = "Dumb"))
         smartScenariosFlow.value = listOf(smartScenario(id = 2, name = "Smart"))
 
-        val scenarios = scenarioItems(useCase(searchQueryFlow).first())
+        val scenarios = scenarioItems(useCase(searchQueryFlow).filterNotNull().first())
 
         assertTrue(scenarios.isEmpty())
     }
@@ -208,7 +245,7 @@ class FilteredScenarioListUseCaseTest {
             smartScenario(id = 3, name = "Bravo"),
         )
 
-        val names = scenarioItems(useCase(searchQueryFlow).first()).map { it.displayName }
+        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
 
         assertEquals(listOf("Alpha", "Bravo", "Charlie"), names)
     }
@@ -223,7 +260,7 @@ class FilteredScenarioListUseCaseTest {
             smartScenario(id = 3, name = "Bravo"),
         )
 
-        val names = scenarioItems(useCase(searchQueryFlow).first()).map { it.displayName }
+        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
 
         assertEquals(listOf("Charlie", "Bravo", "Alpha"), names)
     }
@@ -242,7 +279,7 @@ class FilteredScenarioListUseCaseTest {
             smartScenario(id = 3, name = "Mid", lastStart = 200L),
         )
 
-        val names = scenarioItems(useCase(searchQueryFlow).first()).map { it.displayName }
+        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
 
         assertEquals(listOf("New", "Mid", "Old"), names)
     }
@@ -257,7 +294,7 @@ class FilteredScenarioListUseCaseTest {
             smartScenario(id = 3, name = "Mid", lastStart = 200L),
         )
 
-        val names = scenarioItems(useCase(searchQueryFlow).first()).map { it.displayName }
+        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
 
         assertEquals(listOf("Old", "Mid", "New"), names)
     }
@@ -276,7 +313,7 @@ class FilteredScenarioListUseCaseTest {
             smartScenario(id = 3, name = "Normal", startCount = 10L),
         )
 
-        val names = scenarioItems(useCase(searchQueryFlow).first()).map { it.displayName }
+        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
 
         assertEquals(listOf("Popular", "Normal", "Rare"), names)
     }
@@ -291,7 +328,7 @@ class FilteredScenarioListUseCaseTest {
             smartScenario(id = 3, name = "Normal", startCount = 10L),
         )
 
-        val names = scenarioItems(useCase(searchQueryFlow).first()).map { it.displayName }
+        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
 
         assertEquals(listOf("Rare", "Normal", "Popular"), names)
     }
@@ -321,7 +358,7 @@ class FilteredScenarioListUseCaseTest {
             showDumbScenario = true,
         )
 
-        val names = scenarioItems(useCase(searchQueryFlow).first()).map { it.displayName }
+        val names = scenarioItems(useCase(searchQueryFlow).filterNotNull().first()).map { it.displayName }
         assertEquals(listOf("New", "Old"), names)
     }
 
@@ -339,7 +376,7 @@ class FilteredScenarioListUseCaseTest {
         )
 
         searchQueryFlow.value = "alpha"
-        val result = useCase(searchQueryFlow).first()
+        val result = useCase(searchQueryFlow).filterNotNull().first()
 
         assertTrue(result.none { it is ScenarioListUiState.Item.SortItem })
         val names = scenarioItems(result).map { it.displayName }
@@ -353,7 +390,7 @@ class FilteredScenarioListUseCaseTest {
         smartScenariosFlow.value = listOf(smartScenario(id = 1, name = "Alpha"))
 
         searchQueryFlow.value = "alpha"
-        val result = useCase(searchQueryFlow).first()
+        val result = useCase(searchQueryFlow).filterNotNull().first()
 
         assertTrue(result.none { it is ScenarioListUiState.Item.SortItem })
         assertEquals(1, scenarioItems(result).size)
@@ -366,7 +403,7 @@ class FilteredScenarioListUseCaseTest {
 
         searchQueryFlow.value = "alpha"
         searchQueryFlow.value = null
-        val result = useCase(searchQueryFlow).first()
+        val result = useCase(searchQueryFlow).filterNotNull().first()
 
         assertTrue(result.any { it is ScenarioListUiState.Item.SortItem })
     }

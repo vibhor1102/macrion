@@ -166,4 +166,5 @@
     </plurals>
     <string name="message_gesture_execution_paused">Geste tactile non confirmé. Scénario en pause.</string>
     <string name="error_dialog_message_scenario_saving">Votre scenario ne peux pas être enregistré à cause d\'une erreur interne.\nVoulez vous le modifier ou annuler vos modifications ?</string>
+    <string name="message_scenario_list_load_retrying">Impossible de charger les scénarios. Nouvelle tentative en cours…</string>
 </resources>

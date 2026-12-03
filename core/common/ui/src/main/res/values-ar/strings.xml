@@ -177,4 +177,5 @@
     <string name="condition_operator_or">أو</string>
     <string name="message_gesture_execution_paused">لم يتم تأكيد إيماءة اللمس. تم إيقاف السيناريو مؤقتًا.</string>
     <string name="error_dialog_message_scenario_saving">لا يمكن حفظ السيناريو الخاص بك بسبب خطأ داخلي.\nهل تريد تعديله أو إلغاء كافة التعديلات؟</string>
+    <string name="message_scenario_list_load_retrying">تعذّر تحميل السيناريوهات. جارٍ إعادة المحاولة…</string>
 </resources>

@@ -168,4 +168,5 @@
     </plurals>
     <string name="message_gesture_execution_paused">Gesto de toque não confirmado. Cenário pausado.</string>
     <string name="error_dialog_message_scenario_saving">Seu cenário não pode ser salvo devido a um erro interno.\nVocê deseja modificar ou cancelar todas as suas alterações?</string>
+    <string name="message_scenario_list_load_retrying">Não foi possível carregar os cenários. Tentando novamente…</string>
 </resources>

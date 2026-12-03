@@ -17,9 +17,11 @@
 package io.github.vibhor1102.macrion.scenarios.list
 
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioBackupSelection
@@ -73,11 +75,13 @@ class ScenarioListViewModel @Inject constructor(
         filteredScenarioListUseCase(searchQuery),
         selectedForBackup,
         expandedItems,
-    ) { stateType, items, backupSelection, expanded ->
+    ) { stateType, loadedItems, backupSelection, expanded ->
+        val items = loadedItems.orEmpty()
         val eligible = ScenarioBackupSelection.eligibleItems(items)
         val visibleSelection = backupSelection.restrictedTo(eligible)
         ScenarioListUiState(
             type = stateType,
+            listUnavailable = loadedItems == null,
             menuUiState = stateType.toMenuUiState(items, eligible, visibleSelection),
             listContent =
                 if (stateType != ScenarioListUiState.Type.EXPORT) items.updateExpanded(expanded)
@@ -85,12 +89,14 @@ class ScenarioListViewModel @Inject constructor(
         )
     }.stateIn(
         viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
+        SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0),
         null,
     )
 
     val needsConditionMigration: Flow<Boolean> =
-        smartRepository.legacyConditionsCount.map { it != 0 }
+        smartRepository.legacyConditionsCount
+            .retryFailedRead { error -> Log.w("ScenarioList", "Could not check for legacy conditions", error) }
+            .map { count -> count != null && count != 0 }
 
     /**
      * Change the ui state type.
@@ -152,7 +158,7 @@ class ScenarioListViewModel @Inject constructor(
 
     private fun currentExportCandidates(): ScenarioBackupSelection? {
         if (uiStateType.value != ScenarioListUiState.Type.EXPORT) return null
-        val current = uiState.value?.takeIf { it.type == ScenarioListUiState.Type.EXPORT } ?: return null
+        val current = uiState.value?.takeIf { it.type == ScenarioListUiState.Type.EXPORT && !it.listUnavailable } ?: return null
         return ScenarioBackupSelection.eligibleItems(current.listContent)
     }
 

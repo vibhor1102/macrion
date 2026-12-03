@@ -18,7 +18,9 @@
 package io.github.vibhor1102.macrion.scenarios.list
 
 import android.content.Context
+import android.util.Log
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
@@ -26,7 +28,6 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.model.Repeatable
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortSettings
-import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
 import io.github.vibhor1102.macrion.core.ui.utils.formatDuration
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortItem
@@ -53,36 +54,30 @@ class FilteredScenarioListUseCase @Inject constructor(
             smartRepository.scenarioOverviews.map { scenarios -> scenarios.map { it.toItem() } },
         ) { simpleItems, smartItems -> simpleItems + smartItems }
 
-    /** Flow upon the list of Dumb & Smart scenarios, filtered with the search query and ordered with the sort config */
-    operator fun invoke(searchQuery: Flow<String?>): Flow<List<ScenarioListUiState.Item>> =
-        combine(
+    /** A null emission means the list could not be read and is being retried. */
+    operator fun invoke(searchQuery: Flow<String?>): Flow<List<ScenarioListUiState.Item>?> {
+        val rows: Flow<List<ScenarioListUiState.Item>?> = combine(
             allScenarios,
             searchQuery,
             settingsRepository.scenarioSortSettings,
             settingsRepository.isFilterScenarioUiEnabledFlow,
-        ) { scenarios, searchQuery, sortConfig, filtersEnabled ->
-            if (searchQuery == null) {
-                if (filtersEnabled) {
-                    val filteredAndSortedItems = scenarios.sortAndFilter(sortConfig)
-                    val sortItem = ScenarioListUiState.Item.SortItem(
+        ) { scenarios, query, sortConfig, filtersEnabled ->
+            when {
+                query != null -> scenarios.filterByName(query)
+                filtersEnabled && scenarios.isNotEmpty() -> buildList {
+                    add(ScenarioListUiState.Item.SortItem(
                         sortType = sortConfig.type,
                         smartVisible = sortConfig.showSmartScenario,
                         dumbVisible = sortConfig.showDumbScenario,
                         changeOrderChecked = sortConfig.inverted,
-                    )
-
-                    buildList {
-                        if (scenarios.isNotEmpty()) add(sortItem)
-                        addAll(filteredAndSortedItems)
-                    }
-                } else {
-                    scenarios
+                    ))
+                    addAll(scenarios.sortAndFilter(sortConfig))
                 }
-            } else {
-                scenarios.filterByName(searchQuery)
+                else -> scenarios
             }
         }
-
+        return rows.retryFailedRead { error -> Log.w("ScenarioList", "Could not load scenarios", error) }
+    }
 
     private fun ScenarioOverview.toItem(): ScenarioListUiState.Item.ScenarioItem =
         if (scenario.eventCount == 0) ScenarioListUiState.Item.ScenarioItem.Empty.Smart(

@@ -109,4 +109,5 @@
     </plurals>
     <string name="message_gesture_execution_paused">Chưa xác nhận được thao tác chạm. Đã tạm dừng kịch bản.</string>
     <string name="error_dialog_message_scenario_saving">Không thể lưu kịch bản của bạn do lỗi nội bộ.\nBạn có muốn sửa đổi nó hoặc hủy tất cả các sửa đổi của mình không?</string>
+    <string name="message_scenario_list_load_retrying">Không thể tải kịch bản. Đang thử lại…</string>
 </resources>

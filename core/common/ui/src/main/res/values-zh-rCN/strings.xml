@@ -89,4 +89,5 @@
     <string name="condition_operator_or">或</string>
     <string name="message_gesture_execution_paused">未确认触控手势。场景已暂停。</string>
     <string name="error_dialog_message_scenario_saving">由于内部错误，场景无法保存。要继续编辑还是放弃所有更改？</string>
+    <string name="message_scenario_list_load_retrying">无法加载场景。正在重试…</string>
 </resources>

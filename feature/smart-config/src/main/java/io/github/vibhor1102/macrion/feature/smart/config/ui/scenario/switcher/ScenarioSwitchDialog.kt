@@ -90,7 +90,7 @@ class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) ->
                         CircularProgressIndicator()
                     }
                     ScenarioSwitchUiState.Unavailable -> SwitcherMessage(
-                        R.string.scenario_switcher_load_failed, contentModifier,
+                        io.github.vibhor1102.macrion.core.ui.R.string.message_scenario_list_load_retrying, contentModifier,
                     )
                     is ScenarioSwitchUiState.Ready -> if (state.scenarios.isEmpty()) {
                         SwitcherMessage(R.string.scenario_switcher_empty, contentModifier)

@@ -175,4 +175,5 @@
     </plurals>
     <string name="message_gesture_execution_paused">Touch gesture not confirmed. Scenario paused.</string>
     <string name="error_dialog_message_scenario_saving">Your scenario can\'t be saved due to an internal error.\nDo you want to modify it or cancel all your modifications ?</string>
+    <string name="message_scenario_list_load_retrying">Could not load scenarios. Retrying…</string>
 </resources>

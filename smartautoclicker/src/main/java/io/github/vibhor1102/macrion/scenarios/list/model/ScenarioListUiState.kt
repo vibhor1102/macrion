@@ -27,11 +27,13 @@ import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
  * @param type the current ui type
  * @param menuUiState the ui state for the action bar menu
  * @param listContent the content of the scenario list
+ * @param listUnavailable whether loading failed and will be retried
  */
 data class ScenarioListUiState(
     val type: Type,
     val menuUiState: Menu,
     val listContent: List<Item>,
+    val listUnavailable: Boolean,
 ) {
 
     /** Possible states for the scenario-list toolbar. */

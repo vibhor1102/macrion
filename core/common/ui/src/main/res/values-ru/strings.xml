@@ -174,4 +174,5 @@
     </plurals>
     <string name="message_gesture_execution_paused">Сенсорный жест не подтверждён. Сценарий приостановлен.</string>
     <string name="error_dialog_message_scenario_saving">Ваш сценарий не может быть сохранён из-за внутренней ошибки.\nХотите изменить его или отменить все изменения?</string>
+    <string name="message_scenario_list_load_retrying">Не удалось загрузить сценарии. Повторная попытка…</string>
 </resources>

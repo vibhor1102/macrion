@@ -110,6 +110,12 @@ internal fun ComposeScenarioList(
     ) { padding ->
         when {
             uiState == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+            uiState.listUnavailable -> Box(
+                Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(stringResource(io.github.vibhor1102.macrion.core.ui.R.string.message_scenario_list_load_retrying))
+            }
             content.isEmpty() && isSelection -> EmptyScenarioList(Modifier.fillMaxSize().padding(padding), onCreate)
             isLandscape -> LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
