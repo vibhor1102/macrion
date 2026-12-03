@@ -17,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -50,6 +51,42 @@ class DumbMainMenuModelTest {
         assertEquals(true, model.canBeSaved.first())
         edition.updateDumbScenario(scenario.copy(name = " "))
         assertEquals(false, model.canBeSaved.first())
+    }
+
+    @Test
+    fun pauseRemainsAvailableWhenTheCurrentScenarioCannotBeRead() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val playing = MutableStateFlow(false)
+            val canStart = MutableStateFlow(true)
+            val engine = mock<DumbEngine> {
+                on { isRunning } doReturn playing
+                on { canStartScenario } doReturn canStart
+            }
+            val tutorial = mock<TutorialRepository> { on { shouldShowTip(any()) } doReturn flowOf(false) }
+            val model = DumbMainMenuModel(DumbEditionRepository(mock()), engine, tutorial)
+            store.put("test", model)
+            val states = mutableListOf<SimpleToolbarPlayback>()
+            backgroundScope.launch { model.toolbarPlayback.collect { states.add(it) } }
+            runCurrent()
+            assertEquals(SimpleToolbarPlayback(isPlaying = false, playPauseEnabled = true), states.last())
+
+            playing.value = true
+            canStart.value = false
+            runCurrent()
+            assertEquals(SimpleToolbarPlayback(isPlaying = true, playPauseEnabled = true), states.last())
+            model.toggleScenarioPlay()
+            runCurrent()
+            verify(engine).stopDumbScenario()
+
+            playing.value = false
+            runCurrent()
+            assertEquals(SimpleToolbarPlayback(isPlaying = false, playPauseEnabled = false), states.last())
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

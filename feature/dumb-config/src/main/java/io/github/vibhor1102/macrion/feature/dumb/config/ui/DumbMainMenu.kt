@@ -35,6 +35,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 
+import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -100,13 +101,13 @@ class DumbMainMenu(
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { viewModel.isPlaying.collect(::updateMenuPlayingState) }
-                launch { viewModel.canPlay.collect(::updatePlayPauseButtonEnabledState) }
+                viewModel.toolbarPlayback.collect(::updateToolbarPlayback)
             }
         }
     }
 
     override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+        isPlaying = viewModel.isPlaying.value
         val buttons = listOf(
             OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow, R.string.content_desc_play_pause_scenario),
             OverlayMenuButton(R.id.btn_stop, R.drawable.ic_stop, R.string.content_desc_stop_clicker),
@@ -127,10 +128,10 @@ class DumbMainMenu(
             }
         })
 
+        setMenuItemViewEnabled(playButton, isPlaying)
+        idleItemVisibility(isPlaying).forEach { (view, visible) -> view.isVisible = visible }
         return menuView
     }
-
-
 
     override fun onDestroy() {
         viewModel.onToolbarDestroyed()
@@ -140,38 +141,16 @@ class DumbMainMenu(
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean =
         stopPlaybackKeyHandler.handle(keyEvent) { viewModel.stopScenarioPlay() }
 
-    /** Refresh the play menu item according to the scenario state. */
-    private fun updatePlayPauseButtonEnabledState(canStartDetection: Boolean) {
-        setMenuItemViewEnabled(playButton, canStartDetection)
-    }
+    private fun idleItemVisibility(isPlaying: Boolean): Map<View, Boolean> = mapOf(
+        stopButton to !isPlaying,
+        showActionsButton to !isPlaying,
+        actionListButton to !isPlaying,
+    )
 
-    private fun updateMenuPlayingState(isPlaying: Boolean) {
-        val currentState = playButton.tag
-        if (currentState == isPlaying) return
-
-        playButton.tag = isPlaying
-        this.isPlaying = isPlaying
-        if (isPlaying) {
-            if (currentState == null) {
-                setMenuItemVisibility(stopButton, false)
-                setMenuItemVisibility(showActionsButton, false)
-                setMenuItemVisibility(actionListButton, false)
-            } else {
-                animateLayoutChanges {
-                    setMenuItemVisibility(stopButton, false)
-                    setMenuItemVisibility(showActionsButton, false)
-                    setMenuItemVisibility(actionListButton, false)
-                }
-            }
-        } else {
-            if (currentState != null) {
-                animateLayoutChanges {
-                    setMenuItemVisibility(stopButton, true)
-                    setMenuItemVisibility(showActionsButton, true)
-                    setMenuItemVisibility(actionListButton, true)
-                }
-            }
-        }
+    private fun updateToolbarPlayback(state: SimpleToolbarPlayback) {
+        isPlaying = state.isPlaying
+        setMenuItemViewEnabled(playButton, state.playPauseEnabled)
+        setMenuItemsVisibility(idleItemVisibility(state.isPlaying))
     }
 
     override fun onMenuItemClicked(viewId: Int) {

@@ -35,9 +35,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+internal data class SimpleToolbarPlayback(val isPlaying: Boolean, val playPauseEnabled: Boolean)
 
 class DumbMainMenuModel @Inject constructor(
     private val dumbEditionRepository: DumbEditionRepository,
@@ -47,12 +50,13 @@ class DumbMainMenuModel @Inject constructor(
 
     private var editionJob: Job? = null
 
-    val canPlay: Flow<Boolean> =
-        combine(dumbEditionRepository.isEditionSynchronized, dumbEngine.canStartScenario) { isSync, canStart ->
-            isSync && canStart
-        }
-    val isPlaying: StateFlow<Boolean> =
-        dumbEngine.isRunning
+    val isPlaying: StateFlow<Boolean> = dumbEngine.isRunning
+
+    internal val toolbarPlayback: Flow<SimpleToolbarPlayback> = combine(
+        isPlaying, dumbEditionRepository.isEditionSynchronized, dumbEngine.canStartScenario,
+    ) { playing, editionSynchronized, canStart ->
+        SimpleToolbarPlayback(playing, playPauseEnabled = playing || (editionSynchronized && canStart))
+    }.distinctUntilChanged()
 
     val shouldShowStopWithVolumeDownTip: StateFlow<Boolean> = tutorialRepository
         .shouldShowTip(Tip.STOP_WITH_VOLUME_DOWN)
