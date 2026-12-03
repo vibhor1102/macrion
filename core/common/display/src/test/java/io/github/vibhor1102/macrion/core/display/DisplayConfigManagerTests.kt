@@ -251,7 +251,7 @@ class DisplayConfigManagerTests {
     @Test
     fun getOrientation_portrait_0() {
         mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
-        mockCurrentWindowMetrics()
+        mockCurrentWindowMetrics(DISPLAY_SIZE_Y, DISPLAY_SIZE_X)
         displayConfigManager = DisplayConfigManager(mockContext)
 
         assertEquals("Invalid orientation for rotation 0",
@@ -263,13 +263,49 @@ class DisplayConfigManagerTests {
     @Test
     fun getOrientation_portrait_180() {
         mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_180)
-        mockCurrentWindowMetrics()
+        mockCurrentWindowMetrics(DISPLAY_SIZE_Y, DISPLAY_SIZE_X)
         displayConfigManager = DisplayConfigManager(mockContext)
 
         assertEquals("Invalid orientation for rotation 180",
             Configuration.ORIENTATION_PORTRAIT,
             displayConfigManager.displayConfig.orientation,
         )
+    }
+
+    @Test
+    fun aLandscapeNativeDisplayUsesItsActualAxesBeforeAndAfterRotation() {
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
+        mockCurrentWindowMetrics(width = 800, height = 600)
+        displayConfigManager = DisplayConfigManager(mockContext)
+        displayConfigManager.startMonitoring(mockContext)
+
+        assertEquals(Configuration.ORIENTATION_LANDSCAPE, displayConfigManager.displayConfig.orientation)
+
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_90)
+        getBroadcastOrientationReceiver().onReceive(mockContext, Intent())
+
+        assertEquals(Point(600, 800), displayConfigManager.displayConfig.sizePx)
+        assertEquals(Configuration.ORIENTATION_PORTRAIT, displayConfigManager.displayConfig.orientation)
+
+        mockCurrentWindowMetrics(width = 600, height = 800)
+        getBroadcastOrientationReceiver().onReceive(mockContext, Intent())
+
+        assertEquals(Point(600, 800), displayConfigManager.displayConfig.sizePx)
+        assertEquals(Configuration.ORIENTATION_PORTRAIT, displayConfigManager.displayConfig.orientation)
+    }
+
+    @Test
+    fun crossingTheDisplayAxesWithoutRotationChangesTheLayoutOrientation() {
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
+        mockCurrentWindowMetrics(width = 800, height = 600)
+        displayConfigManager = DisplayConfigManager(mockContext)
+        displayConfigManager.startMonitoring(mockContext)
+
+        mockCurrentWindowMetrics(width = 600, height = 800)
+        getBroadcastOrientationReceiver().onReceive(mockContext, Intent())
+
+        assertEquals(Configuration.ORIENTATION_PORTRAIT, displayConfigManager.displayConfig.orientation)
+        assertEquals(Surface.ROTATION_0, displayConfigManager.displayConfig.rotation)
     }
 
     @Test

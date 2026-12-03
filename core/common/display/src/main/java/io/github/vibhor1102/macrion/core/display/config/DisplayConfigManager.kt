@@ -173,18 +173,18 @@ class DisplayConfigManager @Inject constructor(
 
         return DisplayConfig(
             sizePx = size,
-            orientation = rotation.toOrientation(),
+            orientation = size.toLayoutOrientation(rotation),
             safeInsetTopPx = getCurrentDisplaySafeInsetTop(),
             roundedCorners = Corner.entries.associateWith { corner -> readRoundedCorner(insets, corner) },
             rotation = rotation,
         )
     }
 
-    /**  @return the orientation of the screen. */
-    private fun Int.toOrientation(): Int = when (this) {
-        Surface.ROTATION_0, Surface.ROTATION_180 -> Configuration.ORIENTATION_PORTRAIT
-        Surface.ROTATION_90, Surface.ROTATION_270 -> Configuration.ORIENTATION_LANDSCAPE
-        else -> Configuration.ORIENTATION_UNDEFINED
+    private fun Point.toLayoutOrientation(rotation: Int): Int = when {
+        x > y -> Configuration.ORIENTATION_LANDSCAPE
+        x < y -> Configuration.ORIENTATION_PORTRAIT
+        rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270 -> Configuration.ORIENTATION_LANDSCAPE
+        else -> Configuration.ORIENTATION_PORTRAIT
     }
 
     /** Read the display size from Android even when no scenario is monitoring it. */
@@ -205,15 +205,16 @@ class DisplayConfigManager @Inject constructor(
         } else null
 
     private fun resolveDisplayConfig(current: DisplayConfig, raw: DisplayConfig, previousRawSize: Point): DisplayConfig {
+        // Surface rotations are quarter-turn increments. Odd differences swap the display axes.
+        val axesChanged = (current.rotation - raw.rotation) % 2 != 0
         val size = when {
             // Window metrics can still have the old dimensions when Android reports the rotation.
-            current.orientation != raw.orientation && current.sizePx == raw.sizePx ->
-                Point(raw.sizePx.y, raw.sizePx.x)
+            axesChanged && current.sizePx == raw.sizePx -> Point(raw.sizePx.y, raw.sizePx.x)
             // Later callbacks may update insets before the window reports a new size.
-            current.orientation == raw.orientation && previousRawSize == raw.sizePx -> current.sizePx
+            !axesChanged && previousRawSize == raw.sizePx -> current.sizePx
             else -> raw.sizePx
         }
-        return raw.copy(sizePx = size)
+        return raw.copy(sizePx = size, orientation = size.toLayoutOrientation(raw.rotation))
     }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {

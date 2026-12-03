@@ -17,7 +17,6 @@
 package io.github.vibhor1102.macrion.core.common.overlays.menu
 
 import android.annotation.SuppressLint
-import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.util.Log
@@ -51,6 +50,9 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.com
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.OverlayMenuAnimations
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.OverlayMenuMoveTouchEventHandler
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.OverlayMenuPositionDataSource
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.menuPositionOrientation
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.requiresOverlayOrientationUpdate
+import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.common.overlays.scale.OverlayScaleProvider
 
 import dagger.hilt.EntryPoints
@@ -120,7 +122,7 @@ abstract class OverlayMenu(
 
     /** Tracks whether an orientation change occurred while this overlay menu was not started/visible. */
     private var pendingOrientationChange: Boolean = false
-    private var lastAppliedOrientation: Int = Configuration.ORIENTATION_UNDEFINED
+    private var lastAppliedDisplay: DisplayConfig? = null
 
     private var resumeOnceShown = false
     private var destroyOnceHidden = false
@@ -244,8 +246,9 @@ abstract class OverlayMenu(
         menuLayoutParams.gravity = Gravity.TOP or Gravity.START
         overlayLayoutParams.gravity = Gravity.TOP or Gravity.START
         positionDataSource.addOnLockedPositionChangedListener(onLockedPositionChangedListener)
-        lastAppliedOrientation = displayConfigManager.displayConfig.orientation
-        loadMenuPosition(lastAppliedOrientation)
+        val display = displayConfigManager.displayConfig
+        lastAppliedDisplay = display
+        loadMenuPosition(display.menuPositionOrientation)
         moveButton?.isVisible = !positionDataSource.isPositionLocked()
 
         // Add the overlay, if any. It needs to be below the menu or user won't be able to click on the menu.
@@ -381,11 +384,11 @@ abstract class OverlayMenu(
             startOnAttachPending = false
         }
 
-        val currentOrientation = displayConfigManager.displayConfig.orientation
-        if (pendingOrientationChange || (lastAppliedOrientation != Configuration.ORIENTATION_UNDEFINED && lastAppliedOrientation != currentOrientation)) {
+        val display = displayConfigManager.displayConfig
+        if (pendingOrientationChange || display.requiresOverlayOrientationUpdate(lastAppliedDisplay)) {
             pendingOrientationChange = false
-            lastAppliedOrientation = currentOrientation
-            if (!isMenuTucked) loadMenuPosition(currentOrientation)
+            lastAppliedDisplay = display
+            if (!isMenuTucked) loadMenuPosition(display.menuPositionOrientation)
             applyOrientationChangeToViews()
             // Some overlays detach and re-add the menu above their replacement preview window.
             if (lifecycle.currentState != Lifecycle.State.CREATED || deferStartUntilMenuAttaches()) return
@@ -394,7 +397,7 @@ abstract class OverlayMenu(
         val startingLifecycle = lifecycle
         super.start()
         if (lifecycle !== startingLifecycle || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
-        if (!isMenuTucked) loadMenuPosition(currentOrientation)
+        if (!isMenuTucked) loadMenuPosition(display.menuPositionOrientation)
 
         showMenuViews()
     }
@@ -537,18 +540,18 @@ abstract class OverlayMenu(
         moveTouchEventHandler.reset()
         tuckedMenuTouchHandler.reset()
         val wasTucked = isMenuTucked
-        val currentOrientation = displayConfigManager.displayConfig.orientation
+        val display = displayConfigManager.displayConfig
 
         if (!wasTucked) {
             saveExpandedMenuPosition()
-            loadMenuPosition(currentOrientation)
+            loadMenuPosition(display.menuPositionOrientation)
         } else {
-            updateTuckedPositionForNewOrientation(currentOrientation)
+            updateTuckedPositionForNewOrientation(display.menuPositionOrientation)
         }
 
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             applyOrientationChangeToViews()
-            lastAppliedOrientation = currentOrientation
+            lastAppliedDisplay = display
             pendingOrientationChange = false
         } else {
             Log.d(TAG, "Overlay menu ${hashCode()} is hidden (lifecycle=${lifecycle.currentState}), deferring orientation change")
@@ -814,12 +817,12 @@ abstract class OverlayMenu(
     fun untuckMenu() {
         if (!isMenuTucked || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val displaySize = displayConfigManager.displayConfig.sizePx
-        val currentOrientation = displayConfigManager.displayConfig.orientation
+        val orientation = displayConfigManager.displayConfig.menuPositionOrientation
 
         isMenuTucked = false
         menuLayout.isTucked = false
 
-        val savedPosition = positionDataSource.loadMenuPosition(currentOrientation)
+        val savedPosition = positionDataSource.loadMenuPosition(orientation)
         val position = expandedMenuPosition(displaySize, expandedSizeEstimate(), savedPosition)
         menuLayoutParams.x = position.x
         menuLayoutParams.y = position.y
@@ -878,7 +881,7 @@ abstract class OverlayMenu(
 
         positionDataSource.saveMenuPosition(
             position = Point(menuLayoutParams.x, menuLayoutParams.y),
-            orientation = lastAppliedOrientation,
+            orientation = lastAppliedDisplay?.menuPositionOrientation ?: return,
         )
     }
 
@@ -892,7 +895,7 @@ abstract class OverlayMenu(
         } else {
             Log.d(TAG, "Unlocking menu position of overlay ${hashCode()}")
             moveButton?.let { setMenuItemVisibility(it, true) }
-            loadMenuPosition(displayConfigManager.displayConfig.orientation)
+            loadMenuPosition(displayConfigManager.displayConfig.menuPositionOrientation)
         }
     }
 

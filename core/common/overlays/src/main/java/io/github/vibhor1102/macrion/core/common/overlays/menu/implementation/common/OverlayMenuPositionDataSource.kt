@@ -20,10 +20,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Point
+import android.view.Surface
 import android.util.Log
 
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
+import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.PrintWriter
@@ -164,5 +166,16 @@ class OverlayMenuPositionDataSource @Inject constructor(
             .println()
     }
 }
+
+/** Keep using the historical preference slot selected by the device's rotation. */
+internal val DisplayConfig.menuPositionOrientation: Int
+    get() = when (rotation) {
+        Surface.ROTATION_0, Surface.ROTATION_180 -> Configuration.ORIENTATION_PORTRAIT
+        Surface.ROTATION_90, Surface.ROTATION_270 -> Configuration.ORIENTATION_LANDSCAPE
+        else -> Configuration.ORIENTATION_UNDEFINED
+    }
+
+internal fun DisplayConfig.requiresOverlayOrientationUpdate(previous: DisplayConfig?): Boolean =
+    orientation != previous?.orientation || menuPositionOrientation != previous?.menuPositionOrientation
 
 private const val TAG = "OverlayMenuPositionDataSource"

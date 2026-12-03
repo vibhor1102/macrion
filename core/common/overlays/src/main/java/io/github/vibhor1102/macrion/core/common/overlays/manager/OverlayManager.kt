@@ -37,6 +37,8 @@ import io.github.vibhor1102.macrion.core.common.overlays.base.Overlay
 import io.github.vibhor1102.macrion.core.common.overlays.manager.navigation.OverlayNavigationRequest
 import io.github.vibhor1102.macrion.core.common.overlays.manager.navigation.OverlayNavigationRequestStack
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.OverlayMenuPositionDataSource
+import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.common.requiresOverlayOrientationUpdate
+import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.common.overlays.other.FullscreenOverlay
 
 import kotlinx.coroutines.flow.Flow
@@ -93,7 +95,7 @@ class OverlayManager @Inject internal constructor(
     }
 
 
-    private var lastDisplayOrientation: Int? = null
+    private var lastDisplay: DisplayConfig? = null
 
     /** The listener for rotation and display resize. */
     private val displayGeometryListener: (Context) -> Unit = { onDisplayGeometryChanged() }
@@ -438,7 +440,7 @@ class OverlayManager @Inject internal constructor(
         val currentOverlay: Overlay? =
             if (overlayBackStack.isEmpty()) {
                 // The first overlay establishes the orientation before listening for changes.
-                lastDisplayOrientation = displayConfigManager.displayConfig.orientation
+                lastDisplay = displayConfigManager.displayConfig
                 displayConfigManager.addDisplayGeometryListener(displayGeometryListener)
                 null
             } else {
@@ -523,7 +525,7 @@ class OverlayManager @Inject internal constructor(
     private fun unregisterDisplayListenerIfEmpty() {
         if (overlayBackStack.isNotEmpty()) return
         displayConfigManager.removeDisplayGeometryListener(displayGeometryListener)
-        lastDisplayOrientation = null
+        lastDisplay = null
     }
 
     private fun onNavigationCompleted() {
@@ -546,10 +548,10 @@ class OverlayManager @Inject internal constructor(
     }
 
     private fun onDisplayGeometryChanged() {
-        val orientation = displayConfigManager.displayConfig.orientation
-        val isRotation = lastDisplayOrientation != orientation
-        lastDisplayOrientation = orientation
-        val update: (Overlay) -> Unit = if (isRotation) Overlay::changeOrientation else Overlay::changeDisplaySize
+        val display = displayConfigManager.displayConfig
+        val orientationChanged = display.requiresOverlayOrientationUpdate(lastDisplay)
+        lastDisplay = display
+        val update: (Overlay) -> Unit = if (orientationChanged) Overlay::changeOrientation else Overlay::changeDisplaySize
         overlayBackStack.toList().forEach { overlay ->
             if (overlayBackStack.contains(overlay)) update(overlay)
         }
