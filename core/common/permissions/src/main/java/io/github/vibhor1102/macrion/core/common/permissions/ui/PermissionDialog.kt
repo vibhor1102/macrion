@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -35,8 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionUiState
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
@@ -52,7 +50,6 @@ fun PermissionsHost(
     permissionsController: PermissionsController,
 ) {
     val uiState by permissionsController.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
 
     when (val state = uiState) {
         is PermissionUiState.Request -> key(state) {
@@ -60,9 +57,6 @@ fun PermissionsHost(
                 permission = state.permission,
                 onPermissionResult = { isGranted ->
                     permissionsController.onPermissionResult(state, isGranted)
-                },
-                onDismissRequest = {
-                    permissionsController.onPermissionResult(state, state.permission.checkIfGranted(context))
                 },
             )
         }
@@ -76,10 +70,9 @@ fun PermissionsHost(
 }
 
 @Composable
-fun PermissionDialog(
+private fun PermissionDialog(
     permission: Permission,
     onPermissionResult: (isGranted: Boolean) -> Unit,
-    onDismissRequest: () -> Unit,
 ) {
     val context = LocalContext.current
     val dangerousLauncher = rememberLauncherForActivityResult(
@@ -90,24 +83,17 @@ fun PermissionDialog(
         }
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, permission) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (permission.checkIfGranted(context) || (permission.isOptional && permission.hasBeenRequestedBefore(context))) {
-                    onPermissionResult(permission.checkIfGranted(context))
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val isGranted = permission.checkIfGranted(context)
+        if (isGranted || (permission.isOptional && permission.hasBeenRequestedBefore(context))) {
+            onPermissionResult(isGranted)
         }
     }
 
+    val resolveCurrentPermission = { onPermissionResult(permission.checkIfGranted(context)) }
     val state = remember(permission) { permission.toPermissionDialogUiState() }
 
-    Dialog(onDismissRequest = onDismissRequest) {
+    Dialog(onDismissRequest = resolveCurrentPermission) {
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -118,16 +104,16 @@ fun PermissionDialog(
                     titleRes = state.titleRes,
                     descriptionRes = state.descriptionRes,
                     onRequestPermission = {
-                        if (permission is Permission.Dangerous && !permission.hasBeenRequestedBefore(context)) {
-                            permission.markRequested(context)
-                            dangerousLauncher.launch(permission.permissionString)
-                        } else {
-                            permission.startRequestFlowIfNeeded(context)
+                        when {
+                            permission.checkIfGranted(context) -> onPermissionResult(true)
+                            permission is Permission.Dangerous && !permission.hasBeenRequestedBefore(context) -> {
+                                permission.markRequested(context)
+                                dangerousLauncher.launch(permission.permissionString)
+                            }
+                            else -> permission.startRequestFlowIfNeeded(context)
                         }
                     },
-                    onDismiss = {
-                        onPermissionResult(permission.checkIfGranted(context))
-                    },
+                    onDismiss = resolveCurrentPermission,
                 )
             }
         }

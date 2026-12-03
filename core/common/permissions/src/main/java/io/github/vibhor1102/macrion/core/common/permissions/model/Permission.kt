@@ -44,10 +44,7 @@ sealed class Permission(internal val isOptional: Boolean) {
         if (!isRequiredForAndroidSdkVersion()) return true
 
         val result = onStartRequestFlow(context)
-
-        context.getPermissionSharedPrefs()
-            .edit { putBoolean(javaClass.simpleName, true) }
-
+        markRequested(context)
         return result
     }
 
