@@ -374,6 +374,34 @@ class OverlayManagerTests {
         Assert.assertSame(mockOverlay3, nextTop.await())
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aSaveRetryWaitsForItsOwnToolbarToBeTopAndResumed() = runTest {
+        val toolbarState = MutableStateFlow(Lifecycle.State.RESUMED)
+        val toolbarLifecycle = Mockito.mock(Lifecycle::class.java)
+        Mockito.`when`(toolbarLifecycle.currentState).thenAnswer { toolbarState.value }
+        Mockito.`when`(toolbarLifecycle.currentStateFlow).thenReturn(toolbarState)
+        Mockito.`when`(mockOverlay1.lifecycle).thenReturn(toolbarLifecycle)
+        overlayManager.navigateTo(mockContext, mockOverlay1)
+        mockOverlay2.withLifecycle()
+        overlayManager.navigateTo(mockContext, mockOverlay2, hideCurrent = true)
+        mockOverlay2.setupDismissMock()
+        toolbarState.value = Lifecycle.State.CREATED
+
+        val ready = async { overlayManager.awaitCurrentOverlay(mockOverlay1) }
+        runCurrent()
+        Assert.assertFalse(ready.isCompleted)
+
+        overlayManager.navigateUp(mockContext)
+        toolbarState.value = Lifecycle.State.STARTED
+        runCurrent()
+        Assert.assertTrue(overlayManager.isCurrentOverlay(mockOverlay1))
+        Assert.assertFalse(ready.isCompleted)
+
+        toolbarState.value = Lifecycle.State.RESUMED
+        runCurrent()
+        Assert.assertTrue(ready.isCompleted)
+    }
+
     @Test fun anOverlayLosesOwnershipAsSoonAsTeardownStarts() {
         mockOverlay1.withLifecycle()
         overlayManager.navigateTo(mockContext, mockOverlay1)

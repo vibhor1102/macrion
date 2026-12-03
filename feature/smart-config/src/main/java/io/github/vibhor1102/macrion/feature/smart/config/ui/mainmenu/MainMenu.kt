@@ -36,7 +36,6 @@ import io.github.vibhor1102.macrion.core.base.StopPlaybackKeyHandler
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
-import io.github.vibhor1102.macrion.core.common.overlays.dialog.awaitCurrentOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
@@ -447,7 +446,7 @@ class MainMenu(
 
     private fun showScenarioSaveErrorDialog() {
         lifecycleScope.launch {
-            awaitCurrentOverlay()
+            overlayManager.awaitCurrentOverlay(this@MainMenu)
             val errorDialog = context.createMacrionMessageDialog(
                 title = R.string.dialog_overlay_title_warning,
                 message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,

@@ -49,6 +49,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
@@ -150,6 +151,13 @@ class OverlayManager @Inject internal constructor(
     /** Whether [overlay] still owns the top of the stack and no request is executing. */
     fun isCurrentOverlay(overlay: Overlay): Boolean =
         !closeAllRequested && currentRequest == null && overlayBackStack.topFlow.value === overlay
+
+    /** Wait for an overlay to return to the top, for example after a background save completes. */
+    suspend fun awaitCurrentOverlay(overlay: Overlay) {
+        combine(overlay.lifecycle.currentStateFlow, backStackTopFlow) { state, top ->
+            state == Lifecycle.State.RESUMED && top === overlay && isCurrentOverlay(overlay)
+        }.first { it }
+    }
 
     /** Whether no overlay from a previous scenario session remains. */
     fun isEmpty(): Boolean = topOverlay == null && overlayBackStack.isEmpty()
