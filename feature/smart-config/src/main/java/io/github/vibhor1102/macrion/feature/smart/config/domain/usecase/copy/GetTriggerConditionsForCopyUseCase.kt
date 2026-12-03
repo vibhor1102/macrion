@@ -18,77 +18,41 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ConditionsForCopy
-
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.EventChildrenForCopy
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
-import kotlin.collections.plus
-
 
 class GetTriggerConditionsForCopyUseCase @Inject constructor(
     @Dispatcher(IO) dispatcherIo: CoroutineDispatcher,
     editionRepository: EditionRepository,
     smartRepository: IRepository,
 ) {
-
-    private val editedScenarioEventsId: Flow<List<Identifier?>> = editionRepository.editionState.allEditedEventsFlow
-        .map { events -> events.map { event -> event.id } }
-
-    private val editedEventId: Flow<Identifier?> = editionRepository.editionState.editedEventState
-        .map { eventState -> eventState.value?.id }
-
-    private val editedEventConditions: Flow<List<TriggerCondition>> = editionRepository.editionState.editedEventState
-        .map { eventState ->
-            val event = eventState.value as? TriggerEvent ?: return@map emptyList()
-            event.conditions
-        }
-
-    private val editedScenarioConditions: Flow<List<TriggerCondition>> = editionRepository.editionState.editedTriggerEventsState
-        .map { eventsState ->
-            eventsState.value?.fold(initial = emptyList(), operation = { acc, event -> acc + event.conditions })
-                ?: emptyList()
-        }
-
-    private val allConditions: Flow<List<TriggerCondition>> = smartRepository.allConditions
+    private val edition = editionRepository.editionState
+    private val savedConditions = smartRepository.allConditions
         .map { conditions -> conditions.filterIsInstance<TriggerCondition>() }
-        .flowOn(dispatcherIo)
+        .observeSavedCopySources(dispatcherIo, "trigger conditions")
 
-
-    operator fun invoke(): Flow<ConditionsForCopy<TriggerCondition>> = combine(
-        editedScenarioEventsId,
-        editedEventId,
-        editedEventConditions,
-        editedScenarioConditions,
-        allConditions,
-    ) { scenarioEventsId, eventId, eventConditions, scenarioConditions, allConditions ->
-        ConditionsForCopy(
-            thisEvent = eventConditions
-                .filterConditionsForCopy(),
-            thisScenario = scenarioConditions
-                .filter { condition -> condition.eventId != eventId }
-                .filterConditionsForCopy(),
-            otherScenario = allConditions
-                .filter { condition -> !scenarioEventsId.contains(condition.eventId) }
-                .filterConditionsForCopy(),
+    operator fun invoke(): Flow<EventChildrenForCopy<TriggerCondition>> = combine(
+        edition.allEditedEventsFlow,
+        edition.editedEventState,
+        edition.editedTriggerEventsState,
+        savedConditions,
+    ) { allEditedEvents, eventState, eventsState, saved ->
+        val current = eventState.value
+        groupCopyableEventChildren(
+            currentEventId = current?.id,
+            currentEventChildren = (current as? TriggerEvent)?.conditions.orEmpty(),
+            scenarioEvents = allEditedEvents,
+            scenarioChildren = eventsState.value.orEmpty().flatMap(TriggerEvent::conditions),
+            savedChildren = saved,
+            parentId = TriggerCondition::eventId,
         )
     }
-
-    private fun List<TriggerCondition>.filterConditionsForCopy(): List<TriggerCondition> =
-        filter { condition ->
-            when {
-                // Remove invalid
-                !condition.isComplete() -> false
-                // Ok for copy
-                else -> true
-            }
-        }
 }

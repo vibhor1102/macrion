@@ -30,6 +30,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 
@@ -37,7 +41,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
 class GetActionsForCopyUseCaseTest {
 
     private val allEditedEventsFlow = MutableStateFlow<List<Event>>(emptyList())
@@ -66,7 +75,7 @@ class GetActionsForCopyUseCaseTest {
     }
 
     @Test
-    fun `all empty returns empty ActionsForCopy`() = runTest {
+    fun `all empty returns no copyable actions`() = runTest {
         mockEditedEventState(eventId = EVENT_ID, actions = emptyList())
         mockAllEditedEvents(emptyList())
         mockAllDbActions(emptyList())
@@ -76,6 +85,31 @@ class GetActionsForCopyUseCaseTest {
         assertTrue(result.thisEvent.isEmpty())
         assertTrue(result.thisScenario.isEmpty())
         assertTrue(result.otherScenario.isEmpty())
+    }
+
+    @Test
+    fun `temporary saved action failure keeps the current draft available`() = runTest {
+        val local = action(eventId = EVENT_ID, complete = true)
+        val saved = action(eventId = OTHER_SCENARIO_EVENT_ID, complete = true)
+        mockEditedEventState(eventId = EVENT_ID, actions = listOf(local))
+        mockAllEditedEvents(listOf(eventWithActions(EVENT_ID, listOf(local))))
+        var reads = 0
+        every { mockSmartRepository.allActions } returns flow {
+            if (++reads == 1) error("Database temporarily unavailable")
+            emit(listOf(saved))
+        }
+        val recoveringUseCase = GetActionsForCopyUseCase(
+            dispatcherIo = StandardTestDispatcher(testScheduler),
+            editionRepository = mockEditionRepository,
+            smartRepository = mockSmartRepository,
+        )
+
+        val (unavailable, recovered) = recoveringUseCase().take(2).toList()
+
+        assertEquals(listOf(local), unavailable.thisEvent)
+        assertTrue(unavailable.otherScenario.isEmpty())
+        assertEquals(listOf(local), recovered.thisEvent)
+        assertEquals(listOf(saved), recovered.otherScenario)
     }
 
     @Test

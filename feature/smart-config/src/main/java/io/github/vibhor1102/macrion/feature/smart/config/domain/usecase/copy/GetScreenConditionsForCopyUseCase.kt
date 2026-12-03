@@ -18,76 +18,41 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ConditionsForCopy
-
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.EventChildrenForCopy
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
-
 
 class GetScreenConditionsForCopyUseCase @Inject constructor(
     @Dispatcher(IO) dispatcherIo: CoroutineDispatcher,
     editionRepository: EditionRepository,
     smartRepository: IRepository,
 ) {
-
-    private val editedScenarioEventsId: Flow<List<Identifier?>> = editionRepository.editionState.allEditedEventsFlow
-        .map { events -> events.map { event -> event.id } }
-
-    private val editedEventId: Flow<Identifier?> = editionRepository.editionState.editedEventState
-        .map { eventState -> eventState.value?.id }
-
-    private val editedEventConditions: Flow<List<ScreenCondition>> = editionRepository.editionState.editedEventState
-        .map { eventState ->
-            val event = eventState.value as? ScreenEvent ?: return@map emptyList()
-            event.conditions
-        }
-
-    private val editedScenarioConditions: Flow<List<ScreenCondition>> = editionRepository.editionState.editedScreenEventsState
-        .map { eventsState ->
-            eventsState.value?.fold(initial = emptyList(), operation = { acc, event -> acc + event.conditions })
-                ?: emptyList()
-        }
-
-    private val allConditions: Flow<List<ScreenCondition>> = smartRepository.allConditions
+    private val edition = editionRepository.editionState
+    private val savedConditions = smartRepository.allConditions
         .map { conditions -> conditions.filterIsInstance<ScreenCondition>() }
-        .flowOn(dispatcherIo)
+        .observeSavedCopySources(dispatcherIo, "screen conditions")
 
-
-    operator fun invoke(): Flow<ConditionsForCopy<ScreenCondition>> = combine(
-        editedScenarioEventsId,
-        editedEventId,
-        editedEventConditions,
-        editedScenarioConditions,
-        allConditions,
-    ) { scenarioEventsId, eventId, eventConditions, scenarioConditions, allConditions ->
-        ConditionsForCopy(
-            thisEvent = eventConditions
-                .filterConditionsForCopy(),
-            thisScenario = scenarioConditions
-                .filter { condition -> condition.eventId != eventId }
-                .filterConditionsForCopy(),
-            otherScenario = allConditions
-                .filter { condition -> !scenarioEventsId.contains(condition.eventId) }
-                .filterConditionsForCopy(),
+    operator fun invoke(): Flow<EventChildrenForCopy<ScreenCondition>> = combine(
+        edition.allEditedEventsFlow,
+        edition.editedEventState,
+        edition.editedScreenEventsState,
+        savedConditions,
+    ) { allEditedEvents, eventState, eventsState, saved ->
+        val current = eventState.value
+        groupCopyableEventChildren(
+            currentEventId = current?.id,
+            currentEventChildren = (current as? ScreenEvent)?.conditions.orEmpty(),
+            scenarioEvents = allEditedEvents,
+            scenarioChildren = eventsState.value.orEmpty().flatMap(ScreenEvent::conditions),
+            savedChildren = saved,
+            parentId = ScreenCondition::eventId,
         )
     }
-
-    private fun List<ScreenCondition>.filterConditionsForCopy(): List<ScreenCondition> =
-        filter { condition ->
-            when {
-                // Remove invalid
-                !condition.isComplete() -> false
-                // Ok for copy
-                else -> true
-            }
-        }
 }

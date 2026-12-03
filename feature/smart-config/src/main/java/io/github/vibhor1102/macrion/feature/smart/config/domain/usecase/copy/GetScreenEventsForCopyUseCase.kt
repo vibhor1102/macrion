@@ -27,10 +27,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
-import kotlin.collections.filter
 
 
 class GetScreenEventsForCopyUseCase @Inject constructor(
@@ -46,7 +44,7 @@ class GetScreenEventsForCopyUseCase @Inject constructor(
         .map { editedEventsState -> editedEventsState.value ?: emptyList() }
 
     private val allScreenEvents: Flow<List<ScreenEvent>> = smartRepository.allScreenEvents
-        .flowOn(dispatcherIo)
+        .observeSavedCopySources(dispatcherIo, "screen events")
 
 
     operator fun invoke(): Flow<EventsForCopy<ScreenEvent>> =

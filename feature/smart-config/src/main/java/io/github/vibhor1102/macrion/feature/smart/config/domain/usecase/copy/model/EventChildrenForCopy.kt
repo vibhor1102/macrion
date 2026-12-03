@@ -16,9 +16,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model
 
-import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
-
-data class ConditionsForCopy<T: Condition>(
+data class EventChildrenForCopy<out T>(
     val thisEvent: List<T>,
     val thisScenario: List<T>,
     val otherScenario: List<T>,

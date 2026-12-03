@@ -33,7 +33,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepositor
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetScreenConditionsForCopyUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetTriggerConditionsForCopyUseCase
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ConditionsForCopy
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.EventChildrenForCopy
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.unreachable.IsConditionRelatedToUnreachableItemUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.condition.toUiTriggerCondition
@@ -72,7 +72,7 @@ class ConditionCopyViewModel @Inject constructor(
     private val checkedForCopy: MutableStateFlow<Set<Identifier>> = MutableStateFlow(emptySet())
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val conditionsToCopy: Flow<ConditionsForCopy<out Condition>> = requestTriggerConditions
+    private val conditionsToCopy: Flow<EventChildrenForCopy<Condition>> = requestTriggerConditions
         .flatMapLatest { isRequestingTriggerConditions ->
             if (isRequestingTriggerConditions == true) getTriggerConditionsForCopyUseCase()
             else getScreenConditionsForCopyUseCase()

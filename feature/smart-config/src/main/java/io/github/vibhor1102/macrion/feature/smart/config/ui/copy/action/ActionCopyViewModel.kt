@@ -30,7 +30,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.GetActionsForCopyUseCase
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ActionsForCopy
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.EventChildrenForCopy
 import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.unreachable.IsActionRelatedToUnreachableItemUseCase
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.model.action.toUiAction
 import io.github.vibhor1102.macrion.feature.smart.config.ui.copy.condition.ConditionCopyItem
@@ -62,7 +62,7 @@ class ActionCopyViewModel @Inject constructor(
 
     private val checkedForCopy: MutableStateFlow<Set<Identifier>> = MutableStateFlow(emptySet())
 
-    private val actionsToCopy: Flow<ActionsForCopy> = getActionsForCopyUseCase()
+    private val actionsToCopy: Flow<EventChildrenForCopy<Action>> = getActionsForCopyUseCase()
 
     /** List of all actions available for copy */
     private val allCopyItemsState: Flow<ActionCopyUiState> =

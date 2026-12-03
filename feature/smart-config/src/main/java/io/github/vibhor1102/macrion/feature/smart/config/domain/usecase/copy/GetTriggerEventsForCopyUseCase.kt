@@ -27,10 +27,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
-import kotlin.collections.filter
 
 
 class GetTriggerEventsForCopyUseCase @Inject constructor(
@@ -46,7 +44,7 @@ class GetTriggerEventsForCopyUseCase @Inject constructor(
         .map { editedEventsState -> editedEventsState.value ?: emptyList() }
 
     private val allTriggerEvents: Flow<List<TriggerEvent>> = smartRepository.allTriggerEvents
-        .flowOn(dispatcherIo)
+        .observeSavedCopySources(dispatcherIo, "trigger events")
 
 
     operator fun invoke(): Flow<EventsForCopy<TriggerEvent>> =

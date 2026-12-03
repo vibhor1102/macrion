@@ -18,68 +18,37 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
+import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
-import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.ActionsForCopy
-
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.model.EventChildrenForCopy
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
-
 
 class GetActionsForCopyUseCase @Inject constructor(
     @Dispatcher(IO) dispatcherIo: CoroutineDispatcher,
     editionRepository: EditionRepository,
     smartRepository: IRepository,
 ) {
+    private val edition = editionRepository.editionState
+    private val savedActions = smartRepository.allActions.observeSavedCopySources(dispatcherIo, "actions")
 
-    private val editedScenarioEventsId: Flow<List<Identifier?>> = editionRepository.editionState.allEditedEventsFlow
-        .map { events -> events.map { event -> event.id } }
-
-    private val editedEventId: Flow<Identifier?> = editionRepository.editionState.editedEventState
-        .map { eventState -> eventState.value?.id }
-
-    private val editedEventActions: Flow<List<Action>> = editionRepository.editionState.editedEventState
-        .map { eventState -> eventState.value?.actions ?: emptyList() }
-
-    private val editedScenarioActions: Flow<List<Action>> = editionRepository.editionState.allEditedEventsFlow
-        .map { events -> events.fold(initial = emptyList(), operation = { acc, current -> acc + current.actions }) }
-
-    private val allActions: Flow<List<Action>> = smartRepository.allActions
-        .flowOn(dispatcherIo)
-
-
-    operator fun invoke(): Flow<ActionsForCopy> = combine(
-        editedScenarioEventsId,
-        editedEventId,
-        editedEventActions,
-        editedScenarioActions,
-        allActions,
-    ) { scenarioEventsId, eventId, eventActions, scenarioActions, allActions ->
-        ActionsForCopy(
-            thisEvent = eventActions
-                .filterActionsForCopy(),
-            thisScenario = scenarioActions
-                .filter { action -> action.eventId != eventId }
-                .filterActionsForCopy(),
-            otherScenario = allActions
-                .filter { action -> !scenarioEventsId.contains(action.eventId) }
-                .filterActionsForCopy(),
+    operator fun invoke(): Flow<EventChildrenForCopy<Action>> = combine(
+        edition.allEditedEventsFlow,
+        edition.editedEventState,
+        savedActions,
+    ) { scenarioEvents, eventState, saved ->
+        val current = eventState.value
+        groupCopyableEventChildren(
+            currentEventId = current?.id,
+            currentEventChildren = current?.actions.orEmpty(),
+            scenarioEvents = scenarioEvents,
+            scenarioChildren = scenarioEvents.flatMap(Event::actions),
+            savedChildren = saved,
+            parentId = Action::eventId,
         )
     }
-
-    private fun List<Action>.filterActionsForCopy(): List<Action> =
-        filter { action ->
-            when {
-                // Remove invalid
-                !action.isComplete() -> false
-                // Ok for copy
-                else -> true
-            }
-        }
 }

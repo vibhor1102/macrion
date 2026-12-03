@@ -73,7 +73,7 @@ class GetScreenConditionsForCopyUseCaseTest {
     }
 
     @Test
-    fun `all empty returns empty ConditionsForCopy`() = runTest {
+    fun `all empty returns no copyable conditions`() = runTest {
         mockEditedEventState(eventId = EVENT_ID, conditions = emptyList())
         mockAllEditedEvents(emptyList())
         mockEditedScreenEvents(emptyList())
