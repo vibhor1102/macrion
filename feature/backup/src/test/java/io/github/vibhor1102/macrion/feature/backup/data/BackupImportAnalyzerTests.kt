@@ -5,6 +5,7 @@ import io.github.vibhor1102.macrion.core.database.DATABASE_VERSION
 import io.github.vibhor1102.macrion.core.database.entity.*
 import io.github.vibhor1102.macrion.core.dumb.data.database.*
 import io.github.vibhor1102.macrion.feature.backup.data.base.*
+import io.github.vibhor1102.macrion.feature.backup.data.dumb.DumbScenarioBackup
 import io.github.vibhor1102.macrion.feature.backup.data.smart.ScenarioBackup
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -53,6 +54,36 @@ class BackupImportAnalyzerTests {
         assertEquals(3, restored.dumbActions.single().repeatCount)
         assertEquals(90L, restored.dumbActions.single().repeatDelay)
         assertEquals(listOf(0L, 50L), restored.dumbActionsWithSubActions.single().splitItems.map { it.startOffset })
+    }
+
+    @Test fun nativeSimpleMultiTouchUsesTheFirstStrokeGroupForTheActionId() {
+        val parent = DumbActionEntity(
+            id = 1, dumbScenarioId = 42, name = "Multi-touch", type = DumbActionType.SPLIT_ACTION,
+            repeatCount = 1, isRepeatInfinite = false, repeatDelay = 0,
+        )
+        val first = DumbSplitActionItemEntity(
+            id = 2, actionId = parent.id, type = DumbActionType.CLICK, fromX = 10, fromY = 20, duration = 50,
+        )
+        val second = first.copy(id = 3, priority = 1, fromX = 30, startOffset = 25)
+        val originalGroup = DumbActionWithSubActions(parent, listOf(first, second))
+        val laterGroup = originalGroup.copy(splitItems = listOf(first))
+        val source = simple(Json.encodeToJsonElement(parent).jsonObject)
+        val body = JsonObject(source.obj("dumbScenario") + (
+            "dumbActionsWithSubActions" to JsonArray(
+                listOf(JsonNull, Json.encodeToJsonElement(originalGroup), Json.encodeToJsonElement(laterGroup)),
+            )
+        ))
+        val archive = JsonObject(source + mapOf(
+            "format" to JsonPrimitive(MACRION_FORMAT_NAME),
+            "version" to JsonPrimitive(DUMB_DATABASE_VERSION),
+            "dumbScenario" to body,
+        ))
+
+        val result = BackupImportAnalyzer().analyze(archive, BackupArchiveFormat.MACRION_NATIVE, true)
+
+        assertTrue(result.issues.toString(), result.issues.isEmpty())
+        val restored = Json.decodeFromJsonElement<DumbScenarioBackup>(checkNotNull(result.json)).dumbScenario
+        assertEquals(listOf(originalGroup), restored.dumbActionsWithSubActions)
     }
 
     @Test fun futureVersionsRequireReviewEvenWhenTheirShapeIsFullyRecognizable() {
