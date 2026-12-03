@@ -34,6 +34,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.BackupImportPlan
 import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArchiveException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,13 +77,19 @@ class BackupViewModel @Inject constructor(
     }
 
     fun reset() {
-        backupJob?.cancel()
+        val operation = backupJob
+        val importPlan = preparedImport
+        val exportPlan = preparedKlickrExport
         backupJob = null
-        discardReviewedImport()
-        _backupState.value = null
         requestSession = null
-        discardReviewedExport()
+        preparedImport = null
+        preparedKlickrExport = null
         klickrCompatibleExport = false
+
+        operation?.cancel()
+        importPlan?.let(repository::releasePreparedImport)
+        exportPlan?.let(repository::releasePreparedExport)
+        if (requestSession == null) _backupState.value = null
     }
 
     fun setKlickrCompatibleExport(context: Context, enabled: Boolean) {
@@ -100,17 +107,19 @@ class BackupViewModel @Inject constructor(
 
         if (documentSelection != null || backupJob?.isActive == true) return
         discardReviewedExport()
-        _backupState.value = BackupDialogPresentation.compatibilityAnalysis(context)
-        backupJob = viewModelScope.launch {
+        launchBackup {
             try {
+                _backupState.value = BackupDialogPresentation.compatibilityAnalysis(context)
+                currentCoroutineContext().ensureActive()
                 val plan = repository.prepareScenarioBackup(
                     request.dumbScenarioIds, request.smartScenarioIds, klickrCompatible = true,
-                )
+                ).releaseIfCancelled(repository::releasePreparedExport)
                 preparedKlickrExport = plan
                 _backupState.value = BackupDialogPresentation.compatibilityReview(context, plan.value)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
                 discardReviewedExport()
                 reportBackupError(context, isImport = false, error)
             }
@@ -151,11 +160,14 @@ class BackupViewModel @Inject constructor(
         if (backupJob?.isActive == true) return
         val isImport = request == BackupRequest.Import
         discardReviewedImport()
-        backupJob = viewModelScope.launch {
+        launchBackup {
             try {
                 if (isImport) {
                     _backupState.value = BackupDialogPresentation.importAnalysis(context)
-                    val plan = repository.prepareScenarioImport(uri)
+                    currentCoroutineContext().ensureActive()
+                    val plan = repository.prepareScenarioImport(uri).releaseIfCancelled {
+                        repository.releasePreparedImport(it)
+                    }
                     if (plan.requiresReview) {
                         preparedImport = plan
                         _backupState.value = BackupDialogPresentation.importReview(context, plan, partial = false)
@@ -201,8 +213,7 @@ class BackupViewModel @Inject constructor(
     fun confirmPartialImport(context: Context) {
         val plan = preparedImport ?: return
         if (_backupState.value?.confirmation != BackupConfirmation.RESTORE_PARTIAL_IMPORT || backupJob?.isActive == true) return
-        _backupState.value = BackupDialogPresentation.loading(context, Backup.Loading(), true)
-        backupJob = viewModelScope.launch {
+        launchBackup {
             preparedImport = null
             restorePreparedImport(context, plan, allowPartial = true)
         }
@@ -210,6 +221,8 @@ class BackupViewModel @Inject constructor(
 
     private suspend fun restorePreparedImport(context: Context, plan: BackupImportPlan, allowPartial: Boolean) {
         try {
+            if (allowPartial) _backupState.value = BackupDialogPresentation.loading(context, Backup.Loading(), true)
+            currentCoroutineContext().ensureActive()
             repository.restorePreparedScenarioBackup(plan, displayConfigManager.readCurrentDisplaySize(), allowPartial).collect { backup ->
                 _backupState.value = BackupDialogPresentation.progress(
                     context, backup, isImport = true, partialPlan = plan.takeIf { allowPartial },
@@ -221,6 +234,23 @@ class BackupViewModel @Inject constructor(
             reportBackupError(context, isImport = true, error)
         } finally {
             repository.releasePreparedImport(plan)
+        }
+    }
+
+    private fun launchBackup(operation: suspend () -> Unit) {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) { operation() }
+        // State observers can close or replace the request as soon as progress is published.
+        backupJob = job
+        job.start()
+    }
+
+    private suspend fun <T> T.releaseIfCancelled(release: (T) -> Unit): T {
+        try {
+            currentCoroutineContext().ensureActive()
+            return this
+        } catch (cancelled: CancellationException) {
+            release(this)
+            throw cancelled
         }
     }
 
@@ -241,9 +271,7 @@ class BackupViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        backupJob?.cancel()
-        discardReviewedImport()
-        discardReviewedExport()
+        reset()
         super.onCleared()
     }
 }

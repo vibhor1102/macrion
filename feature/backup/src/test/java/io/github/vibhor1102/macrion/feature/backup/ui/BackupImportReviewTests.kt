@@ -138,6 +138,68 @@ class BackupImportReviewTests {
         }
     }
 
+    @Test fun closingFromTheFirstRestoreUpdatePreventsImportAndReleasesThePlanOnce() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val reviewed = plan(warning = true)
+        try {
+            val repository = repositoryWithCleanup()
+            coEvery { repository.prepareScenarioImport(any()) } returns reviewed
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val model = BackupViewModel(repository, mockk())
+            model.openRequest(context, BackupRequest.Import)
+            model.startBackup(context, Uri.parse("content://backup/review"))
+            runCurrent()
+            model.reviewPartialImport(context)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                model.backupState.collect { state -> if (state?.isLoading == true) model.reset() }
+            }
+
+            model.confirmPartialImport(context)
+            runCurrent()
+
+            assertNull(model.activeRequest)
+            assertNull(model.backupState.value)
+            verify(exactly = 0) { repository.restorePreparedScenarioBackup(any(), any(), any()) }
+            verify(exactly = 1) { repository.releasePreparedImport(reviewed) }
+            assertFalse(reviewed.directory.exists())
+        } finally { reviewed.close(); Dispatchers.resetMain() }
+    }
+
+    @Test fun aSnapshotReturnedAfterCancellationIsDiscardedWithoutReplacingTheNewDialog() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val latePlan = plan(warning = true)
+        val finishAnalysis = CompletableDeferred<Unit>()
+        try {
+            val repository = repositoryWithCleanup()
+            coEvery { repository.prepareScenarioImport(any()) } coAnswers {
+                withContext(NonCancellable) { finishAnalysis.await() }
+                latePlan
+            }
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val model = BackupViewModel(repository, mockk())
+            model.openRequest(context, BackupRequest.Import)
+            model.startBackup(context, Uri.parse("content://backup/old"))
+            runCurrent()
+            model.reset()
+            val replacement = BackupRequest.Export(emptyList(), emptyList())
+            model.openRequest(context, replacement)
+            val replacementState = model.backupState.value
+
+            finishAnalysis.complete(Unit)
+            runCurrent()
+
+            assertEquals(replacement, model.activeRequest)
+            assertEquals(replacementState, model.backupState.value)
+            verify(exactly = 1) { repository.releasePreparedImport(latePlan) }
+            assertFalse(latePlan.directory.exists())
+        } finally {
+            finishAnalysis.complete(Unit)
+            runCurrent()
+            latePlan.close()
+            Dispatchers.resetMain()
+        }
+    }
+
     private fun repositoryWithCleanup(): BackupRepository = mockk {
         every { releasePreparedImport(any()) } answers {
             firstArg<BackupImportPlan>().close()
