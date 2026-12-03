@@ -93,16 +93,21 @@ class QSTileLauncherActivity : ComponentActivity() {
     }
 
     private fun onCreateDumbScenarioLauncher(scenarioId: Long) {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.simpleLaunch.filterNotNull().collect { request ->
+                    handleLaunchResult(viewModel.launchSimpleScenario(request))
+                }
+            }
+        }
+
+        if (viewModel.simpleLaunch.value != null) return
+
         viewModel.startPermissionFlowIfNeeded(
             activity = this,
             resumeExisting = isRecreated,
             onMandatoryDenied = ::finish,
-            onAllGranted = {
-                Log.i(TAG, "All permissions are granted, start scenario")
-                lifecycleScope.launch {
-                    handleLaunchResult(viewModel.launchDumbScenario(scenarioId))
-                }
-            }
+            onAllGranted = { viewModel.storeSimpleLaunch(scenarioId) },
         )
     }
 

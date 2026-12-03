@@ -47,7 +47,8 @@ class QSTileLauncherViewModelTest {
             releaseLookup.await()
         }
 
-        val launcher = launch { viewModel.launchDumbScenario(42L) }
+        val request = prepareSimpleLaunch(viewModel)
+        val launcher = launch { viewModel.launchSimpleScenario(request) }
         lookupStarted.await()
         assertFalse(launcher.isCompleted)
         verify(exactly = 0) { launches.launchDumbScenario(any()) }
@@ -72,13 +73,53 @@ class QSTileLauncherViewModelTest {
         )
         coEvery { scenarios.getScenarioName(42L) } throws IllegalStateException("Cannot read scenario")
 
-        assertEquals(TileLaunchResult.Failed, viewModel.launchDumbScenario(42L))
+        assertEquals(TileLaunchResult.Failed, viewModel.launchSimpleScenario(prepareSimpleLaunch(viewModel)))
         verify(exactly = 0) { launches.launchDumbScenario(any()) }
 
         coEvery { scenarios.getScenarioName(42L) } returns "Simple"
         every { launches.launchDumbScenario(42L) } returns true
-        assertEquals(TileLaunchResult.Accepted, viewModel.launchDumbScenario(42L))
+        assertEquals(TileLaunchResult.Accepted, viewModel.launchSimpleScenario(prepareSimpleLaunch(viewModel)))
         verify(exactly = 1) { launches.launchDumbScenario(42L) }
+    }
+
+    @Test
+    fun aRecreatedActivityCanDispatchTheSameSimpleRequestOnce() = runTest {
+        val scenarios = mockk<IDumbRepository>()
+        val launches = mockk<ExternalLaunchRepository>()
+        val viewModel = QSTileLauncherViewModel(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            qsTileRepository = launches,
+            permissionController = mockk(),
+            smartRepository = mockk(),
+            dumbRepository = scenarios,
+            settingsRepository = mockk(),
+            appComponentsProvider = mockk(),
+        )
+        val lookupStarted = CompletableDeferred<Unit>()
+        val releaseLookup = CompletableDeferred<String>()
+        coEvery { scenarios.getScenarioName(42L) } coAnswers {
+            lookupStarted.complete(Unit)
+            releaseLookup.await()
+        }
+        every { launches.launchDumbScenario(42L) } returns true
+        val request = prepareSimpleLaunch(viewModel)
+
+        val firstActivity = launch { viewModel.launchSimpleScenario(request) }
+        lookupStarted.await()
+        firstActivity.cancelAndJoin()
+        assertSame(request, viewModel.simpleLaunch.value)
+        verify(exactly = 0) { launches.launchDumbScenario(any()) }
+
+        releaseLookup.complete("Simple")
+        assertEquals(TileLaunchResult.Accepted, viewModel.launchSimpleScenario(request))
+        assertEquals(TileLaunchResult.Superseded, viewModel.launchSimpleScenario(request))
+        assertNull(viewModel.simpleLaunch.value)
+        verify(exactly = 1) { launches.launchDumbScenario(42L) }
+    }
+
+    private fun prepareSimpleLaunch(viewModel: QSTileLauncherViewModel): QSTileLauncherViewModel.SimpleLaunch {
+        viewModel.storeSimpleLaunch(42L)
+        return requireNotNull(viewModel.simpleLaunch.value)
     }
 
     @Test

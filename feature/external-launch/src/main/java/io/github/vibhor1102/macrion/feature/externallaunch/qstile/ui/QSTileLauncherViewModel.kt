@@ -37,6 +37,10 @@ import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import kotlinx.coroutines.withContext
 
@@ -53,6 +57,11 @@ class QSTileLauncherViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val appComponentsProvider: AppComponentsProvider,
 ) : ViewModel() {
+
+    internal class SimpleLaunch(val scenarioId: Long)
+
+    private val pendingSimpleLaunch = MutableStateFlow<SimpleLaunch?>(null)
+    internal val simpleLaunch = pendingSimpleLaunch.asStateFlow()
 
     private val pendingProjection = PendingProjectionGrant<Long>()
     internal val projectionGrant = pendingProjection.grant
@@ -92,17 +101,28 @@ class QSTileLauncherViewModel @Inject constructor(
         }
     }
 
-    internal suspend fun launchDumbScenario(scenarioId: Long): TileLaunchResult {
+    internal fun storeSimpleLaunch(scenarioId: Long) {
+        pendingSimpleLaunch.compareAndSet(null, SimpleLaunch(scenarioId))
+    }
+
+    internal suspend fun launchSimpleScenario(request: SimpleLaunch): TileLaunchResult {
+        if (pendingSimpleLaunch.value !== request) return TileLaunchResult.Superseded
+
         val name = try {
-            withContext(ioDispatcher) { dumbRepository.getScenarioName(scenarioId) }
+            withContext(ioDispatcher) { dumbRepository.getScenarioName(request.scenarioId) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Log.w("QSTileLauncherViewModel", "Could not load the selected scenario", error)
             null
         }
+
+        currentCoroutineContext().ensureActive()
+        if (!pendingSimpleLaunch.compareAndSet(request, null)) return TileLaunchResult.Superseded
         if (name == null) return TileLaunchResult.Failed
-        return if (qsTileRepository.launchDumbScenario(scenarioId)) TileLaunchResult.Accepted else TileLaunchResult.Failed
+
+        val accepted = qsTileRepository.launchDumbScenario(request.scenarioId)
+        return if (accepted) TileLaunchResult.Accepted else TileLaunchResult.Failed
     }
 
     fun isEntireScreenCaptureForced(): Boolean =
