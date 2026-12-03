@@ -8,13 +8,15 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.NAME_READ_RETRY_MS
+import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -153,7 +156,7 @@ class QuickSettingsTileSelectionTest {
     }
 
     @Test
-    fun aFailedNameReadDoesNotStopTheTileFromObservingLaterSelections() = runTest {
+    fun changingSelectionCancelsTheFailedNameReadRetry() = runTest {
         val missing = QSTileScenarioInfo(1, isSmart = false)
         val available = QSTileScenarioInfo(2, isSmart = true)
         every { simpleRepository.observeScenarioName(missing.id) } returns flow { error("Test name read failure") }
@@ -167,6 +170,41 @@ class QuickSettingsTileSelectionTest {
         runCurrent()
         assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
         assertEquals(available, repository.displayInfo.value?.selection)
+
+        advanceTimeBy(NAME_READ_RETRY_MS)
+        runCurrent()
+        verify(exactly = 1) { simpleRepository.observeScenarioName(missing.id) }
+        assertEquals(available, repository.displayInfo.value?.selection)
+    }
+
+    @Test
+    fun theTileWithdrawsItsActionAndRecoversAfterAnInterruptedNameRead() = runTest {
+        val selected = QSTileScenarioInfo(5, isSmart = false)
+        val failCurrentRead = CompletableDeferred<Unit>()
+        every { simpleRepository.observeScenarioName(selected.id) } returnsMany listOf(
+            flow {
+                emit("Original")
+                failCurrentRead.await()
+                throw IOException("Temporary name read failure")
+            },
+            flowOf("Renamed"),
+        )
+        selection.value = selected
+        val repository = repository()
+        runCurrent()
+        assertEquals("Original", repository.displayInfo.value?.tileSubTitle)
+
+        failCurrentRead.complete(Unit)
+        runCurrent()
+        assertEquals(Tile.STATE_UNAVAILABLE, repository.displayInfo.value?.tileState)
+        assertEquals(null, repository.displayInfo.value?.selection)
+        verify(exactly = 1) { simpleRepository.observeScenarioName(selected.id) }
+
+        advanceTimeBy(NAME_READ_RETRY_MS)
+        runCurrent()
+        assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
+        assertEquals(selected, repository.displayInfo.value?.selection)
+        assertEquals("Renamed", repository.displayInfo.value?.tileSubTitle)
     }
 
     @Test

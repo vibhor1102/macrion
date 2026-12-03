@@ -37,9 +37,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -82,10 +83,12 @@ class QuickSettingsTileRepository @Inject constructor(
                     dumbRepository.observeScenarioName(selection.id)
                 }
                 emitAll(names.map { name -> name?.let { SelectedScenario(selection, it) } })
-            }.catch { error ->
-                if (error !is Exception || error is CancellationException) throw error
-                Log.w(TAG, "Could not read the Quick Settings scenario ${selection.id}", error)
+            }.retryWhen { error, attempt ->
+                if (error !is Exception || error is CancellationException) return@retryWhen false
+                if (attempt == 0L) Log.w(TAG, "Could not read the Quick Settings scenario ${selection.id}", error)
                 emit(null)
+                delay(NAME_READ_RETRY_MS)
+                true
             }
         }
 
@@ -143,4 +146,5 @@ class QuickSettingsTileRepository @Inject constructor(
     private data class SelectedScenario(val info: QSTileScenarioInfo, val name: String)
 }
 
+internal const val NAME_READ_RETRY_MS = 5_000L
 private const val TAG = "QuickSettingsTileRepository"
