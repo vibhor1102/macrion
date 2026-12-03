@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipOutputStream
@@ -92,6 +93,37 @@ class SourceArchiveTest {
             extractSourceZip(archive, destination, "1", emptyList(), emptyMap())
         }
 
+        assertEquals("previous", destination.resolve("native.h").readText())
+        assertEquals(setOf("source.zip", "generated"), directory.root.list().orEmpty().toSet())
+    }
+
+    @Test
+    fun damagedEntryDoesNotReplaceThePreviousSourceTree() {
+        val contents = "replacement header".toByteArray()
+        val archive = directory.newFile("source.zip")
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("project-2/native.h").apply {
+                method = ZipEntry.STORED
+                size = contents.size.toLong()
+                crc = CRC32().apply { update(contents) }.value
+            })
+            zip.write(contents)
+            zip.closeEntry()
+        }
+        val bytes = archive.readBytes()
+        val start = (0..(bytes.size - contents.size)).first { offset ->
+            contents.indices.all { index -> bytes[offset + index] == contents[index] }
+        }
+        bytes[start] = (bytes[start].toInt() xor 1).toByte()
+        archive.writeBytes(bytes)
+        val destination = directory.newFolder("generated")
+        destination.resolve("native.h").writeText("previous")
+
+        val error = assertThrows(ZipException::class.java) {
+            extractSourceZip(archive, destination, "2", emptyList(), emptyMap())
+        }
+
+        assertEquals("Corrupt source archive entry: project-2/native.h", error.message)
         assertEquals("previous", destination.resolve("native.h").readText())
         assertEquals(setOf("source.zip", "generated"), directory.root.list().orEmpty().toSet())
     }

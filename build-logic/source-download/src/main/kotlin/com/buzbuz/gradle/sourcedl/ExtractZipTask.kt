@@ -33,6 +33,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 abstract class ExtractZipTask : DefaultTask() {
@@ -89,9 +92,12 @@ internal fun extractSourceZip(
                     throw IOException("Invalid source archive output path: ${entry.name}")
                 }
                 Files.createDirectories(output.parent)
-                zip.getInputStream(entry).use { input ->
-                    Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                CheckedInputStream(zip.getInputStream(entry), CRC32()).use { input ->
+                    val bytesWritten = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                         .use { stream -> input.copyTo(stream) }
+                    if (bytesWritten != entry.size || input.checksum.value != entry.crc) {
+                        throw ZipException("Corrupt source archive entry: ${entry.name}")
+                    }
                 }
             }
         }
