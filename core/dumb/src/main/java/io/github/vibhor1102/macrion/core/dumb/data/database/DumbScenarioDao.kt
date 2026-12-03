@@ -81,6 +81,9 @@ interface DumbScenarioDao {
     @Query("SELECT * FROM dumb_action_table WHERE dumb_scenario_id!=:dumbScenarioId")
     fun getAllDumbActionsExcept(dumbScenarioId: Long): Flow<List<DumbActionWithSubActions>>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM dumb_action_table WHERE dumb_scenario_id != :scenarioId)")
+    fun observeHasActionsInOtherScenarios(scenarioId: Long): Flow<Boolean>
+
     /** Get the dumb actions for a scenario, ordered by their priority. */
     @Query("SELECT * FROM dumb_action_table WHERE dumb_scenario_id=:dumbScenarioId ORDER BY priority ASC")
     suspend fun getDumbActions(dumbScenarioId: Long): List<DumbActionEntity>

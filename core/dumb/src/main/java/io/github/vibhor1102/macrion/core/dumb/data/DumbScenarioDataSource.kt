@@ -71,6 +71,9 @@ class DumbScenarioDataSource @Inject constructor(
         dumbScenarioDao.getAllDumbActionsExcept(scenarioDbId)
             .mapList { it.toDomain() }
 
+    fun observeHasActionsInOtherScenarios(scenarioId: Long): Flow<Boolean> =
+        dumbScenarioDao.observeHasActionsInOtherScenarios(scenarioId)
+
     suspend fun addDumbScenario(scenario: DumbScenario) {
         Log.d(TAG, "Add dumb scenario $scenario")
 

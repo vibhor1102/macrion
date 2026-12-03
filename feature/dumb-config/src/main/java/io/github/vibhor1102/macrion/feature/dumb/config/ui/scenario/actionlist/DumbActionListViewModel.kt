@@ -46,8 +46,7 @@ class DumbActionListViewModel @Inject constructor(
             dumbScenario?.dumbActions?.map { it.toDumbActionDetails(context) }
         }
 
-    val canCopyAction: Flow<Boolean> = dumbEditionRepository.actionsToCopy
-        .map { it.isNotEmpty() }
+    val canCopyAction: Flow<Boolean> = dumbEditionRepository.canCopyAction
     internal val currentDraft: DumbEditionRepository.Draft? get() = dumbEditionRepository.currentDraft
 
     fun createNewDumbClick(context: Context, position: Point): DumbAction.DumbClick =

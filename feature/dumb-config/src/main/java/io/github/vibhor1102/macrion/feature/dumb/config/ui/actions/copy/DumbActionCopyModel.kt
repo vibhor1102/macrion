@@ -47,19 +47,12 @@ class DumbActionCopyModel @Inject constructor(
 
     /** List of all actions available for copy */
     private val allCopyItems: Flow<List<DumbActionCopyItem>> = dumbEditionRepository.actionsToCopy
-        .map { actions ->
-            actions.distinctBy { it.withoutStorageDetails() }
+        .map { source ->
+            source ?: return@map emptyList()
+            val (thisActions, otherActions) = source.actions
+                .distinctBy { it.withoutStorageDetails() }
                 .map { action -> DumbActionCopyItem.DumbActionItem(action.toDumbActionDetails(context)) }
-        }
-        .combine(dumbEditionRepository.editedDumbScenario) { actionsToCopy, scenario ->
-            scenario ?: return@combine emptyList()
-
-            val thisActions = mutableListOf<DumbActionCopyItem.DumbActionItem>()
-            val otherActions = mutableListOf<DumbActionCopyItem.DumbActionItem>()
-            actionsToCopy.forEach { item ->
-                if (item.dumbActionDetails.action.scenarioId == scenario.id) thisActions.add(item)
-                else otherActions.add(item)
-            }
+                .partition { it.dumbActionDetails.action.scenarioId == source.scenarioId }
 
             buildList {
                 if (thisActions.isNotEmpty()) {

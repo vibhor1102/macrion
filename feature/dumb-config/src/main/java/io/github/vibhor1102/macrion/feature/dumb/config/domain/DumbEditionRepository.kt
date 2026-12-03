@@ -20,6 +20,7 @@ import android.util.Log
 
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.extensions.reorderedByIds
+import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
@@ -39,9 +40,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -65,15 +69,34 @@ class DumbEditionRepository @Inject constructor(
     internal var currentDraft: Draft? = null
         private set
 
-    val actionsToCopy: Flow<List<DumbAction>> = editedDumbScenario
+    internal data class ActionsForCopy(val scenarioId: Identifier, val actions: List<DumbAction>)
+
+    internal val actionsToCopy: Flow<ActionsForCopy?> = editedDumbScenario
         .map { it?.id }
         .distinctUntilChanged()
         .flatMapLatest { scenarioId ->
-            if (scenarioId == null) return@flatMapLatest flowOf(emptyList())
-            editedDumbScenario.combine(dumbRepository.getAllDumbActionsFlowExcept(scenarioId.databaseId)) { draft, others ->
-                if (draft != null && draft.id == scenarioId) draft.dumbActions + others else emptyList()
+            if (scenarioId == null) return@flatMapLatest flowOf(null)
+
+            val savedActions = flow { emitAll(dumbRepository.getAllDumbActionsFlowExcept(scenarioId.databaseId)) }
+                .retryFailedRead { error -> Log.w(TAG, "Could not load Simple actions for copying", error) }
+            combine(editedDumbScenario, savedActions) { draft, saved ->
+                if (draft?.id == scenarioId) ActionsForCopy(scenarioId, draft.dumbActions + saved.orEmpty())
+                else null
             }
         }
+
+    val canCopyAction: Flow<Boolean> = editedDumbScenario
+        .map { draft -> draft?.let { it.id.databaseId to it.dumbActions.isNotEmpty() } }
+        .distinctUntilChanged()
+        .flatMapLatest { draft ->
+            if (draft == null) return@flatMapLatest flowOf(false)
+            val (scenarioId, hasDraftActions) = draft
+            if (hasDraftActions) flowOf(true)
+            else flow { emitAll(dumbRepository.observeHasActionsInOtherScenarios(scenarioId)) }
+                .retryFailedRead { error -> Log.w(TAG, "Could not check Simple actions for copying", error) }
+                .map { it == true }
+                .onStart { emit(false) }
+        }.distinctUntilChanged()
 
     /** Tells if the editions made on the scenario are synchronized with the database values. */
     val isEditionSynchronized: Flow<Boolean> = editedDumbScenario.map { it == null }

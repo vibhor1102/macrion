@@ -10,6 +10,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -24,6 +26,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -33,6 +37,18 @@ import org.robolectric.annotation.Config
 @Config(sdk = [29])
 class DumbEditionRepositoryTest {
     private val original = DumbScenario(Identifier(databaseId = 1), "Original", emptyList(), 1, false, 1, true, false)
+
+    @Test
+    fun copyAvailabilityForAnEmptyDraftDoesNotLoadSavedActionDetails() = runTest {
+        val repository = mock<IDumbRepository>()
+        whenever(repository.getDumbScenario(1)).thenReturn(original)
+        whenever(repository.observeHasActionsInOtherScenarios(1)).thenReturn(flowOf(true))
+        val edition = DumbEditionRepository(repository)
+        assertTrue(edition.startEdition(1))
+
+        assertTrue(edition.canCopyAction.first { it })
+        verify(repository, never()).getAllDumbActionsFlowExcept(1)
+    }
 
     @Test
     fun reorderUsesTheCurrentActionsAndIgnoresAnOrderWithRemovedIds() = runTest {

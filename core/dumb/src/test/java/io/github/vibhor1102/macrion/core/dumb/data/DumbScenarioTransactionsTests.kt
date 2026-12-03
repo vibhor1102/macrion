@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -157,6 +158,20 @@ class DumbScenarioTransactionsTests {
         assertEquals("Copy", copy.name)
         assertEquals(listOf("Multi-touch tap 1", "Multi-touch tap 2"), group.subActions.map { it.name })
         assertTrue(group.isValid())
+    }
+
+    @Test
+    fun copyAvailabilityCountsOnlyActionsSavedInOtherScenarios() = runTest {
+        dataSource.addDumbScenario(newScenario())
+        val original = savedScenarios().single()
+        val availability = dataSource.observeHasActionsInOtherScenarios(original.id.databaseId)
+        assertFalse(availability.first())
+
+        val copyId = checkNotNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
+        assertTrue(availability.first())
+
+        dataSource.deleteDumbScenario(copyId)
+        assertFalse(availability.first())
     }
 
     @Test
