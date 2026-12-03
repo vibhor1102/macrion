@@ -509,7 +509,9 @@ class OverlayManager @Inject internal constructor(
 
         val wasTop = overlayBackStack.top === overlay
         // A background overlay can fail to reattach during rotation or visibility restoration.
-        if (!overlayBackStack.remove(overlay) || !wasTop) return
+        if (!overlayBackStack.remove(overlay)) return
+        lifecyclesRegistry.removeState(overlay)
+        if (!wasTop) return
 
         // The incoming overlay can dismiss the previous top while its lifecycle is changing.
         // Let NavigateTo settle the new top before advancing queued operations.

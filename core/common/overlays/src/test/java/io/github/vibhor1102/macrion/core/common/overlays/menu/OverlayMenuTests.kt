@@ -30,6 +30,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.annotation.IdRes
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.vibhor1102.macrion.core.common.overlays.di.OverlaysEntryPoint
@@ -675,6 +676,23 @@ class OverlayMenuTests {
         // User overlay visibility remains false
         assertEquals(false, testController.isUserOverlayVisibleForTest())
         verify(overlayView2, atLeastOnce()).visibility = View.GONE
+    }
+
+    @Test
+    fun rotatingThePreviewDisposesThePreviousCompositionWithTheToolbarStillAlive() {
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl, recreateOverlayViewOnRotation = true)
+        val previousPreview = mock(ComposeView::class.java)
+        val rotatedPreview = mock(ComposeView::class.java)
+        mockViewsFromImpl(mockOverlay = previousPreview)
+        mockWhen(overlayMenuControllerImpl.onCreateOverlayView()).thenReturn(previousPreview, rotatedPreview)
+        menu.create(mockContext)
+        menu.start()
+
+        menu.changeOrientation()
+
+        verify(previousPreview).disposeComposition()
+        verify(rotatedPreview, never()).disposeComposition()
+        assertEquals(Lifecycle.State.STARTED, menu.lifecycle.currentState)
     }
 
     @Test

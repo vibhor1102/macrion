@@ -31,6 +31,7 @@ import android.view.WindowManager
 import androidx.annotation.CallSuper
 import androidx.annotation.IdRes
 import androidx.annotation.StyleRes
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -611,6 +612,10 @@ abstract class OverlayMenu(
 
         windowManager.apply {
             safeRemoveView(oldOverlayView)
+            if (oldOverlayView !== screenOverlayView) {
+                // The toolbar lifecycle survives this replacement, so it cannot dispose the old preview.
+                (oldOverlayView as? AbstractComposeView)?.disposeComposition()
+            }
             safeRemoveView(menuLayout)
             screenOverlayView?.let { overlayView ->
                 if (!safeAddView(overlayView, overlayLayoutParams)) {

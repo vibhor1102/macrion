@@ -46,5 +46,7 @@ internal class LifecycleStatesRegistry {
         overlaysLifecycleState.clear()
     }
 
-    fun haveStates(): Boolean = overlaysLifecycleState.isNotEmpty()
+    fun removeState(overlay: Overlay) {
+        overlaysLifecycleState.remove(overlay)
+    }
 }

@@ -98,4 +98,13 @@ class LifecycleStatesRegistryTests {
             Assert.assertEquals(Lifecycle.State.RESUMED, states[mockResumedOverlay])
         }
     }
+
+    @Test
+    fun dismissingAnOverlayDropsOnlyItsSavedState() {
+        lifecycleStatesRegistry.saveStates(listOf(mockCreatedOverlay, mockResumedOverlay))
+
+        lifecycleStatesRegistry.removeState(mockResumedOverlay)
+
+        Assert.assertEquals(mapOf(mockCreatedOverlay to Lifecycle.State.CREATED), lifecycleStatesRegistry.restoreStates())
+    }
 }
