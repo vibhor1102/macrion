@@ -48,7 +48,10 @@ import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose.tutorialAnchor
 import io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu.debugging.LiveDebuggingUiState
 
-internal class MainMenuViews(val root: ViewGroup) {
+internal class MainMenuViews(
+    val root: ComposeOverlayMenuHost,
+    val errorBadge: OverlayMenuContentAnchor,
+) {
     val menuItems: ViewGroup = root.findOverlayView(R.id.menu_items)
     val btnPlay: View = root.findOverlayView(R.id.btn_play)
     val btnStop: View = root.findOverlayView(R.id.btn_stop)
@@ -57,7 +60,6 @@ internal class MainMenuViews(val root: ViewGroup) {
     val btnOpenHome: View = root.findOverlayView(R.id.btn_open_home)
     val btnMove: View = root.findOverlayView(R.id.btn_move)
     val layoutDebug: View = root.findOverlayView(R.id.layout_debug)
-    val errorBadge: View = root.findOverlayView(R.id.error_badge)
 }
 
 internal fun createMainOverlayMenu(
@@ -121,10 +123,9 @@ internal fun createMainOverlayMenu(
             }
         },
     )
-    (root as? ComposeOverlayMenuHost)?.anchors?.put(R.id.error_badge, errorBadgeAnchor)
     root.findOverlayView<View>(R.id.btn_switch_scenario).isVisible = false
     root.findOverlayView<View>(R.id.btn_open_home).isVisible = false
-    return MainMenuViews(root)
+    return MainMenuViews(root, errorBadgeAnchor)
 }
 
 

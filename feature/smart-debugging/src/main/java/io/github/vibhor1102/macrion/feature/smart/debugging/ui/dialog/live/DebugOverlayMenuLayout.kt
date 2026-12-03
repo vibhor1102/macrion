@@ -2,8 +2,8 @@
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live
 
 import android.content.Context
-import android.view.ViewGroup
 import androidx.compose.runtime.Composable
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
@@ -14,7 +14,7 @@ internal fun createDebugOverlayMenu(
     contentWidthDp: Int,
     contentHeightDp: Int,
     content: @Composable () -> Unit,
-): ViewGroup {
+): ComposeOverlayMenuHost {
     return createOverlayMenuLayout(
         context = context,
         buttons = listOf(

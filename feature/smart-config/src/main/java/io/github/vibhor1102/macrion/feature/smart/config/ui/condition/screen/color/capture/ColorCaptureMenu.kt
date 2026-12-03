@@ -17,13 +17,13 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.color.capture
 import androidx.compose.runtime.setValue
 
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Toast
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
 import androidx.compose.foundation.Canvas
@@ -93,7 +93,7 @@ class ColorCaptureMenu (
         creator = { colorCaptureViewModel() },
     )
 
-    private lateinit var menuView: ViewGroup
+    private lateinit var menuView: ComposeOverlayMenuHost
     private val confirmButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_confirm)
     private var pixelSelectionState by mutableStateOf<PixelSelectionUiState?>(null)
 
@@ -102,7 +102,7 @@ class ColorCaptureMenu (
 
     override fun animateOverlayView(): Boolean = false
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         menuView = createColorCaptureOverlayToolbar(context)
 
         lifecycleScope.launch {

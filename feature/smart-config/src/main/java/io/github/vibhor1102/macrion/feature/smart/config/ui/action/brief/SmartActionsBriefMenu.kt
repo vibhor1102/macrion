@@ -16,12 +16,12 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
 
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -74,7 +74,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         creator = { smartActionsBriefViewModel() }
     )
 
-    private lateinit var menuView: ViewGroup
+    private lateinit var menuView: ComposeOverlayMenuHost
     private var canCompareActionPreviews = false
     private var isRecording = false
     private var isReplaying = false
@@ -102,7 +102,7 @@ class SmartActionsBriefMenu(initialItemIndex: Int) : ItemBriefMenu(
         }
     }
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         menuView = createActionsOverlayToolbar(
             context = context,
             buttonModifier = { button, performClick ->

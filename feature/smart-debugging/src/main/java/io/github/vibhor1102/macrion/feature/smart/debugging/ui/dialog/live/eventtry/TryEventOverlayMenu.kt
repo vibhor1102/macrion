@@ -5,7 +5,6 @@ import androidx.compose.runtime.setValue
 
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -60,7 +60,7 @@ class TryEventOverlayMenu(
     )
     private var result by mutableStateOf<EventResultUiState?>(null)
 
-    override fun onCreateMenu(): ViewGroup =
+    override fun onCreateMenu(): ComposeOverlayMenuHost =
         createDebugOverlayMenu(context, contentWidthDp = 200, contentHeightDp = 152) { ResultPanel(result) }
     override fun onCreateOverlayView(): View = DebugOverlayView(context)
 

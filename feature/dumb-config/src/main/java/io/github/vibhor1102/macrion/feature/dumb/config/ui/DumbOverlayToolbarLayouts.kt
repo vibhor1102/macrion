@@ -2,12 +2,12 @@
 package io.github.vibhor1102.macrion.feature.dumb.config.ui
 
 import android.content.Context
-import android.view.ViewGroup
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
 import io.github.vibhor1102.macrion.feature.dumb.config.R
 
-fun createDumbBriefOverlayToolbar(context: Context): ViewGroup = createOverlayMenuLayout(
+fun createDumbBriefOverlayToolbar(context: Context): ComposeOverlayMenuHost = createOverlayMenuLayout(
     context,
     listOf(
         OverlayMenuButton(R.id.btn_back, R.drawable.ic_back, R.string.content_desc_play_pause_scenario),

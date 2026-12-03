@@ -5,7 +5,6 @@ import androidx.compose.runtime.setValue
 
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
@@ -40,6 +39,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.material3.MaterialTheme
 import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -64,7 +64,7 @@ class TryImageConditionOverlayMenu(
     private var thresholdText by mutableStateOf("")
     private var maxThreshold by mutableFloatStateOf(MAX_THRESHOLD)
 
-    override fun onCreateMenu(): ViewGroup =
+    override fun onCreateMenu(): ComposeOverlayMenuHost =
         createDebugOverlayMenu(context, contentWidthDp = 287, contentHeightDp = 152) { ResultPanel() }
     override fun onCreateOverlayView(): View = DebugOverlayView(context)
 

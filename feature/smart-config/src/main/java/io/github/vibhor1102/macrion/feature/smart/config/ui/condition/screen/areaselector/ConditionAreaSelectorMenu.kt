@@ -16,11 +16,11 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.areaselector
 
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.graphics.Rect
 import android.view.View
-import android.view.ViewGroup
 
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -58,7 +58,7 @@ class ConditionAreaSelectorMenu(
     /** The Compose selector preserves the physical-screen coordinates used by conditions. */
     private val selectorController = SelectorController(hasCapture = false)
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         val menuView = createValidationOverlayToolbar(context)
 
         if (helpTip == null) {

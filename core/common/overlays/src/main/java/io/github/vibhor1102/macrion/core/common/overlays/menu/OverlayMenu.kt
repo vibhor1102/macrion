@@ -129,7 +129,7 @@ abstract class OverlayMenu(
     private lateinit var windowManager: WindowManager
 
     /** The root view of the menu overlay. Retrieved from [onCreateMenu] implementation. */
-    private lateinit var menuLayout: ViewGroup
+    private lateinit var menuLayout: ComposeOverlayMenuHost
     /** The view displaying the background of the overlay. */
     private lateinit var menuBackground: ViewGroup
     /** Handles the touch events on the move button. */
@@ -185,7 +185,7 @@ abstract class OverlayMenu(
      *
      * @return the window host returned by [createOverlayMenuLayout].
      */
-    protected abstract fun onCreateMenu(): ViewGroup
+    protected abstract fun onCreateMenu(): ComposeOverlayMenuHost
 
     /** Optional exact width for menus whose content exceeds WindowManager's wrap-content limit. */
     protected open fun getMenuWindowWidth(): Int = WindowManager.LayoutParams.WRAP_CONTENT
@@ -290,13 +290,12 @@ abstract class OverlayMenu(
     }
 
     private fun setupButtons() {
-        val host = menuLayout as ComposeOverlayMenuHost
-        host.onUntuckRequested = {
+        menuLayout.onUntuckRequested = {
             onUserInteraction()
             untuckMenu()
         }
         tuckedMenuTouchHandler = TuckedMenuTouchHandler(
-            host = host,
+            host = menuLayout,
             layoutParams = menuLayoutParams,
             windowManager = windowManager,
             getGeometry = { TuckedMenuGeometry(displayConfigManager.displayConfig.sizePx, scaledDensity) },
@@ -304,8 +303,8 @@ abstract class OverlayMenu(
             onInteraction = ::onUserInteraction,
             onDismiss = ::onTuckedDismiss,
         )
-        host.onTuckedTouch = tuckedMenuTouchHandler::onTouchEvent
-        host.buttons.forEach { view ->
+        menuLayout.onTuckedTouch = tuckedMenuTouchHandler::onTouchEvent
+        menuLayout.buttons.forEach { view ->
             @SuppressLint("ClickableViewAccessibility") // View is only drag and drop, no click
             when (view.id) {
                 R.id.btn_move -> {
@@ -492,7 +491,7 @@ abstract class OverlayMenu(
 
             if (wasTucked) {
                 isMenuTucked = false
-                (menuLayout as? ComposeOverlayMenuHost)?.isTucked = false
+                menuLayout.isTucked = false
                 onMenuTuckedChanged(false)
             }
 
@@ -560,11 +559,10 @@ abstract class OverlayMenu(
     override fun onDisplaySizeChanged() {
         moveTouchEventHandler.reset()
         tuckedMenuTouchHandler.reset()
-        val host = menuLayout as? ComposeOverlayMenuHost
-        if (isMenuTucked && host != null) {
+        if (isMenuTucked) {
             val size = displayConfigManager.displayConfig.sizePx
             val geometry = TuckedMenuGeometry(size, scaledDensity)
-            menuLayoutParams.x = geometry.dockX(host.isDockedOnLeft)
+            menuLayoutParams.x = geometry.dockX(menuLayout.isDockedOnLeft)
             menuLayoutParams.y = geometry.dockY(menuLayoutParams.y)
         } else {
             updateMenuPosition(Point(menuLayoutParams.x, menuLayoutParams.y))
@@ -765,15 +763,14 @@ abstract class OverlayMenu(
 
     fun tuckMenu() {
         if (isMenuTucked || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
-        val host = menuLayout as? ComposeOverlayMenuHost ?: return
         val displaySize = displayConfigManager.displayConfig.sizePx
         val isLeft = (menuLayoutParams.x + menuLayout.width / 2) < (displaySize.x / 2)
 
         saveExpandedMenuPosition()
         awaitingDefaultPosition = false
         isMenuTucked = true
-        host.isDockedOnLeft = isLeft
-        host.isTucked = true
+        menuLayout.isDockedOnLeft = isLeft
+        menuLayout.isTucked = true
 
         val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
         menuLayoutParams.x = geometry.dockX(isLeft)
@@ -787,16 +784,15 @@ abstract class OverlayMenu(
     }
 
     private fun updateTuckedPositionForNewOrientation(orientation: Int) {
-        val host = menuLayout as? ComposeOverlayMenuHost ?: return
         val displaySize = displayConfigManager.displayConfig.sizePx
-        val menuSize = expandedSizeEstimate(host)
+        val menuSize = expandedSizeEstimate()
         val savedPosition = positionDataSource.loadMenuPosition(orientation)
         val position = expandedMenuPosition(displaySize, menuSize, savedPosition)
-        val isLeft = if (savedPosition == null) host.isDockedOnLeft
+        val isLeft = if (savedPosition == null) menuLayout.isDockedOnLeft
             else (position.x + menuSize.x / 2) < (displaySize.x / 2)
 
-        host.isDockedOnLeft = isLeft
-        host.isTucked = true
+        menuLayout.isDockedOnLeft = isLeft
+        menuLayout.isTucked = true
         isMenuTucked = true
 
         val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
@@ -817,15 +813,14 @@ abstract class OverlayMenu(
 
     fun untuckMenu() {
         if (!isMenuTucked || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
-        val host = menuLayout as? ComposeOverlayMenuHost ?: return
         val displaySize = displayConfigManager.displayConfig.sizePx
         val currentOrientation = displayConfigManager.displayConfig.orientation
 
         isMenuTucked = false
-        host.isTucked = false
+        menuLayout.isTucked = false
 
         val savedPosition = positionDataSource.loadMenuPosition(currentOrientation)
-        val position = expandedMenuPosition(displaySize, expandedSizeEstimate(host), savedPosition)
+        val position = expandedMenuPosition(displaySize, expandedSizeEstimate(), savedPosition)
         menuLayoutParams.x = position.x
         menuLayoutParams.y = position.y
 
@@ -852,9 +847,9 @@ abstract class OverlayMenu(
         }
     }
 
-    private fun expandedSizeEstimate(host: ComposeOverlayMenuHost): Point = estimatedExpandedMenuSize(
+    private fun expandedSizeEstimate(): Point = estimatedExpandedMenuSize(
         menuLayout.width,
-        host.buttons.count { it.composeVisibility != View.GONE },
+        menuLayout.buttons.count { it.composeVisibility != View.GONE },
         scaledDensity,
     )
 

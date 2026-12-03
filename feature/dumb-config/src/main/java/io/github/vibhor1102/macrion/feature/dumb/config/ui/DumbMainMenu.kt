@@ -18,11 +18,11 @@ package io.github.vibhor1102.macrion.feature.dumb.config.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Toast
 
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,7 +82,7 @@ class DumbMainMenu(
         context.getTutorialNavigator()
     }
 
-    private lateinit var menuView: ViewGroup
+    private lateinit var menuView: ComposeOverlayMenuHost
     private val playButton get() = menuView.findOverlayView<View>(R.id.btn_play)
     private val stopButton get() = menuView.findOverlayView<View>(R.id.btn_stop)
     private val showActionsButton get() = menuView.findOverlayView<View>(R.id.btn_show_actions)
@@ -105,7 +105,7 @@ class DumbMainMenu(
         }
     }
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         isPlaying = viewModel.isPlaying.value
         val buttons = listOf(
             OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow, R.string.content_desc_play_pause_scenario),

@@ -16,11 +16,11 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.image
 
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.util.Log
 import android.view.View
-import android.view.ViewGroup
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
 import android.widget.Toast
 
@@ -72,7 +72,7 @@ internal class CaptureMenu(
         creator = { captureViewModel() },
     )
 
-    private lateinit var menuView: ViewGroup
+    private lateinit var menuView: ComposeOverlayMenuHost
     private val confirmButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_confirm)
     private val cancelButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_cancel)
     private val helpButton get() = menuView.findOverlayView<OverlayMenuButtonView>(R.id.btn_help)
@@ -131,7 +131,7 @@ internal class CaptureMenu(
 
     override fun animateOverlayView(): Boolean = false
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         menuView = createValidationOverlayToolbar(context)
         return menuView
     }

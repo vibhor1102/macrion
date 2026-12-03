@@ -16,11 +16,11 @@
  */
 package io.github.vibhor1102.macrion.feature.dumb.config.ui.brief
 
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -74,7 +74,7 @@ class DumbScenarioBriefMenu(
         creator = { dumbScenarioBriefViewModel() },
     )
 
-    private lateinit var menuView: ViewGroup
+    private lateinit var menuView: ComposeOverlayMenuHost
     private var isRecording = false
     private var isReplaying = false
     private val backButton get() = menuView.findOverlayView<View>(R.id.btn_back)
@@ -105,7 +105,7 @@ class DumbScenarioBriefMenu(
         }
     }
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         val openDraft = viewModel.currentDraft
         val isDraftOpen = { openDraft != null && viewModel.currentDraft === openDraft }
         dumbActionCreator = DumbActionCreator(

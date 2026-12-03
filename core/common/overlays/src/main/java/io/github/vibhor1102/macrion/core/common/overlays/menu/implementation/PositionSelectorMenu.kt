@@ -10,11 +10,11 @@
 package io.github.vibhor1102.macrion.core.common.overlays.menu.implementation
 
 import android.view.View
-import android.view.ViewGroup
 import android.graphics.PointF
 import io.github.vibhor1102.macrion.core.base.gesture.SwipePoint
 
 import io.github.vibhor1102.macrion.core.common.overlays.R
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
@@ -58,7 +58,7 @@ class PositionSelectorMenu(
 
     override fun tutorialMonitoringTag(): String = tutorialMonitoringTag
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         return createOverlayMenuLayout(
             context,
             buildList {

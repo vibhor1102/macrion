@@ -16,10 +16,9 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.brief
 
-import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 
 import android.view.View
-import android.view.ViewGroup
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -82,7 +81,7 @@ class ScreenConditionsBriefMenu(
         creator = { screenConditionsBriefViewModel() }
     )
 
-    private lateinit var menuView: ViewGroup
+    private lateinit var menuView: ComposeOverlayMenuHost
 
     override fun onCreate() {
         super.onCreate()
@@ -96,7 +95,7 @@ class ScreenConditionsBriefMenu(
         }
     }
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         menuView = createScreenConditionsOverlayToolbar(
             context = context,
             buttonModifier = { button, performClick ->

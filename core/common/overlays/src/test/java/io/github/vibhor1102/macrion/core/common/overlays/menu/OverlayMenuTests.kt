@@ -91,7 +91,7 @@ class OverlayMenuTests {
         private val impl: OverlayMenuControllerImpl,
         recreateOverlayViewOnRotation: Boolean = false,
     ) : OverlayMenu(recreateOverlayViewOnRotation = recreateOverlayViewOnRotation) {
-        override fun onCreateMenu(): ViewGroup = impl.onCreateMenu()
+        override fun onCreateMenu(): ComposeOverlayMenuHost = impl.onCreateMenu()
         override fun onCreateOverlayView(): View? = impl.onCreateOverlayView()
         override fun onMenuItemClicked(viewId: Int) {
             impl.onMenuItemClicked(viewId)
@@ -115,7 +115,7 @@ class OverlayMenuTests {
      * Calls on abstract members of [OverlayMenu] can be verified on this mock.
      */
     interface OverlayMenuControllerImpl {
-        fun onCreateMenu(): ViewGroup
+        fun onCreateMenu(): ComposeOverlayMenuHost
         fun onCreateOverlayView(): View? = null
         fun onShow()
         fun onMenuItemClicked(@IdRes viewId: Int): Unit? = null
@@ -157,7 +157,7 @@ class OverlayMenuTests {
      *
      * @param items the menu items
      */
-    private fun createMockMenuView(items: Sequence<View>) : ViewGroup {
+    private fun createMockMenuView(items: Sequence<View>): ComposeOverlayMenuHost {
         val menuView = mock(ComposeOverlayMenuHost::class.java)
 
         mockWhen(menuView.childCount).thenReturn(items.count())
@@ -184,11 +184,10 @@ class OverlayMenuTests {
      * @param mockMenu the view for the overlay menu.
      * @param mockOverlay the overlay view.
      */
-    private fun mockViewsFromImpl(mockMenu: ViewGroup = mock(ComposeOverlayMenuHost::class.java), mockOverlay: View? = null) {
-        val host = mockMenu as ComposeOverlayMenuHost
-        val buttons = (0 until host.childCount).map { host.getChildAt(it) as OverlayMenuButtonView }.toMutableList()
-        mockWhen(host.buttons).thenReturn(buttons)
-        mockWhen(host.anchors).thenReturn(mutableMapOf())
+    private fun mockViewsFromImpl(mockMenu: ComposeOverlayMenuHost = mock(ComposeOverlayMenuHost::class.java), mockOverlay: View? = null) {
+        val buttons = (0 until mockMenu.childCount).map { mockMenu.getChildAt(it) as OverlayMenuButtonView }.toMutableList()
+        mockWhen(mockMenu.buttons).thenReturn(buttons)
+        mockWhen(mockMenu.anchors).thenReturn(mutableMapOf())
         mockWhen(mockMenu.findViewById<ViewGroup>(R.id.menu_items)).thenReturn(mockMenu)
         mockWhen(mockMenu.findViewById<ViewGroup>(R.id.menu_background)).thenReturn(mockMenu)
         mockWhen(mockMenu.context).thenReturn(mockContext)

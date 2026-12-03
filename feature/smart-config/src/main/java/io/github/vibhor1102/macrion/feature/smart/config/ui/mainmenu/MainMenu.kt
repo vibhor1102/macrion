@@ -23,7 +23,6 @@ import android.app.Dialog
 import android.graphics.Region
 import android.os.Build
 import android.view.KeyEvent
-import android.view.ViewGroup
 import android.view.View
 import androidx.core.view.isVisible
 
@@ -36,6 +35,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavi
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
@@ -144,7 +144,7 @@ class MainMenu(
      */
     private val stopPlaybackKeyHandler = StopPlaybackKeyHandler()
 
-    override fun onCreateMenu(): ViewGroup {
+    override fun onCreateMenu(): ComposeOverlayMenuHost {
         viewBinding = createMainOverlayMenu(
             context = context,
             debugContent = { MainLiveDebugPanel(liveDebugUiState) },

@@ -159,12 +159,12 @@ class ComposeOverlayMenuHost(context: Context) : FrameLayout(context) {
         super.onVisibilityChanged(changedView, visibility)
     }
 
-    val anchors = mutableMapOf<Int, View>()
-    val buttons = mutableListOf<OverlayMenuButtonView>()
-    var isTucked by mutableStateOf(false)
-    var isDockedOnLeft by mutableStateOf(true)
-    var onUntuckRequested: (() -> Unit)? = null
-    var onTuckedTouch: ((MotionEvent) -> Boolean)? = null
+    internal val anchors = mutableMapOf<Int, View>()
+    internal val buttons = mutableListOf<OverlayMenuButtonView>()
+    internal var isTucked by mutableStateOf(false)
+    internal var isDockedOnLeft by mutableStateOf(true)
+    internal var onUntuckRequested: (() -> Unit)? = null
+    internal var onTuckedTouch: ((MotionEvent) -> Boolean)? = null
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (isTucked) return true
@@ -188,8 +188,8 @@ class ComposeOverlayMenuHost(context: Context) : FrameLayout(context) {
 }
 
 @Suppress("UNCHECKED_CAST")
-fun <T : View> ViewGroup.findOverlayView(@IdRes id: Int): T =
-    ((this as? ComposeOverlayMenuHost)?.anchors?.get(id) ?: findViewById<View>(id)
+fun <T : View> ComposeOverlayMenuHost.findOverlayView(@IdRes id: Int): T =
+    (anchors[id] ?: findViewById<View>(id)
         ?: error("Missing overlay anchor $id")) as T
 
 fun createOverlayMenuLayout(
@@ -202,7 +202,7 @@ fun createOverlayMenuLayout(
     @IdRes contentId: Int? = null,
     buttonModifier: (@Composable (OverlayMenuButton, performClick: () -> Unit) -> Modifier)? = null,
     buttonContent: (@Composable (OverlayMenuButton) -> Unit)? = null,
-): ViewGroup {
+): ComposeOverlayMenuHost {
     val root = ComposeOverlayMenuHost(context)
     buttons.forEach { button ->
         val anchor = OverlayMenuButtonView(context, button.icon).apply {

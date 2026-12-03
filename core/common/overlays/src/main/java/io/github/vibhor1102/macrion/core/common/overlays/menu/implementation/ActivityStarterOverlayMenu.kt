@@ -18,9 +18,9 @@ package io.github.vibhor1102.macrion.core.common.overlays.menu.implementation
 
 import android.content.Intent
 import android.util.Log
-import android.view.ViewGroup
 
 import io.github.vibhor1102.macrion.core.base.extensions.safeStartActivity
+import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
@@ -47,7 +47,7 @@ open class ActivityStarterOverlayMenu(
         cannotStart = true
     }
 
-    override fun onCreateMenu(): ViewGroup =
+    override fun onCreateMenu(): ComposeOverlayMenuHost =
         createOverlayMenuLayout(
             context,
             listOf(
