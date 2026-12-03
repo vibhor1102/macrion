@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 import android.view.KeyEvent
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.background
@@ -65,7 +64,7 @@ class TryImageConditionOverlayMenu(
     private var thresholdText by mutableStateOf("")
     private var maxThreshold by mutableFloatStateOf(MAX_THRESHOLD)
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup =
+    override fun onCreateMenu(): ViewGroup =
         createDebugOverlayMenu(context, contentWidthDp = 287, contentHeightDp = 152) { ResultPanel() }
     override fun onCreateOverlayView(): View = DebugOverlayView(context)
 

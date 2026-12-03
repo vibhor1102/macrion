@@ -21,7 +21,6 @@ import androidx.compose.runtime.setValue
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.view.KeyEvent
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
@@ -106,7 +105,7 @@ class DumbMainMenu(
         }
     }
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         isPlaying = viewModel.isPlaying.value
         val buttons = listOf(
             OverlayMenuButton(R.id.btn_play, R.drawable.ic_play_arrow, R.string.content_desc_play_pause_scenario),

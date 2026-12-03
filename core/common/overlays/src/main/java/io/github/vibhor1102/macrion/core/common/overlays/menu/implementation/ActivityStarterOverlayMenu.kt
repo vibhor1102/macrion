@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.core.common.overlays.menu.implementation
 
 import android.content.Intent
 import android.util.Log
-import android.view.LayoutInflater
 import android.view.ViewGroup
 
 import io.github.vibhor1102.macrion.core.base.extensions.safeStartActivity
@@ -48,7 +47,7 @@ open class ActivityStarterOverlayMenu(
         cannotStart = true
     }
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup =
+    override fun onCreateMenu(): ViewGroup =
         createOverlayMenuLayout(
             context,
             listOf(

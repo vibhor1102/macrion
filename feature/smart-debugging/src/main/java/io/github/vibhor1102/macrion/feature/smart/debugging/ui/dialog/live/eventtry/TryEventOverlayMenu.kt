@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 import android.view.KeyEvent
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.basicMarquee
@@ -61,7 +60,7 @@ class TryEventOverlayMenu(
     )
     private var result by mutableStateOf<EventResultUiState?>(null)
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup =
+    override fun onCreateMenu(): ViewGroup =
         createDebugOverlayMenu(context, contentWidthDp = 200, contentHeightDp = 152) { ResultPanel(result) }
     override fun onCreateOverlayView(): View = DebugOverlayView(context)
 

@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.feature.dumb.config.ui.brief
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.view.KeyEvent
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 
@@ -106,7 +105,7 @@ class DumbScenarioBriefMenu(
         }
     }
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         val openDraft = viewModel.currentDraft
         val isDraftOpen = { openDraft != null && viewModel.currentDraft === openDraft }
         dumbActionCreator = DumbActionCreator(

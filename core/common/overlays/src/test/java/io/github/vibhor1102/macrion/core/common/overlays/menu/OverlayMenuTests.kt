@@ -23,7 +23,6 @@ import android.content.res.Resources
 import android.graphics.Point
 import android.os.Build
 import android.util.DisplayMetrics
-import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -92,7 +91,7 @@ class OverlayMenuTests {
         private val impl: OverlayMenuControllerImpl,
         recreateOverlayViewOnRotation: Boolean = false,
     ) : OverlayMenu(recreateOverlayViewOnRotation = recreateOverlayViewOnRotation) {
-        override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup = impl.onCreateMenu(layoutInflater)
+        override fun onCreateMenu(): ViewGroup = impl.onCreateMenu()
         override fun onCreateOverlayView(): View? = impl.onCreateOverlayView()
         override fun onMenuItemClicked(viewId: Int) {
             impl.onMenuItemClicked(viewId)
@@ -116,7 +115,7 @@ class OverlayMenuTests {
      * Calls on abstract members of [OverlayMenu] can be verified on this mock.
      */
     interface OverlayMenuControllerImpl {
-        fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup
+        fun onCreateMenu(): ViewGroup
         fun onCreateOverlayView(): View? = null
         fun onShow()
         fun onMenuItemClicked(@IdRes viewId: Int): Unit? = null
@@ -127,7 +126,6 @@ class OverlayMenuTests {
     @Mock private lateinit var mockSharedPrefs: SharedPreferences
     @Mock private lateinit var mockSharedPrefsEditor: SharedPreferences.Editor
     @Mock private lateinit var mockWindowManager: WindowManager
-    @Mock private lateinit var mockLayoutInflater: LayoutInflater
 
     @Mock private lateinit var mockDisplayEntryPoint: DisplayEntryPoint
     @Mock private lateinit var mockDisplayConfigManager: DisplayConfigManager
@@ -196,7 +194,7 @@ class OverlayMenuTests {
         mockWhen(mockMenu.context).thenReturn(mockContext)
         mockWhen(mockMenu.isAttachedToWindow).thenReturn(true)
         mockWhen(mockMenu.viewTreeObserver).thenReturn(mock(ViewTreeObserver::class.java))
-        mockWhen(overlayMenuControllerImpl.onCreateMenu(mockLayoutInflater)).thenReturn(mockMenu)
+        mockWhen(overlayMenuControllerImpl.onCreateMenu()).thenReturn(mockMenu)
         mockWhen(overlayMenuControllerImpl.onCreateOverlayView()).thenReturn(mockOverlay)
     }
 
@@ -212,7 +210,6 @@ class OverlayMenuTests {
         // Mock Android managers
         mockWhen(mockContext.applicationContext).thenReturn(mockContext)
         mockWhen(mockContext.resources).thenReturn(mockResources)
-        mockContext.mockSystemService(LayoutInflater::class.java, Context.LAYOUT_INFLATER_SERVICE, mockLayoutInflater)
         mockContext.mockSystemService(WindowManager::class.java, Context.WINDOW_SERVICE, mockWindowManager)
         mockWhen(mockContext.getSharedPreferences(OverlayMenuPositionDataSource.PREFERENCE_NAME, Context.MODE_PRIVATE))
             .thenReturn(mockSharedPrefs)
@@ -241,7 +238,7 @@ class OverlayMenuTests {
         overlayMenuController.create(mockContext)
 
         inOrder(overlayMenuControllerImpl).apply {
-            verify(overlayMenuControllerImpl).onCreateMenu(mockLayoutInflater)
+            verify(overlayMenuControllerImpl).onCreateMenu()
             verify(overlayMenuControllerImpl).onCreateOverlayView()
         }
     }

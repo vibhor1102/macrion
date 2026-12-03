@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.br
 
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 
@@ -97,7 +96,7 @@ class ScreenConditionsBriefMenu(
         }
     }
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         menuView = createScreenConditionsOverlayToolbar(
             context = context,
             buttonModifier = { button, performClick ->

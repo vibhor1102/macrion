@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.im
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.util.Log
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
@@ -132,7 +131,7 @@ internal class CaptureMenu(
 
     override fun animateOverlayView(): Boolean = false
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         menuView = createValidationOverlayToolbar(context)
         return menuView
     }

@@ -23,7 +23,6 @@ import android.app.Dialog
 import android.graphics.Region
 import android.os.Build
 import android.view.KeyEvent
-import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.View
 import androidx.core.view.isVisible
@@ -145,7 +144,7 @@ class MainMenu(
      */
     private val stopPlaybackKeyHandler = StopPlaybackKeyHandler()
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         viewBinding = createMainOverlayMenu(
             context = context,
             debugContent = { MainLiveDebugPanel(liveDebugUiState) },

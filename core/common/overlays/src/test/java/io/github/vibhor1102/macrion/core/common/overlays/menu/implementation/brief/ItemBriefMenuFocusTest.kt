@@ -3,7 +3,6 @@ package io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.br
 
 import android.content.res.Configuration
 import android.graphics.Point
-import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.compose.runtime.Composable
 import dagger.hilt.EntryPoints
@@ -215,7 +214,7 @@ class ItemBriefMenuFocusTest {
             focusNotifications.add(index)
         }
         @Composable override fun ItemBriefContent(item: ItemBrief, orientation: Int, onClick: () -> Unit) = Unit
-        override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup = error("No menu view needed")
+        override fun onCreateMenu(): ViewGroup = error("No menu view needed")
         override fun onPlayItemClicked(item: ItemBrief) = Unit
         override fun onDeleteItemClicked(item: ItemBrief) = Unit
         override fun onItemBriefClicked(item: ItemBrief) { openedItems.add(item) }

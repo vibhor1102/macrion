@@ -9,7 +9,6 @@
  */
 package io.github.vibhor1102.macrion.core.common.overlays.menu.implementation
 
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.graphics.PointF
@@ -59,7 +58,7 @@ class PositionSelectorMenu(
 
     override fun tutorialMonitoringTag(): String = tutorialMonitoringTag
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         return createOverlayMenuLayout(
             context,
             buildList {

@@ -22,7 +22,6 @@ import android.graphics.PixelFormat
 import android.graphics.Point
 import android.util.Log
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -184,11 +183,9 @@ abstract class OverlayMenu(
     /**
      * Creates the root view of the menu overlay.
      *
-     * @param layoutInflater the Android layout inflater.
-     *
      * @return the window host returned by [createOverlayMenuLayout].
      */
-    protected abstract fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup
+    protected abstract fun onCreateMenu(): ViewGroup
 
     /** Optional exact width for menus whose content exceeds WindowManager's wrap-content limit. */
     protected open fun getMenuWindowWidth(): Int = WindowManager.LayoutParams.WRAP_CONTENT
@@ -226,7 +223,7 @@ abstract class OverlayMenu(
         disabledItemAlpha = context.resources.getFraction(R.dimen.alpha_menu_item_disabled, 1, 1)
 
         // First, call implementation methods to check what we should display
-        menuLayout = onCreateMenu(context.getSystemService(LayoutInflater::class.java))
+        menuLayout = onCreateMenu()
         menuLayoutParams.width = getMenuWindowWidth()
         screenOverlayView = onCreateOverlayView()
         overlayLayoutParams = onCreateOverlayViewLayoutParams()
@@ -711,15 +708,6 @@ abstract class OverlayMenu(
 
         if (!haveChanged) return
         if (canResizeWindow()) forceWindowResize()
-    }
-
-    /**
-     * Applies a group of state changes. Compose coalesces them and animates the resulting size.
-     *
-     * @param layoutChanges the changes triggering a resize.
-     */
-    protected fun animateLayoutChanges(layoutChanges: () -> Unit) {
-        layoutChanges()
     }
 
     private fun canResizeWindow(): Boolean =

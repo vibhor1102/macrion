@@ -22,7 +22,6 @@ import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PointF
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
@@ -103,7 +102,7 @@ class ColorCaptureMenu (
 
     override fun animateOverlayView(): Boolean = false
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         menuView = createColorCaptureOverlayToolbar(context)
 
         lifecycleScope.launch {

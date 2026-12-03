@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.ar
 import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 
 import android.graphics.Rect
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 
@@ -59,7 +58,7 @@ class ConditionAreaSelectorMenu(
     /** The Compose selector preserves the physical-screen coordinates used by conditions. */
     private val selectorController = SelectorController(hasCapture = false)
 
-    override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
+    override fun onCreateMenu(): ViewGroup {
         val menuView = createValidationOverlayToolbar(context)
 
         if (helpTip == null) {
