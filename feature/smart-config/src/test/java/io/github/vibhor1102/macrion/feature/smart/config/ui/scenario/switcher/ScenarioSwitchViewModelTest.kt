@@ -10,6 +10,10 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher
 
 import android.content.Context
 import android.content.Intent
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 
 import io.github.vibhor1102.macrion.core.base.ScenarioStats
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
@@ -36,11 +40,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -49,7 +58,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScenarioSwitchViewModelTest {
 
@@ -64,7 +78,7 @@ class ScenarioSwitchViewModelTest {
     }
 
     @Test
-    fun `state excludes current scenario and follows shared sort settings`() = runTest {
+    fun `state identifies the current scenario and follows shared sort settings`() = runTest {
         val currentId = Identifier(databaseId = 1L)
         val scenarios = MutableStateFlow(
             listOf(
@@ -92,12 +106,11 @@ class ScenarioSwitchViewModelTest {
             settingsRepository = settingsRepository,
         )
 
-        val state = viewModel.uiState.first { it.currentScenario != null }
+        val state = viewModel.uiState.filterIsInstance<ScenarioSwitchUiState.Ready>().first()
 
         assertEquals("Current", state.currentScenario?.name)
         assertEquals(listOf(2L, 3L, 1L), state.scenarios.map { it.id.databaseId })
         assertEquals(true, state.isPaused)
-        assertEquals(false, state.isLoading)
     }
 
     @Test
@@ -119,11 +132,50 @@ class ScenarioSwitchViewModelTest {
             ),
         )
 
-        val state = viewModel.uiState.first { !it.isLoading }
+        val state = viewModel.uiState.filterIsInstance<ScenarioSwitchUiState.Ready>().first()
 
         assertEquals(null, state.currentScenario)
         assertEquals(emptyList<Scenario>(), state.scenarios)
         assertEquals(false, state.isPaused)
+    }
+
+    @Test
+    fun `a failed scenario read removes stale options and recovers while the dialog is open`() = runTest {
+        val initial = listOf(scenario(1L, "Active", lastStart = 10L), scenario(2L, "Removed", lastStart = 0L))
+        val rows = MutableStateFlow<List<Scenario>?>(initial)
+        val repository = TestScenarioRepository(flow {
+            rows.collect { scenarios -> emit(checkNotNull(scenarios) { "Database unavailable" }) }
+        })
+        val processing = TestProcessingRepository(
+            scenarioId = MutableStateFlow(Identifier(databaseId = 1)),
+            detectionState = MutableStateFlow(DetectionState.RECORDING),
+        )
+        val settings = TestSettingsRepository(ScenarioSortSettings(
+            type = ScenarioSortType.NAME, inverted = false, showSmartScenario = true, showDumbScenario = true,
+        ))
+        val store = ViewModelStore()
+        try {
+            val factory = viewModelFactory { initializer { ScenarioSwitchViewModel(repository, processing, settings) } }
+            val viewModel = ViewModelProvider.create(store, factory)[ScenarioSwitchViewModel::class]
+            val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+            runCurrent()
+            assertEquals(initial, (viewModel.uiState.value as ScenarioSwitchUiState.Ready).scenarios)
+
+            rows.value = null
+            runCurrent()
+            assertEquals(ScenarioSwitchUiState.Unavailable, viewModel.uiState.value)
+
+            rows.value = listOf(initial.first(), scenario(3L, "New", lastStart = 0L))
+            advanceTimeBy(5_000)
+            runCurrent()
+            val recovered = viewModel.uiState.value as ScenarioSwitchUiState.Ready
+            assertEquals(listOf(1L, 3L), recovered.scenarios.map { it.id.databaseId })
+            assertEquals(true, recovered.isPaused)
+            collector.cancel()
+        } finally {
+            store.clear()
+            runCurrent()
+        }
     }
 
     private fun scenario(id: Long, name: String, lastStart: Long) = Scenario(

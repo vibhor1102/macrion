@@ -3,6 +3,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher
 
 import android.content.res.Configuration
 import android.view.ViewGroup
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -63,9 +64,8 @@ class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) ->
     }
 
     @Composable private fun Content() {
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        val state = viewModel.uiState.collectAsStateWithLifecycle().value
         val columns = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 2 else 1
-        val enabled = !state.isLoading && !isSwitching && state.isPaused && state.currentScenario != null
         Surface(
             shape = OverlayDialogShape,
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -84,19 +84,39 @@ class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) ->
                     }
                 },
             ) { padding ->
-                when {
-                    state.isLoading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    state.scenarios.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(context.getString(R.string.scenario_switcher_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val contentModifier = Modifier.fillMaxSize().padding(padding)
+                when (state) {
+                    ScenarioSwitchUiState.Loading -> Box(contentModifier, contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
-                    else -> LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().padding(padding),
-                        contentPadding = PaddingValues(bottom = 16.dp)) {
-                        items(state.scenarios, key = { it.id.toString() }) { scenario ->
-                            ScenarioCard(scenario, scenario.id == state.currentScenario?.id, enabled)
+                    ScenarioSwitchUiState.Unavailable -> SwitcherMessage(
+                        R.string.scenario_switcher_load_failed, contentModifier,
+                    )
+                    is ScenarioSwitchUiState.Ready -> if (state.scenarios.isEmpty()) {
+                        SwitcherMessage(R.string.scenario_switcher_empty, contentModifier)
+                    } else {
+                        LazyVerticalGrid(
+                            GridCells.Fixed(columns), contentModifier,
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            items(state.scenarios, key = { it.id.toString() }) { scenario ->
+                                ScenarioCard(
+                                    scenario,
+                                    isCurrent = scenario.id == state.currentScenario?.id,
+                                    enabled = !isSwitching && state.isPaused,
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun SwitcherMessage(@StringRes message: Int, modifier: Modifier) {
+        Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(context.getString(message), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
@@ -120,7 +140,7 @@ class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) ->
         if (isSwitching) return
         clearError()
 
-        val state = viewModel.uiState.value
+        val state = viewModel.uiState.value as? ScenarioSwitchUiState.Ready ?: return
         val scenario = state.scenarios.firstOrNull { it.id == id }
         when {
             !state.isPaused || state.currentScenario == null -> showError(R.string.scenario_switcher_error_paused)
@@ -180,7 +200,8 @@ class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) ->
     }
 
     private fun showError(message: Int, retryId: Identifier? = null) {
-        val canRetry = retryId != null && viewModel.uiState.value.scenarios.any { it.id == retryId }
+        val state = viewModel.uiState.value as? ScenarioSwitchUiState.Ready
+        val canRetry = retryId != null && state?.scenarios?.any { it.id == retryId } == true
         errorJob = lifecycleScope.launch {
             val result = snackbar.showSnackbar(
                 message = context.getString(message),

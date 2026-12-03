@@ -676,6 +676,7 @@
     <string name="scenario_switcher_dismiss">Close scenario switcher</string>
     <string name="dialog_title_scenario_switcher">Switch scenario</string>
     <string name="scenario_switcher_empty">No other Smart scenarios available</string>
+    <string name="scenario_switcher_load_failed">Could not load scenarios. Retrying…</string>
     <string name="scenario_switcher_error_service">The scenario service is no longer available.</string>
     <string name="scenario_switcher_error_paused">Pause the scenario before switching.</string>
     <string name="scenario_switcher_error_projection">Screen recording is unavailable. Restart it before switching.</string>
