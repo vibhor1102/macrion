@@ -1,5 +1,6 @@
 package io.github.vibhor1102.macrion.core.base.notifications
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -17,26 +18,26 @@ class NotificationIds @Inject constructor() {
         private const val GROUP_SUMMARY_NOTIFICATION_IDS_START = -100
     }
 
-    private val postedUserNotificationsIds: MutableMap<Long, Int> = mutableMapOf()
+    private val postedUserNotificationsIds: MutableMap<Identifier, Int> = mutableMapOf()
     private var userNotificationIdIndex: Int = USER_NOTIFICATION_IDS_START
 
-    private val postedSummaryNotificationsIds: MutableMap<Long, Int> = mutableMapOf()
+    private val postedSummaryNotificationsIds: MutableMap<Identifier, Int> = mutableMapOf()
     private var summaryNotificationIdIndex: Int = GROUP_SUMMARY_NOTIFICATION_IDS_START
 
 
-    fun getUserNotificationId(actionId: Long): Int =
+    fun getUserNotificationId(actionId: Identifier): Int =
         postedUserNotificationsIds.getOrPut(actionId) { userNotificationIdIndex++ }
 
-    fun getSummaryNotificationId(eventId: Long): Int =
+    fun getSummaryNotificationId(eventId: Identifier): Int =
         postedSummaryNotificationsIds.getOrPut(eventId) { summaryNotificationIdIndex-- }
 
     fun resetDynamicIdsCache(): List<Int> {
         val clearedIds = postedUserNotificationsIds.values + postedSummaryNotificationsIds.values
 
-        postedUserNotificationsIds.values.clear()
+        postedUserNotificationsIds.clear()
         userNotificationIdIndex = USER_NOTIFICATION_IDS_START
 
-        postedSummaryNotificationsIds.values.clear()
+        postedSummaryNotificationsIds.clear()
         summaryNotificationIdIndex = GROUP_SUMMARY_NOTIFICATION_IDS_START
 
         return clearedIds

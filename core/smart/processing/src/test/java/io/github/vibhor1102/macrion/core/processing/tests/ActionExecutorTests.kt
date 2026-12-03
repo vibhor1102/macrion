@@ -23,6 +23,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationVa
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 
 import android.accessibilityservice.GestureDescription
+import android.app.NotificationManager
 import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
@@ -31,12 +32,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
+import io.github.vibhor1102.macrion.core.domain.model.action.Notification
 import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
@@ -130,6 +133,29 @@ class ActionExecutorTests {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test fun notificationsFromATriedEventRetainDraftIdentifiers() = runTest {
+        val event = getNewDefaultEvent().copy(id = Identifier(tempId = 1))
+        val notification = Notification(
+            id = Identifier(tempId = 2),
+            eventId = event.id,
+            name = "Draft notification",
+            priority = 0,
+            messageText = "Preview",
+            channelImportance = NotificationManager.IMPORTANCE_DEFAULT,
+        )
+
+        assertTrue(actionExecutor.executeActions(event.copy(actions = listOf(notification))))
+
+        verify(mockAndroidExecutor).postNotification(ActionNotificationRequest(
+            actionId = notification.id,
+            eventId = event.id,
+            title = "Draft notification",
+            message = "Preview",
+            groupName = event.name,
+            importance = NotificationManager.IMPORTANCE_DEFAULT,
+        ))
     }
 
     @Test fun captureConditionEdgesAndSkipUnavailableCoordinates() = runTest {

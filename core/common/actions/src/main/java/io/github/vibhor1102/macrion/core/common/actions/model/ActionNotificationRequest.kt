@@ -16,9 +16,11 @@
  */
 package io.github.vibhor1102.macrion.core.common.actions.model
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
+
 data class ActionNotificationRequest(
-    val actionId: Long,
-    val eventId: Long,
+    val actionId: Identifier,
+    val eventId: Identifier,
     val title: String,
     val message: String,
     val groupName: String,

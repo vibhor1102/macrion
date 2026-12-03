@@ -247,10 +247,10 @@ internal class ActionExecutor(
 
         androidExecutor.postNotification(
             ActionNotificationRequest(
-                actionId = notification.id.databaseId,
+                actionId = notification.id,
                 title = notification.name ?: "Macrion",
                 message = notification.messageText.replaceCounterReferences(counters),
-                eventId = event.id.databaseId,
+                eventId = event.id,
                 groupName = event.name,
                 importance = notification.channelImportance,
             )

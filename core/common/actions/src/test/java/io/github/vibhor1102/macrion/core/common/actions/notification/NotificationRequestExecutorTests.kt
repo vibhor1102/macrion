@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,7 +32,7 @@ class NotificationRequestExecutorTests {
         val executor = NotificationRequestExecutor(context, NotificationIds(), StandardTestDispatcher(testScheduler))
         executor.init(context)
 
-        val first = ActionNotificationRequest(1, 1, "First", "", "Event", NotificationManager.IMPORTANCE_DEFAULT)
+        val first = request(actionId = 1, eventId = 1, title = "First", groupName = "Event")
         val serviceId = NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID
         manager.notify(serviceId, NotificationCompat.Builder(context, getActionNotificationChannelId(first.importance)!!)
             .setContentTitle("Service")
@@ -51,7 +52,7 @@ class NotificationRequestExecutorTests {
         runCurrent()
         assertEquals(setOf("Service"), manager.titles())
 
-        executor.postNotification(first.copy(actionId = 2, eventId = 2, title = "Next", groupName = "New event"))
+        executor.postNotification(first.copy(actionId = Identifier(databaseId = 2), eventId = Identifier(databaseId = 2), title = "Next", groupName = "New event"))
         runCurrent()
         assertEquals(setOf("Next", "New event", "Service"), manager.titles())
     }
@@ -62,8 +63,8 @@ class NotificationRequestExecutorTests {
         val manager = context.getSystemService(NotificationManager::class.java)
         val executor = NotificationRequestExecutor(context, NotificationIds(), StandardTestDispatcher(testScheduler))
         executor.init(context)
-        val first = ActionNotificationRequest(1, 1, "First", "", "Shared name", NotificationManager.IMPORTANCE_DEFAULT)
-        val second = first.copy(actionId = 2, eventId = 2, title = "Second")
+        val first = request(actionId = 1, eventId = 1, title = "First", groupName = "Shared name")
+        val second = first.copy(actionId = Identifier(databaseId = 2), eventId = Identifier(databaseId = 2), title = "Second")
 
         executor.postNotification(first)
         executor.postNotification(second)
@@ -83,6 +84,45 @@ class NotificationRequestExecutorTests {
         }
     }
 
+    @Test
+    fun draftNotificationsHaveDistinctActionsAndDoNotJoinSavedEvents() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val executor = NotificationRequestExecutor(context, NotificationIds(), StandardTestDispatcher(testScheduler))
+        executor.init(context)
+        val saved = request(actionId = 1, eventId = 1, title = "Saved action", groupName = "Shared name")
+        val firstDraft = saved.copy(
+            actionId = Identifier(tempId = 1),
+            eventId = Identifier(tempId = 1),
+            title = "First draft action",
+        )
+        val secondDraft = firstDraft.copy(actionId = Identifier(tempId = 2), title = "Second draft action")
+
+        executor.postNotification(saved)
+        executor.postNotification(firstDraft)
+        executor.postNotification(secondDraft)
+        runCurrent()
+
+        val groups = manager.activeNotifications.map { it.notification }.groupBy { it.group }
+        assertEquals(2, groups.size)
+        val savedGroup = groups.getValue("macrion.action.event.1")
+        assertEquals(setOf("Saved action", "Shared name"), savedGroup.map { it.title() }.toSet())
+        val draftGroup = groups.values.single { it != savedGroup }
+        assertEquals(setOf("First draft action", "Second draft action", "Shared name"), draftGroup.map { it.title() }.toSet())
+    }
+
+    private fun request(actionId: Long, eventId: Long, title: String, groupName: String) =
+        ActionNotificationRequest(
+            actionId = Identifier(databaseId = actionId),
+            eventId = Identifier(databaseId = eventId),
+            title = title,
+            message = "",
+            groupName = groupName,
+            importance = NotificationManager.IMPORTANCE_DEFAULT,
+        )
+
+    private fun Notification.title(): String? = extras.getString(Notification.EXTRA_TITLE)
+
     private fun NotificationManager.titles(): Set<String?> =
-        activeNotifications.map { it.notification.extras.getString(android.app.Notification.EXTRA_TITLE) }.toSet()
+        activeNotifications.map { it.notification.title() }.toSet()
 }

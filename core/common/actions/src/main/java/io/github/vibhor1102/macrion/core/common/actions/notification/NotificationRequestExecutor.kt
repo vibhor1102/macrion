@@ -84,7 +84,8 @@ internal class NotificationRequestExecutor @Inject constructor(
         }
 
         // Event names are display labels and can be shared by several events.
-        val groupKey = "macrion.action.event.${request.eventId}"
+        val eventKey = request.eventId.tempId?.let { "draft.$it" } ?: request.eventId.databaseId.toString()
+        val groupKey = "macrion.action.event.$eventKey"
         pending[notificationIds.getUserNotificationId(request.actionId)] = NotificationCompat.Builder(context, channelId)
             .setContentTitle(request.title)
             .setContentText(request.message)
