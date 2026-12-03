@@ -24,6 +24,8 @@ Bundled OCR extraction and downloaded OCR models share a startup cleanup. It rem
 
 The backup writer stages a complete ZIP before publishing it to Android's selected document. The restore path passes verified scenarios to the repository while their image files are protected. The repository inserts one scenario per Room transaction and reports the final counts. [Backup repository](../../feature/backup/src/main/java/io/github/vibhor1102/macrion/feature/backup/domain/BackupRepository.kt)
 
+The Android build generates the component names used at app startup for each variant. The variant's Kotlin sources include the generated file from the Gradle build directory. [Component configuration plugin](../../build-logic/obfuscation/src/main/kotlin/com/buzbuz/gradle/obfuscation/ObfuscationPlugin.kt)
+
 ## Follow a scenario through the code
 
 1. The scenario list uses [`ScenarioOverviewRow`](../../core/smart/database/src/main/java/io/github/vibhor1102/macrion/core/database/entity/ScenarioOverviewRow.kt) for Smart event counts and previews. On launch, the screen requests permissions and asks the active service to load the scenario. Android starts `SmartAutoClickerService` when the accessibility service connects. It exposes `LocalService` through `core:scenario-session`.

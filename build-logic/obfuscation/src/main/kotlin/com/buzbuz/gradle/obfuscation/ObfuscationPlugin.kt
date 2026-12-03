@@ -21,10 +21,11 @@ import com.android.build.gradle.internal.tasks.factory.dependsOn
 import com.android.build.gradle.tasks.PackageApplication
 import com.buzbuz.gradle.obfuscation.application.ObfuscatedApplication
 import com.buzbuz.gradle.obfuscation.application.toDomain
-import com.buzbuz.gradle.obfuscation.component.ConfigFileContentBuilder
+import com.buzbuz.gradle.obfuscation.component.buildComponentConfigSource
 import com.buzbuz.gradle.obfuscation.component.ObfuscatedComponent
 import com.buzbuz.gradle.obfuscation.component.toDomain
 import com.buzbuz.gradle.obfuscation.extensions.ObfuscationConfigPluginExtension
+import com.buzbuz.gradle.obfuscation.tasks.GenerateComponentConfigTask
 import com.buzbuz.gradle.obfuscation.tasks.registerCleanupTask
 import com.buzbuz.gradle.obfuscation.tasks.registerRandomizeApplicationTask
 import com.buzbuz.gradle.obfuscation.tasks.registerRandomizeComponentTask
@@ -32,7 +33,6 @@ import com.buzbuz.gradle.obfuscation.tasks.registerRandomizeComponentTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-import java.io.File
 import kotlin.random.Random
 
 class ObfuscationPlugin : Plugin<Project> {
@@ -83,12 +83,7 @@ class ObfuscationPlugin : Plugin<Project> {
         target.setExtraOriginalApplicationId(configPluginExtension.originalApplicationId)
         target.setExtraActualApplicationId(actualAppId)
 
-        // Get the component configuration file for references in the code
-        createComponentConfigFile(
-            target = target,
-            originalAppId = configPluginExtension.originalApplicationId,
-            components = obfuscatedComponents,
-        )
+        registerComponentConfigSource(target, configPluginExtension.originalApplicationId)
     }
 
     private fun afterEvaluate() {
@@ -123,19 +118,21 @@ class ObfuscationPlugin : Plugin<Project> {
         if (shouldRandomize) random.nextApplicationId()
         else regularApplicationId
 
-    private fun createComponentConfigFile(target: Project, originalAppId: String, components: List<ObfuscatedComponent>) {
-        val configFileContent = ConfigFileContentBuilder().apply {
-            appId = originalAppId
-            obfuscatedComponents  = components
-            isRandomized = configPluginExtension.randomize
-        }.build()
-
-        val path = "${target.layout.projectDirectory}/src/main/java/${originalAppId.replace('.', '/')}"
-        val configFile = File(path, COMPONENT_CONFIG_FILE_NAME)
-
-        target.logger.info("Create component config file at $path")
-
-        configFile.writeText(configFileContent)
+    private fun registerComponentConfigSource(target: Project, originalAppId: String) {
+        val content = buildComponentConfigSource(originalAppId, obfuscatedComponents, configPluginExtension.randomize)
+        val androidComponents = target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
+        androidComponents.onVariants { variant ->
+            val kotlin = variant.sources.kotlin ?: return@onVariants
+            val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+            val generate = target.tasks.register(
+                "generate${variantName}ComponentConfig",
+                GenerateComponentConfigTask::class.java,
+            ) {
+                packageName.set(originalAppId)
+                sourceContent.set(content)
+            }
+            kotlin.addGeneratedSourceDirectory(generate, GenerateComponentConfigTask::outputDirectory)
+        }
     }
 
     private fun registerManifestPlaceholders(target: Project) {
@@ -159,6 +156,5 @@ class ObfuscationPlugin : Plugin<Project> {
 
     private companion object {
         private const val MANIFEST_PLACEHOLDER_APP_NAME = "appName"
-        private const val COMPONENT_CONFIG_FILE_NAME = "ComponentConfig.kt"
     }
 }
