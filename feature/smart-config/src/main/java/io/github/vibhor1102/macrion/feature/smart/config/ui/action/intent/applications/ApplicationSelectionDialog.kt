@@ -1,8 +1,9 @@
 /* Copyright (C) 2026 Vibhor Goel */
-package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.activities
+package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.applications
 
 import android.content.ComponentName
 import android.view.ViewGroup
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
@@ -15,27 +16,29 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 
-class ActivitySelectionDialog(
+internal class ApplicationSelectionDialog(
+    @StringRes private val titleRes: Int,
+    private val monitoringTag: MonitoredOverlayType,
     private val onApplicationSelected: (ComponentName) -> Unit,
 ) : OverlayDialog(R.style.ScenarioConfigTheme) {
 
-    override fun tutorialMonitoringTag(): String = MonitoredOverlayType.ACTIVITY_SELECTION.name
+    override fun tutorialMonitoringTag(): String = monitoringTag.name
 
-    private val viewModel: ActivitySelectionModel by viewModels(
+    private val viewModel: ApplicationSelectionViewModel by viewModels(
         entryPoint = ScenarioConfigViewModelsEntryPoint::class.java,
-        creator = { activitySelectionViewModel() },
+        creator = { applicationSelectionViewModel() },
     )
 
     override fun onCreateView(): ViewGroup = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        setContent { MacrionTheme { this@ActivitySelectionDialog.Content() } }
+        setContent { MacrionTheme { this@ApplicationSelectionDialog.Content() } }
     }
 
-@Composable
+    @Composable
     private fun Content() {
         val applications by viewModel.activities.collectAsStateWithLifecycle(initialValue = null)
         ApplicationSelectionContent(
-            title = context.getString(R.string.dialog_title_application_selection),
+            title = context.getString(titleRes),
             applications = applications,
             onDismiss = ::back,
             onSelected = { application ->

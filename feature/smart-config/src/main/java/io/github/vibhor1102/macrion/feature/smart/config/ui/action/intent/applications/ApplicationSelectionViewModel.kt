@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.component
+package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.applications
 
 import android.content.Context
 
@@ -31,8 +31,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import javax.inject.Inject
 
-/** View model for the [ComponentSelectionDialog]. */
-class ComponentSelectionModel @Inject constructor(
+/** View model for the [ApplicationSelectionDialog]. */
+class ApplicationSelectionViewModel @Inject constructor(
     @ApplicationContext context: Context,
 ) : ViewModel() {
 
@@ -42,5 +42,4 @@ class ComponentSelectionModel @Inject constructor(
             context.packageManager.getAllAndroidApplicationsInfo()
                 .sortedBy { it.name.lowercase() })
     }.flowOn(Dispatchers.IO)
-
 }

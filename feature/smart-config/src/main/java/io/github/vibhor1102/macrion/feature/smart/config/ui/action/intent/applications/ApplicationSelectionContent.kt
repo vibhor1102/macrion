@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 Vibhor Goel */
-package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.activities
+package io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.applications
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable

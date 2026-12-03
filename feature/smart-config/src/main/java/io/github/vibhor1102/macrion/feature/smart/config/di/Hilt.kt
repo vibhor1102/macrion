@@ -25,8 +25,7 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.action.click.offset.
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.click.ClickViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.external.ExternalActionViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.IntentViewModel
-import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.activities.ActivitySelectionModel
-import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.component.ComponentSelectionModel
+import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.applications.ApplicationSelectionViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.extras.ExtraConfigModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.flags.FlagsSelectionViewModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.notification.NotificationViewModel
@@ -78,7 +77,7 @@ import dagger.hilt.InstallIn
 interface ScenarioConfigViewModelsEntryPoint {
 
     fun actionCopyViewModel(): ActionCopyViewModel
-    fun activitySelectionViewModel(): ActivitySelectionModel
+    fun applicationSelectionViewModel(): ApplicationSelectionViewModel
     fun broadcastReceivedConditionViewModel(): BroadcastReceivedConditionViewModel
     fun captureViewModel(): CaptureViewModel
     fun captureScreenshotViewModel(): CaptureScreenshotViewModel
@@ -87,7 +86,6 @@ interface ScenarioConfigViewModelsEntryPoint {
     fun changeCounterViewModel(): ChangeCounterViewModel
     fun clickOffsetViewModel(): ClickOffsetViewModel
     fun clickViewModel(): ClickViewModel
-    fun componentSelectionViewModel(): ComponentSelectionModel
     fun conditionCopyViewModel(): ConditionCopyViewModel
     fun counterCreationViewModel(): CountersCreationViewModel
     fun counterReferenceViewModel(): CounterReferenceViewModel

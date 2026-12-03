@@ -48,8 +48,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.macrionDoneKeyboardOptions
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.OnActionConfigCompleteListener
-import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.activities.ActivitySelectionDialog
-import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.component.ComponentSelectionDialog
+import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.applications.ApplicationSelectionDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.extras.ExtraConfigDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.action.intent.flags.FlagsSelectionDialog
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs.intent.IntentActionsSelectionDialog
@@ -383,7 +382,15 @@ class IntentDialog(
     private fun onDeleteButtonClicked() { listener.onDeleteClicked(); super.back() }
 
     private fun showApplicationSelectionDialog() {
-        overlayManager.navigateTo(context, ActivitySelectionDialog(viewModel::setActivitySelected), hideCurrent = false)
+        overlayManager.navigateTo(
+            context,
+            ApplicationSelectionDialog(
+                titleRes = R.string.dialog_title_application_selection,
+                monitoringTag = MonitoredOverlayType.ACTIVITY_SELECTION,
+                onApplicationSelected = viewModel::setActivitySelected,
+            ),
+            hideCurrent = false,
+        )
     }
 
     private fun showActionsDialog() {
@@ -409,7 +416,11 @@ class IntentDialog(
     private fun showComponentNameDialog() {
         overlayManager.navigateTo(
             context,
-            ComponentSelectionDialog(viewModel::setComponentName),
+            ApplicationSelectionDialog(
+                titleRes = R.string.dialog_title_intent_component_name,
+                monitoringTag = MonitoredOverlayType.COMPONENT_SELECTION,
+                onApplicationSelected = viewModel::setComponentName,
+            ),
             hideCurrent = true,
         )
     }
