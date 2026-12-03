@@ -28,10 +28,11 @@ import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
+import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selector.CaptureSelection
 
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,9 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -160,37 +164,65 @@ class CaptureViewModelTest {
     }
 
     @Test
-    fun creatingAnImageConditionSavesTheDraftAndDeliversTheResult() = runTest(main) {
+    fun creatingAnImageConditionSavesAndReleasesOnlyTheSelectedCrop() = runTest(main) {
         val context = mockk<Context>()
-        val area = mockk<Rect>()
-        val bitmap = mockk<Bitmap>()
+        val selection = imageSelection()
+        val writtenCrop = slot<Bitmap>()
         val condition = mockk<ScreenCondition.Image>()
-        coEvery { editionRepository.createImageCondition(draft, context, area, bitmap) } returns condition
+        coEvery { editionRepository.createImageCondition(draft, context, selection.area, capture(writtenCrop)) } answers {
+            val bitmap = writtenCrop.captured
+            assertFalse(bitmap.isRecycled)
+            assertEquals(selection.area.width(), bitmap.width)
+            assertEquals(selection.area.height(), bitmap.height)
+            condition
+        }
         val callback = mockk<(ScreenCondition.Image?) -> Unit>(relaxed = true)
 
-        viewModel.createImageCondition(draft, context, area, bitmap, callback)
+        viewModel.createImageCondition(draft, context, selection, callback)
         runCurrent()
 
-        coVerify(exactly = 1) { editionRepository.createImageCondition(draft, context, area, bitmap) }
+        assertNotSame(selection.screenshot, writtenCrop.captured)
+        assertTrue(writtenCrop.captured.isRecycled)
+        assertFalse(selection.screenshot.isRecycled)
         verify(exactly = 1) { callback(condition) }
     }
 
     @Test
     fun creatingAnImageConditionReportsAWriteFailure() = runTest(main) {
-        coEvery { editionRepository.createImageCondition(draft, any(), any(), any()) } throws IOException("write failed")
+        val writtenCrop = slot<Bitmap>()
+        coEvery { editionRepository.createImageCondition(draft, any(), any(), capture(writtenCrop)) } throws
+            IOException("write failed")
         val callback = mockk<(ScreenCondition.Image?) -> Unit>(relaxed = true)
 
-        viewModel.createImageCondition(draft, mockk(), mockk(), mockk(), callback)
+        viewModel.createImageCondition(draft, mockk(), imageSelection(), callback)
         runCurrent()
 
+        assertTrue(writtenCrop.captured.isRecycled)
         verify(exactly = 1) { callback(null) }
+    }
+
+    @Test
+    fun savingTheWholeScreenshotLeavesThePreviewReadable() = runTest(main) {
+        val source = Bitmap.createBitmap(10, 12, Bitmap.Config.ARGB_8888)
+        val screenshot = requireNotNull(source.copy(Bitmap.Config.ARGB_8888, false))
+        val selection = CaptureSelection(Rect(0, 0, 10, 12), screenshot)
+        val condition = mockk<ScreenCondition.Image>()
+        coEvery { editionRepository.createImageCondition(draft, any(), selection.area, any()) } returns condition
+        val callback = mockk<(ScreenCondition.Image?) -> Unit>(relaxed = true)
+
+        viewModel.createImageCondition(draft, mockk(), selection, callback)
+        runCurrent()
+
+        assertFalse(screenshot.isRecycled)
+        verify(exactly = 1) { callback(condition) }
     }
 
     @Test
     fun stoppingTheCaptureCancelsThePendingSaveCallback() = runTest(main) {
         var started = false
         var stopped = false
-        coEvery { editionRepository.createImageCondition(draft, any(), any(), any()) } coAnswers {
+        val writtenCrop = slot<Bitmap>()
+        coEvery { editionRepository.createImageCondition(draft, any(), any(), capture(writtenCrop)) } coAnswers {
             started = true
             try {
                 awaitCancellation()
@@ -200,13 +232,20 @@ class CaptureViewModelTest {
         }
         val callback = mockk<(ScreenCondition.Image?) -> Unit>(relaxed = true)
 
-        viewModel.createImageCondition(draft, mockk(), mockk(), mockk(), callback)
+        viewModel.createImageCondition(draft, mockk(), imageSelection(), callback)
         runCurrent()
         assertTrue(started)
+        assertFalse(writtenCrop.captured.isRecycled)
         viewModel.cancelCapture()
         runCurrent()
 
         assertTrue(stopped)
+        assertTrue(writtenCrop.captured.isRecycled)
         verify(exactly = 0) { callback(any()) }
     }
+
+    private fun imageSelection() = CaptureSelection(
+        area = Rect(2, 3, 7, 9),
+        screenshot = Bitmap.createBitmap(10, 12, Bitmap.Config.ARGB_8888),
+    )
 }

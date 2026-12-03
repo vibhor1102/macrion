@@ -179,7 +179,7 @@ internal class CaptureMenu(
                 state = CaptureStep.SAVING
                 try {
                     val selection = selectorController.getCaptureSelection()
-                    viewModel.createImageCondition(draft, context, selection.first, selection.second) { imageCondition ->
+                    viewModel.createImageCondition(draft, context, selection) { imageCondition ->
                         if (imageCondition == null) {
                             state = CaptureStep.ADJUST_SELECTION
                             Toast.makeText(context, R.string.toast_condition_image_save_failed, Toast.LENGTH_SHORT).show()

@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,15 +30,15 @@ class SelectorControllerTest {
     fun cropComesFromTheRegionDrawnUnderTheSelection() {
         val controller = SelectorController(hasCapture = true)
         controller.onCanvasSizeChanged(Size(400f, 600f))
-        controller.showCapture(Bitmap.createBitmap(800, 1200, Bitmap.Config.ARGB_8888))
+        val screenshot = Bitmap.createBitmap(800, 1200, Bitmap.Config.ARGB_8888)
+        controller.showCapture(screenshot)
         controller.transformCapture(Offset(100f, 150f), 1f, Offset.Zero)
         controller.setAreaSelection(Rect(50, 100, 200, 300), Rect())
 
-        val (area, crop) = controller.getCaptureSelection()
+        val selection = controller.getCaptureSelection()
 
-        assertEquals(Rect(0, 0, 200, 300), area)
-        assertEquals(area.width(), crop.width)
-        assertEquals(area.height(), crop.height)
+        assertEquals(Rect(0, 0, 200, 300), selection.area)
+        assertSame(screenshot, selection.screenshot)
     }
 
     @Test
@@ -50,7 +51,7 @@ class SelectorControllerTest {
         controller.onCanvasSizeChanged(Size(600f, 400f))
 
         assertEquals(Rect(150, 100, 450, 300), controller.getAreaSelection())
-        assertEquals(Rect(200, 300, 600, 900), controller.getCaptureSelection().first)
+        assertEquals(Rect(200, 300, 600, 900), controller.getCaptureSelection().area)
     }
 
     @Test

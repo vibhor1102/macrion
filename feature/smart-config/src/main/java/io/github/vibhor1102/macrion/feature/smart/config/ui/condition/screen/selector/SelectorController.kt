@@ -22,6 +22,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal data class CaptureSelection(val area: Rect, val screenshot: Bitmap)
+
 /**
  * The state and coordinate conversion shared by the image and existing-area selectors.
  * Coordinates deliberately remain physical screen pixels: that is the contract used by the
@@ -212,10 +214,10 @@ internal class SelectorController(
         )
     }
 
-    fun getCaptureSelection(): Pair<Rect, Bitmap> {
+    fun getCaptureSelection(): CaptureSelection {
         val bitmap = checkNotNull(screenshot) { "There is no screen capture." }
         val bounds = checkNotNull(captureCrop(bitmap)) { "Can't get a selection, selector is invalid." }
-        return bounds to Bitmap.createBitmap(bitmap, bounds.left, bounds.top, bounds.width(), bounds.height())
+        return CaptureSelection(bounds, bitmap)
     }
 
     private fun captureCrop(bitmap: Bitmap): Rect? {

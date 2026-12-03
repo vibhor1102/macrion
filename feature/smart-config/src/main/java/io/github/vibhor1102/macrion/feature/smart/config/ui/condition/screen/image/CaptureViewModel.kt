@@ -18,7 +18,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.im
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.util.Log
 
 import androidx.lifecycle.ViewModel
@@ -34,11 +33,13 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.MonitoredViewsMa
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredViewType
 import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
+import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selector.CaptureSelection
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 class CaptureViewModel @Inject constructor(
@@ -78,25 +79,34 @@ class CaptureViewModel @Inject constructor(
      *
      * @param draft the event draft that opened the capture menu.
      * @param context the Android Context.
-     * @param area the area of the condition to create.
-     * @param bitmap the image for the condition to create.
+     * @param selection the screenshot and bounds selected when the user confirmed.
      */
     internal fun createImageCondition(
         draft: ScenarioEditor.EventDraft,
         context: Context,
-        area: Rect,
-        bitmap: Bitmap,
+        selection: CaptureSelection,
         completed: (ScreenCondition.Image?) -> Unit,
     ) {
         conditionSaveJob?.cancel()
         conditionSaveJob = viewModelScope.launch {
+            val (area, screenshot) = selection
+            var ownedCrop: Bitmap? = null
             val condition = try {
-                editionRepository.createImageCondition(draft, context, area, bitmap)
+                val crop = withContext(ioDispatcher) {
+                    Bitmap.createBitmap(screenshot, area.left, area.top, area.width(), area.height()).also {
+                        // A full-image crop can return the source bitmap, which the preview still uses.
+                        if (it !== screenshot) ownedCrop = it
+                    }
+                }
+                editionRepository.createImageCondition(draft, context, area, crop)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e(TAG, "Could not save the captured image condition", error)
                 null
+            } finally {
+                // This also runs if cancellation prevents the crop from returning to the UI dispatcher.
+                ownedCrop?.recycle()
             }
             completed(condition)
         }
