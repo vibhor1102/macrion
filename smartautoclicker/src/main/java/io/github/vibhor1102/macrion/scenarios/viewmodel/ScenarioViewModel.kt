@@ -53,6 +53,8 @@ internal data class ScenarioLaunchRequest(
     enum class Step { Permissions, CheckingTroubleshooting, Troubleshooting, Ready }
 }
 
+internal enum class ScenarioStartResult { Accepted, ForegroundPermissionDenied, Failed }
+
 /** Holds the scenario selection while the activity obtains permission to launch it. */
 @HiltViewModel
 class ScenarioViewModel @Inject constructor(
@@ -151,22 +153,25 @@ class ScenarioViewModel @Inject constructor(
      * [android.app.Activity.onActivityResult]
      * @param scenario the identifier of the scenario of clicks to be used for detection.
      */
-    fun loadSmartScenario(context: Context, resultCode: Int, data: Intent, scenario: Scenario): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val foregroundPermission = PermissionChecker.checkSelfPermission(context, Manifest.permission.FOREGROUND_SERVICE)
-            if (foregroundPermission != PermissionChecker.PERMISSION_GRANTED) return false
-        }
-
-        return serviceConnection.getLocalService()?.launchSmartScenario(resultCode, data, scenario) == true
+    internal fun loadSmartScenario(
+        context: Context,
+        resultCode: Int,
+        data: Intent,
+        scenario: Scenario,
+    ): ScenarioStartResult = startScenario(context) {
+        serviceConnection.getLocalService()?.launchSmartScenario(resultCode, data, scenario) == true
     }
 
-    fun loadDumbScenario(context: Context, scenario: DumbScenario): Boolean {
+    internal fun loadDumbScenario(context: Context, scenario: DumbScenario): ScenarioStartResult =
+        startScenario(context) { serviceConnection.getLocalService()?.launchDumbScenario(scenario) == true }
+
+    private inline fun startScenario(context: Context, requestStart: () -> Boolean): ScenarioStartResult {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val foregroundPermission = PermissionChecker.checkSelfPermission(context, Manifest.permission.FOREGROUND_SERVICE)
-            if (foregroundPermission != PermissionChecker.PERMISSION_GRANTED) return false
+            val permission = PermissionChecker.checkSelfPermission(context, Manifest.permission.FOREGROUND_SERVICE)
+            if (permission != PermissionChecker.PERMISSION_GRANTED) return ScenarioStartResult.ForegroundPermissionDenied
         }
 
-        return serviceConnection.getLocalService()?.launchDumbScenario(scenario) == true
+        return if (requestStart()) ScenarioStartResult.Accepted else ScenarioStartResult.Failed
     }
 
     /** Stop the overlay UI and release all associated resources. */

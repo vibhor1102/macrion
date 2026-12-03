@@ -41,6 +41,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.withContext
 
 
+internal enum class TileLaunchResult { Accepted, Failed, Superseded }
+
 @HiltViewModel
 class QSTileLauncherViewModel @Inject constructor(
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
@@ -72,22 +74,25 @@ class QSTileLauncherViewModel @Inject constructor(
         pendingProjection.record(scenarioId, resultCode, data)
     }
 
-    internal suspend fun launchGrantedScenario(grant: PendingProjectionGrant.Grant<Long>): Boolean {
+    internal suspend fun launchGrantedScenario(grant: PendingProjectionGrant.Grant<Long>): TileLaunchResult {
         val result = pendingProjection.resolveAndConsume(grant) { id ->
             withContext(ioDispatcher) { smartRepository.getScenario(id) }
         }
-        when (result) {
-            is ProjectionTargetResolution.Resolved ->
-                qsTileRepository.launchSmartScenario(grant.resultCode, grant.data, result.target)
-            is ProjectionTargetResolution.Failed ->
+        return when (result) {
+            is ProjectionTargetResolution.Resolved -> {
+                val accepted = qsTileRepository.launchSmartScenario(grant.resultCode, grant.data, result.target)
+                if (accepted) TileLaunchResult.Accepted else TileLaunchResult.Failed
+            }
+            is ProjectionTargetResolution.Failed -> {
                 Log.w("QSTileLauncherViewModel", "Could not load the selected scenario", result.error)
-            ProjectionTargetResolution.Missing -> Unit
-            ProjectionTargetResolution.Superseded -> return false
+                TileLaunchResult.Failed
+            }
+            ProjectionTargetResolution.Missing -> TileLaunchResult.Failed
+            ProjectionTargetResolution.Superseded -> TileLaunchResult.Superseded
         }
-        return true
     }
 
-    internal suspend fun launchDumbScenario(scenarioId: Long) {
+    internal suspend fun launchDumbScenario(scenarioId: Long): TileLaunchResult {
         val scenario = try {
             withContext(ioDispatcher) { dumbRepository.getDumbScenario(scenarioId) }
         } catch (cancelled: CancellationException) {
@@ -95,8 +100,8 @@ class QSTileLauncherViewModel @Inject constructor(
         } catch (error: Exception) {
             Log.w("QSTileLauncherViewModel", "Could not load the selected scenario", error)
             null
-        } ?: return
-        qsTileRepository.launchDumbScenario(scenario)
+        } ?: return TileLaunchResult.Failed
+        return if (qsTileRepository.launchDumbScenario(scenario)) TileLaunchResult.Accepted else TileLaunchResult.Failed
     }
 
     fun isEntireScreenCaptureForced(): Boolean =

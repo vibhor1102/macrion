@@ -100,8 +100,7 @@ class QSTileLauncherActivity : ComponentActivity() {
             onAllGranted = {
                 Log.i(TAG, "All permissions are granted, start scenario")
                 lifecycleScope.launch {
-                    viewModel.launchDumbScenario(scenarioId)
-                    finish()
+                    handleLaunchResult(viewModel.launchDumbScenario(scenarioId))
                 }
             }
         )
@@ -112,7 +111,7 @@ class QSTileLauncherActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.projectionGrant.filterNotNull().collect { grant ->
-                    if (viewModel.launchGrantedScenario(grant)) finish()
+                    handleLaunchResult(viewModel.launchGrantedScenario(grant))
                 }
             }
         }
@@ -144,6 +143,17 @@ class QSTileLauncherActivity : ComponentActivity() {
             onError = { projectionRequested = false; showUnsupportedDeviceDialog() },
             launchRequest = launchRequest,
         )
+    }
+
+    private fun handleLaunchResult(result: TileLaunchResult) {
+        when (result) {
+            TileLaunchResult.Accepted -> finish()
+            TileLaunchResult.Failed -> {
+                Toast.makeText(this, R.string.toast_scenario_launch_failed, Toast.LENGTH_SHORT).show()
+                finish()
+            }
+            TileLaunchResult.Superseded -> Unit
+        }
     }
 
     private fun showScreenSharingNotStartedToast() {

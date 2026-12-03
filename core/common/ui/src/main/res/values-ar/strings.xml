@@ -97,6 +97,7 @@
       - Can be pretty long (2 lines).
       -->
     <string name="toast_screen_sharing_not_started">اسمح بمشاركة الشاشة للمتابعة</string>
+    <string name="toast_scenario_launch_failed">تعذّر بدء السيناريو. حاول مجددًا.</string>
     <string name="toast_configure_single_click">المس الموضع للنقر عليه</string>
     <string name="toast_configure_swipe_from">المس الموضع لبدء التمرير السريع منه</string>
     <string name="toast_configure_swipe_to">المس الموضع لإنهاء التمرير السريع إليه</string>

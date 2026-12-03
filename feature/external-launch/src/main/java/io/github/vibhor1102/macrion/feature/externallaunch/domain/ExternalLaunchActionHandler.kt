@@ -29,8 +29,13 @@ interface ExternalLaunchActionHandler {
     fun isScenarioConfigurationOpen(): Boolean
     fun getSmartScenarioId(): Long?
     fun getDumbScenarioId(): Long?
-    fun launchDumbScenario(dumbScenario: DumbScenario)
-    fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario)
+
+    /** Return whether the service accepted the startup request. */
+    fun launchDumbScenario(dumbScenario: DumbScenario): Boolean
+
+    /** Return whether the service accepted the startup request. */
+    fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario): Boolean
+
     fun replaceDumbScenario(dumbScenario: DumbScenario)
     fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job?
     suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean

@@ -90,10 +90,10 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun isDumbScenarioLoaded(scenarioId: Long): Boolean =
         actionHandler.isRunning() && actionHandler.getDumbScenarioId() == scenarioId
 
-    internal fun launchDumbScenario(scenario: DumbScenario) =
+    internal fun launchDumbScenario(scenario: DumbScenario): Boolean =
         actionHandler.launchDumbScenario(scenario)
 
-    internal fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario) =
+    internal fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario): Boolean =
         actionHandler.launchSmartScenario(resultCode, data, scenario)
 
     internal fun replaceDumbScenario(scenario: DumbScenario) =

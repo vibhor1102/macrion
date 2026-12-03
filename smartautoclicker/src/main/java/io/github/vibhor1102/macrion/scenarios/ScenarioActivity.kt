@@ -50,6 +50,7 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.ui.errors.createNoMediaProjectionDialog
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioLaunchRequest
+import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioStartResult
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioViewModel
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginLaunchFailureStore
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.notification.LocalePluginNotificationController
@@ -143,9 +144,9 @@ class ScenarioActivity : ComponentActivity() {
                             launchSmartScenario(grant.resultCode, grant.data, result.target)
                         is ProjectionTargetResolution.Failed -> {
                             Log.w("ScenarioActivity", "Could not load the selected scenario", result.error)
-                            showScreenSharingNotStartedToast()
+                            handleScenarioStartResult(ScenarioStartResult.Failed)
                         }
-                        ProjectionTargetResolution.Missing -> showScreenSharingNotStartedToast()
+                        ProjectionTargetResolution.Missing -> handleScenarioStartResult(ScenarioStartResult.Failed)
                         ProjectionTargetResolution.Superseded -> Unit
                     }
                 }
@@ -293,12 +294,17 @@ class ScenarioActivity : ComponentActivity() {
         ))
     }
 
-    private fun handleScenarioStartResult(result: Boolean) {
-        if (result) {
-            localePluginNotifications.cancelLaunchFallback()
-            finish()
+    private fun handleScenarioStartResult(result: ScenarioStartResult) {
+        val message = when (result) {
+            ScenarioStartResult.Accepted -> {
+                localePluginNotifications.cancelLaunchFallback()
+                finish()
+                return
+            }
+            ScenarioStartResult.ForegroundPermissionDenied -> R.string.toast_denied_foreground_permission
+            ScenarioStartResult.Failed -> R.string.toast_scenario_launch_failed
         }
-        else Toast.makeText(this, R.string.toast_denied_foreground_permission, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun showScreenSharingNotStartedToast() {
