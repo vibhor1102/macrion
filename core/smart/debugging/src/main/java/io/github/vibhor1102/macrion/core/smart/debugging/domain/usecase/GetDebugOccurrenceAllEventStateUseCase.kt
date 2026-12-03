@@ -22,6 +22,8 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.contains
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -41,7 +43,9 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
             val currentValues = initialEvents.associateTo(mutableMapOf()) { it.id to it.enabledOnStart }
             val previousValues = mutableMapOf<Long, Boolean>()
 
+            val context = currentCoroutineContext()
             for (index in 0..occurrenceIndex) {
+                context.ensureActive()
                 for (change in report.occurrences[index].eventStateChanges) {
                     val previousValue = currentValues[change.eventId] ?: continue
                     if (index == occurrenceIndex) previousValues.putIfAbsent(change.eventId, previousValue)

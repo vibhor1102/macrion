@@ -21,7 +21,8 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.contains
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -30,53 +31,36 @@ import javax.inject.Inject
  * Get the state of all counters for the given event occurrence.
  * The output will be ordered by name.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class GetDebugOccurrenceAllCounterStateUseCase @Inject constructor(private val debuggingRepository: DebuggingRepository) {
 
     operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceCounterState>> =
         debuggingRepository.getLastReportActivity().map { report ->
             if (report == null || !report.contains(selection)) return@map emptyList()
             val occurrenceIndex = selection.index
-            val initialValuesByName = report.initialCounters.associateBy { it.counterName }
+            val initialValues = report.initialCounters.associate { it.counterName to it.initialValue }
+            val currentValues = report.overview.counterNames.associateWithTo(mutableMapOf()) { name ->
+                initialValues[name] ?: 0.0
+            }
+            val previousValues = mutableMapOf<String, Double>()
 
-            // Initialize all counters state using their actual initial values
-            val countersStateMap = mutableMapOf<String, DebugEventOccurrenceCounterState>()
-            report.overview.counterNames.forEach { counterName ->
-                countersStateMap[counterName] = DebugEventOccurrenceCounterState(
-                    counterName = counterName,
-                    currentValue = initialValuesByName[counterName]?.initialValue ?: 0.0,
+            val context = currentCoroutineContext()
+            for (index in 0..occurrenceIndex) {
+                context.ensureActive()
+                for (change in report.occurrences[index].counterChanges) {
+                    if (index == occurrenceIndex) {
+                        previousValues.putIfAbsent(change.counterName, change.previousValue)
+                    }
+                    currentValues[change.counterName] = change.newValue
+                }
+            }
+
+            currentValues.keys.sorted().map { name ->
+                DebugEventOccurrenceCounterState(
+                    counterName = name,
+                    currentValue = currentValues.getValue(name),
+                    previousValue = previousValues[name],
                 )
             }
-
-            // Update counters state up to requested event occurrence
-            for (index in 0..occurrenceIndex) {
-                val occurrence = report.occurrences[index]
-                val isRequestedOccurrence = index == occurrenceIndex
-
-                // If several action changes the same counter, we need to merge them
-                val occurrenceChanges = mutableMapOf<String, DebugEventOccurrenceCounterState>()
-                occurrence.counterChanges.forEach { counterChange ->
-
-                    // Only provide a previous value if this event occurrence changed it
-                    // If we already have a change for this occurrence, keep the previous value.
-                    val previousChange = occurrenceChanges[counterChange.counterName]
-                    occurrenceChanges[counterChange.counterName] = DebugEventOccurrenceCounterState(
-                        counterName = counterChange.counterName,
-                        currentValue = counterChange.newValue,
-                        previousValue = when {
-                            isRequestedOccurrence && previousChange != null -> previousChange.previousValue
-                            isRequestedOccurrence -> counterChange.previousValue
-                            else -> null
-                        }
-                    )
-                }
-
-                // Report merged changes in global state
-                countersStateMap.putAll(occurrenceChanges)
-            }
-
-            // Convert to list and ordered it by name
-            countersStateMap.values.sortedBy { state -> state.counterName }
         }
 
 }
