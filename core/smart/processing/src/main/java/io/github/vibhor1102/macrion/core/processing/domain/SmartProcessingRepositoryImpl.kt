@@ -25,6 +25,7 @@ import android.content.Intent
 import android.os.PowerManager
 import android.util.Log
 
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
@@ -235,7 +236,7 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean): Boolean {
         val request = captureDetectionRequest() ?: return false
         val retained = retainDetectionContent { scenarioRepository.getScenarioContent(request.scenarioId) }
-        return startRetainedDetection(context, request, retained, liveDebugging, generateReport)
+        return startRetainedDetection(context, request, retained, liveDebugging, generateReport) != null
     }
 
     private suspend fun retainDetectionContent(read: suspend () -> ScenarioContent?) =
@@ -251,13 +252,13 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         retained: ConditionImageWrites.Retained<ScenarioContent?>,
         liveDebugging: Boolean,
         generateReport: Boolean,
-    ): Boolean {
+    ): Long? {
         var accepted = false
         try {
-            val content = retained.value ?: return false
+            val content = retained.value ?: return null
             currentCoroutineContext().ensureActive()
             return synchronized(detectionSessionLock) {
-                if (!isCurrentRequestLocked(request)) return@synchronized false
+                if (!isCurrentRequestLocked(request)) return@synchronized null
                 accepted = detectorEngine.startDetection(
                     context = context,
                     scenario = content.scenario,
@@ -268,8 +269,7 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
                     generateReport = generateReport,
                     onProcessingReleased = { releaseDetectionImages(retained) },
                 )
-                if (accepted) detectionSessionId++
-                accepted
+                if (accepted && isCurrentRequestLocked(request)) ++detectionSessionId else null
             }
         } finally {
             if (!accepted) releaseDetectionImages(retained)
@@ -307,26 +307,35 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent) {
+    override suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent): PlaybackPreview? =
         tryElement(context, scenario) { counters -> ImageEventTry(scenario, counters, event) }
-    }
 
-    override suspend fun tryScreenCondition(context: Context, scenario: Scenario, condition: ScreenCondition) {
+    override suspend fun tryScreenCondition(context: Context, scenario: Scenario, condition: ScreenCondition): PlaybackPreview? =
         tryElement(context, scenario) { counters -> ScreenConditionTry(scenario, counters, condition) }
-    }
 
-    override suspend fun tryAction(context: Context,  scenario: Scenario, action: Action) {
+    override suspend fun tryAction(context: Context, scenario: Scenario, action: Action): PlaybackPreview? =
         tryElement(context, scenario) { counters -> ActionTry(scenario, counters, action) }
-    }
 
-    private suspend fun tryElement(context: Context, scenario: Scenario, createTry: (List<Counter>) -> ScenarioTry) {
-        val request = captureDetectionRequest() ?: return
-        if (request.scenarioId != scenario.id.databaseId) return
+    private suspend fun tryElement(
+        context: Context,
+        scenario: Scenario,
+        createTry: (List<Counter>) -> ScenarioTry,
+    ): PlaybackPreview? {
+        val request = captureDetectionRequest() ?: return null
+        if (request.scenarioId != scenario.id.databaseId) return null
         val retained = retainDetectionContent {
             val elementTry = createTry(scenarioRepository.getCounters(request.scenarioId))
             ScenarioContent(elementTry.scenario, elementTry.screenEvents, elementTry.triggerEvents, elementTry.counters)
         }
-        startRetainedDetection(context, request, retained, liveDebugging = true, generateReport = false)
+        val sessionId = startRetainedDetection(context, request, retained, liveDebugging = true, generateReport = false)
+            ?: return null
+        return PlaybackPreview { stopPreview(sessionId) }
+    }
+
+    private fun stopPreview(sessionId: Long): Boolean = synchronized(detectionSessionLock) {
+        if (detectionSessionId != sessionId || !isDetectionActive()) return@synchronized false
+        stopDetection()
+        true
     }
 
     @SuppressLint("WakelockTimeout")

@@ -4,6 +4,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 import android.content.Context
 import android.graphics.Rect
 import androidx.lifecycle.ViewModelStore
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.common.overlays.menu.implementation.brief.BriefActionPreview
@@ -45,6 +46,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -78,6 +80,10 @@ class SmartActionsBriefPlaybackTest {
         val processing = mockk<SmartProcessingRepository>(relaxed = true) {
             every { detectionState } returns flowOf(DetectionState.INACTIVE)
         }
+        val preview = mockk<PlaybackPreview>()
+        every { preview.stop() } returns true
+        every { processing.isDetectionActive() } returns true
+        coEvery { processing.tryAction(context, scenario, changed) } returns preview
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -85,9 +91,20 @@ class SmartActionsBriefPlaybackTest {
             store.put("actions", model)
 
             model.playAction(context, action)
+            advanceTimeBy(200)
+            assertTrue(model.stopAction())
+            advanceTimeBy(501)
+            coVerify(exactly = 0) { processing.tryAction(any(), any(), any()) }
+            verify(exactly = 0) { processing.stopDetection() }
+
+            model.playAction(context, action)
             actions = listOf(other, changed)
             advanceTimeBy(501)
             coVerify(exactly = 1) { processing.tryAction(context, scenario, changed) }
+            assertTrue(model.stopAction())
+            assertFalse(model.stopAction())
+            verify(exactly = 1) { preview.stop() }
+            verify(exactly = 0) { processing.stopDetection() }
 
             model.playAction(context, action)
             actions = listOf(other)

@@ -98,6 +98,35 @@ class SmartProcessingScenarioSwitchTests {
     }
 
     @Test
+    fun previewCanOnlyStopItsOwnActiveDetection() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        val state = MutableStateFlow(DetectorState.RECORDING)
+        every { detector.state } returns state
+        every { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            state.value = DetectorState.DETECTING
+            true
+        }
+        every { detector.stopDetection() } answers { state.value = DetectorState.RECORDING }
+        val scenarios = mockk<IRepository>()
+        val scenario = Scenario(Identifier(databaseId = 1), "Test", 600)
+        coEvery { scenarios.getCounters(1) } returns emptyList()
+        coEvery { scenarios.getScenarioContent(1) } returns ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
+        repository.setScenarioId(scenario.id)
+
+        val preview = checkNotNull(repository.tryAction(context, scenario, mockk<Action>()))
+        assertTrue(preview.stop())
+
+        val completedPreview = checkNotNull(repository.tryAction(context, scenario, mockk<Action>()))
+        state.value = DetectorState.RECORDING // Detection finished without an explicit stop.
+        assertFalse(completedPreview.stop())
+        assertTrue(repository.startDetection(context, liveDebugging = false, generateReport = false))
+        assertFalse(completedPreview.stop())
+        verify(exactly = 1) { detector.stopDetection() }
+    }
+
+    @Test
     fun oldPlayCannotStartAReopenedScenarioWithTheSameId() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val detector = mockk<DetectorEngine>(relaxed = true)

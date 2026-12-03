@@ -23,6 +23,7 @@ import androidx.annotation.DrawableRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.OR
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
@@ -62,6 +63,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlin.collections.map
@@ -77,6 +79,7 @@ class TryElementViewModel @Inject constructor(
 ) : ViewModel() {
 
     private var tryStartJob: Job? = null
+    private var activePreview: PlaybackPreview? = null
 
     private val isPlaying: Flow<Boolean> = smartProcessingRepository.detectionState
         .map { state -> state == DetectionState.DETECTING }
@@ -93,14 +96,22 @@ class TryElementViewModel @Inject constructor(
         tryStartJob?.cancel()
         tryStartJob = viewModelScope.launch {
             delay(500)
-            smartProcessingRepository.tryEvent(context, scenario, screenEvent)
+            val preview = smartProcessingRepository.tryEvent(context, scenario, screenEvent) ?: return@launch
+            if (isActive) activePreview = preview else preview.stop()
         }
     }
 
     fun stopTry() {
         tryStartJob?.cancel()
         tryStartJob = null
-        smartProcessingRepository.stopDetection()
+        val preview = activePreview
+        activePreview = null
+        preview?.stop()
+    }
+
+    override fun onCleared() {
+        stopTry()
+        super.onCleared()
     }
 }
 

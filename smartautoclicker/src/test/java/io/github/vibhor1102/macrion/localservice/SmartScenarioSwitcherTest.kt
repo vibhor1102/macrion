@@ -284,9 +284,9 @@ private class TestProcessingRepository(initialScenarioId: Identifier) : SmartPro
         stopScreenRecordCalls++
         scenarioIdValue.value = null
     }
-    override suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent) = Unit
-    override suspend fun tryScreenCondition(context: Context, scenario: Scenario, condition: ScreenCondition) = Unit
-    override suspend fun tryAction(context: Context, scenario: Scenario, action: Action) = Unit
+    override suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent) = null
+    override suspend fun tryScreenCondition(context: Context, scenario: Scenario, condition: ScreenCondition) = null
+    override suspend fun tryAction(context: Context, scenario: Scenario, action: Action) = null
     override fun dump(writer: PrintWriter, prefix: CharSequence) = Unit
 }
 

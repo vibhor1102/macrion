@@ -154,12 +154,33 @@ class DumbEngineStartTest {
         }
         try {
             var completions = 0
-            assertTrue(engine.tryDumbAction(action) { completions++ })
+            assertNotNull(engine.tryDumbAction(action) { completions++ })
             runCurrent()
 
             verify(executor, never()).executeDumbAction(any(), any())
             assertEquals(1, completions)
             assertFalse(engine.isRunning.value)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test fun completedPreviewCannotStopScenarioPlayback() = runTest {
+        val repository = mock<IDumbRepository>()
+        val lookup = CompletableDeferred<DumbScenario?>()
+        whenever(repository.getDumbScenario(1)).doSuspendableAnswer { lookup.await() }
+        val engine = DumbEngine(
+            repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
+        )
+        engine.init(scenario)
+        try {
+            val preview = checkNotNull(engine.tryDumbAction(action) {})
+            runCurrent()
+            assertFalse(engine.isRunning.value)
+
+            engine.startDumbScenario()
+            assertFalse(preview.stop())
+            assertTrue(engine.isRunning.value)
         } finally {
             engine.release()
         }

@@ -2,6 +2,7 @@ package io.github.vibhor1102.macrion.feature.dumb.config.ui.brief
 
 import android.content.Context
 import androidx.lifecycle.ViewModelStore
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
@@ -49,6 +50,7 @@ class DumbScenarioBriefPlaybackTest {
     @After fun teardown() { store.clear(); Dispatchers.resetMain() }
 
     @Test fun volumeStopDuringPreparationCancelsPendingTryAndResetsUi() = runTest {
+        whenever(engine.isRunning).thenReturn(MutableStateFlow(true))
         var completed = 0
         viewModel.playAction(action) { completed++ }
         advanceTimeBy(200)
@@ -56,6 +58,7 @@ class DumbScenarioBriefPlaybackTest {
         advanceTimeBy(1_000)
         runCurrent()
         verify(engine, never()).tryDumbAction(any(), any())
+        verify(engine, never()).stopDumbScenario()
         assertEquals(1, completed)
         assertFalse(viewModel.stopAction())
     }
@@ -70,7 +73,8 @@ class DumbScenarioBriefPlaybackTest {
     }
 
     @Test fun staleCompletionCannotFinishNewTry() = runTest {
-        whenever(engine.tryDumbAction(any(), any())).thenReturn(true)
+        val preview = mock<PlaybackPreview>()
+        whenever(engine.tryDumbAction(any(), any())).thenReturn(preview)
         var completed = 0
         viewModel.playAction(action) { completed++ }
         advanceTimeBy(501)
@@ -79,6 +83,7 @@ class DumbScenarioBriefPlaybackTest {
         verify(engine).tryDumbAction(eq(action), callback.capture())
         val oldCallback = callback.firstValue
         viewModel.stopAction()
+        verify(preview).stop()
         viewModel.playAction(action) { completed++ }
         oldCallback()
         runCurrent()

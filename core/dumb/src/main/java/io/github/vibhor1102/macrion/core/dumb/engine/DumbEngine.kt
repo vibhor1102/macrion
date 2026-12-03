@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.dumb.engine
 
 import android.util.Log
 
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
@@ -125,12 +126,14 @@ class DumbEngine @Inject constructor(
     }
 
     @Synchronized
-    fun tryDumbAction(dumbAction: DumbAction, completionListener: () -> Unit): Boolean {
-        if (_isRunning.value || processingScope == null) return false
+    fun tryDumbAction(dumbAction: DumbAction, completionListener: () -> Unit): PlaybackPreview? {
+        if (_isRunning.value || processingScope == null) return null
+        if (dumbAction.scenarioId.databaseId != dumbScenarioDbId.value) return null
         Log.i(TAG, "Trying dumb action: $dumbAction")
         onTryCompletedListener = completionListener
-        startEngine(dumbAction.toDumbScenarioTry(), ++executionGeneration)
-        return true
+        val generation = ++executionGeneration
+        startEngine(dumbAction.toDumbScenarioTry(), generation)
+        return PlaybackPreview { stopIfCurrent(generation) }
     }
 
     @Synchronized
@@ -193,8 +196,10 @@ class DumbEngine @Inject constructor(
     }
 
     @Synchronized
-    private fun stopIfCurrent(generation: Long) {
-        if (generation == executionGeneration) stopDumbScenario()
+    private fun stopIfCurrent(generation: Long): Boolean {
+        if (generation != executionGeneration) return false
+        stopDumbScenario()
+        return true
     }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {

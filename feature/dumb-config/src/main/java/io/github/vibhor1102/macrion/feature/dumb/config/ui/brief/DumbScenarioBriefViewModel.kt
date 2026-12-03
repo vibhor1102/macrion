@@ -18,6 +18,7 @@ package io.github.vibhor1102.macrion.feature.dumb.config.ui.brief
 
 import android.content.Context
 import android.graphics.Point
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import androidx.core.graphics.toPoint
@@ -72,6 +73,7 @@ class DumbScenarioBriefViewModel @Inject constructor(
 
 
     private var actionTestJob: Job? = null
+    private var actionTestPreview: PlaybackPreview? = null
     private var actionTestGeneration = 0L
     private var onActionTestCompleted: (() -> Unit)? = null
     internal class GestureCapture(val draft: DumbEditionRepository.Draft)
@@ -169,12 +171,20 @@ class DumbScenarioBriefViewModel @Inject constructor(
         actionTestJob = viewModelScope.launch {
             delay(500)
             val action = if (currentDraft === draft) findCurrentAction(target) else null
-            val started = action != null && dumbEngine.tryDumbAction(action) {
-                viewModelScope.launch(mainDispatcher) {
-                    if (generation == actionTestGeneration) finishActionTest()
+            val preview = action?.let {
+                dumbEngine.tryDumbAction(it) {
+                    viewModelScope.launch(mainDispatcher) {
+                        if (generation == actionTestGeneration) finishActionTest()
+                    }
                 }
             }
-            if (!started && generation == actionTestGeneration) finishActionTest()
+            if (generation != actionTestGeneration || onActionTestCompleted == null) {
+                preview?.stop()
+            } else if (preview == null) {
+                finishActionTest()
+            } else {
+                actionTestPreview = preview
+            }
         }
         return true
     }
@@ -185,11 +195,10 @@ class DumbScenarioBriefViewModel @Inject constructor(
             ?.dumbActions?.firstOrNull { it.id == target.id }
 
     fun stopAction(): Boolean {
-        if (onActionTestCompleted == null && !dumbEngine.isRunning.value) return false
+        if (onActionTestCompleted == null) return false
         ++actionTestGeneration
         actionTestJob?.cancel()
-        actionTestJob = null
-        dumbEngine.stopDumbScenario()
+        actionTestPreview?.stop()
         finishActionTest()
         return true
     }
@@ -198,6 +207,7 @@ class DumbScenarioBriefViewModel @Inject constructor(
         val completed = onActionTestCompleted
         onActionTestCompleted = null
         actionTestJob = null
+        actionTestPreview = null
         completed?.invoke()
     }
 

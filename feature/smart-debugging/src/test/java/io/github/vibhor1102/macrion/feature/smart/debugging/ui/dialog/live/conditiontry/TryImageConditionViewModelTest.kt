@@ -21,6 +21,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
@@ -39,6 +40,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -56,6 +58,8 @@ class TryImageConditionViewModelTest {
             val condition = mock<ScreenCondition.Image>()
             whenever(condition.threshold).thenReturn(4)
             val processing = mock<SmartProcessingRepository>()
+            val preview = mock<PlaybackPreview>()
+            whenever(processing.tryScreenCondition(context, scenario, condition)).thenReturn(preview)
             whenever(processing.detectionState).thenReturn(MutableStateFlow(DetectionState.INACTIVE))
             val settings = mock<SettingsRepository>()
             whenever(settings.maxToleratedDifferenceFlow).thenReturn(flowOf(20))
@@ -65,6 +69,11 @@ class TryImageConditionViewModelTest {
                 initializer { TryImageConditionViewModel(liveResults, processing, settings) }
             }
             val model = ViewModelProvider.create(store, factory)[TryImageConditionViewModel::class]
+
+            model.startTry(context, scenario, condition)
+            model.stopTry()
+            advanceUntilIdle()
+            verify(processing, never()).tryScreenCondition(context, scenario, condition)
 
             model.initializePreview(condition)
             assertEquals(4, model.getSelectedThreshold())
@@ -78,7 +87,8 @@ class TryImageConditionViewModelTest {
 
             assertEquals(12, model.getSelectedThreshold())
             verify(processing, times(2)).tryScreenCondition(context, scenario, condition)
-            verify(processing).stopDetection()
+            verify(preview).stop()
+            verify(processing, never()).stopDetection()
         } finally {
             store.clear()
             Dispatchers.resetMain()

@@ -18,6 +18,7 @@
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.brief
 
 import android.content.Context
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_STROKES
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import androidx.core.graphics.toPoint
@@ -67,6 +68,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 import javax.inject.Inject
@@ -83,6 +85,7 @@ class SmartActionsBriefViewModel @Inject constructor(
 ) : ViewModel(), ActionConfigurator {
 
     private var actionTestJob: Job? = null
+    private var actionTestPreview: PlaybackPreview? = null
     private var actionTestGeneration = 0
     private val actionTestPending = MutableStateFlow(false)
 
@@ -247,7 +250,8 @@ class SmartActionsBriefViewModel @Inject constructor(
                 delay(500)
                 if (currentEventDraft !== draft) return@launch
                 val action = findCurrentAction(target) ?: return@launch
-                smartProcessingRepository.tryAction(context, scenario, action)
+                val preview = smartProcessingRepository.tryAction(context, scenario, action) ?: return@launch
+                if (isActive) actionTestPreview = preview else preview.stop()
             } finally {
                 if (actionTestGeneration == generation) actionTestPending.value = false
             }
@@ -259,10 +263,16 @@ class SmartActionsBriefViewModel @Inject constructor(
         actionTestJob?.cancel()
         actionTestJob = null
         actionTestGeneration++
+        val preview = actionTestPreview
+        actionTestPreview = null
+        val stopped = preview?.stop() == true
         actionTestPending.value = false
-        val detecting = smartProcessingRepository.isDetectionActive()
-        if (detecting) smartProcessingRepository.stopDetection()
-        return pending || detecting
+        return pending || stopped
+    }
+
+    override fun onCleared() {
+        stopAction()
+        super.onCleared()
     }
 
     internal fun updateActionOrder(draft: ScenarioEditor.EventDraft, order: List<Identifier>) =

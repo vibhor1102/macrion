@@ -21,6 +21,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 import javax.inject.Inject
@@ -60,6 +62,7 @@ class TryImageConditionViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, 20f)
 
     private var tryStartJob: Job? = null
+    private var activePreview: PlaybackPreview? = null
 
     private val isPlaying: Flow<Boolean> = smartProcessingRepository.detectionState
         .map { state -> state == DetectionState.DETECTING }
@@ -100,14 +103,22 @@ class TryImageConditionViewModel @Inject constructor(
         tryStartJob?.cancel()
         tryStartJob = viewModelScope.launch {
             delay(500.milliseconds)
-            smartProcessingRepository.tryScreenCondition(context, scenario, screenCondition)
+            val preview = smartProcessingRepository.tryScreenCondition(context, scenario, screenCondition) ?: return@launch
+            if (isActive) activePreview = preview else preview.stop()
         }
     }
 
     fun stopTry() {
         tryStartJob?.cancel()
         tryStartJob = null
-        smartProcessingRepository.stopDetection()
+        val preview = activePreview
+        activePreview = null
+        preview?.stop()
+    }
+
+    override fun onCleared() {
+        stopTry()
+        super.onCleared()
     }
 
     fun getSelectedThreshold(): Int = userThreshold.value

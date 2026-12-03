@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.processing.domain
 
 import android.content.Context
 import android.content.Intent
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
@@ -132,8 +133,9 @@ interface SmartProcessingRepository : Dumpable {
      * @param context the Android context.
      * @param scenario the original scenario containing the event to test
      * @param event the event to be tested.
+     * @return the accepted preview, or null if it could not start.
      */
-    suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent)
+    suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent): PlaybackPreview?
 
     /**
      * Creates a dedicated scenario containing only an [ScreenEvent] with the [ScreenCondition] to be tested.
@@ -141,8 +143,9 @@ interface SmartProcessingRepository : Dumpable {
      * @param context the Android context.
      * @param scenario the original scenario containing the condition to test
      * @param condition the condition to be tested.
+     * @return the accepted preview, or null if it could not start.
      */
-    suspend fun tryScreenCondition(context: Context, scenario: Scenario, condition: ScreenCondition)
+    suspend fun tryScreenCondition(context: Context, scenario: Scenario, condition: ScreenCondition): PlaybackPreview?
 
     /**
      * Creates a dedicated scenario containing only an Event with the [Action] to be tested.
@@ -150,6 +153,7 @@ interface SmartProcessingRepository : Dumpable {
      * @param context the Android context.
      * @param scenario the original scenario containing the condition to test
      * @param action the action to be tested.
+     * @return the accepted preview, or null if it could not start.
      */
-    suspend fun tryAction(context: Context,  scenario: Scenario, action: Action)
+    suspend fun tryAction(context: Context, scenario: Scenario, action: Action): PlaybackPreview?
 }
