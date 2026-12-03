@@ -475,6 +475,48 @@ class ActionExecutorTests {
         assertEquals(2, gestureCaptor.firstValue.strokeCount)
     }
     @Test
+    fun aConditionClickInsideMultiTouchRequiresTheSelectedConditionMatch() = runTest {
+        val condition = getNewDefaultCondition(42L)
+        val other = getNewDefaultCondition(75L)
+        val split = SplitAction(
+            id = Identifier(databaseId = 10),
+            eventId = TEST_EVENT_ID,
+            name = "Combined",
+            priority = 0,
+            subActions = listOf(
+                getNewDefaultSwipe(2),
+                getNewDefaultClickCondition(1, condition.id.databaseId).copy(waitBeforeMs = 40),
+            ),
+        )
+        val event = getNewDefaultEvent(AND, listOf(condition, other), listOf(split))
+        val results = ConditionsResults()
+        fun addMatch(matched: ScreenCondition.Image) {
+            results.addResult(
+                conditionId = matched.id,
+                result = ProcessedConditionResult.Screen(
+                    isFulfilled = true,
+                    haveBeenDetected = true,
+                    condition = matched,
+                    position = Point(15, 15),
+                    size = Point(10, 10),
+                    confidenceRate = 100.0,
+                ),
+            )
+        }
+
+        addMatch(other)
+        actionExecutor.executeActions(event, results)
+        verify(mockAndroidExecutor, never()).dispatchGesture(anyNotNull())
+
+        addMatch(condition)
+        actionExecutor.executeActions(event, results)
+        val gesture = argumentCaptor<GestureDescription>()
+        verify(mockAndroidExecutor).dispatchGesture(gesture.capture())
+        assertEquals(2, gesture.lastValue.strokeCount)
+        assertEquals(40L, gesture.lastValue.getStroke(1).startTime)
+    }
+
+    @Test
     fun splitWaitAfterStartsAtItsOwnFingerRelease() = runTest {
         val click = getNewDefaultClickUserPos(1, duration = 100).copy(waitAfterMs = 1200)
         val swipe = getNewDefaultSwipe(2).copy(swipeDuration = 800, waitBeforeMs = 200)
