@@ -102,7 +102,8 @@ class QuickSettingsTileRepository @Inject constructor(
             for (selection in pendingTileSelections) {
                 try {
                     qsTileConfigDataSource.putQSTileScenarioInfo(selection)
-                } catch (error: IOException) {
+                } catch (error: Exception) {
+                    if (error !is IOException && error !is SecurityException) throw error
                     Log.w(TAG, "Could not save Quick Settings tile selection", error)
                 }
             }

@@ -78,12 +78,16 @@ class QuickSettingsTileSelectionTest {
     @Test
     fun aFailedWriteDoesNotDiscardAFollowingSelection() = runTest {
         val first = QSTileScenarioInfo(1, true)
+        val denied = QSTileScenarioInfo(2, true)
         val latest = QSTileScenarioInfo(3, false)
         coEvery { dataSource.putQSTileScenarioInfo(first) } throws IOException("Unable to save")
+        coEvery { dataSource.putQSTileScenarioInfo(denied) } throws SecurityException("Storage access denied")
         coEvery { dataSource.putQSTileScenarioInfo(latest) } returns mockk()
         val repository = repository()
 
         repository.rememberScenario(first.id, first.isSmart)
+        runCurrent()
+        repository.rememberScenario(denied.id, denied.isSmart)
         runCurrent()
         repository.rememberScenario(latest.id, latest.isSmart)
         runCurrent()

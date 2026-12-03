@@ -57,15 +57,17 @@ class SettingsRepositoryWriteTests {
     fun aFailedWriteDoesNotDiscardLaterEdits() = runTest {
         val dataSource = fakeDataSource().apply {
             coEvery { setToolbarScalePercent(115) } throws IOException("Storage temporarily unavailable")
-            coEvery { setToolbarScalePercent(120) } returns emptyPreferences()
+            coEvery { setToolbarScalePercent(120) } throws SecurityException("Storage access denied")
+            coEvery { setToolbarScalePercent(125) } returns emptyPreferences()
         }
         val settings = settingsRepository(StandardTestDispatcher(testScheduler), dataSource)
 
         settings.setToolbarScalePercent(115)
         settings.setToolbarScalePercent(120)
+        settings.setToolbarScalePercent(125)
         runCurrent()
 
-        coVerify(exactly = 1) { dataSource.setToolbarScalePercent(120) }
+        coVerify(exactly = 1) { dataSource.setToolbarScalePercent(125) }
     }
 
     private fun fakeDataSource(): SettingsDataSource = mockk {

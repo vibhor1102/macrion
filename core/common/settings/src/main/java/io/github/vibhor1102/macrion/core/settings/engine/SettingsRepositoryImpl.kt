@@ -63,7 +63,8 @@ internal class SettingsRepositoryImpl @Inject constructor(
             for (write in writes) {
                 try {
                     write()
-                } catch (error: IOException) {
+                } catch (error: Exception) {
+                    if (error !is IOException && error !is SecurityException) throw error
                     Log.w(TAG, "Could not write settings", error)
                 }
             }
