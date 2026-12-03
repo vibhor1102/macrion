@@ -27,10 +27,23 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
+import io.github.vibhor1102.macrion.feature.smart.config.data.ScenarioEditor
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -47,33 +60,19 @@ class PickFolderActivity : ComponentActivity() {
 
     @Inject lateinit var editionRepository: EditionRepository
     @Inject lateinit var overlayManager: OverlayManager
+    private val viewModel: PickFolderViewModel by viewModels()
     private var pickerStarted = false
 
     private val openDocumentTreeLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { treeUri: Uri? ->
-        if (treeUri != null && !isFinishing && ownsRequest()) {
-            try {
-                val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                contentResolver.takePersistableUriPermission(treeUri, takeFlags)
-
-                val folderName = getFolderName(treeUri)
-
-                val currentAction = editionRepository.editionState.getEditedAction<CaptureScreenshot>()
-                if (currentAction != null) {
-                    editionRepository.updateEditedAction(
-                        currentAction.copy(
-                            screenshotFolderUri = treeUri.toString(),
-                            screenshotFolderName = folderName,
-                        )
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to persist URI permission or update folder", e)
-            }
+        val draft = editionRepository.currentEventDraft
+        val action = editionRepository.editionState.getEditedAction<CaptureScreenshot>()
+        if (treeUri != null && !isFinishing && ownsRequest() && draft != null && action != null) {
+            viewModel.storeFolder(ScreenshotFolderSelection(treeUri, draft, action.id))
+        } else {
+            finishActivity()
         }
-        finishActivity()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,6 +83,11 @@ class PickFolderActivity : ComponentActivity() {
         }
         setContentView(FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) })
         onBackPressedDispatcher.addCallback(this) { finishActivity() }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.folder.filterNotNull().collect(::saveSelectedFolder)
+            }
+        }
         pickerStarted = savedInstanceState?.getBoolean("folderPickerStarted") == true
         if (pickerStarted) return
         try {
@@ -109,6 +113,28 @@ class PickFolderActivity : ComponentActivity() {
         finish()
     }
 
+    private suspend fun saveSelectedFolder(selection: ScreenshotFolderSelection) {
+        val (treeUri, draft, actionId) = selection
+        if (!isFinishing && ownsRequest() && editionRepository.currentEventDraft === draft) {
+            val folderName = withContext(Dispatchers.IO) { getFolderName(treeUri) }
+            val currentAction = editionRepository.editionState.getEditedAction<CaptureScreenshot>()
+            if (!isFinishing && ownsRequest() && editionRepository.currentEventDraft === draft &&
+                currentAction != null && currentAction.id == actionId
+            ) {
+                try {
+                    val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+                    editionRepository.updateEditedAction(
+                        currentAction.copy(screenshotFolderUri = treeUri.toString(), screenshotFolderName = folderName),
+                    )
+                } catch (error: Exception) {
+                    Log.w(TAG, "Failed to persist URI permission or update folder", error)
+                }
+            }
+        }
+        finishActivity()
+    }
+
     private fun getFolderName(treeUri: Uri): String {
         return try {
             val docUri = DocumentsContract.buildDocumentUriUsingTree(
@@ -131,5 +157,20 @@ class PickFolderActivity : ComponentActivity() {
         }
     }
 }
+
+internal class PickFolderViewModel : ViewModel() {
+    private val selectedFolder = MutableStateFlow<ScreenshotFolderSelection?>(null)
+    val folder = selectedFolder.asStateFlow()
+
+    fun storeFolder(selection: ScreenshotFolderSelection) {
+        selectedFolder.value = selection
+    }
+}
+
+internal data class ScreenshotFolderSelection(
+    val uri: Uri,
+    val draft: ScenarioEditor.EventDraft,
+    val actionId: Identifier,
+)
 
 private const val TAG = "PickFolderActivity"
