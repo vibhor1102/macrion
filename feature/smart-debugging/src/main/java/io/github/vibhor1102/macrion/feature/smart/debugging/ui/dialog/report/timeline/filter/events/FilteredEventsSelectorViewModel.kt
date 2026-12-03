@@ -17,78 +17,61 @@
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.events
 
 import androidx.lifecycle.ViewModel
-
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.event.Event
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.domain.model.event.EventLabel
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.observeReportContents
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFilter
-
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class FilteredEventsSelectorViewModel @Inject constructor(
     debuggingRepository: DebuggingRepository,
     smartRepository: IRepository,
 ) : ViewModel() {
 
-    /** The filter defined by the user when opening the dialog. */
-    private val userFilter: MutableStateFlow<DebugReportTimelineFilter.Events?> = MutableStateFlow(null)
-    /** Contains the ids of the events to be filtered. Basically the inverse of the checkbox state. */
-    private val filteredIds: MutableStateFlow<Set<Long>> = MutableStateFlow(emptySet())
+    private val filter = MutableStateFlow<DebugReportTimelineFilter.Events?>(null)
 
-    /** The scenario referenced by the last debug report. Null if not found or no reports. */
-    private val scenario: Flow<Scenario?> = debuggingRepository.getLastReportOverview()
-        .mapLatest { overview ->
-            overview?.scenarioId?.let { id -> smartRepository.getScenario(id) }
-        }
-
-    /** The events of the scenario referenced by the last debug report. Null if not found or no reports. */
-    private val allEvents: Flow<List<Event>?> = scenario
-        .combine(userFilter) { scenario, filter -> scenario to filter }
-        .flatMapLatest { (scenario, filter) ->
-            scenario?.id?.databaseId?.let { dbId ->
-                when (filter) {
-                    is DebugReportTimelineFilter.Events.Image -> smartRepository.getScreenEventsFlow(dbId)
-                    is DebugReportTimelineFilter.Events.Trigger -> smartRepository.getTriggerEventsFlow(dbId)
-                    null -> flowOf(null)
+    private val eventLabels = debuggingRepository.getLastReportOverview()
+        .observeReportContents(emptyList<EventLabel>()) { overview ->
+            flow {
+                val labels = when (filter.filterNotNull().first()) {
+                    is DebugReportTimelineFilter.Events.Image -> smartRepository.observeScreenEventLabels(overview.scenarioId)
+                    is DebugReportTimelineFilter.Events.Trigger -> smartRepository.observeTriggerEventLabels(overview.scenarioId)
                 }
-            } ?: flowOf(null)
+                emitAll(labels)
+            }
         }
 
-    val eventsItems: Flow<List<FilteredEventsSelectorItem>> = combine(allEvents, filteredIds) { events, ids ->
-        events?.map { event ->
+    val eventsItems: Flow<List<FilteredEventsSelectorItem>> = combine(eventLabels, filter) { labels, draft ->
+        labels.map { label ->
             FilteredEventsSelectorItem(
-                eventId = event.id.databaseId,
-                eventName = event.name,
-                eventState = !ids.contains(event.id.databaseId),
+                eventId = label.id,
+                eventName = label.name,
+                eventState = label.id !in draft?.filteredIds.orEmpty(),
             )
-        } ?: emptyList()
+        }
     }
 
-    fun setEventFilter(filter: DebugReportTimelineFilter.Events) {
-        userFilter.update { filter }
-        filteredIds.update { filter.filteredIds }
+    fun initializeFilter(initial: DebugReportTimelineFilter.Events) {
+        filter.compareAndSet(null, initial)
     }
 
-    fun setFilteredState(eventId: Long, state: Boolean) {
-        filteredIds.update { ids ->
-             ids.toMutableSet().apply {
-                 if (state) remove(eventId)
-                 else add(eventId)
-             }
+    fun setEventIncluded(eventId: Long, included: Boolean) {
+        filter.update { draft ->
+            draft?.copyFilter(
+                filteredIds = if (included) draft.filteredIds - eventId else draft.filteredIds + eventId,
+            )
         }
     }
 
     fun getFilter(): DebugReportTimelineFilter.Events =
-        userFilter.value?.copyFilter(filteredIds = filteredIds.value)
-            ?: throw IllegalStateException("Can't save a null filter")
+        checkNotNull(filter.value) { "The filter must be initialized before it can be saved" }
 }

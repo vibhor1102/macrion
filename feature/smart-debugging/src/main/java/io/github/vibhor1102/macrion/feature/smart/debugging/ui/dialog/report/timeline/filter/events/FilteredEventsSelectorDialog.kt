@@ -48,14 +48,15 @@ class FilteredEventsSelectorDialog(
         creator = { filteredEventsSelectorViewModel() },
     )
     override fun onCreateView(): ViewGroup {
-        viewModel.setEventFilter(eventsFilter)
+        viewModel.initializeFilter(eventsFilter)
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { MacrionTheme { this@FilteredEventsSelectorDialog.Content() } }
         }
     }
 
-@Composable private fun Content() {
+    @Composable
+    private fun Content() {
         val items = viewModel.eventsItems.collectAsStateWithLifecycle(initialValue = emptyList()).value
         Surface(
             shape = OverlayDialogShape,
@@ -69,7 +70,7 @@ class FilteredEventsSelectorDialog(
                         back()
                     },
                 )
-                FilteredEventsList(items, viewModel::setFilteredState, Modifier.weight(1f))
+                FilteredEventsList(items, viewModel::setEventIncluded, Modifier.weight(1f))
             }
         }
     }
@@ -122,7 +123,7 @@ private fun FilteredEventItem(
             )
             Checkbox(
                 checked = item.eventState,
-                onCheckedChange = { onItemClicked(item.eventId, !item.eventState) },
+                onCheckedChange = { checked -> onItemClicked(item.eventId, checked) },
             )
         }
         HorizontalDivider(Modifier.padding(top = 8.dp))

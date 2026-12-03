@@ -222,33 +222,6 @@ class RepositoryTests {
             repository.getScreenEventsFlow(ScenarioTestsData.SCENARIO_ID).first(),
         )
     }
-
-    @Test
-    fun getCompleteTriggerEventList() = runTest {
-        mockWhen(mockEventDao.getCompleteTriggerEventsFlow(ScenarioTestsData.SCENARIO_ID)).thenReturn(
-            flow {
-                emit(listOf(
-                    CompleteEventEntity(
-                        event = EventTestsData.getNewTriggerEventEntity(id = EventTestsData.EVENT_ID, scenarioId = EventTestsData.EVENT_SCENARIO_ID),
-                        actions = listOf(ActionTestsData.getNewPauseEntity(eventId = EventTestsData.EVENT_ID, priority = 0)),
-                        conditions = listOf(ConditionTestsData.getNewTimerReachedConditionEntity(eventId = EventTestsData.EVENT_ID)),
-                    )
-                ))
-            }
-        )
-
-        assertEquals(
-            listOf(
-                EventTestsData.getNewTriggerEvent(
-                    id = EventTestsData.EVENT_ID,
-                    scenarioId = EventTestsData.EVENT_SCENARIO_ID,
-                    actions = mutableListOf(ActionTestsData.getNewPause(eventId = EventTestsData.EVENT_ID)),
-                    conditions = mutableListOf(ConditionTestsData.getNewTimerReachedCondition(eventId = EventTestsData.EVENT_ID)),
-                ),
-            ),
-            repository.getTriggerEventsFlow(ScenarioTestsData.SCENARIO_ID).first(),
-        )
-    }
 }
 
 private const val DATA_FILE_DIR = "/toto/titi"

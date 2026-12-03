@@ -33,6 +33,8 @@ Import that ZIP through Macrion’s Android file picker and confirm all three sc
 
 Use these only when they help diagnose a failure in the main paths or fit a later pass.
 
+- If the pass already opens a Smart report, open Timeline filters and uncheck one event in the event selector. Rotate before saving, verify the checkbox stays unchecked, save the selector and filters, and confirm the matching rows disappear.
+
 - In a disposable Smart draft, make an unsaved condition edit and press Back. Cancel the discard confirmation and verify the draft remains open, then confirm discard.
 - If Stop confirmation is enabled, cancel once and confirm the toolbar still works. Open it again and confirm Stop clears the dialog and toolbar.
 - To check Volume Down, start a longer disposable Wait and confirm the toolbar displays Pause before pressing the emulator's hardware control. Capture the accessibility service's key-filtering flags and guest key-event evidence. Android's shell `input keyevent` uses a separate injection path. The emulator console synchronization type is `EV_SYN`.

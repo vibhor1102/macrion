@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario
 import io.github.vibhor1102.macrion.core.database.entity.ConditionEntity
 import io.github.vibhor1102.macrion.core.database.entity.CountersEntity
+import io.github.vibhor1102.macrion.core.database.entity.EventLabelRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioOverviewRow
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioSummaryRow
@@ -122,8 +123,11 @@ internal class ScenarioDataSource @Inject constructor(
     fun getScreenEventsFlow(scenarioId: Long): Flow<List<CompleteEventEntity>> =
         database.eventDao().getCompleteScreenEventsFlow(scenarioId)
 
-    fun getTriggerEventsFlow(scenarioId: Long): Flow<List<CompleteEventEntity>> =
-        database.eventDao().getCompleteTriggerEventsFlow(scenarioId)
+    fun observeScreenEventLabels(scenarioId: Long): Flow<List<EventLabelRow>> =
+        database.eventDao().observeScreenEventLabels(scenarioId)
+
+    fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabelRow>> =
+        database.eventDao().observeTriggerEventLabels(scenarioId)
 
     fun getAllConditions(): Flow<List<ConditionEntity>> =
         database.conditionDao().getAllConditions()

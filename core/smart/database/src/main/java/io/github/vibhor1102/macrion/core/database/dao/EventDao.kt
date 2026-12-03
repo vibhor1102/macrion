@@ -27,6 +27,7 @@ import androidx.room.Update
 import io.github.vibhor1102.macrion.core.database.EVENT_TABLE
 import io.github.vibhor1102.macrion.core.database.entity.CompleteEventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventEntity
+import io.github.vibhor1102.macrion.core.database.entity.EventLabelRow
 
 import kotlinx.coroutines.flow.Flow
 
@@ -89,15 +90,11 @@ abstract class EventDao {
     @Query("SELECT * FROM $EVENT_TABLE WHERE type='TRIGGER_EVENT' ORDER BY name")
     abstract fun getAllTriggerEventsFlow(): Flow<List<CompleteEventEntity>>
 
-    /**
-     * Get the list of complete events for a scenario ordered by priority.
-     *
-     * @param scenarioId the identifier of the scenario to get the events from.
-     * @return the flow on the list of complete events.
-     */
-    @Transaction
-    @Query("SELECT * FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='TRIGGER_EVENT' ORDER BY name")
-    abstract fun getCompleteTriggerEventsFlow(scenarioId: Long): Flow<List<CompleteEventEntity>>
+    @Query("SELECT id, name FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='IMAGE_EVENT' ORDER BY priority")
+    abstract fun observeScreenEventLabels(scenarioId: Long): Flow<List<EventLabelRow>>
+
+    @Query("SELECT id, name FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='TRIGGER_EVENT' ORDER BY name")
+    abstract fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabelRow>>
 
     /** @return the flow on the count of screen events. */
     @Query("SELECT COUNT(*) FROM $EVENT_TABLE WHERE type='IMAGE_EVENT'")

@@ -166,6 +166,34 @@ class ScenarioDataSourceUsageTests {
     }
 
     @Test
+    fun eventLabelsUseTheRequestedScenarioAndOrderForEachEventType() = runTest {
+        val otherScenarioId = database.scenarioDao().add(
+            ScenarioEntity(id = DATABASE_ID_INSERTION, name = "Other scenario", detectionQuality = 1200),
+        )
+        val screen = EventEntity(DATABASE_ID_INSERTION, scenarioId, "Z screen", 0, 0, type = EventType.IMAGE_EVENT)
+        val trigger = EventEntity(DATABASE_ID_INSERTION, scenarioId, "Z trigger", 0, 0, type = EventType.TRIGGER_EVENT)
+        val events = database.eventDao()
+        val ids = events.addEvents(listOf(
+            trigger, screen, trigger.copy(name = "A trigger", priority = 1),
+            screen.copy(name = "A screen", priority = 1),
+            screen.copy(scenarioId = otherScenarioId),
+            trigger.copy(scenarioId = otherScenarioId),
+        ))
+
+        assertEquals(
+            listOf(ids[1] to "Z screen", ids[3] to "A screen"),
+            dataSource.observeScreenEventLabels(scenarioId).first().map { it.id to it.name },
+        )
+        assertEquals(
+            listOf(ids[2] to "A trigger", ids[0] to "Z trigger"),
+            dataSource.observeTriggerEventLabels(scenarioId).first().map { it.id to it.name },
+        )
+
+        events.updateEvent(listOf(screen.copy(id = ids[1], name = "Renamed screen")))
+        assertEquals("Renamed screen", dataSource.observeScreenEventLabels(scenarioId).first().first().name)
+    }
+
+    @Test
     fun markAsUsed_twice_persistsOneAccumulatedStatistic() = runTest {
         val startedAt = System.currentTimeMillis()
 

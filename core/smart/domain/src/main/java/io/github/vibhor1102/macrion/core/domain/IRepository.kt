@@ -22,6 +22,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.EventLabel
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -149,13 +150,11 @@ interface IRepository {
      */
     fun getScreenEventsFlow(scenarioId: Long): Flow<List<ScreenEvent>>
 
-    /**
-     * Get the list of complete trigger events for a given scenario.
-     *
-     * @param scenarioId the identifier of the scenario to ge the events from.
-     * @return the list of trigger events.
-     */
-    fun getTriggerEventsFlow(scenarioId: Long): Flow<List<TriggerEvent>>
+    /** Screen event labels in execution priority order. */
+    fun observeScreenEventLabels(scenarioId: Long): Flow<List<EventLabel>>
+
+    /** Trigger event labels in name order. */
+    fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabel>>
 
     /**
      * Get the list of counters for a given scenario.

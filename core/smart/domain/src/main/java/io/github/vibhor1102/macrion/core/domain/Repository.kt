@@ -34,6 +34,7 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.domain.model.counter.toDomain
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.EventLabel
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.toDomain
@@ -133,8 +134,11 @@ internal class Repository @Inject internal constructor(
     override fun getScreenEventsFlow(scenarioId: Long): Flow<List<ScreenEvent>> =
         dataSource.getScreenEventsFlow(scenarioId).mapList { it.toDomainScreenEvent() }
 
-    override fun getTriggerEventsFlow(scenarioId: Long): Flow<List<TriggerEvent>> =
-        dataSource.getTriggerEventsFlow(scenarioId).mapList { it.toDomainTriggerEvent() }
+    override fun observeScreenEventLabels(scenarioId: Long): Flow<List<EventLabel>> =
+        dataSource.observeScreenEventLabels(scenarioId).mapList { EventLabel(it.id, it.name) }
+
+    override fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabel>> =
+        dataSource.observeTriggerEventLabels(scenarioId).mapList { EventLabel(it.id, it.name) }
 
     override fun getCountersFlow(scenarioId: Long): Flow<List<Counter>> =
         dataSource.getCountersFlow(scenarioId).mapList { it.toDomain() }
