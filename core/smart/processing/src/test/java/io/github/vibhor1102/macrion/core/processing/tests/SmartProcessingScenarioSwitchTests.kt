@@ -22,6 +22,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -69,6 +71,49 @@ class SmartProcessingScenarioSwitchTests {
         repository.stopScreenRecord()
         testScheduler.runCurrent()
         assertEquals(false, availability.last())
+    }
+
+    @Test
+    fun availabilityContinuesObservingAfterAFailedScenarioRead() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        every { detector.state } returns MutableStateFlow(DetectorState.RECORDING)
+        val scenarios = mockk<IRepository>()
+        every { scenarios.observeHasEnabledStartEvent(1) } returns flow { error("Test Room read failure") }
+        every { scenarios.observeHasEnabledStartEvent(2) } returns flowOf(true)
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
+        val availability = mutableListOf<Boolean>()
+        backgroundScope.launch { repository.canStartDetection.collect { availability.add(it) } }
+
+        repository.setScenarioId(Identifier(databaseId = 1))
+        testScheduler.runCurrent()
+        assertEquals(listOf(false), availability)
+
+        repository.setScenarioId(Identifier(databaseId = 2))
+        testScheduler.runCurrent()
+        assertEquals(listOf(false, true), availability)
+    }
+
+    @Test
+    fun failedPlaybackAndPreviewReadsAllowAnotherAttempt() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val detector = mockk<DetectorEngine>(relaxed = true)
+        every { detector.state } returns MutableStateFlow(DetectorState.RECORDING)
+        every { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns true
+        val scenarios = mockk<IRepository>()
+        val scenario = Scenario(Identifier(databaseId = 1), "Test", 600)
+        val content = ScenarioContent(scenario, emptyList(), emptyList(), emptyList())
+        coEvery { scenarios.getScenarioContent(1) } throws IllegalStateException("Scenario read failed") andThen content
+        coEvery { scenarios.getCounters(1) } throws IllegalStateException("Counter read failed")
+        val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
+        repository.setScenarioId(scenario.id)
+
+        assertFalse(repository.startDetection(context, liveDebugging = false, generateReport = false))
+        assertNull(repository.tryAction(context, scenario, mockk<Action>()))
+        verify(exactly = 0) { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        assertTrue(repository.startDetection(context, liveDebugging = false, generateReport = false))
+        verify(exactly = 1) { detector.startDetection(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test

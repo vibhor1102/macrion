@@ -63,9 +63,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -145,7 +148,13 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
 
     private val scenarioWithEnabledStartEvent = scenarioId.flatMapLatest { id ->
         if (id == null) flowOf(null)
-        else scenarioRepository.observeHasEnabledStartEvent(id.databaseId).map { enabled -> id.takeIf { enabled } }
+        else flow {
+            emitAll(scenarioRepository.observeHasEnabledStartEvent(id.databaseId).map { enabled -> id.takeIf { enabled } })
+        }.catch { error ->
+            if (error !is Exception || error is CancellationException) throw error
+            Log.w(TAG, "Could not read playback availability for scenario ${id.databaseId}", error)
+            emit(null)
+        }
     }
 
     override val canStartDetection: Flow<Boolean> = combine(
@@ -235,16 +244,27 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
 
     override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean): Boolean {
         val request = captureDetectionRequest() ?: return false
-        val retained = retainDetectionContent { scenarioRepository.getScenarioContent(request.scenarioId) }
+        val retained = retainDetectionContent(request.scenarioId) {
+            scenarioRepository.getScenarioContent(request.scenarioId)
+        } ?: return false
         return startRetainedDetection(context, request, retained, liveDebugging, generateReport) != null
     }
 
-    private suspend fun retainDetectionContent(read: suspend () -> ScenarioContent?) =
+    private suspend fun retainDetectionContent(
+        scenarioId: Long,
+        read: suspend () -> ScenarioContent?,
+    ): ConditionImageWrites.Retained<ScenarioContent?>? = try {
         conditionImageWrites.retainForRead(paths = { content ->
             content?.screenEvents.orEmpty().flatMap { event ->
                 event.conditions.filterIsInstance<ScreenCondition.Image>().map { it.path }
             }
         }, read = read)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w(TAG, "Could not prepare playback for scenario $scenarioId", error)
+        null
+    }
 
     private suspend fun startRetainedDetection(
         context: Context,
@@ -323,10 +343,10 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
     ): PlaybackPreview? {
         val request = captureDetectionRequest() ?: return null
         if (request.scenarioId != scenario.id.databaseId) return null
-        val retained = retainDetectionContent {
+        val retained = retainDetectionContent(request.scenarioId) {
             val elementTry = createTry(scenarioRepository.getCounters(request.scenarioId))
             ScenarioContent(elementTry.scenario, elementTry.screenEvents, elementTry.triggerEvents, elementTry.counters)
-        }
+        } ?: return null
         val sessionId = startRetainedDetection(context, request, retained, liveDebugging = true, generateReport = false)
             ?: return null
         return PlaybackPreview { stopPreview(sessionId) }
