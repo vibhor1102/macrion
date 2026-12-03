@@ -175,6 +175,33 @@ class ScenarioContentWriterTests {
     }
 
     @Test
+    fun duplicateTemporaryIdentifiersAcrossEventsCannotRepointReferences() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val scenario = Scenario(Identifier(tempId = 1), "Two events", 600)
+            val first = event(scenario.id, Identifier(tempId = 2), "first.png")
+            val second = event(scenario.id, Identifier(tempId = 5), "second.png")
+
+            // Both events use the same temporary condition ID.
+            assertNull(dataSource.addCompleteScenario(scenario, listOf(first, second), emptyList()))
+            assertTrue(database.scenarioDao().getScenarioSummaries().first().isEmpty())
+
+            val secondCondition = (second.conditions.single() as ScreenCondition.Image).copy(id = Identifier(tempId = 6))
+            val secondClick = (second.actions.single() as Click).copy(clickOnConditionId = secondCondition.id)
+            val duplicateAction = second.copy(conditions = listOf(secondCondition), actions = listOf(secondClick))
+
+            // Distinct conditions, but the actions still share a temporary ID.
+            assertNull(dataSource.addCompleteScenario(scenario, listOf(first, duplicateAction), emptyList()))
+            assertTrue(database.scenarioDao().getScenarioSummaries().first().isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun aStaleConditionRollsBackScenarioFieldsAndPreservesTheCurrentImage() = runTest {
         val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
             .allowMainThreadQueries()

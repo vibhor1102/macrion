@@ -20,48 +20,41 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 
+/** Maps temporary draft IDs after their Room rows are inserted. Each item kind has its own ID space. */
 internal class ScenarioUpdateState {
 
-    /** Keep track of the events identifiers (DomainId to DatabaseId]. */
-    private val eventsDomainToDbIdMap = mutableMapOf<Long, Long>()
-    /** Keep track of the conditions identifiers (DomainId to DatabaseId]. */
-    private val conditionsDomainToDbIdMap = mutableMapOf<Long, Long>()
-    /** Keep track of the actions identifiers (DomainId to DatabaseId]. */
-    private val actionsDomainToDbIdMap = mutableMapOf<Long, Long>()
+    private val eventIds = mutableMapOf<Long, Long>()
+    private val conditionIds = mutableMapOf<Long, Long>()
+    private val actionIds = mutableMapOf<Long, Long>()
 
-    fun addEventIdMapping(domainId: Long, dbId: Long) {
-        eventsDomainToDbIdMap[domainId] = dbId
-    }
+    fun addEventIdMapping(tempId: Long, databaseId: Long) =
+        eventIds.register(tempId, databaseId, "event")
 
-    fun getEventDbId(identifier: Identifier?): Long = when {
-        identifier != null && identifier.tempId == null && identifier.databaseId != 0L -> identifier.databaseId
-        identifier != null -> eventsDomainToDbIdMap[identifier.tempId] ?: throw IllegalStateException("Identifier is not found in event map for $identifier")
-        else -> throw IllegalStateException("Event database id can't be found")
-    }
+    fun getEventDbId(identifier: Identifier?): Long =
+        eventIds.resolve(identifier, "event")
 
-    fun addConditionIdMapping(domainId: Long, dbId: Long) {
-        conditionsDomainToDbIdMap[domainId] = dbId
-    }
+    fun addConditionIdMapping(tempId: Long, databaseId: Long) =
+        conditionIds.register(tempId, databaseId, "condition")
 
     fun getClickOnConditionDatabaseId(action: Action): Long? =
-        if (action is Click) action.clickOnConditionId?.let { getConditionDbId(it) }
-        else null
+        (action as? Click)?.clickOnConditionId?.let(::getConditionDbId)
 
-    fun getConditionDbId(identifier: Identifier?): Long = when {
-        identifier != null && identifier.tempId == null && identifier.databaseId != 0L -> identifier.databaseId
-        identifier != null -> conditionsDomainToDbIdMap[identifier.tempId]
-            ?: throw IllegalStateException("Identifier is not found in condition map for $identifier")
-        else -> throw IllegalStateException("Database id can't be found for null condition identifier")
+    fun getConditionDbId(identifier: Identifier): Long =
+        conditionIds.resolve(identifier, "condition")
+
+    fun addActionIdMapping(tempId: Long, databaseId: Long) =
+        actionIds.register(tempId, databaseId, "action")
+
+    fun getActionDbId(identifier: Identifier): Long =
+        actionIds.resolve(identifier, "action")
+
+    private fun MutableMap<Long, Long>.register(tempId: Long, databaseId: Long, kind: String) {
+        check(putIfAbsent(tempId, databaseId) == null) { "Duplicate temporary $kind ID $tempId" }
     }
 
-    fun addActionIdMapping(domainId: Long, dbId: Long) {
-        actionsDomainToDbIdMap[domainId] = dbId
-    }
-
-    fun getActionDbId(identifier: Identifier?): Long = when {
-        identifier != null && identifier.tempId == null && identifier.databaseId != 0L -> identifier.databaseId
-        identifier != null -> actionsDomainToDbIdMap[identifier.tempId]
-            ?: throw IllegalStateException("Identifier is not found in action map for $identifier")
-        else -> throw IllegalStateException("Database id can't be found for null action identifier")
+    private fun Map<Long, Long>.resolve(identifier: Identifier?, kind: String): Long {
+        val id = checkNotNull(identifier) { "Missing $kind identifier" }
+        val tempId = id.tempId ?: return id.databaseId
+        return checkNotNull(this[tempId]) { "No saved $kind for temporary ID $tempId" }
     }
 }
