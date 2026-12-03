@@ -113,20 +113,34 @@ class DatabaseListUpdateTests {
     }
 
     @Test
-    fun preservesWriteOrderAndIgnoresIdsOutsideThisCollection() = runTest {
+    fun preservesWriteOrder() = runTest {
         val current = listOf(Entity(4), Entity(3), Entity(2), Entity(1))
-        val desired = listOf(
-            Item(Identifier(databaseId = 1)),
-            Item(Identifier(databaseId = 99)),
-            Item(Identifier(databaseId = 3)),
-            Item(Identifier(databaseId = 1)),
-        )
+        val desired = listOf(Item(Identifier(databaseId = 1)), Item(Identifier(databaseId = 3)))
 
         val update = prepareDatabaseListUpdate(current, desired) { it.toEntity() }
 
         assertEquals(listOf(1L, 3L), update.toBeUpdated.map { (_, entity) -> entity.id })
         assertEquals(listOf(4L, 2L), update.toBeRemoved.map { it.id })
         assertTrue(update.toBeAdded.isEmpty())
+    }
+
+    @Test
+    fun rejectsAnUnknownSavedIdAndDuplicateSavedOrTemporaryIds() = runTest {
+        val current = listOf(Entity(1))
+        val saved = Item(Identifier(databaseId = 1))
+        val draft = Item(Identifier(tempId = 1))
+        val invalidLists = listOf(
+            listOf(Item(Identifier(databaseId = 99))),
+            listOf(saved, saved),
+            listOf(draft, draft),
+        )
+
+        invalidLists.forEach { desired ->
+            val failure = runCatching {
+                prepareDatabaseListUpdate(current, desired) { it.toEntity() }
+            }.exceptionOrNull()
+            assertTrue("Expected to reject $desired", failure is IllegalStateException)
+        }
     }
 
     @Test

@@ -100,6 +100,23 @@ class DumbScenarioTransactionsTests {
     }
 
     @Test
+    fun aStaleActionCannotReplaceTheCurrentSavedActions() = runTest {
+        val original = newScenario()
+        dataSource.addDumbScenario(original)
+        val draft = dataSource.getAllDumbScenarios.first().single()
+        val replacement = splitGroup(draft.id, 10L, "New group")
+        dataSource.updateDumbScenario(draft.copy(name = "Current", dumbActions = listOf(replacement)))
+        val current = checkNotNull(dataSource.getDumbScenario(draft.id.databaseId))
+
+        val failure = runCatching {
+            dataSource.updateDumbScenario(draft.copy(name = "Stale"))
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(current, dataSource.getDumbScenario(draft.id.databaseId))
+    }
+
+    @Test
     fun copyRollsBackNewScenarioWhenActionInsertFails() = runTest {
         dataSource.addDumbScenario(newScenario())
         val original = dataSource.getAllDumbScenarios.first().single()

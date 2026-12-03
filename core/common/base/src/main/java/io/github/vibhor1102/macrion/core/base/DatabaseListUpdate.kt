@@ -16,7 +16,7 @@
  */
 package io.github.vibhor1102.macrion.core.base
 
-import io.github.vibhor1102.macrion.core.base.identifier.DATABASE_ID_INSERTION
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.base.interfaces.EntityWithId
 import io.github.vibhor1102.macrion.core.base.interfaces.Identifiable
 
@@ -57,7 +57,9 @@ class DatabaseListUpdate<Item : Identifiable, Entity : EntityWithId> internal co
 
 /**
  * Classify new items and match existing items to the Room rows already owned by this collection.
- * The current rows have unique primary keys. Preserve input order for writes and ID mapping.
+ * Preserve input order for writes and ID mapping. Reject a draft if an existing item no longer
+ * belongs to the collection or if an identifier appears twice. In either case the caller must
+ * roll back the transaction and keep the draft available.
  */
 suspend fun <Item : Identifiable, Entity : EntityWithId> prepareDatabaseListUpdate(
     currentEntities: Collection<Entity>,
@@ -67,13 +69,20 @@ suspend fun <Item : Identifiable, Entity : EntityWithId> prepareDatabaseListUpda
     val remainingById = currentEntities.associateByTo(linkedMapOf()) { it.id }
     val added = mutableListOf<Pair<Item, Entity>>()
     val updated = mutableListOf<Pair<Item, Entity>>()
+    val seenIds = mutableSetOf<Identifier>()
     for (item in newItems) {
-        val entity = mappingClosure(item)
-        if (entity.id == DATABASE_ID_INSERTION) {
-            added.add(item to entity)
-        } else if (remainingById.remove(item.id.databaseId) != null) {
-            updated.add(item to entity)
+        val id = item.id
+        check(seenIds.add(id)) { "A draft item appears more than once: $id" }
+        if (id.isInDatabase()) {
+            check(remainingById.remove(id.databaseId) != null) {
+                "Saved item ${id.databaseId} no longer belongs to this collection"
+            }
         }
+
+        val entity = mappingClosure(item)
+        check(entity.id == id.databaseId) { "Mapping changed the database ID of draft item $id" }
+        if (id.isInDatabase()) updated.add(item to entity)
+        else added.add(item to entity)
     }
 
     return DatabaseListUpdate(added, updated, remainingById.values.toList())

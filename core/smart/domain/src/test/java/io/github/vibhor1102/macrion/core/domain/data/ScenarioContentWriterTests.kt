@@ -175,6 +175,37 @@ class ScenarioContentWriterTests {
     }
 
     @Test
+    fun aStaleConditionRollsBackScenarioFieldsAndPreservesTheCurrentImage() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dataSource = ScenarioDataSource(database)
+            val original = Scenario(Identifier(tempId = 1), "Original", 600)
+            val id = requireNotNull(dataSource.addCompleteScenario(
+                original, listOf(event(original.id, Identifier(tempId = 2), "original.png")), emptyList(),
+            ))
+            val draft = requireNotNull(dataSource.getScenarioContent(id))
+            val replacement = event(draft.scenario.id, draft.screenEvents.single().id, "replacement.png")
+            assertTrue(dataSource.updateScenario(
+                draft.scenario.copy(name = "Current"), listOf(replacement), emptyList(),
+            ) {})
+            val current = requireNotNull(dataSource.getScenarioContent(id))
+            var cleanupCalled = false
+
+            assertFalse(dataSource.updateScenario(
+                draft.scenario.copy(name = "Stale"), draft.screenEvents, emptyList(),
+            ) { cleanupCalled = true })
+
+            assertFalse(cleanupCalled)
+            assertEquals(current, dataSource.getScenarioContent(id))
+            assertEquals(setOf("replacement.png"), dataSource.getReferencedImagePaths(listOf("replacement.png")))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun saveResolvesCurrentConditionIdsAndReportsRemovedPathsAfterCommit() = runTest {
         val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ClickDatabase::class.java)
             .allowMainThreadQueries()

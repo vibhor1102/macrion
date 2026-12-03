@@ -112,7 +112,7 @@ Copying a saved Smart scenario reads the source and writes the copy in the same 
 
 Copying a saved Simple scenario also reads and writes in one Room transaction. The copy assigns new IDs to the scenario, actions, and multi-touch strokes. If Room skips any insert, the transaction rolls back the copy. ZIP restore uses the same insertion path with a scenario already read from the archive. [Simple scenario data source](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/DumbScenarioDataSource.kt)
 
-The Smart and Simple editors check Room's insert results before using new IDs or removing existing rows. If a parent or child insert is skipped, the existing transaction rolls back the scenario write. [Database list updates](../../core/common/base/src/main/java/io/github/vibhor1102/macrion/core/base/DatabaseListUpdate.kt)
+The Smart and Simple editors check Room's insert results before using new IDs or removing existing rows. If a parent or child insert is skipped, or the draft contains a missing or repeated child ID, the transaction rolls back the scenario write. [Database list updates](../../core/common/base/src/main/java/io/github/vibhor1102/macrion/core/base/DatabaseListUpdate.kt)
 
 Condition previews are decoded from the saved PNG and cached independently of the bitmap used to capture them. A new file stays owned by the writer until the path reaches the caller, so cancellation during that handoff removes the unclaimed file. [Bitmap storage](../../core/common/bitmaps/src/main/java/io/github/vibhor1102/macrion/core/bitmaps/ConditionBitmapsDataSource.kt)
 
