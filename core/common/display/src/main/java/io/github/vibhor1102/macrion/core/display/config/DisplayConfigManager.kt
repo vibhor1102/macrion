@@ -29,11 +29,13 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
+import android.view.WindowInsets
 import android.view.WindowManager
 
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.SafeBroadcastReceiver
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
+import io.github.vibhor1102.macrion.core.base.extensions.size
 
 import dagger.hilt.android.qualifiers.ApplicationContext
 
@@ -158,16 +160,22 @@ class DisplayConfigManager @Inject constructor(
 
     private fun getCurrentDisplayConfig(): DisplayConfig {
         val rotation = display.rotation
+        val size: Point
+        val insets: WindowInsets?
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = windowManager.currentWindowMetrics
+            size = metrics.bounds.size()
+            insets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) metrics.windowInsets else null
+        } else {
+            size = readLegacyDisplaySize()
+            insets = null
+        }
+
         return DisplayConfig(
-            sizePx = readCurrentDisplaySize(),
+            sizePx = size,
             orientation = rotation.toOrientation(),
             safeInsetTopPx = getCurrentDisplaySafeInsetTop(),
-            roundedCorners = buildMap {
-                put(Corner.TOP_LEFT, getCurrentDisplayRoundedCorner(Corner.TOP_LEFT))
-                put(Corner.TOP_RIGHT, getCurrentDisplayRoundedCorner(Corner.TOP_RIGHT))
-                put(Corner.BOTTOM_LEFT, getCurrentDisplayRoundedCorner(Corner.BOTTOM_LEFT))
-                put(Corner.BOTTOM_RIGHT, getCurrentDisplayRoundedCorner(Corner.BOTTOM_RIGHT))
-            },
+            roundedCorners = Corner.entries.associateWith { corner -> readRoundedCorner(insets, corner) },
             rotation = rotation,
         )
     }
@@ -181,26 +189,19 @@ class DisplayConfigManager @Inject constructor(
 
     /** Read the display size from Android even when no scenario is monitoring it. */
     fun readCurrentDisplaySize(): Point =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            windowManager.currentWindowMetrics.bounds.let { windowBound ->
-                Point(windowBound.width(), windowBound.height())
-            }
-        } else {
-            val realSize = Point()
-            display.getRealSize(realSize)
-            realSize
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.currentWindowMetrics.bounds.size()
+        else readLegacyDisplaySize()
+
+    private fun readLegacyDisplaySize(): Point = Point().also(display::getRealSize)
 
     private fun getCurrentDisplaySafeInsetTop(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) display.cutout?.safeInsetTop ?: 0 else 0
 
-    /** @return the rounded corner of the given position. Returns null if there is none. */
-    private fun getCurrentDisplayRoundedCorner(corner: Corner): DisplayRoundedCorner? =
+    private fun readRoundedCorner(insets: WindowInsets?, corner: Corner): DisplayRoundedCorner? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            windowManager.currentWindowMetrics.windowInsets
-                .getRoundedCorner(corner.toAndroidApiValue())?.let { cornerInfo ->
-                    DisplayRoundedCorner(centerPx = cornerInfo.center, radiusPx = cornerInfo.radius)
-                }
+            insets?.getRoundedCorner(corner.toAndroidApiValue())?.let { cornerInfo ->
+                DisplayRoundedCorner(centerPx = cornerInfo.center, radiusPx = cornerInfo.radius)
+            }
         } else null
 
     private fun resolveDisplayConfig(current: DisplayConfig, raw: DisplayConfig, previousRawSize: Point): DisplayConfig {

@@ -129,12 +129,14 @@ class DisplayConfigManagerTests {
     }
 
     @Test
-    fun getScreenSize_initial_modern() {
+    fun initialSizeAndCornersUseOneWindowMetricsSnapshot() {
         mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
         mockCurrentWindowMetrics()
         displayConfigManager = DisplayConfigManager(mockContext)
 
         assertEquals(Point(DISPLAY_SIZE_X, DISPLAY_SIZE_Y), displayConfigManager.displayConfig.sizePx)
+        assertEquals(5, displayConfigManager.displayConfig.roundedCorners[Corner.TOP_LEFT]?.radiusPx)
+        verify(mockWindowManager).currentWindowMetrics
     }
 
     @Test
