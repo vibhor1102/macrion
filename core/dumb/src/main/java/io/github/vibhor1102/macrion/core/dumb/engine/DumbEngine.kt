@@ -19,8 +19,8 @@ package io.github.vibhor1102.macrion.core.dumb.engine
 
 import android.util.Log
 
-import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.Dumpable
+import io.github.vibhor1102.macrion.core.base.PlaybackPreview
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
@@ -29,6 +29,7 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +42,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.minutes
@@ -78,7 +82,14 @@ class DumbEngine @Inject constructor(
     val dumbScenario: Flow<DumbScenario?> =
         dumbScenarioDbId.flatMapLatest { dbId ->
             if (dbId == null) flowOf(null)
-            else dumbRepository.getDumbScenarioFlow(dbId)
+            else flow {
+                emit(null)
+                emitAll(dumbRepository.getDumbScenarioFlow(dbId))
+            }.catch { error ->
+                if (error !is Exception || error is CancellationException) throw error
+                Log.w(TAG, "Could not observe Simple scenario $dbId", error)
+                emit(null)
+            }
         }
 
     fun isInitialized(): Boolean = dumbScenarioDbId.value != null

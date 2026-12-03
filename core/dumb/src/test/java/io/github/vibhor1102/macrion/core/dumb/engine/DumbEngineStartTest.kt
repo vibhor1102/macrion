@@ -7,6 +7,8 @@ import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -22,6 +24,42 @@ import org.robolectric.annotation.Config
 class DumbEngineStartTest {
     private val action = DumbAction.DumbPause(Identifier(databaseId = 2), Identifier(databaseId = 1), "Pause", pauseDurationMs = 100)
     private val scenario = DumbScenario(Identifier(databaseId = 1), "Test", listOf(action), 1, false, 1, true, false)
+
+    @Test fun scenarioObservationClearsStaleContentAndSurvivesAReadFailure() = runTest {
+        val repository = mock<IDumbRepository>()
+        val failed = scenario.copy(id = Identifier(databaseId = 2))
+        val replacement = scenario.copy(id = Identifier(databaseId = 3))
+        val finishRead = CompletableDeferred<Unit>()
+        whenever(repository.getDumbScenarioFlow(1)).thenReturn(flowOf(scenario))
+        whenever(repository.getDumbScenarioFlow(2)).thenReturn(flow {
+            finishRead.await()
+            error("Test Room observation failure")
+        })
+        whenever(repository.getDumbScenarioFlow(3)).thenReturn(flowOf(replacement))
+        val engine = DumbEngine(
+            repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
+        )
+        val observed = mutableListOf<DumbScenario?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { engine.dumbScenario.collect { observed.add(it) } }
+        try {
+            engine.init(scenario)
+            runCurrent()
+            assertEquals(scenario, observed.last())
+
+            engine.init(failed)
+            runCurrent()
+            assertNull(observed.last())
+            finishRead.complete(Unit)
+            runCurrent()
+            assertNull(observed.last())
+
+            engine.init(replacement)
+            runCurrent()
+            assertEquals(replacement, observed.last())
+        } finally {
+            engine.release()
+        }
+    }
 
     @Test fun stopWhileLoadingPreventsLaterExecution() = runTest {
         val repository = mock<IDumbRepository>()
