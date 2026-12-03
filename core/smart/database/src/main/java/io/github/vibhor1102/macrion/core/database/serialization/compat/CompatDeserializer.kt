@@ -85,8 +85,8 @@ internal open class CompatDeserializer : Deserializer, CompatActionDeserializer,
 
     open fun deserializeCounters(jsonCounters: JsonArray): List<CountersEntity> =
         jsonCounters.mapNotNull { jsonCounter ->
-            val name = jsonCounter.jsonObject.getString("name")
-            if (name.isNullOrEmpty()) return@mapNotNull null
+            // Import name normalization assigns a usable name to explicitly empty legacy counters.
+            val name = jsonCounter.jsonObject.getString("name") ?: return@mapNotNull null
 
             CountersEntity(
                 name = name,

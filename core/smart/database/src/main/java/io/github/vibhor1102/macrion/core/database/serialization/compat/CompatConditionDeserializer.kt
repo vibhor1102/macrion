@@ -98,7 +98,7 @@ internal interface CompatConditionDeserializer {
         val counterOperationValueType = jsonCondition.getEnum<CounterOperationValueType>("numberCounterOperationValueType")
             ?: CounterOperationValueType.NUMBER
         val counterOperationValue = jsonCondition.getDouble("numberCounterValue") ?: 0.0
-        val counterOperationCounterName = jsonCondition.getString("numberCounterOperationCounterName") ?: ""
+        val counterOperationCounterName = jsonCondition.getString("numberCounterOperationCounterName")
 
         return ConditionEntity(
             id = id,
@@ -175,7 +175,7 @@ internal interface CompatConditionDeserializer {
 
         val counterOperationValueType = jsonCondition.getEnum<CounterOperationValueType>("counterOperationValueType")
             ?: CounterOperationValueType.NUMBER
-        val counterOperationCounterName = jsonCondition.getString("counterOperationCounterName") ?: ""
+        val counterOperationCounterName = jsonCondition.getString("counterOperationCounterName")
 
         return ConditionEntity(
             id = id,

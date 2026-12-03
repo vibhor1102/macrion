@@ -242,7 +242,7 @@ internal interface CompatActionDeserializer {
 
         val counterOperationValueType = jsonChangeCounter.getEnum<CounterOperationValueType>("counterOperationValueType")
             ?: CounterOperationValueType.NUMBER
-        val counterOperationCounterName = jsonChangeCounter.getString("counterOperationCounterName") ?: ""
+        val counterOperationCounterName = jsonChangeCounter.getString("counterOperationCounterName")
 
         return ActionEntity(
             id = id,

@@ -161,6 +161,30 @@ class BackupImportAnalyzerTests {
         assertNull(analyze(counterSource).json)
     }
 
+    @Test fun emptyLegacyCounterNamesAreNormalizedWithoutCreatingMissingReferences() {
+        val action = ActionEntity(
+            1, 10, name = "Change legacy counter", type = ActionType.CHANGE_COUNTER,
+            counterName = "", counterOperation = ChangeCounterOperationType.ADD,
+            counterOperationValueType = CounterOperationValueType.COUNTER,
+            counterOperationCounterName = "",
+        )
+        val missingOperand = action.copy(id = 2, name = "Missing counter operand", counterOperationCounterName = null)
+        val actions = listOf(action, missingOperand).map { Json.encodeToJsonElement(CompleteActionEntity(it)).jsonObject }
+        val original = smart(listOf(event(10, actions)))
+        val counters = listOf(CountersEntity("Counter", 42, 2.0), CountersEntity("", 42, 7.0))
+        val body = JsonObject(original.obj("scenario") + ("counters" to Json.encodeToJsonElement(counters)))
+        val source = JsonObject(original + mapOf("version" to JsonPrimitive(21), "scenario" to body))
+
+        val result = analyze(source)
+
+        val restored = Json.decodeFromJsonElement<ScenarioBackup>(checkNotNull(result.json)).scenario
+        assertEquals(mapOf("Counter" to 2.0, "Counter (2)" to 7.0), restored.counters.associate { it.name to it.startingValue })
+        val retained = restored.events.single().actions.single().action
+        assertEquals("Counter (2)", retained.counterName)
+        assertEquals("Counter (2)", retained.counterOperationCounterName)
+        assertEquals(listOf("Missing counter operand"), result.issues.map { it.item })
+    }
+
     @Test fun knownNativeCurvesAndTenStrokeGroupsArePreserved() {
         val path = io.github.vibhor1102.macrion.core.base.gesture.SwipePath(listOf(
             io.github.vibhor1102.macrion.core.base.gesture.SwipeNode(io.github.vibhor1102.macrion.core.base.gesture.SwipePoint(10f, 20f), controlOut = io.github.vibhor1102.macrion.core.base.gesture.SwipePoint(20f, 20f)),

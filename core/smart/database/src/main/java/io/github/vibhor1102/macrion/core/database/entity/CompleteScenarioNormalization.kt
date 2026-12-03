@@ -7,7 +7,7 @@ private val counterReferenceRegex = Regex("\\{([^}]+)\\}")
 fun CompleteScenario.normalizeUserEnteredNames(): CompleteScenario {
     val usedCounterNames = mutableSetOf<String>()
     val counterRenames = counters
-        .sortedWith(compareBy<CountersEntity> { it.name != it.name.trim() }.thenBy { it.name })
+        .sortedWith(compareBy<CountersEntity> { it.name.isBlank() || it.name != it.name.trim() }.thenBy { it.name })
         .associate { counter ->
             val base = counter.name.trim().ifEmpty { "Counter" }
             var normalized = base
