@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -28,6 +29,7 @@ import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape
 import io.github.vibhor1102.macrion.feature.smart.config.R
 import io.github.vibhor1102.macrion.feature.smart.config.di.ScenarioConfigViewModelsEntryPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -35,18 +37,30 @@ class ScenarioSwitchDialog(private val onScenarioSelected: suspend (Scenario) ->
     OverlayDialog(R.style.ScenarioConfigTheme) {
     private val viewModel: ScenarioSwitchViewModel by viewModels(
         entryPoint = ScenarioConfigViewModelsEntryPoint::class.java, creator = { scenarioSwitchViewModel() })
-    private var isSwitching by mutableStateOf(false)
+    private class SwitchAttempt(val scenarioId: Identifier)
+
+    private var activeAttempt by mutableStateOf<SwitchAttempt?>(null)
+    private val isSwitching: Boolean get() = activeAttempt != null
     private var isShowingSwitchProgress by mutableStateOf(false)
-    private var failedScenario by mutableStateOf<Scenario?>(null)
     private var confirmedScenario by mutableStateOf<Scenario?>(null)
     private val snackbar = SnackbarHostState()
+    private var errorJob: Job? = null
 
     override fun onCreateView(): ViewGroup = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent { MacrionTheme { this@ScenarioSwitchDialog.Content() } }
     }
-override fun back() { if (!isSwitching) super.back() }
-    override fun onStop() { isSwitching = false; isShowingSwitchProgress = false; failedScenario = null; confirmedScenario = null; super.onStop() }
+    override fun back() {
+        if (!isSwitching) super.back()
+    }
+
+    override fun onStop() {
+        clearError()
+        activeAttempt = null
+        isShowingSwitchProgress = false
+        confirmedScenario = null
+        super.onStop()
+    }
 
     @Composable private fun Content() {
         val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -88,69 +102,94 @@ override fun back() { if (!isSwitching) super.back() }
 
     @Composable private fun ScenarioCard(scenario: Scenario, isCurrent: Boolean, enabled: Boolean) {
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clickable(enabled = enabled) { onScenarioClicked(scenario) }, shape = RoundedCornerShape(10.dp),
+            .clickable(enabled = enabled) { selectScenario(scenario.id) }, shape = RoundedCornerShape(10.dp),
             colors = CardDefaults.cardColors(containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_smart), null, Modifier.size(28.dp))
                 Text(scenario.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 when {
-                    isShowingSwitchProgress && failedScenario?.id == scenario.id -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                    isShowingSwitchProgress && activeAttempt?.scenarioId == scenario.id -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
                     confirmedScenario?.id == scenario.id -> Icon(painterResource(R.drawable.ic_confirm), null, Modifier.size(28.dp))
                 }
             }
         }
     }
 
-    private fun onScenarioClicked(scenario: Scenario) {
+    private fun selectScenario(id: Identifier) {
+        if (isSwitching) return
+        clearError()
+
         val state = viewModel.uiState.value
+        val scenario = state.scenarios.firstOrNull { it.id == id }
         when {
-            isSwitching -> return
             !state.isPaused || state.currentScenario == null -> showError(R.string.scenario_switcher_error_paused)
-            state.scenarios.none { it.id == scenario.id } -> showError(R.string.scenario_switcher_error_unavailable)
-            state.currentScenario.id == scenario.id -> super@ScenarioSwitchDialog.back()
+            scenario == null -> showError(R.string.scenario_switcher_error_unavailable)
+            state.currentScenario.id == id -> super.back()
             else -> startSwitch(scenario)
         }
     }
+
     private fun startSwitch(scenario: Scenario) {
-        isSwitching = true; isShowingSwitchProgress = false; failedScenario = scenario
+        val attempt = SwitchAttempt(scenario.id)
+        activeAttempt = attempt
         lifecycleScope.launch {
             val progressJob = launch {
                 delay(SWITCH_PROGRESS_DELAY_MS)
-                if (isSwitching) isShowingSwitchProgress = true
+                if (activeAttempt === attempt) isShowingSwitchProgress = true
             }
-            try {
+            val errorMessage = try {
                 when (onScenarioSelected(scenario)) {
-                    ScenarioSwitchResult.Success -> {
-                        progressJob.cancel()
-                        isShowingSwitchProgress = false
-                        failedScenario = null
-                        confirmedScenario = scenario
-                        delay(SWITCH_CONFIRMATION_DURATION_MS)
-                        super@ScenarioSwitchDialog.back()
-                    }
-                    ScenarioSwitchResult.ServiceUnavailable -> showError(R.string.scenario_switcher_error_service)
-                    ScenarioSwitchResult.InvalidProcessingState -> showError(R.string.scenario_switcher_error_paused)
-                    ScenarioSwitchResult.ProjectionUnavailable -> showError(R.string.scenario_switcher_error_projection)
-                    ScenarioSwitchResult.CurrentScenario -> showError(R.string.scenario_switcher_error_current)
-                    ScenarioSwitchResult.ScenarioUnavailable -> showError(R.string.scenario_switcher_error_unavailable)
-                    ScenarioSwitchResult.PersistenceFailure -> showError(R.string.scenario_switcher_error_persistence)
+                    ScenarioSwitchResult.Success -> null
+                    ScenarioSwitchResult.ServiceUnavailable -> R.string.scenario_switcher_error_service
+                    ScenarioSwitchResult.InvalidProcessingState -> R.string.scenario_switcher_error_paused
+                    ScenarioSwitchResult.ProjectionUnavailable -> R.string.scenario_switcher_error_projection
+                    ScenarioSwitchResult.CurrentScenario -> R.string.scenario_switcher_error_current
+                    ScenarioSwitchResult.ScenarioUnavailable -> R.string.scenario_switcher_error_unavailable
+                    ScenarioSwitchResult.PersistenceFailure -> R.string.scenario_switcher_error_persistence
                 }
-            } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { showError(R.string.scenario_switcher_error_unknown) }
-            finally {
+            } catch (cancelled: CancellationException) {
+                if (activeAttempt === attempt) {
+                    isShowingSwitchProgress = false
+                    activeAttempt = null
+                }
+                throw cancelled
+            } catch (_: Exception) {
+                R.string.scenario_switcher_error_unknown
+            } finally {
                 progressJob.cancel()
-                isShowingSwitchProgress = false
+                if (activeAttempt === attempt) isShowingSwitchProgress = false
             }
+
+            if (activeAttempt !== attempt) return@launch
+            if (errorMessage != null) {
+                activeAttempt = null
+                showError(errorMessage, retryId = scenario.id)
+                return@launch
+            }
+
+            confirmedScenario = scenario
+            delay(SWITCH_CONFIRMATION_DURATION_MS)
+            if (activeAttempt === attempt) super@ScenarioSwitchDialog.back()
         }
     }
-    private fun showError(message: Int) {
-        isSwitching = false; isShowingSwitchProgress = false
-        val retry = failedScenario?.let { failed -> viewModel.uiState.value.scenarios.firstOrNull { it.id == failed.id } }
-        lifecycleScope.launch {
-            val result = snackbar.showSnackbar(context.getString(message),
-                actionLabel = retry?.let { context.getString(R.string.scenario_switcher_retry) })
-            if (result == SnackbarResult.ActionPerformed && retry != null) startSwitch(retry)
+
+    private fun clearError() {
+        errorJob?.cancel()
+        errorJob = null
+    }
+
+    private fun showError(message: Int, retryId: Identifier? = null) {
+        val canRetry = retryId != null && viewModel.uiState.value.scenarios.any { it.id == retryId }
+        errorJob = lifecycleScope.launch {
+            val result = snackbar.showSnackbar(
+                message = context.getString(message),
+                actionLabel = if (canRetry) context.getString(R.string.scenario_switcher_retry) else null,
+            )
+            if (result == SnackbarResult.ActionPerformed && retryId != null) {
+                errorJob = null
+                selectScenario(retryId)
+            }
         }
     }
 }

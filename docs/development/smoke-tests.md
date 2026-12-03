@@ -33,6 +33,8 @@ Import that ZIP through Macrion’s Android file picker and confirm all three sc
 
 Use these only when they help diagnose a failure in the main paths or fit a later pass.
 
+- If the Smart switcher is enabled and a switch fails, leave the error visible and choose a different scenario. Verify the old Retry disappears and the newly selected scenario opens once.
+
 - If checking Smart Intent editing, open the app picker in the activity field and the picker in the Component name field. Confirm each retains its title, lists launcher apps, and fills the corresponding field for the selected app. Discard the draft.
 
 - In a disposable Smart scenario, edit an image event with a saved condition and add a second image condition. Use the event editor’s Try button before saving. On the screen where the pictures were captured, confirm both condition results appear and the event can run its inert Wait action. Exit Try and discard the changes.
