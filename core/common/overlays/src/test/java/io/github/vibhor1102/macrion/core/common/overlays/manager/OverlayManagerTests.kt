@@ -156,6 +156,25 @@ class OverlayManagerTests {
         Assert.assertTrue(overlayManager.isEmpty())
     }
 
+    @Test fun closingTheStackDismissesHiddenDialogsWaitingForRotation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val parent = DialogTestOverlay()
+        val child = DialogTestOverlay(recreateOnRotation = true)
+        overlayManager.navigateTo(context, parent)
+        overlayManager.navigateTo(context, child, hideCurrent = true)
+        overlayManager.hideAll()
+        child.changeOrientation()
+        Assert.assertEquals(Lifecycle.State.CREATED, child.lifecycle.currentState)
+
+        overlayManager.closeAll(context)
+
+        Assert.assertEquals(1, child.creationCount)
+        Assert.assertEquals(Lifecycle.State.DESTROYED, child.lifecycle.currentState)
+        Assert.assertEquals(Lifecycle.State.DESTROYED, parent.lifecycle.currentState)
+        Assert.assertTrue(overlayManager.isEmpty())
+        Assert.assertTrue(overlayManager.navigateToRoot(context, DialogTestOverlay()))
+    }
+
     private class DialogTestOverlay(recreateOnRotation: Boolean = false) :
         BaseOverlay(recreateOnRotation = recreateOnRotation) {
         private lateinit var dialog: Dialog

@@ -119,8 +119,9 @@ abstract class BaseOverlay internal constructor(
      */
     private var onDestroyListener: (() -> Unit)? = null
 
-    /** True if the overlay should be recreated on next [start] call, false if not. */
-    private var shouldBeRecreated: Boolean = false
+    private enum class RotationState { Current, WaitingForShow, Rebuilding }
+
+    private var rotationState = RotationState.Current
 
     override fun show() {
         resume()
@@ -164,7 +165,6 @@ abstract class BaseOverlay internal constructor(
         dismissListener: ((Context, Overlay) -> Unit)?,
         restoredState: Bundle?,
     ) {
-        if (lifecycleRegistry.currentState == State.DESTROYED) lifecycleRegistry.currentState = State.INITIALIZED
         if (lifecycleRegistry.currentState != State.INITIALIZED) return
 
         val operationStarted = SlowUiOperation.begin()
@@ -205,7 +205,7 @@ abstract class BaseOverlay internal constructor(
         try {
             // During the orientation change, this overlay was hidden (in CREATED state). As it was not displayed, the
             // recreation of the overlay was delayed to its next start request.
-            if (shouldBeRecreated) {
+            if (rotationState == RotationState.WaitingForShow) {
                 recreate()
                 if (lifecycleRegistry.currentState != State.CREATED) return
             }
@@ -279,7 +279,8 @@ abstract class BaseOverlay internal constructor(
         CrashDiagnostics.record(CrashDiagnostics.Event.OVERLAY_DESTROYED, javaClass.name, lifecycleRegistry.currentState.ordinal)
         onDestroy()
 
-        if (!shouldBeRecreated) {
+        if (rotationState != RotationState.Rebuilding) {
+            rotationState = RotationState.Current
             onDestroyListener?.invoke()
             onDestroyListener = null
 
@@ -321,8 +322,12 @@ abstract class BaseOverlay internal constructor(
 
         // Save before destroying the view and unregistering Compose's state providers.
         val restoredState = Bundle().also(savedStateController::performSave)
-        destroy()
-        shouldBeRecreated = false
+        rotationState = RotationState.Rebuilding
+        try {
+            destroy()
+        } finally {
+            rotationState = RotationState.Current
+        }
 
         lifecycleRegistry = LifecycleRegistry(this)
         savedStateController = SavedStateRegistryController.create(this)
@@ -357,13 +362,13 @@ abstract class BaseOverlay internal constructor(
 
             if (!recreateOnRotation) return
 
-            shouldBeRecreated = true
             val preRotationLifecycleState = lifecycleRegistry.currentState
             if (preRotationLifecycleState.isAtLeast(State.STARTED)) {
                 recreate()
                 start()
                 if (preRotationLifecycleState == State.RESUMED) resume()
-            } else {
+            } else if (preRotationLifecycleState == State.CREATED) {
+                rotationState = RotationState.WaitingForShow
                 Log.d(TAG, "not visible, delay recreation of overlay ${hashCode()}")
             }
         } finally {
@@ -384,7 +389,7 @@ abstract class BaseOverlay internal constructor(
             append(contentPrefix)
                 .append("lifecycle=${lifecycleRegistry.currentState}; ")
                 .append("recreateOnRotation=$recreateOnRotation; ")
-                .append("shouldBeRecreated=$shouldBeRecreated; ")
+                .append("rotationState=$rotationState; ")
                 .println()
         }
     }

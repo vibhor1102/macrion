@@ -300,6 +300,18 @@ class BaseOverlayTests {
     }
 
     @Test
+    fun dismissedOverlayCannotBeCreatedAgain() {
+        overlay.create(mockContext, dismissListener::onDismissed)
+        overlay.destroy()
+        clearInvocations(overlayControllerImpl)
+
+        overlay.create(mockContext)
+
+        assertEquals(Lifecycle.State.DESTROYED, overlay.lifecycle.currentState)
+        verify(overlayControllerImpl, never()).onCreate()
+    }
+
+    @Test
     fun dismissNotCreated() {
         overlay.destroy()
 
