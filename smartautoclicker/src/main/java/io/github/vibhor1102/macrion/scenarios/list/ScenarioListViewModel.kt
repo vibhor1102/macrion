@@ -20,15 +20,14 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
+import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioBackupSelection
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupRequest
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
 import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
@@ -166,7 +165,7 @@ class ScenarioListViewModel @Inject constructor(
                     oldSelection.copy(
                         smartSelection = oldSelection.smartSelection
                             .toMutableSet()
-                            .toggleExpandedSelection(item.getScenarioId())
+                            .toggleExpandedSelection(item.scenarioId)
                     )
                 }
 
@@ -174,7 +173,7 @@ class ScenarioListViewModel @Inject constructor(
                     oldSelection.copy(
                         dumbSelection = oldSelection.dumbSelection
                             .toMutableSet()
-                            .toggleExpandedSelection(item.getScenarioId())
+                            .toggleExpandedSelection(item.scenarioId)
                     )
                 }
             }
@@ -190,10 +189,9 @@ class ScenarioListViewModel @Inject constructor(
      */
     fun deleteScenario(item: ScenarioListUiState.Item.ScenarioItem) {
         viewModelScope.launch(Dispatchers.IO) {
-            when (val scenario = item.scenario) {
-                is DumbScenario -> dumbRepository.deleteDumbScenario(scenario.id)
-                is Scenario -> smartRepository.deleteScenario(scenario.id)
-            }
+            val id = Identifier(databaseId = item.scenarioId)
+            if (item.isSmart) smartRepository.deleteScenario(id)
+            else dumbRepository.deleteDumbScenario(id)
         }
     }
 
@@ -222,11 +220,11 @@ class ScenarioListViewModel @Inject constructor(
             is ScenarioListUiState.Item.SortItem -> item
             is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> item.copy(
                 showExportCheckbox = true,
-                checkedForExport = backupSelection.dumbSelection.contains(item.scenario.id.databaseId)
+                checkedForExport = backupSelection.dumbSelection.contains(item.scenarioId)
             )
             is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> item.copy(
                 showExportCheckbox = true,
-                checkedForExport = backupSelection.smartSelection.contains(item.scenario.id.databaseId)
+                checkedForExport = backupSelection.smartSelection.contains(item.scenarioId)
             )
             else -> null
         }
@@ -237,9 +235,9 @@ class ScenarioListViewModel @Inject constructor(
     ) : List<ScenarioListUiState.Item> = map { item ->
         when (item) {
             is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb ->
-                item.copy(expanded = expanded.dumbSelection.contains(item.getScenarioId()))
+                item.copy(expanded = expanded.dumbSelection.contains(item.scenarioId))
             is ScenarioListUiState.Item.ScenarioItem.Valid.Smart ->
-                item.copy(expanded = expanded.smartSelection.contains(item.getScenarioId()))
+                item.copy(expanded = expanded.smartSelection.contains(item.scenarioId))
             else -> item
         }
     }

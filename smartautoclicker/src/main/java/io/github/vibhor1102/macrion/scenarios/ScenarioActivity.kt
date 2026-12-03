@@ -48,7 +48,6 @@ import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.core.display.recorder.MediaProjectionRequest
 import io.github.vibhor1102.macrion.core.display.recorder.ProjectionTargetResolution
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.ui.errors.createNoMediaProjectionDialog
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioLaunchRequest
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioStartResult
@@ -249,10 +248,8 @@ class ScenarioActivity : ComponentActivity() {
                 }
             ScenarioLaunchRequest.Step.Ready -> {
                 if (!scenarioViewModel.consumeLaunch(request)) return
-                when (val scenario = request.item.scenario) {
-                    is DumbScenario -> launchDumbScenario(scenario.id.databaseId)
-                    is Scenario -> requestSmartProjection(scenario.id.databaseId)
-                }
+                if (request.item.isSmart) requestSmartProjection(request.item.scenarioId)
+                else launchDumbScenario(request.item.scenarioId)
             }
         }
     }

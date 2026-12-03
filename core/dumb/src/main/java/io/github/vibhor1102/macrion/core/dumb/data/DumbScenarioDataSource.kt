@@ -31,6 +31,7 @@ import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActi
 import io.github.vibhor1102.macrion.core.dumb.data.database.toScenarioRecord
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.model.toDomain
 import io.github.vibhor1102.macrion.core.dumb.domain.model.toEntity
 import io.github.vibhor1102.macrion.core.dumb.domain.model.toSplitItemEntity
@@ -48,8 +49,8 @@ class DumbScenarioDataSource @Inject constructor(
 
     private val dumbScenarioDao: DumbScenarioDao = database.dumbScenarioDao()
 
-    val getAllDumbScenarios: Flow<List<DumbScenario>> =
-        dumbScenarioDao.getScenariosWithActionsFlow()
+    val scenarioOverviews: Flow<List<DumbScenarioOverview>> =
+        dumbScenarioDao.observeScenarioOverviews()
             .mapList { it.toDomain() }
 
     suspend fun getDumbScenario(dbId: Long): DumbScenario? =

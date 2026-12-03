@@ -23,7 +23,7 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenarioOverview
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortSettings
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
@@ -45,7 +45,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilteredScenarioListUseCaseTest {
 
-    private val dumbScenariosFlow = MutableStateFlow<List<DumbScenario>>(emptyList())
+    private val dumbScenariosFlow = MutableStateFlow<List<DumbScenarioOverview>>(emptyList())
     private val smartScenariosFlow = MutableStateFlow<List<ScenarioOverview>>(emptyList())
     private val sortSettingsFlow = MutableStateFlow(DEFAULT_SORT_SETTINGS)
     private val filterUiEnabledFlow = MutableStateFlow(false)
@@ -60,7 +60,7 @@ class FilteredScenarioListUseCaseTest {
 
     @Before
     fun setUp() {
-        every { mockDumbRepository.dumbScenarios } returns dumbScenariosFlow
+        every { mockDumbRepository.scenarioOverviews } returns dumbScenariosFlow
         every { mockSmartRepository.scenarioOverviews } returns smartScenariosFlow
         every { mockSettingsRepository.scenarioSortSettings } returns sortSettingsFlow
         every { mockSettingsRepository.isFilterScenarioUiEnabledFlow } returns filterUiEnabledFlow
@@ -95,6 +95,18 @@ class FilteredScenarioListUseCaseTest {
 
         assertEquals(2, result.size)
         assertTrue(result.none { it is ScenarioListUiState.Item.SortItem })
+    }
+
+    @Test
+    fun `multi-touch only Simple scenarios remain available from the list`() = runTest {
+        dumbScenariosFlow.value = listOf(dumbScenario(id = 9, name = "Multi-touch").copy(actionCount = 1))
+
+        val item = useCase(searchQueryFlow).first().single() as ScenarioListUiState.Item.ScenarioItem.Valid.Dumb
+
+        assertEquals(9L, item.scenarioId)
+        assertEquals(0, item.clickCount)
+        assertEquals(0, item.swipeCount)
+        assertEquals(0, item.pauseCount)
     }
 
     // endregion
@@ -155,7 +167,7 @@ class FilteredScenarioListUseCaseTest {
 
         val scenarios = scenarioItems(useCase(searchQueryFlow).first())
 
-        assertTrue(scenarios.all { it.scenario is DumbScenario })
+        assertTrue(scenarios.all { !it.isSmart })
     }
 
     @Test
@@ -167,7 +179,7 @@ class FilteredScenarioListUseCaseTest {
 
         val scenarios = scenarioItems(useCase(searchQueryFlow).first())
 
-        assertTrue(scenarios.all { it.scenario is Scenario })
+        assertTrue(scenarios.all { it.isSmart })
     }
 
     @Test
@@ -385,12 +397,12 @@ class FilteredScenarioListUseCaseTest {
         name: String,
         lastStart: Long = 0L,
         startCount: Long = 0L,
-    ): DumbScenario = mockk(relaxed = true) {
-        every { this@mockk.id } returns Identifier(databaseId = id)
-        every { this@mockk.name } returns name
-        every { dumbActions } returns emptyList()
-        every { stats } returns ScenarioStats(lastStartTimestampMs = lastStart, startCount = startCount)
-    }
+    ) = DumbScenarioOverview(
+        id = Identifier(databaseId = id), name = name, repeatCount = 1, isRepeatInfinite = false,
+        maxDurationMin = 1, isDurationInfinite = true,
+        stats = ScenarioStats(lastStartTimestampMs = lastStart, startCount = startCount),
+        actionCount = 0, clickCount = 0, swipeCount = 0, pauseCount = 0,
+    )
 
     // endregion
 

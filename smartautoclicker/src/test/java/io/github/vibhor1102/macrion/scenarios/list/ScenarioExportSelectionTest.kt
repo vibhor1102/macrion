@@ -2,11 +2,7 @@
 package io.github.vibhor1102.macrion.scenarios.list
 
 import androidx.lifecycle.ViewModelStore
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupRequest
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.mockk.every
@@ -30,18 +26,14 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScenarioExportSelectionTest {
-    private val id = Identifier(databaseId = 4)
+    private val id = 4L
     private val smart = ScenarioListUiState.Item.ScenarioItem.Valid.Smart(
-        scenario = Scenario(id, "Smart", detectionQuality = 600, eventCount = 1),
+        scenarioId = id, displayName = "Smart",
         lastStartTimestamp = 0, startCount = 0, eventsItems = emptyList(),
         triggerEventCount = 1, detectionQuality = 600,
     )
     private val simple = ScenarioListUiState.Item.ScenarioItem.Valid.Dumb(
-        scenario = DumbScenario(
-            id, "Simple", listOf(DumbAction.DumbPause(Identifier(databaseId = 1), id, "Wait", pauseDurationMs = 100L)),
-            repeatCount = 1, isRepeatInfinite = false, maxDurationMin = 1,
-            isDurationInfinite = true, randomize = false,
-        ),
+        scenarioId = id, displayName = "Simple",
         lastStartTimestamp = 0, startCount = 0, clickCount = 0, swipeCount = 0, pauseCount = 1,
         repeatText = "", maxDurationText = "",
     )
@@ -59,7 +51,7 @@ class ScenarioExportSelectionTest {
             assertEquals(BackupRequest.Export(listOf(4), emptyList()), model.createExportRequest())
 
             items.value = listOf(ScenarioListUiState.Item.ScenarioItem.Empty.Dumb(
-                simple.scenario.copy(dumbActions = emptyList()), lastStartTimestamp = 0, startCount = 0,
+                simple.scenarioId, simple.displayName, lastStartTimestamp = 0, startCount = 0,
             ))
             runCurrent()
             model.toggleScenarioSelectionForBackup(simple)

@@ -55,7 +55,7 @@ class DumbScenarioTransactionsTests {
 
         expectActionInsertFailure { dataSource.addDumbScenario(newScenario()) }
 
-        assertTrue(dataSource.getAllDumbScenarios.first().isEmpty())
+        assertTrue(dataSource.scenarioOverviews.first().isEmpty())
     }
 
     @Test
@@ -69,13 +69,13 @@ class DumbScenarioTransactionsTests {
         }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
-        assertTrue(dataSource.getAllDumbScenarios.first().isEmpty())
+        assertTrue(dataSource.scenarioOverviews.first().isEmpty())
     }
 
     @Test
     fun editRollsBackScenarioFieldsWhenActionInsertFails() = runTest {
         dataSource.addDumbScenario(newScenario())
-        val saved = dataSource.getAllDumbScenarios.first().single()
+        val saved = savedScenarios().single()
         rejectActionInserts()
 
         expectActionInsertFailure {
@@ -88,7 +88,7 @@ class DumbScenarioTransactionsTests {
     @Test
     fun savingADraftAfterDeletionReportsFailureEvenWhenItHasNoActions() = runTest {
         dataSource.addDumbScenario(newScenario())
-        val draft = dataSource.getAllDumbScenarios.first().single()
+        val draft = savedScenarios().single()
         dataSource.deleteDumbScenario(draft.id.databaseId)
 
         val failure = runCatching {
@@ -96,14 +96,14 @@ class DumbScenarioTransactionsTests {
         }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
-        assertTrue(dataSource.getAllDumbScenarios.first().isEmpty())
+        assertTrue(dataSource.scenarioOverviews.first().isEmpty())
     }
 
     @Test
     fun aStaleActionCannotReplaceTheCurrentSavedActions() = runTest {
         val original = newScenario()
         dataSource.addDumbScenario(original)
-        val draft = dataSource.getAllDumbScenarios.first().single()
+        val draft = savedScenarios().single()
         val replacement = splitGroup(draft.id, 10L, "New group")
         dataSource.updateDumbScenario(draft.copy(name = "Current", dumbActions = listOf(replacement)))
         val current = checkNotNull(dataSource.getDumbScenario(draft.id.databaseId))
@@ -119,18 +119,18 @@ class DumbScenarioTransactionsTests {
     @Test
     fun copyRollsBackNewScenarioWhenActionInsertFails() = runTest {
         dataSource.addDumbScenario(newScenario())
-        val original = dataSource.getAllDumbScenarios.first().single()
+        val original = savedScenarios().single()
         rejectActionInserts()
 
         assertNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
-        assertEquals(listOf(original), dataSource.getAllDumbScenarios.first())
+        assertEquals(listOf(original), savedScenarios())
     }
 
     @Test
     fun anIgnoredStrokeInsertRollsBackTheWholeCopy() = runTest {
         val scenario = newScenario()
         dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(splitGroup(scenario.id, 10L, "Multi-touch"))))
-        val original = dataSource.getAllDumbScenarios.first().single()
+        val original = savedScenarios().single()
         database.openHelper.writableDatabase.execSQL(
             """
             CREATE TRIGGER ignore_stroke_insert BEFORE INSERT ON dumb_split_action_item_table
@@ -139,14 +139,14 @@ class DumbScenarioTransactionsTests {
         )
 
         assertNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
-        assertEquals(listOf(original), dataSource.getAllDumbScenarios.first())
+        assertEquals(listOf(original), savedScenarios())
     }
 
     @Test
     fun copiedStrokeRowsBelongToTheNewScenario() = runTest {
         val scenario = newScenario()
         dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(splitGroup(scenario.id, 10L, "Multi-touch"))))
-        val original = dataSource.getAllDumbScenarios.first().single()
+        val original = savedScenarios().single()
         val copyId = checkNotNull(dataSource.addDumbScenarioCopy(original.id.databaseId, "Copy"))
         dataSource.deleteDumbScenario(original.id.databaseId)
 
@@ -163,7 +163,7 @@ class DumbScenarioTransactionsTests {
         val scenario = newScenario()
         val group = splitGroup(scenario.id, 10L, "Multi-touch").copy(priority = 1)
         dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(group) + scenario.dumbActions))
-        val saved = dataSource.getAllDumbScenarios.first().single()
+        val saved = savedScenarios().single()
         dataSource.markAsUsed(saved.id.databaseId)
 
         val snapshot = checkNotNull(
@@ -186,7 +186,7 @@ class DumbScenarioTransactionsTests {
         val first = splitGroup(original.id, 10L, "First").copy(priority = 1)
         val second = splitGroup(original.id, 20L, "Second").copy(priority = 2)
         dataSource.addDumbScenario(original.copy(dumbActions = original.dumbActions + listOf(first, second)))
-        val saved = dataSource.getAllDumbScenarios.first().single()
+        val saved = savedScenarios().single()
         val snapshot = checkNotNull(
             database.dumbScenarioDao().getScenarioWithActions(saved.id.databaseId),
         ).toSnapshot()
@@ -208,7 +208,7 @@ class DumbScenarioTransactionsTests {
     @Test
     fun scenarioNameCanBeReadAfterRenameAndDeletion() = runTest {
         dataSource.addDumbScenario(newScenario())
-        val saved = dataSource.getAllDumbScenarios.first().single()
+        val saved = savedScenarios().single()
         val observedName = dataSource.observeScenarioName(saved.id.databaseId)
 
         assertEquals(saved.name, observedName.first())
@@ -223,7 +223,7 @@ class DumbScenarioTransactionsTests {
     @Test
     fun concurrentUsageUpdatesCountEveryStart() = runTest {
         dataSource.addDumbScenario(newScenario())
-        val saved = dataSource.getAllDumbScenarios.first().single()
+        val saved = savedScenarios().single()
 
         List(12) { async { dataSource.markAsUsed(saved.id.databaseId) } }.awaitAll()
 
@@ -237,7 +237,7 @@ class DumbScenarioTransactionsTests {
         val second = splitGroup(scenario.id, 20L, "Second")
         dataSource.addDumbScenario(scenario.copy(dumbActions = listOf(first, second)))
 
-        val saved = dataSource.getAllDumbScenarios.first().single()
+        val saved = savedScenarios().single()
         val groups = saved.dumbActions.filterIsInstance<DumbAction.DumbSplitAction>().associateBy { it.name }
         assertEquals(
             mapOf("First" to listOf("First tap 1", "First tap 2"), "Second" to listOf("Second tap 1", "Second tap 2")),
@@ -263,7 +263,7 @@ class DumbScenarioTransactionsTests {
         val source = newScenario()
         dataSource.addDumbScenario(source.copy(dumbActions = listOf(splitGroup(source.id, 10L, "Multi-touch"))))
         dataSource.addDumbScenario(newScenario().copy(name = "Target scenario"))
-        val target = dataSource.getAllDumbScenarios.first().single { it.name == "Target scenario" }
+        val target = savedScenarios().single { it.name == "Target scenario" }
 
         val action = dataSource.getAllDumbActionsExcept(target.id.databaseId).first().single()
         val group = action as DumbAction.DumbSplitAction
@@ -271,6 +271,43 @@ class DumbScenarioTransactionsTests {
         assertEquals(listOf("Multi-touch tap 1", "Multi-touch tap 2"), group.subActions.map { it.name })
         assertTrue(group.isValid())
     }
+
+    @Test
+    fun overviewsKeepActionCountsSeparateFromMultiTouchStrokesAndStats() = runTest {
+        val source = newScenario()
+        val group = splitGroup(source.id, temporaryId = 3, name = "Multi-touch")
+        val click = (group.subActions.first() as DumbAction.DumbClick).copy(id = Identifier(tempId = 6))
+        dataSource.addDumbScenario(source.copy(
+            name = "Zebra",
+            dumbActions = source.dumbActions + listOf(group, click),
+            repeatCount = 3,
+            maxDurationMin = 5,
+        ))
+        dataSource.addDumbScenario(source.copy(name = "Empty", dumbActions = emptyList()))
+
+        val initial = dataSource.scenarioOverviews.first()
+        assertEquals(listOf("Empty", "Zebra"), initial.map { it.name })
+        val empty = initial.first()
+        assertEquals(0, empty.actionCount)
+        assertEquals(0, empty.pauseCount)
+        val overview = initial.last()
+        assertEquals(3, overview.actionCount)
+        assertEquals(1, overview.clickCount)
+        assertEquals(0, overview.swipeCount)
+        assertEquals(1, overview.pauseCount)
+        assertEquals(3, overview.repeatCount)
+        assertEquals(5, overview.maxDurationMin)
+
+        dataSource.markAsUsed(overview.id.databaseId)
+        val used = dataSource.scenarioOverviews.first().last()
+        assertEquals(1L, used.stats.startCount)
+        assertTrue(used.stats.lastStartTimestampMs > 0)
+        assertEquals(3, used.actionCount)
+        assertEquals(2, savedScenarios().last().dumbActions.filterIsInstance<DumbAction.DumbSplitAction>().single().subActions.size)
+    }
+
+    private suspend fun savedScenarios(): List<DumbScenario> =
+        dataSource.scenarioOverviews.first().map { checkNotNull(dataSource.getDumbScenario(it.id.databaseId)) }
 
     private fun splitGroup(scenarioId: Identifier, temporaryId: Long, name: String) =
         DumbAction.DumbSplitAction(

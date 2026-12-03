@@ -34,7 +34,7 @@ internal class LocalePluginConfigurationViewModel @Inject constructor(
 
     val scenarios: StateFlow<List<LocalePluginScenarioItem>> = combine(
         smartRepository.scenarios,
-        dumbRepository.dumbScenarios,
+        dumbRepository.scenarioOverviews,
     ) { smartScenarios, dumbScenarios ->
         (smartScenarios.map { scenario ->
             LocalePluginScenarioItem(scenario.id.databaseId, scenario.name, isSmart = true)

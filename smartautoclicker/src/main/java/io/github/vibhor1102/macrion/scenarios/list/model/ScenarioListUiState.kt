@@ -19,8 +19,6 @@ package io.github.vibhor1102.macrion.scenarios.list.model
 import androidx.annotation.IntRange
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
 
 /**
@@ -107,36 +105,38 @@ data class ScenarioListUiState(
             val changeOrderChecked: Boolean,
         ): Item()
 
-        sealed class ScenarioItem(val displayName: String): Item() {
+        sealed class ScenarioItem(val isSmart: Boolean) : Item() {
 
-            abstract val scenario: Any
+            abstract val scenarioId: Long
+            abstract val displayName: String
             abstract val lastStartTimestamp: Long
             abstract val startCount: Long
 
-            sealed class Empty(displayName: String) : ScenarioItem(displayName) {
+            sealed class Empty(isSmart: Boolean) : ScenarioItem(isSmart) {
                 data class Dumb(
-                    override val scenario: DumbScenario,
+                    override val scenarioId: Long,
+                    override val displayName: String,
                     override val lastStartTimestamp: Long,
                     override val startCount: Long,
-                ) : Empty(displayName = scenario.name)
+                ) : Empty(isSmart = false)
 
                 data class Smart(
-                    override val scenario: Scenario,
+                    override val scenarioId: Long,
+                    override val displayName: String,
                     override val lastStartTimestamp: Long,
                     override val startCount: Long,
-                ) : Empty(displayName = scenario.name)
+                ) : Empty(isSmart = true)
             }
 
-            sealed class Valid(displayName: String) : ScenarioItem(displayName) {
+            sealed class Valid(isSmart: Boolean) : ScenarioItem(isSmart) {
 
                 abstract val showExportCheckbox: Boolean
                 abstract val checkedForExport: Boolean
                 abstract val expanded: Boolean
 
-                abstract fun getScenarioId(): Long
-
                 data class Dumb(
-                    override val scenario: DumbScenario,
+                    override val scenarioId: Long,
+                    override val displayName: String,
                     override val showExportCheckbox: Boolean = false,
                     override val checkedForExport: Boolean = false,
                     override val expanded: Boolean = false,
@@ -147,12 +147,11 @@ data class ScenarioListUiState(
                     val pauseCount: Int,
                     val repeatText: String,
                     val maxDurationText: String,
-                ) : Valid(displayName = scenario.name) {
-                    override fun getScenarioId(): Long = scenario.id.databaseId
-                }
+                ) : Valid(isSmart = false)
 
                 data class Smart(
-                    override val scenario: Scenario,
+                    override val scenarioId: Long,
+                    override val displayName: String,
                     override val showExportCheckbox: Boolean = false,
                     override val checkedForExport: Boolean = false,
                     override val expanded: Boolean = false,
@@ -161,9 +160,7 @@ data class ScenarioListUiState(
                     val eventsItems: List<EventItem>,
                     val triggerEventCount: Int,
                     val detectionQuality: Int,
-                ) : Valid(displayName = scenario.name) {
-
-                    override fun getScenarioId(): Long = scenario.id.databaseId
+                ) : Valid(isSmart = true) {
 
                     data class EventItem(
                         val id: Long,

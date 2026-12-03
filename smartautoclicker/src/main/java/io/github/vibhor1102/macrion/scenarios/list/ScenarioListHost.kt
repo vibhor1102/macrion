@@ -170,7 +170,7 @@ class ScenarioListHost(
             }
             is ActiveScenarioDialog.Copy -> {
                 ScenarioCopyDialog(
-                    scenarioId = currentDialog.item.getScenarioId(),
+                    scenarioId = currentDialog.item.scenarioId,
                     isSmart = currentDialog.item is ScenarioListUiState.Item.ScenarioItem.Valid.Smart,
                     viewModel = scenarioCopyViewModel,
                     onDismiss = ::dismissActiveDialog,

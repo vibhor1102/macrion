@@ -21,6 +21,7 @@ import io.github.vibhor1102.macrion.core.dumb.data.DumbScenarioDataSource
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActions
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenarioOverview
 
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -31,8 +32,8 @@ class DumbRepository @Inject constructor(
     private val dumbScenarioDataSource: DumbScenarioDataSource,
 ) : IDumbRepository {
 
-    override val dumbScenarios: Flow<List<DumbScenario>> =
-        dumbScenarioDataSource.getAllDumbScenarios
+    override val scenarioOverviews: Flow<List<DumbScenarioOverview>> =
+        dumbScenarioDataSource.scenarioOverviews
 
     override suspend fun getDumbScenario(dbId: Long): DumbScenario? =
         dumbScenarioDataSource.getDumbScenario(dbId)

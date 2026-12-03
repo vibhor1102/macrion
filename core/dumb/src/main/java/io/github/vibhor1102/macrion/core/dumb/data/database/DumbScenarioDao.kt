@@ -30,14 +30,27 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface DumbScenarioDao {
 
-    /**
-     * Get all dumb scenario and their dumb actions.
-     *
-     * @return the Flow on the list of scenarios.
-     */
+    /** Count parent actions only. Multi-touch strokes belong to the gesture, not the scenario list. */
     @Transaction
-    @Query("SELECT * FROM dumb_scenario_table ORDER BY name ASC")
-    fun getScenariosWithActionsFlow(): Flow<List<DumbScenarioRecord>>
+    @Query("""
+        SELECT scenario.*,
+               COALESCE(actions.actionCount, 0) AS actionCount,
+               COALESCE(actions.clickCount, 0) AS clickCount,
+               COALESCE(actions.swipeCount, 0) AS swipeCount,
+               COALESCE(actions.pauseCount, 0) AS pauseCount
+        FROM dumb_scenario_table AS scenario
+        LEFT JOIN (
+            SELECT dumb_scenario_id,
+                   COUNT(*) AS actionCount,
+                   SUM(type = 'CLICK') AS clickCount,
+                   SUM(type = 'SWIPE') AS swipeCount,
+                   SUM(type = 'PAUSE') AS pauseCount
+            FROM dumb_action_table
+            GROUP BY dumb_scenario_id
+        ) AS actions ON actions.dumb_scenario_id = scenario.id
+        ORDER BY scenario.name ASC
+    """)
+    fun observeScenarioOverviews(): Flow<List<DumbScenarioOverviewRow>>
 
     /**
      * Get the specified dumb scenario with its dumb actions.

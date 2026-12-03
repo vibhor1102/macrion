@@ -20,11 +20,9 @@ package io.github.vibhor1102.macrion.scenarios.list
 import android.content.Context
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.domain.IRepository
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.domain.model.scenario.ScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenarioOverview
 import io.github.vibhor1102.macrion.core.dumb.domain.model.Repeatable
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortSettings
@@ -51,7 +49,7 @@ class FilteredScenarioListUseCase @Inject constructor(
     /** Dumb & Smart scenario together. */
     private val allScenarios: Flow<List<ScenarioListUiState.Item.ScenarioItem>> =
         combine(
-            dumbRepository.dumbScenarios.map { scenarios -> scenarios.map { it.toItem(context) } },
+            dumbRepository.scenarioOverviews.map { scenarios -> scenarios.map { it.toItem(context) } },
             smartRepository.scenarioOverviews.map { scenarios -> scenarios.map { it.toItem() } },
         ) { simpleItems, smartItems -> simpleItems + smartItems }
 
@@ -88,12 +86,14 @@ class FilteredScenarioListUseCase @Inject constructor(
 
     private fun ScenarioOverview.toItem(): ScenarioListUiState.Item.ScenarioItem =
         if (scenario.eventCount == 0) ScenarioListUiState.Item.ScenarioItem.Empty.Smart(
-            scenario = scenario,
+            scenarioId = scenario.id.databaseId,
+            displayName = scenario.name,
             lastStartTimestamp = scenario.stats?.lastStartTimestampMs ?: 0,
             startCount = scenario.stats?.startCount ?: 0,
         )
         else ScenarioListUiState.Item.ScenarioItem.Valid.Smart(
-            scenario = scenario,
+            scenarioId = scenario.id.databaseId,
+            displayName = scenario.name,
             eventsItems = screenEvents.map { event ->
                 ScenarioListUiState.Item.ScenarioItem.Valid.Smart.EventItem(
                     id = event.id,
@@ -109,21 +109,23 @@ class FilteredScenarioListUseCase @Inject constructor(
             startCount = scenario.stats?.startCount ?: 0,
         )
 
-    private fun DumbScenario.toItem(context: Context): ScenarioListUiState.Item.ScenarioItem =
-        if (dumbActions.isEmpty()) ScenarioListUiState.Item.ScenarioItem.Empty.Dumb(
-            scenario = this,
-            lastStartTimestamp = stats?.lastStartTimestampMs ?: 0,
-            startCount = stats?.startCount ?: 0
+    private fun DumbScenarioOverview.toItem(context: Context): ScenarioListUiState.Item.ScenarioItem =
+        if (actionCount == 0) ScenarioListUiState.Item.ScenarioItem.Empty.Dumb(
+            scenarioId = id.databaseId,
+            displayName = name,
+            lastStartTimestamp = stats.lastStartTimestampMs,
+            startCount = stats.startCount
         )
         else ScenarioListUiState.Item.ScenarioItem.Valid.Dumb(
-            scenario = this,
-            clickCount = dumbActions.count { it is DumbAction.DumbClick },
-            swipeCount = dumbActions.count { it is DumbAction.DumbSwipe },
-            pauseCount = dumbActions.count { it is DumbAction.DumbPause },
+            scenarioId = id.databaseId,
+            displayName = name,
+            clickCount = clickCount,
+            swipeCount = swipeCount,
+            pauseCount = pauseCount,
             repeatText = getRepeatDisplayText(context),
             maxDurationText = getMaxDurationDisplayText(context),
-            lastStartTimestamp = stats?.lastStartTimestampMs ?: 0,
-            startCount = stats?.startCount ?: 0
+            lastStartTimestamp = stats.lastStartTimestampMs,
+            startCount = stats.startCount
         )
 }
 
@@ -142,7 +144,7 @@ private fun Repeatable.getRepeatDisplayText(context: Context): String =
         repeatCount,
     )
 
-private fun DumbScenario.getMaxDurationDisplayText(context: Context): String =
+private fun DumbScenarioOverview.getMaxDurationDisplayText(context: Context): String =
     if (isDurationInfinite) context.getString(R.string.item_desc_dumb_scenario_max_duration_infinite)
     else context.getString(
         R.string.item_desc_dumb_scenario_max_duration,
@@ -154,17 +156,12 @@ private fun Collection<ScenarioListUiState.Item.ScenarioItem>.sortAndFilter(
 ): Collection<ScenarioListUiState.Item.ScenarioItem> {
 
     val filteredList = filter { item ->
-        (sortConfig.showSmartScenario && item.scenario is Scenario) ||
-                (sortConfig.showDumbScenario && item.scenario is DumbScenario)
+        if (item.isSmart) sortConfig.showSmartScenario else sortConfig.showDumbScenario
     }
 
     return filteredList.sortedByScenarioSortSettings(sortConfig) { scenario ->
         ScenarioSortItem(
-            id = when (val sourceScenario = scenario.scenario) {
-                is Scenario -> sourceScenario.id.databaseId
-                is DumbScenario -> sourceScenario.id.databaseId
-                else -> error("Unsupported scenario type: ${sourceScenario::class}")
-            },
+            id = scenario.scenarioId,
             name = scenario.displayName,
             lastStartTimestamp = scenario.lastStartTimestamp,
             startCount = scenario.startCount,

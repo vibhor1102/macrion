@@ -31,9 +31,9 @@ internal data class ScenarioBackupSelection(
     fun toggle(item: ScenarioListUiState.Item, eligible: ScenarioBackupSelection): ScenarioBackupSelection =
         when (item) {
             is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb ->
-                copy(dumbSelection = dumbSelection.toggleIfEligible(item.getScenarioId(), eligible.dumbSelection))
+                copy(dumbSelection = dumbSelection.toggleIfEligible(item.scenarioId, eligible.dumbSelection))
             is ScenarioListUiState.Item.ScenarioItem.Valid.Smart ->
-                copy(smartSelection = smartSelection.toggleIfEligible(item.getScenarioId(), eligible.smartSelection))
+                copy(smartSelection = smartSelection.toggleIfEligible(item.scenarioId, eligible.smartSelection))
             else -> this
         }
 
@@ -43,8 +43,8 @@ internal data class ScenarioBackupSelection(
             val smartIds = mutableSetOf<Long>()
             items.forEach { item ->
                 when (item) {
-                    is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> dumbIds += item.getScenarioId()
-                    is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> smartIds += item.getScenarioId()
+                    is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> dumbIds += item.scenarioId
+                    is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> smartIds += item.scenarioId
                     else -> Unit
                 }
             }

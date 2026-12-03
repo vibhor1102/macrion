@@ -54,7 +54,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario as DumbScenarioModel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toEffectDescription
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.toNaturalDisplayString
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
@@ -311,7 +310,7 @@ internal fun ScenarioListItem(
         is EmptyScenario -> ScenarioCard(onClick = { onLaunch(item) }, modifier = modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    painterResource(if (item.scenario is DumbScenarioModel) R.drawable.ic_dumb else R.drawable.ic_smart),
+                    painterResource(if (item.isSmart) R.drawable.ic_smart else R.drawable.ic_dumb),
                     null,
                     Modifier.size(24.dp),
                 )

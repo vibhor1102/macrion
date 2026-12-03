@@ -176,8 +176,8 @@ private fun EmptyScenarioList(modifier: Modifier, onCreate: () -> Unit) {
 
 private fun ScenarioListUiState.Item.scenarioKey(): String = when (this) {
     is ScenarioListUiState.Item.SortItem -> "sort"
-    is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> "dumb-${getScenarioId()}"
-    is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> "smart-${getScenarioId()}"
-    is ScenarioListUiState.Item.ScenarioItem.Empty.Dumb -> "empty-dumb-${scenario.id.databaseId}"
-    is ScenarioListUiState.Item.ScenarioItem.Empty.Smart -> "empty-smart-${scenario.id.databaseId}"
+    is ScenarioListUiState.Item.ScenarioItem.Valid.Dumb -> "dumb-${scenarioId}"
+    is ScenarioListUiState.Item.ScenarioItem.Valid.Smart -> "smart-${scenarioId}"
+    is ScenarioListUiState.Item.ScenarioItem.Empty.Dumb -> "empty-dumb-${scenarioId}"
+    is ScenarioListUiState.Item.ScenarioItem.Empty.Smart -> "empty-smart-${scenarioId}"
 }

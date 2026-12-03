@@ -20,12 +20,13 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioWithActions
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
+import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenarioOverview
 
 import kotlinx.coroutines.flow.Flow
 
 interface IDumbRepository {
 
-    val dumbScenarios: Flow<List<DumbScenario>>
+    val scenarioOverviews: Flow<List<DumbScenarioOverview>>
 
     suspend fun getDumbScenario(dbId: Long): DumbScenario?
 

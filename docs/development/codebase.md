@@ -144,7 +144,7 @@ Export preparation requires every selected scenario to exist before writing the 
 
 The Simple toolbar observes the loaded scenario to validate Play. It clears readiness while the next scenario loads or if the read fails. Simple playback checks cancellation at both repeat and action boundaries. Even imported waits with zero duration can stop without depending on an Android gesture or timer to suspend. [Repeat handling](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/engine/Repeat.kt)
 
-Starting a Simple session and deleting a Simple scenario use its database ID. The engine reads the saved actions when playback starts. [Simple engine](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/engine/DumbEngine.kt)
+The scenario list and the Tasker picker read Simple scenario metadata and top-level action counts, leaving the gesture data in Room. Starting a Simple session and deleting a Simple scenario use its database ID. The engine reads the saved actions when playback starts. [Simple engine](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/engine/DumbEngine.kt)
 
 Simple and Smart playback build multi-touch actions with the same gesture builder. Each stroke's wait starts at its actual lift time after randomization and normalization. Only the portion that extends past the final lift delays the next action or Simple repetition. [Gesture builder](../../core/common/actions/src/main/java/io/github/vibhor1102/macrion/core/common/actions/gesture/GestureHelpers.kt)
 

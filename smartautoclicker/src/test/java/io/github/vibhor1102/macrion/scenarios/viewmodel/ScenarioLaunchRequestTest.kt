@@ -2,9 +2,7 @@
 package io.github.vibhor1102.macrion.scenarios.viewmodel
 
 import androidx.lifecycle.ViewModelStore
-import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityRepository
-import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioLaunchRequest.Step
 import kotlinx.coroutines.CompletableDeferred
@@ -86,7 +84,8 @@ class ScenarioLaunchRequestTest {
     }
 
     private fun scenarioItem(id: Long) = ScenarioListUiState.Item.ScenarioItem.Empty.Smart(
-        scenario = Scenario(Identifier(databaseId = id), "Scenario $id", 600),
+        scenarioId = id,
+        displayName = "Scenario $id",
         lastStartTimestamp = 0,
         startCount = 0,
     )
