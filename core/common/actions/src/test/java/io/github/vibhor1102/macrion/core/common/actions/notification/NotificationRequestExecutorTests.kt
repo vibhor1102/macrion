@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.core.common.actions.notification
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
@@ -53,6 +54,28 @@ class NotificationRequestExecutorTests {
         executor.postNotification(first.copy(actionId = 2, eventId = 2, title = "Next", groupName = "New event"))
         runCurrent()
         assertEquals(setOf("Next", "New event", "Service"), manager.titles())
+    }
+
+    @Test
+    fun eventsWithTheSameNameKeepTheirOwnNotificationGroups() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val executor = NotificationRequestExecutor(context, NotificationIds(), StandardTestDispatcher(testScheduler))
+        executor.init(context)
+        val first = ActionNotificationRequest(1, 1, "First", "", "Shared name", NotificationManager.IMPORTANCE_DEFAULT)
+        val second = first.copy(actionId = 2, eventId = 2, title = "Second")
+
+        executor.postNotification(first)
+        executor.postNotification(second)
+        runCurrent()
+
+        val groups = manager.activeNotifications.groupBy { it.notification.group }
+        assertEquals(2, groups.size)
+        groups.values.forEach { group ->
+            val summary = group.single { it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+            assertEquals("Shared name", summary.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(2, group.size)
+        }
     }
 
     private fun NotificationManager.titles(): Set<String?> =
