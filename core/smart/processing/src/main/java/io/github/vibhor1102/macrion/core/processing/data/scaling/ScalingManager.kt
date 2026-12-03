@@ -20,7 +20,6 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.util.Log
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
 import io.github.vibhor1102.macrion.core.domain.model.WHOLE_SCREEN
@@ -29,9 +28,7 @@ import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import javax.inject.Inject
 import kotlin.math.max
 
-class ScalingManager @Inject constructor(
-    private val displayConfigManager: DisplayConfigManager,
-) {
+class ScalingManager @Inject constructor() {
 
     private val conditionScalingInfo: MutableMap<Identifier, ScreenConditionScalingInfo> = mutableMapOf()
 
@@ -39,17 +36,18 @@ class ScalingManager @Inject constructor(
     private var scalingRatio: Double = 1.0
 
 
-    internal fun startScaling(quality: Double, screenEvents: List<ScreenEvent>): Point {
+    internal fun startScaling(displaySize: Point, quality: Double, screenEvents: List<ScreenEvent>): Point {
         detectionQuality = quality
-        return refreshScaling(screenEvents.flatMap { it.conditions })
+        return refreshScaling(displaySize, screenEvents.flatMap { it.conditions })
     }
 
-    internal fun refreshScaling(): Point =
-        refreshScaling(conditionScalingInfo.values.map { it.screenCondition })
+    internal fun refreshScaling(displaySize: Point): Point =
+        refreshScaling(displaySize, conditionScalingInfo.values.map { it.screenCondition })
 
     internal fun stopScaling() {
         detectionQuality = QUALITY_MAX
-        refreshScaling(emptyList())
+        scalingRatio = 1.0
+        conditionScalingInfo.clear()
     }
 
     internal fun getScreenConditionScalingInfo(imageCondition: ScreenCondition): ScreenConditionScalingInfo? =
@@ -59,8 +57,7 @@ class ScalingManager @Inject constructor(
         result.scaleUp()
 
 
-    private fun refreshScaling(screenConditions: List<ScreenCondition>): Point {
-        val displaySize = displayConfigManager.displayConfig.sizePx
+    private fun refreshScaling(displaySize: Point, screenConditions: List<ScreenCondition>): Point {
         val biggestScreenSideSize = max(displaySize.x, displaySize.y)
 
         scalingRatio =

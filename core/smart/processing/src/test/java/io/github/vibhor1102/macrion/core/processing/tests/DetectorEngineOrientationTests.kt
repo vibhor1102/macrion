@@ -19,8 +19,10 @@ package io.github.vibhor1102.macrion.core.processing.tests
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Point
 import android.os.Build
+import android.view.Surface
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 
@@ -82,6 +84,12 @@ class DetectorEngineOrientationTests {
 
     private companion object {
         private val TEST_DISPLAY_SIZE = Point(1080, 1920)
+        private val TEST_DISPLAY_CONFIG = DisplayConfig(
+            sizePx = TEST_DISPLAY_SIZE,
+            orientation = Configuration.ORIENTATION_PORTRAIT,
+            safeInsetTopPx = 0,
+            roundedCorners = emptyMap(),
+        )
         private const val ORIENTATION_DEBOUNCE_MS = 100L
     }
 
@@ -103,17 +111,10 @@ class DetectorEngineOrientationTests {
     fun setUp() {
         MockitoAnnotations.openMocks(this)
         mockDisplayRecorder.stub {
-            on { startScreenRecord(TEST_DISPLAY_SIZE) } doReturn true
+            on { startScreenRecord(TEST_DISPLAY_CONFIG) } doReturn true
             on { validateScreenCapture() } doReturn true
         }
-        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(
-            DisplayConfig(
-                sizePx = TEST_DISPLAY_SIZE,
-                orientation = android.content.res.Configuration.ORIENTATION_PORTRAIT,
-                safeInsetTopPx = 0,
-                roundedCorners = emptyMap(),
-            )
-        )
+        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(TEST_DISPLAY_CONFIG)
     }
 
     /**
@@ -134,7 +135,30 @@ class DetectorEngineOrientationTests {
         advanceUntilIdle()
 
         // Only one resize should occur despite 3 orientation events
-        verify(mockScalingManager, times(1)).refreshScaling()
+        verify(mockScalingManager, times(1)).refreshScaling(TEST_DISPLAY_SIZE)
+    }
+
+    @Test
+    fun resizeUsesThePhysicalDisplaySnapshotThatWasScaled() = runTest {
+        val engine = newEngine()
+        val orientationListener = startRecordingAndCaptureOrientationListener(engine)
+        val scaledSize = Point(540, 960)
+        val rotated = TEST_DISPLAY_CONFIG.copy(
+            sizePx = Point(1920, 1080),
+            orientation = Configuration.ORIENTATION_LANDSCAPE,
+            rotation = Surface.ROTATION_90,
+        )
+        mockWhen(mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE)).thenAnswer {
+            mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(rotated)
+            scaledSize
+        }
+
+        orientationListener(mockContext)
+        advanceUntilIdle()
+
+        verify(mockDisplayRecorder).resizeDisplay(TEST_DISPLAY_CONFIG, scaledSize)
+        engine.stopScreenRecord()
+        advanceUntilIdle()
     }
 
     /**
@@ -157,11 +181,11 @@ class DetectorEngineOrientationTests {
 
         // The original deadline has now passed, but the second event's window has not
         advanceTimeBy(1)
-        verify(mockScalingManager, never()).refreshScaling()
+        verify(mockScalingManager, never()).refreshScaling(TEST_DISPLAY_SIZE)
 
         // Only after the second event's full debounce window expires does the resize happen
         advanceUntilIdle()
-        verify(mockScalingManager, times(1)).refreshScaling()
+        verify(mockScalingManager, times(1)).refreshScaling(TEST_DISPLAY_SIZE)
     }
 
     @Test
@@ -179,7 +203,7 @@ class DetectorEngineOrientationTests {
         advanceUntilIdle()
 
         verify(mockDisplayRecorder, never()).stopProjection()
-        verify(mockScalingManager, times(1)).refreshScaling()
+        verify(mockScalingManager, times(1)).refreshScaling(TEST_DISPLAY_SIZE)
     }
 
     @Test
@@ -191,7 +215,7 @@ class DetectorEngineOrientationTests {
         advanceUntilIdle()
 
         verify(mockDisplayRecorder, times(1)).stopProjection()
-        verify(mockScalingManager, never()).refreshScaling()
+        verify(mockScalingManager, never()).refreshScaling(TEST_DISPLAY_SIZE)
     }
 
     @Test
@@ -227,7 +251,7 @@ class DetectorEngineOrientationTests {
     @Test
     fun `failed capture startup releases projection and allows another request`() = runTest {
         val engine = newEngine()
-        whenever(mockDisplayRecorder.startScreenRecord(TEST_DISPLAY_SIZE))
+        whenever(mockDisplayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG))
             .thenThrow(IllegalStateException("Virtual display unavailable"))
             .thenReturn(false, true)
 
@@ -249,7 +273,7 @@ class DetectorEngineOrientationTests {
     @Test
     fun `failed geometry update releases projection and allows another request`() = runTest {
         val engine = newEngine()
-        whenever(mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE))
+        whenever(mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG, TEST_DISPLAY_SIZE))
             .thenThrow(IllegalStateException("Virtual display unavailable"))
         val orientationListener = startRecordingAndCaptureOrientationListener(engine)
 
@@ -303,7 +327,7 @@ class DetectorEngineOrientationTests {
         )
 
     private fun TestScope.startRecordingAndCaptureOrientationListener(engine: DetectorEngine = newEngine()): (Context) -> Unit {
-        mockWhen(mockScalingManager.refreshScaling()).thenReturn(TEST_DISPLAY_SIZE)
+        mockWhen(mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE)).thenReturn(TEST_DISPLAY_SIZE)
 
         engine.startScreenRecord(0, mockIntent)
 

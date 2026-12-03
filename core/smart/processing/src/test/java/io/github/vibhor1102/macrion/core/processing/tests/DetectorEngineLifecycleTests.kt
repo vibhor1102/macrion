@@ -92,6 +92,12 @@ class DetectorEngineLifecycleTests {
 
     private companion object {
         private val TEST_DISPLAY_SIZE = Point(1080, 1920)
+        private val TEST_DISPLAY_CONFIG = DisplayConfig(
+            sizePx = TEST_DISPLAY_SIZE,
+            orientation = Configuration.ORIENTATION_PORTRAIT,
+            safeInsetTopPx = 0,
+            roundedCorners = emptyMap(),
+        )
         // Must match the private constants in DetectorEngine.
         private const val ORIENTATION_DEBOUNCE_MS = 100L
         private const val NO_IMAGE_DELAY_MS = 20L
@@ -124,14 +130,9 @@ class DetectorEngineLifecycleTests {
     fun setUp() {
         MockKAnnotations.init(this)
 
-        every { mockDisplayConfigManager.displayConfig } returns DisplayConfig(
-            sizePx = TEST_DISPLAY_SIZE,
-            orientation = Configuration.ORIENTATION_PORTRAIT,
-            safeInsetTopPx = 0,
-            roundedCorners = emptyMap(),
-        )
-        every { mockScalingManager.startScaling(any(), any()) } returns TEST_DISPLAY_SIZE
-        every { mockScalingManager.refreshScaling() } returns TEST_DISPLAY_SIZE
+        every { mockDisplayConfigManager.displayConfig } returns TEST_DISPLAY_CONFIG
+        every { mockScalingManager.startScaling(TEST_DISPLAY_SIZE, any(), any()) } returns TEST_DISPLAY_SIZE
+        every { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) } returns TEST_DISPLAY_SIZE
         coEvery { mockDisplayRecorder.startScreenRecord(any()) } returns true
         coEvery { mockDisplayRecorder.validateScreenCapture() } returns true
         every { mockDisplayRecorder.isCaptureGeometryReady() } returns true
@@ -173,7 +174,7 @@ class DetectorEngineLifecycleTests {
         advanceTimeBy(ADVANCE_MS)
 
         // Display must NOT have been resized yet — the frame is still "in progress".
-        verify(exactly = 0) { mockScalingManager.refreshScaling() }
+        verify(exactly = 0) { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) }
 
         // Release the blocked frame. The loop resumes, returns null from acquireLatestBitmap(),
         // waits through the null-image delay, then sees the new revision and exits cleanly.
@@ -181,7 +182,7 @@ class DetectorEngineLifecycleTests {
         advanceTimeBy(NO_IMAGE_DELAY_MS + 5)
 
         // Frame is done — resize must have happened now.
-        verify(exactly = 1) { mockScalingManager.refreshScaling() }
+        verify(exactly = 1) { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) }
 
         // The restarted loop is blocked in frameChannel.receive() again. Stop to let runTest clean up.
         stopDetection(engine)
@@ -198,7 +199,7 @@ class DetectorEngineLifecycleTests {
         orientationListener(mockContext)
         advanceTimeBy(ADVANCE_MS)
 
-        verify(exactly = 1) { mockScalingManager.refreshScaling() }
+        verify(exactly = 1) { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) }
         verify(exactly = 1) { mockDebuggingListener.onEventsProcessingCancelled() }
         assertEquals(DetectorState.DETECTING, engine.state.value)
 
@@ -218,7 +219,7 @@ class DetectorEngineLifecycleTests {
         orientationListener(mockContext)
         advanceTimeBy(ADVANCE_MS)
 
-        verify(exactly = 1) { mockScalingManager.refreshScaling() }
+        verify(exactly = 1) { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) }
 
         stopDetection(engine)
     }
@@ -263,7 +264,7 @@ class DetectorEngineLifecycleTests {
         orientationListener(mockContext)
         advanceTimeBy(ADVANCE_MS)
 
-        verify(exactly = 2) { mockScalingManager.refreshScaling() }
+        verify(exactly = 2) { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) }
 
         stopDetection(engine)
     }
@@ -278,7 +279,7 @@ class DetectorEngineLifecycleTests {
         verify(exactly = 2) { mockBitmapRepository.clearCache() }
         coVerifyOrder {
             mockScalingManager.stopScaling()
-            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE)
+            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG)
             mockBitmapRepository.clearCache()
         }
     }
@@ -356,7 +357,7 @@ class DetectorEngineLifecycleTests {
     fun `geometry change during detector setup is applied before frame reads`() = runTest {
         val finishSetupResize = CompletableDeferred<Unit>()
         var resizeCount = 0
-        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE) } coAnswers {
+        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG, TEST_DISPLAY_SIZE) } coAnswers {
             if (++resizeCount == 1) finishSetupResize.await()
         }
         val (engine, geometryListener) = startDetectionAndCaptureOrientationListener(advanceToDetecting = false)
@@ -364,14 +365,14 @@ class DetectorEngineLifecycleTests {
         geometryListener(mockContext)
         advanceTimeBy(ADVANCE_MS)
         assertEquals(DetectorState.STARTING_DETECTION, engine.state.value)
-        verify(exactly = 0) { mockScalingManager.refreshScaling() }
+        verify(exactly = 0) { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) }
 
         finishSetupResize.complete(Unit)
         advanceTimeBy(ADVANCE_MS)
-        verify(exactly = 1) { mockScalingManager.refreshScaling() }
+        verify(exactly = 1) { mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE) }
         coVerifyOrder {
-            mockScalingManager.refreshScaling()
-            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE)
+            mockScalingManager.refreshScaling(TEST_DISPLAY_SIZE)
+            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG, TEST_DISPLAY_SIZE)
             mockDisplayRecorder.acquireLatestBitmap()
         }
         stopDetection(engine)
@@ -382,7 +383,7 @@ class DetectorEngineLifecycleTests {
         val pausedResizeStarted = CompletableDeferred<Unit>()
         val finishPausedResize = CompletableDeferred<Unit>()
         var resizeCount = 0
-        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE) } coAnswers {
+        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG, TEST_DISPLAY_SIZE) } coAnswers {
             if (++resizeCount == 1) {
                 pausedResizeStarted.complete(Unit)
                 finishPausedResize.await()
@@ -460,7 +461,7 @@ class DetectorEngineLifecycleTests {
     @Test
     fun `failed resize after pause releases the unusable projection`() = runTest {
         val (engine, _) = startDetectionAndCaptureOrientationListener()
-        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE) } throws
+        coEvery { mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG, TEST_DISPLAY_SIZE) } throws
             IllegalStateException("Virtual display already gone")
 
         engine.stopDetection()
@@ -468,7 +469,7 @@ class DetectorEngineLifecycleTests {
 
         assertEquals(DetectorState.CREATED, engine.state.value)
         coVerifyOrder {
-            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_SIZE, TEST_DISPLAY_SIZE)
+            mockDisplayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG, TEST_DISPLAY_SIZE)
             mockDisplayRecorder.stopProjection()
         }
     }

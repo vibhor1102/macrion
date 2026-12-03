@@ -32,6 +32,7 @@ import android.view.WindowManager
 import android.view.WindowMetrics
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.vibhor1102.macrion.core.display.config.Corner
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 
 import junit.framework.TestCase.assertEquals
@@ -102,7 +103,11 @@ class DisplayConfigManagerTests {
             null
         }.`when`(mockDisplay).getRealSize(any())
 
-    private fun mockCurrentWindowMetrics(width: Int = DISPLAY_SIZE_X, height: Int = DISPLAY_SIZE_Y) {
+    private fun mockCurrentWindowMetrics(
+        width: Int = DISPLAY_SIZE_X,
+        height: Int = DISPLAY_SIZE_Y,
+        cornerRadius: Int = 5,
+    ) {
         val mockWindowMetrics = Mockito.mock(WindowMetrics::class.java)
         mockWhen(mockWindowManager.currentWindowMetrics).thenReturn(mockWindowMetrics)
         mockWhen(mockWindowMetrics.bounds).thenReturn(Rect(0, 0, width, height))
@@ -112,7 +117,7 @@ class DisplayConfigManagerTests {
         mockWhen(mockWindowMetrics.windowInsets).thenReturn(mockWindowInsets)
         mockWhen(mockWindowInsets.getRoundedCorner(anyInt())).thenReturn(mockRoundedCorner)
         mockWhen(mockRoundedCorner.center).thenReturn(Point(0, 0))
-        mockWhen(mockRoundedCorner.radius).thenReturn(5)
+        mockWhen(mockRoundedCorner.radius).thenReturn(cornerRadius)
     }
 
     @Before
@@ -290,6 +295,32 @@ class DisplayConfigManagerTests {
         getBroadcastOrientationReceiver().onReceive(mockContext, Intent())
 
         verify(mockOrientationListener, never()).onOrientationChanged()
+    }
+
+    @Test
+    fun keepsRotatedSizeWhileAndroidStillReportsTheOldBounds() {
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_0)
+        mockWhen(mockDisplay.displayId).thenReturn(0)
+        mockCurrentWindowMetrics()
+        displayConfigManager = DisplayConfigManager(mockContext)
+        displayConfigManager.startMonitoring(mockContext)
+        displayConfigManager.addDisplayGeometryListener { mockOrientationListener.onOrientationChanged() }
+        val listener = getDisplayListener()
+
+        mockWhen(mockDisplay.rotation).thenReturn(Surface.ROTATION_90)
+        listener.onDisplayChanged(0)
+        val rotatedSize = Point(DISPLAY_SIZE_Y, DISPLAY_SIZE_X)
+        assertEquals(rotatedSize, displayConfigManager.displayConfig.sizePx)
+
+        mockCurrentWindowMetrics(cornerRadius = 12)
+        listener.onDisplayChanged(0)
+        assertEquals(rotatedSize, displayConfigManager.displayConfig.sizePx)
+        assertEquals(12, displayConfigManager.displayConfig.roundedCorners[Corner.TOP_LEFT]?.radiusPx)
+
+        mockCurrentWindowMetrics(DISPLAY_SIZE_Y, DISPLAY_SIZE_X, cornerRadius = 12)
+        listener.onDisplayChanged(0)
+        assertEquals(rotatedSize, displayConfigManager.displayConfig.sizePx)
+        verify(mockOrientationListener).onOrientationChanged()
     }
 
     @Test

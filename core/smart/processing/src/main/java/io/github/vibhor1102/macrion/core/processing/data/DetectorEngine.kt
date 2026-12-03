@@ -198,7 +198,7 @@ class DetectorEngine @Inject constructor(
                         onContentResize = { onScreenGeometryChanged() },
                         onContentVisibleAgain = ::onScreenGeometryChanged,
                     )
-                    if (displayRecorder.startScreenRecord(displaySize)) {
+                    if (displayRecorder.startScreenRecord(displayConfigManager.displayConfig)) {
                         displayRecorder.validateScreenCapture()
                     } else null
                 } catch (cancelled: CancellationException) {
@@ -287,12 +287,13 @@ class DetectorEngine @Inject constructor(
                 bitmapRepository.clearCache()
 
                 // Set the display projection to the scaled size
-                val physicalDisplaySize = displayConfigManager.displayConfig.sizePx
+                val display = displayConfigManager.displayConfig
                 val scaledScreenSize = scalingManager.startScaling(
+                    displaySize = display.sizePx,
                     quality = scenario.detectionQuality.toDouble(),
                     screenEvents = screenEvents,
                 )
-                displayRecorder.resizeDisplay(scaledScreenSize, physicalDisplaySize)
+                displayRecorder.resizeDisplay(display, scaledScreenSize)
                 bitmapRepository.resizeCacheForDetection(computeDetectionBitmapsBytes(scaledScreenSize, screenEvents))
                 currentCoroutineContext().ensureActive()
 
@@ -404,10 +405,10 @@ class DetectorEngine @Inject constructor(
         }
 
         val geometryUpdated = attemptCaptureStep("apply the new capture geometry") {
-            val physicalDisplaySize = displayConfigManager.displayConfig.sizePx
+            val display = displayConfigManager.displayConfig
             displayRecorder.resizeDisplay(
-                displaySize = scalingManager.refreshScaling(),
-                sourceDisplaySize = physicalDisplaySize,
+                sourceDisplay = display,
+                displaySize = scalingManager.refreshScaling(display.sizePx),
             )
             currentCoroutineContext().ensureActive()
             scenarioProcessor?.onCaptureGeometryChanged()
@@ -461,7 +462,7 @@ class DetectorEngine @Inject constructor(
 
         releaseProcessingResources()
         val displayRestored = !isRecordingStopPending && attemptCaptureStep("restore capture size") {
-            displayRecorder.resizeDisplay(displayConfigManager.displayConfig.sizePx)
+            displayRecorder.resizeDisplay(displayConfigManager.displayConfig)
         }
         resetBitmapCache()
 

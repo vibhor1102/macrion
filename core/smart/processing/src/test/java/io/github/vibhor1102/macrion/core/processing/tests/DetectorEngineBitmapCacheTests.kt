@@ -110,7 +110,7 @@ class DetectorEngineBitmapCacheTests {
             safeInsetTopPx = 0,
             roundedCorners = emptyMap(),
         )
-        every { mockScalingManager.startScaling(any(), any()) } returns TEST_SCALED_DISPLAY_SIZE
+        every { mockScalingManager.startScaling(TEST_DISPLAY_SIZE, any(), any()) } returns TEST_SCALED_DISPLAY_SIZE
         every { mockScalingManager.getScreenConditionScalingInfo(any()) } returns null
         coEvery { mockDisplayRecorder.startScreenRecord(any()) } returns true
         coEvery { mockDisplayRecorder.validateScreenCapture() } returns true

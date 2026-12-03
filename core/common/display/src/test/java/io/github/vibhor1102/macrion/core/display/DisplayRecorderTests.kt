@@ -87,6 +87,12 @@ class DisplayRecorderTests {
         private const val TEST_DATA_DISPLAY_SIZE_WIDTH = 800
         private const val TEST_DATA_DISPLAY_SIZE_HEIGHT = 600
         private val TEST_DATA_DISPLAY_SIZE = Point(TEST_DATA_DISPLAY_SIZE_WIDTH, TEST_DATA_DISPLAY_SIZE_HEIGHT)
+        private val TEST_DISPLAY_CONFIG = DisplayConfig(
+            sizePx = TEST_DATA_DISPLAY_SIZE,
+            orientation = Configuration.ORIENTATION_LANDSCAPE,
+            safeInsetTopPx = 0,
+            roundedCorners = emptyMap(),
+        )
     }
 
     /** Interface to be mocked in order to verify the calls to the stop listener. */
@@ -137,9 +143,7 @@ class DisplayRecorderTests {
             null)
         ).thenReturn(mockVirtualDisplay)
 
-        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(
-            DisplayConfig(TEST_DATA_DISPLAY_SIZE, Configuration.ORIENTATION_LANDSCAPE, 0, emptyMap()),
-        )
+        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(TEST_DISPLAY_CONFIG)
         mockWhen(mockDisplayConfigManager.isDisplayRotationCurrent()).thenReturn(true)
         displayRecorder = DisplayRecorder(
             mockContext,
@@ -194,7 +198,7 @@ class DisplayRecorderTests {
     fun startScreenRecord() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
-        assertTrue(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
+        assertTrue(displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG))
 
         assertEquals(1, ShadowImageReader.getInstanceCreationCount())
     }
@@ -214,7 +218,7 @@ class DisplayRecorderTests {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
 
-        assertFalse(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
+        assertFalse(displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG))
         verify(mockImageReader).close()
     }
 
@@ -222,8 +226,8 @@ class DisplayRecorderTests {
     fun startScreenRecord_alreadyStarted() = runBlocking  {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
 
         assertEquals(1, ShadowImageReader.getInstanceCreationCount())
     }
@@ -232,7 +236,7 @@ class DisplayRecorderTests {
     fun stopProjection() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
 
         displayRecorder.stopProjection()
 
@@ -249,7 +253,7 @@ class DisplayRecorderTests {
     fun releaseFailureStillClosesReaderAndStopsProjection() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
         doThrow(IllegalStateException("Virtual display already gone")).`when`(mockVirtualDisplay).release()
 
         val failure = runCatching { displayRecorder.stopProjection() }.exceptionOrNull()
@@ -267,7 +271,7 @@ class DisplayRecorderTests {
         mockWhen(imageReader.getLastFrameForScreenshot()).thenReturn(bitmap)
         val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), imageReader, mockDisplayConfigManager)
         recorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped)
-        recorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        recorder.startScreenRecord(TEST_DISPLAY_CONFIG)
 
         val screenshot = requireNotNull(recorder.takeScreenshot())
         bitmap.eraseColor(Color.BLUE)
@@ -282,7 +286,7 @@ class DisplayRecorderTests {
         mockWhen(imageReader.surface).thenReturn(mockSurface)
         val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), imageReader, mockDisplayConfigManager)
         recorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped)
-        recorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        recorder.startScreenRecord(TEST_DISPLAY_CONFIG)
         mockWhen(mockDisplayConfigManager.isDisplayRotationCurrent()).thenReturn(false)
 
         assertEquals(null, recorder.takeScreenshot())
@@ -326,7 +330,7 @@ class DisplayRecorderTests {
         mockWhen(imageReader.getLastFrameForScreenshot()).thenReturn(source)
         val recorder = DisplayRecorder(mockContext, MediaProjectionProxy(), imageReader, mockDisplayConfigManager)
         recorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped)
-        recorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        recorder.startScreenRecord(TEST_DISPLAY_CONFIG)
         return Triple(recorder, source, copy)
     }
 
@@ -357,7 +361,7 @@ class DisplayRecorderTests {
     fun stopScreenRecord() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
 
         displayRecorder.stopScreenRecord()
 
@@ -379,7 +383,7 @@ class DisplayRecorderTests {
 
     @Test
     fun resizeReportsWhenThereIsNoVirtualDisplay() = runBlocking {
-        val failure = runCatching { displayRecorder.resizeDisplay(TEST_DATA_DISPLAY_SIZE) }.exceptionOrNull()
+        val failure = runCatching { displayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
         assertFalse(displayRecorder.isCaptureGeometryReady())
@@ -390,7 +394,7 @@ class DisplayRecorderTests {
         displayRecorder.startProjection(
             TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT, mockStoppedListener::onStopped,
         )
-        assertTrue(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
+        assertTrue(displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG))
         val callback = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
         verify(mockMediaProjection).registerCallback(callback.capture(), anyNotNull())
         doAnswer {
@@ -398,7 +402,7 @@ class DisplayRecorderTests {
             null
         }.`when`(mockVirtualDisplay).resize(TEST_DATA_DISPLAY_SIZE.x, TEST_DATA_DISPLAY_SIZE.y, TEST_DATA_DENSITY_DPI)
 
-        val failure = runCatching { displayRecorder.resizeDisplay(TEST_DATA_DISPLAY_SIZE) }.exceptionOrNull()
+        val failure = runCatching { displayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
         assertFalse(displayRecorder.isCaptureGeometryReady())
@@ -418,7 +422,7 @@ class DisplayRecorderTests {
 
         val callback = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
         verify(mockMediaProjection).registerCallback(callback.capture(), anyNotNull())
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
         assertFalse(displayRecorder.isCaptureGeometryReady())
 
         callback.value.onCapturedContentResize(800, 600)
@@ -428,7 +432,7 @@ class DisplayRecorderTests {
         assertTrue(displayRecorder.isCaptureAreaIncompatible())
         callback.value.onCapturedContentResize(800, 600)
         assertFalse(displayRecorder.isCaptureGeometryReady())
-        displayRecorder.resizeDisplay(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG)
         assertTrue(displayRecorder.isCaptureGeometryReady())
 
         displayRecorder.stopProjection()
@@ -447,7 +451,7 @@ class DisplayRecorderTests {
         )
         val callback = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
         verify(mockMediaProjection).registerCallback(callback.capture(), anyNotNull())
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
         callback.value.onCapturedContentResize(800, 600)
         assertTrue(displayRecorder.isCaptureGeometryReady())
 
@@ -464,7 +468,7 @@ class DisplayRecorderTests {
         )
         mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(portrait)
         assertFalse(displayRecorder.isCaptureGeometryReady())
-        displayRecorder.resizeDisplay(portraitSize)
+        displayRecorder.resizeDisplay(portrait)
         assertTrue(displayRecorder.isCaptureGeometryReady())
     }
 
@@ -480,7 +484,7 @@ class DisplayRecorderTests {
         )
         val callback = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
         verify(mockMediaProjection).registerCallback(callback.capture(), anyNotNull())
-        displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG)
         callback.value.onCapturedContentResize(800, 600)
         assertTrue(displayRecorder.isCaptureGeometryReady())
 
@@ -490,13 +494,16 @@ class DisplayRecorderTests {
         callback.value.onCapturedContentVisibilityChanged(true)
         assertEquals(1, visibilityRestored)
         assertFalse(displayRecorder.isCaptureGeometryReady())
-        displayRecorder.resizeDisplay(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.resizeDisplay(TEST_DISPLAY_CONFIG)
         assertTrue(displayRecorder.isCaptureGeometryReady())
 
-        val rotated = mockDisplayConfigManager.displayConfig.copy(rotation = Surface.ROTATION_180)
+        val previous = mockDisplayConfigManager.displayConfig
+        val rotated = previous.copy(rotation = Surface.ROTATION_180)
         mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(rotated)
         assertFalse(displayRecorder.isCaptureGeometryReady())
-        displayRecorder.resizeDisplay(TEST_DATA_DISPLAY_SIZE)
+        displayRecorder.resizeDisplay(previous)
+        assertFalse(displayRecorder.isCaptureGeometryReady())
+        displayRecorder.resizeDisplay(rotated)
         assertTrue(displayRecorder.isCaptureGeometryReady())
 
         displayRecorder.stopProjection()
@@ -509,7 +516,7 @@ class DisplayRecorderTests {
     fun onStoppedCallback() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)
-        assertTrue(displayRecorder.startScreenRecord(TEST_DATA_DISPLAY_SIZE))
+        assertTrue(displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG))
         assertTrue(displayRecorder.isCaptureGeometryReady())
 
         val projectionCbCaptor = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)

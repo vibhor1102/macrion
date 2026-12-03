@@ -128,19 +128,21 @@ class DisplayConfigManager @Inject constructor(
 
         val rawConfig = getCurrentDisplayConfig()
         // Some devices send more than one event before their window metrics reflect a rotation.
-        if (rawConfig == lastRawDisplayConfig) return
+        val previousRawConfig = lastRawDisplayConfig
+        if (rawConfig == previousRawConfig) return
+        val current = displayConfig
+        val updated = resolveDisplayConfig(current, rawConfig, previousRawConfig.sizePx)
         lastRawDisplayConfig = rawConfig
-        val newConfigPatched = applyInfoPatches(current = displayConfig, configToPatch = rawConfig)
 
-        if (newConfigPatched == displayConfig) {
+        if (updated == current) {
             Log.i(TAG, "Same DisplayConfig, skip update")
             return
         }
 
-        Log.i(TAG, "New DisplayConfig: $newConfigPatched")
-        val geometryChanged = displayConfig.rotation != newConfigPatched.rotation ||
-            displayConfig.sizePx != newConfigPatched.sizePx
-        displayConfig = newConfigPatched
+        Log.i(TAG, "New DisplayConfig: $updated")
+        val geometryChanged = current.rotation != updated.rotation ||
+            current.sizePx != updated.sizePx
+        displayConfig = updated
 
         if (geometryChanged) {
             geometryListeners.forEach { listener ->
@@ -201,27 +203,16 @@ class DisplayConfigManager @Inject constructor(
                 }
         } else null
 
-    /**
-     * Some devices doesn't interpret the Android API documentation the same way, leading to different implementations
-     * across devices.
-     * This method tries to unify the different behaviours encountered to get the same information for all devices.
-     *
-     * @param current the display configuration currently in application.
-     * @param configToPatch the new display configuration to be patched.
-     *
-     * @return the display configuration patched
-     */
-    private fun applyInfoPatches(current: DisplayConfig, configToPatch: DisplayConfig): DisplayConfig {
-        // Some devices changes the display value with rotation, some does not.
-        // If the orientation have changed since the last configuration update, the display size should have changed
-        val patchedSize =
-            if (current.orientation != configToPatch.orientation && current.sizePx == configToPatch.sizePx) {
-                Point(configToPatch.sizePx.y, configToPatch.sizePx.x)
-            } else configToPatch.sizePx
-
-        return configToPatch.copy(
-            sizePx = patchedSize,
-        )
+    private fun resolveDisplayConfig(current: DisplayConfig, raw: DisplayConfig, previousRawSize: Point): DisplayConfig {
+        val size = when {
+            // Window metrics can still have the old dimensions when Android reports the rotation.
+            current.orientation != raw.orientation && current.sizePx == raw.sizePx ->
+                Point(raw.sizePx.y, raw.sizePx.x)
+            // Later callbacks may update insets before the window reports a new size.
+            current.orientation == raw.orientation && previousRawSize == raw.sizePx -> current.sizePx
+            else -> raw.sizePx
+        }
+        return raw.copy(sizePx = size)
     }
 
     override fun dump(writer: PrintWriter, prefix: CharSequence) {

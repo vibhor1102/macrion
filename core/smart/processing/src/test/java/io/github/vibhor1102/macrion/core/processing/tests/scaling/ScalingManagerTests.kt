@@ -16,15 +16,12 @@
  */
 package io.github.vibhor1102.macrion.core.processing.tests.scaling
 
-import android.content.res.Configuration
 import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
-import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.model.DetectionType
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
@@ -36,15 +33,11 @@ import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenCondition
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Assert
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.Mock
-import org.mockito.MockitoAnnotations
 import org.robolectric.annotation.Config
 import kotlin.intArrayOf
 
-import org.mockito.Mockito.`when` as mockWhen
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -56,17 +49,7 @@ class ScalingManagerTests {
         private val TEST_DEFAULT_SCREEN_SIZE = Point(1080, 1920)
     }
 
-    private lateinit var scalingManager: ScalingManager
-    @Mock private lateinit var mockDisplayConfigManager: DisplayConfigManager
-
-
-    @Before
-    fun setup() {
-        MockitoAnnotations.openMocks(this)
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-
-        scalingManager = ScalingManager(mockDisplayConfigManager)
-    }
+    private val scalingManager = ScalingManager()
 
     @Test
     fun `low quality keeps visible color samples within the scaled display`() {
@@ -83,7 +66,7 @@ class ScalingManagerTests {
         )
 
         val scaledSize = scalingManager.startScaling(
-            400.0, listOf(createTestEvent(1, listOf(atOrigin, atFarEdge, outside))),
+            TEST_DEFAULT_SCREEN_SIZE, 400.0, listOf(createTestEvent(1, listOf(atOrigin, atFarEdge, outside))),
         )
 
         Assert.assertEquals(Point(225, 400), scaledSize)
@@ -98,7 +81,7 @@ class ScalingManagerTests {
     fun `low quality preserves a pixel for a valid small template`() {
         val condition = createTestCondition(1, 1, Rect(0, 0, 1, 2), EXACT)
 
-        scalingManager.startScaling(400.0, listOf(createTestEvent(1, listOf(condition))))
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, 400.0, listOf(createTestEvent(1, listOf(condition))))
 
         val info = scalingManager.getScreenConditionScalingInfo(condition) as ScreenConditionScalingInfo.Image
         Assert.assertEquals(Rect(0, 0, 1, 1), info.imageArea)
@@ -112,8 +95,8 @@ class ScalingManagerTests {
         val secondDraft = saved.copy(id = Identifier(tempId = 2), area = Rect(90, 100, 110, 120))
         val conditions = listOf(saved, firstDraft, secondDraft)
 
-        scalingManager.startScaling(TEST_MAX_QUALITY, listOf(createTestEvent(1, conditions)))
-        scalingManager.refreshScaling()
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, TEST_MAX_QUALITY, listOf(createTestEvent(1, conditions)))
+        scalingManager.refreshScaling(TEST_DEFAULT_SCREEN_SIZE)
 
         conditions.forEach { condition ->
             val info = scalingManager.getScreenConditionScalingInfo(condition) as ScreenConditionScalingInfo.Image
@@ -136,8 +119,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition1))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        val scaledScreenSize = scalingManager.startScaling(TEST_MAX_QUALITY, listOf(event1))
+        val scaledScreenSize = scalingManager.startScaling(screenSize, TEST_MAX_QUALITY, listOf(event1))
 
         // Then
         Assert.assertEquals("scaledScreenSize should be original screen size",
@@ -160,8 +142,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition1))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        val scaledScreenSize = scalingManager.startScaling(quality, listOf(event1))
+        val scaledScreenSize = scalingManager.startScaling(screenSize, quality, listOf(event1))
 
         // Then
         Assert.assertEquals(Point(500, 1000), scaledScreenSize)
@@ -183,11 +164,9 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition1))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(quality, listOf(event1))
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, quality, listOf(event1))
 
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        val refreshedScreenSize = scalingManager.refreshScaling()
+        val refreshedScreenSize = scalingManager.refreshScaling(screenSize)
 
         // Then
         Assert.assertEquals(Point(500, 1000), refreshedScreenSize)
@@ -220,8 +199,7 @@ class ScalingManagerTests {
         val event2 = createTestEvent(event2Id, listOf(condition3))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(TEST_MAX_QUALITY, listOf(event1, event2))
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, TEST_MAX_QUALITY, listOf(event1, event2))
 
         // Then
         Assert.assertNotNull(scalingManager.getScreenConditionScalingInfo(condition1))
@@ -256,8 +234,7 @@ class ScalingManagerTests {
         val event2 = createTestEvent(event2Id, listOf(condition3))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(TEST_MAX_QUALITY, listOf(event1, event2))
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, TEST_MAX_QUALITY, listOf(event1, event2))
         scalingManager.stopScaling()
 
         // Then
@@ -280,8 +257,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(TEST_MAX_QUALITY, listOf(event1))
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, TEST_MAX_QUALITY, listOf(event1))
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -307,8 +283,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        scalingManager.startScaling(quality, listOf(event1))
+        scalingManager.startScaling(screenSize, quality, listOf(event1))
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -337,10 +312,8 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(quality, listOf(event1))
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        scalingManager.refreshScaling()
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, quality, listOf(event1))
+        scalingManager.refreshScaling(screenSize)
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -368,8 +341,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(TEST_MAX_QUALITY, listOf(event1))
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, TEST_MAX_QUALITY, listOf(event1))
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -398,8 +370,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        scalingManager.startScaling(quality, listOf(event1))
+        scalingManager.startScaling(screenSize, quality, listOf(event1))
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -428,10 +399,8 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(quality, listOf(event1))
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        scalingManager.refreshScaling()
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, quality, listOf(event1))
+        scalingManager.refreshScaling(screenSize)
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -460,8 +429,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(TEST_MAX_QUALITY, listOf(event1))
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, TEST_MAX_QUALITY, listOf(event1))
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -489,8 +457,7 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        scalingManager.startScaling(quality, listOf(event1))
+        scalingManager.startScaling(screenSize, quality, listOf(event1))
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -518,10 +485,8 @@ class ScalingManagerTests {
         val event1 = createTestEvent(event1Id, listOf(condition))
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(quality, listOf(event1))
-        mockDisplayConfigManager.mockDisplayConfig(screenSize)
-        scalingManager.refreshScaling()
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, quality, listOf(event1))
+        scalingManager.refreshScaling(screenSize)
 
         // Then
         val scalingInfo = scalingManager.getScreenConditionScalingInfo(condition)
@@ -540,8 +505,7 @@ class ScalingManagerTests {
         val pointToScale = Point(50, 100)
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(TEST_DEFAULT_SCREEN_SIZE)
-        scalingManager.startScaling(TEST_MAX_QUALITY, emptyList())
+        scalingManager.startScaling(TEST_DEFAULT_SCREEN_SIZE, TEST_MAX_QUALITY, emptyList())
         val scaledUpPoint = scalingManager.scaleUpDetectionResult(pointToScale)
 
         // Then
@@ -555,26 +519,13 @@ class ScalingManagerTests {
         val quality = 1000.0 // ratio = 0.5
 
         // When
-        mockDisplayConfigManager.mockDisplayConfig(Point(1000, 2000))
-        scalingManager.startScaling(quality, emptyList())
+        scalingManager.startScaling(Point(1000, 2000), quality, emptyList())
         val scaledUpPoint = scalingManager.scaleUpDetectionResult(pointToScale)
 
         // Then
         Assert.assertEquals(Point( 100, 200), scaledUpPoint)
     }
 
-
-    private fun DisplayConfigManager.mockDisplayConfig(screenSize: Point) {
-        mockWhen(displayConfig)
-            .thenReturn(
-                DisplayConfig(
-                    sizePx = screenSize,
-                    orientation = Configuration.ORIENTATION_PORTRAIT, // Unused in scaling
-                    safeInsetTopPx = 0,                               // Unused in scaling
-                    roundedCorners = emptyMap(),                      // Unused in scaling
-                )
-            )
-    }
 
     private fun createTestEvent(id: Long, conditions: List<ScreenCondition>) : ScreenEvent =
         ScreenEvent(

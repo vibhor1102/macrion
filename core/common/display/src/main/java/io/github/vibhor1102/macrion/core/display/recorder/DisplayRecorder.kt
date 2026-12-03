@@ -25,6 +25,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -139,9 +140,9 @@ class DisplayRecorder @Inject internal constructor(
      * Start the screen record.
      * Call this on the processing thread. Returns whether a virtual display is available.
      *
-     * @param displaySize the size of the display, in pixels.
+     * @param sourceDisplay the display configuration to use for the initial reader.
      */
-    suspend fun startScreenRecord(displaySize: Point): Boolean = mutex.withLock {
+    suspend fun startScreenRecord(sourceDisplay: DisplayConfig): Boolean = mutex.withLock {
         if (!mediaProjectionProxy.isMediaProjectionStarted()) return@withLock false
         val session = captureSession?.takeUnless { it.stopped.get() } ?: return@withLock false
         if (virtualDisplay != null) {
@@ -149,10 +150,11 @@ class DisplayRecorder @Inject internal constructor(
             return@withLock true
         }
 
+        val displaySize = sourceDisplay.sizePx
+        if (displaySize.x <= 0 || displaySize.y <= 0) return@withLock false
         Log.i(TAG, "Start screen record with display size $displaySize")
 
-        val content = session.content
-        val geometry = ReaderGeometry(Point(displaySize), displayConfigManager.displayConfig.rotation, content.revision)
+        val geometry = ReaderGeometry(Point(displaySize), sourceDisplay.rotation, session.content.revision)
         imageReaderProxy.resize(displaySize)
         try {
             virtualDisplay = mediaProjectionProxy.createVirtualDisplay(
@@ -174,13 +176,17 @@ class DisplayRecorder @Inject internal constructor(
         true
     }
 
-    suspend fun resizeDisplay(displaySize: Point, sourceDisplaySize: Point = displaySize): Unit = mutex.withLock {
+    /** Resize the reader using the same physical display configuration used to calculate [displaySize]. */
+    suspend fun resizeDisplay(
+        sourceDisplay: DisplayConfig,
+        displaySize: Point = sourceDisplay.sizePx,
+    ): Unit = mutex.withLock {
         val vDisplay = checkNotNull(virtualDisplay) { "The virtual display is unavailable" }
         val session = checkNotNull(captureSession?.takeUnless { it.stopped.get() }) {
             "The screen projection has stopped"
         }
         readerGeometry = null
-        val geometry = ReaderGeometry(Point(sourceDisplaySize), displayConfigManager.displayConfig.rotation, session.content.revision)
+        val geometry = ReaderGeometry(Point(sourceDisplay.sizePx), sourceDisplay.rotation, session.content.revision)
 
         Log.i(TAG, "Resizing virtual display to $displaySize")
 
