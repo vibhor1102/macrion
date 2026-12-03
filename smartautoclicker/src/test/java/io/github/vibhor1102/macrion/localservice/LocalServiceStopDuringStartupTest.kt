@@ -13,10 +13,12 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionPhase
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -61,6 +63,8 @@ class LocalServiceStopDuringStartupTest {
         val scenarioId = 1L
         var attemptOnStop = false
         var rejectStart = true
+        var savedName: String? = "Simple"
+        val remembered = mutableListOf<Long>()
         var launchedDuringStop: Boolean? = null
         lateinit var service: LocalService
         service = LocalService(
@@ -69,12 +73,15 @@ class LocalServiceStopDuringStartupTest {
             appComponentsProvider = mockk(),
             settingsRepository = mockk(),
             smartRepository = mockk(),
+            simpleRepository = mockk {
+                coEvery { getScenarioName(scenarioId) } answers { savedName }
+            },
             smartProcessingRepository = smart,
             dumbEngine = dumb,
             tutorialRepository = mockk(),
             debuggingRepository = mockk(),
             onStart = { _, _, _ -> if (rejectStart) throw SecurityException("Start denied") },
-            onScenarioChanged = { _, _ -> },
+            onScenarioChanged = { id, _ -> remembered.add(id) },
             onScenarioStateChanged = {
                 if (attemptOnStop) {
                     attemptOnStop = false
@@ -113,6 +120,18 @@ class LocalServiceStopDuringStartupTest {
             advanceTimeBy(501)
             assertEquals(scenarioId, service.getDumbScenarioId())
             verify(exactly = 1) { dumb.init(scenarioId) }
+            assertEquals(listOf(scenarioId), remembered)
+
+            service.stopScenario()
+            runCurrent()
+            assertTrue(service.launchDumbScenario(scenarioId))
+            savedName = null
+            advanceTimeBy(501)
+
+            assertFalse(service.isStarted)
+            verify(exactly = 2) { overlays.navigateToRoot(any(), any()) }
+            verify(exactly = 1) { dumb.init(scenarioId) }
+            assertEquals(listOf(scenarioId), remembered)
         } finally {
             service.release()
             Dispatchers.resetMain()
@@ -163,7 +182,20 @@ class LocalServiceStopDuringStartupTest {
         }
     }
 
-    private fun TestScope.withQueuedReplacement(check: (LocalService, () -> Int) -> Unit) {
+    @Test
+    fun aDeletedReplacementLeavesTheLoadedSimpleScenarioInPlace() = runTest {
+        withQueuedReplacement(replacementExists = false) { service, stops ->
+            runCurrent()
+
+            assertEquals(0, stops())
+            assertEquals(1L, service.getDumbScenarioId())
+        }
+    }
+
+    private fun TestScope.withQueuedReplacement(
+        replacementExists: Boolean = true,
+        check: (LocalService, () -> Int) -> Unit,
+    ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val overlays = mockk<OverlayManager>(relaxed = true)
         every { overlays.isEmpty() } returns true
@@ -184,6 +216,10 @@ class LocalServiceStopDuringStartupTest {
             appComponentsProvider = mockk(),
             settingsRepository = mockk(),
             smartRepository = mockk(),
+            simpleRepository = mockk {
+                coEvery { getScenarioName(first) } returns "Original"
+                coEvery { getScenarioName(replacement) } returns "Replacement".takeIf { replacementExists }
+            },
             smartProcessingRepository = smart,
             dumbEngine = dumb,
             tutorialRepository = mockk(),
@@ -230,6 +266,7 @@ class LocalServiceStopDuringStartupTest {
             appComponentsProvider = mockk(),
             settingsRepository = mockk(),
             smartRepository = mockk(),
+            simpleRepository = mockk(),
             smartProcessingRepository = smart,
             dumbEngine = dumb,
             tutorialRepository = mockk(),
@@ -279,6 +316,7 @@ class LocalServiceStopDuringStartupTest {
             },
             settingsRepository = mockk(relaxed = true),
             smartRepository = mockk(),
+            simpleRepository = mockk(),
             smartProcessingRepository = smart,
             dumbEngine = mockk<DumbEngine>(relaxed = true) {
                 every { isRunning } returns MutableStateFlow(false)
@@ -337,6 +375,7 @@ class LocalServiceStopDuringStartupTest {
                 every { isLegacyNotificationUiEnabled() } returns true
             },
             smartRepository = mockk(),
+            simpleRepository = mockk(),
             smartProcessingRepository = smart,
             dumbEngine = dumb,
             tutorialRepository = mockk(relaxed = true),

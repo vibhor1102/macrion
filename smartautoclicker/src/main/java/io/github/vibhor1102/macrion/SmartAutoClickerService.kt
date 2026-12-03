@@ -39,6 +39,7 @@ import io.github.vibhor1102.macrion.core.common.quality.domain.QualityMetricsMon
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityRepository
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
@@ -76,6 +77,7 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var displayConfigManager: DisplayConfigManager
     @Inject lateinit var smartProcessingRepository: SmartProcessingRepository
     @Inject lateinit var smartRepository: IRepository
+    @Inject lateinit var simpleRepository: IDumbRepository
     @Inject lateinit var dumbEngine: DumbEngine
     @Inject lateinit var bitmapManager: BitmapRepository
     @Inject lateinit var qualityRepository: QualityRepository
@@ -120,6 +122,7 @@ class SmartAutoClickerService : AccessibilityService() {
             appComponentsProvider = appComponentsProvider,
             smartProcessingRepository = smartProcessingRepository,
             smartRepository = smartRepository,
+            simpleRepository = simpleRepository,
             dumbEngine = dumbEngine,
             settingsRepository = settingsRepository,
             debuggingRepository = debuggingRepository,
@@ -181,7 +184,7 @@ class SmartAutoClickerService : AccessibilityService() {
         requestFilterKeyEvents(true)
 
         displayConfigManager.startMonitoring(this)
-        quickSettingsTileRepository.rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
+        if (isSmart) quickSettingsTileRepository.rememberScenario(scenarioId = scenarioId, isSmart = isSmart)
     }
 
     private fun releaseLocalScenarioResources() {

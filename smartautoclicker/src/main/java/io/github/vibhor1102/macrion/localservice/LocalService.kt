@@ -32,6 +32,7 @@ import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServic
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
@@ -74,6 +75,7 @@ class LocalService(
     private val appComponentsProvider: AppComponentsProvider,
     private val settingsRepository: SettingsRepository,
     private val smartRepository: IRepository,
+    private val simpleRepository: IDumbRepository,
     private val smartProcessingRepository: SmartProcessingRepository,
     private val dumbEngine: DumbEngine,
     private val tutorialRepository: TutorialRepository,
@@ -168,6 +170,11 @@ class LocalService(
     override fun launchDumbScenario(scenarioId: Long): Boolean =
         startScenarioSession(scenarioId, isSmart = false, notification = { null }) { sessionId ->
             delay(500)
+            if (!simpleScenarioExists(scenarioId)) {
+                stopFailedStartup(sessionId)
+                return@startScenarioSession
+            }
+            currentCoroutineContext().ensureActive()
 
             val menu = DumbMainMenu(
                 dumbScenarioId = Identifier(databaseId = scenarioId),
@@ -179,7 +186,17 @@ class LocalService(
                 return@startScenarioSession
             }
             dumbEngine.init(scenarioId)
+            cleanupStep("remember the loaded Simple scenario") { onScenarioChanged(scenarioId, false) }
         }
+
+    private suspend fun simpleScenarioExists(scenarioId: Long): Boolean = try {
+        simpleRepository.getScenarioName(scenarioId) != null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w(TAG, "Could not look up Simple scenario $scenarioId", error)
+        false
+    }
 
     /**
      * Start the overlay UI and instantiates the detection objects.
@@ -331,6 +348,8 @@ class LocalService(
     override fun replaceDumbScenario(scenarioId: Long) {
         serviceScope.launch {
             scenarioChangeMutex.withLock {
+                if (!simpleScenarioExists(scenarioId)) return@withLock
+                currentCoroutineContext().ensureActive()
                 if (stopAndWait()) launchDumbScenario(scenarioId)
             }
         }
