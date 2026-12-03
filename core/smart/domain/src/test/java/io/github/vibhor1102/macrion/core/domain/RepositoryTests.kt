@@ -23,6 +23,7 @@ import android.os.Build
 
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
+import io.github.vibhor1102.macrion.core.bitmaps.MigratedConditionBitmap
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.database.dao.ConditionDao
 import io.github.vibhor1102.macrion.core.database.dao.EventDao
@@ -167,20 +168,28 @@ class RepositoryTests {
         )
         val second = first.copy(id = 5, eventId = 3)
         mockWhen(mockConditionDao.getLegacyImageConditions()).thenReturn(listOf(first, second))
-        mockWhen(mockBitmapManager.migrateImageConditionBitmap(path, 10, 20)).thenReturn("converted.png")
+        val newImage = MigratedConditionBitmap("converted.png", wasCreated = true)
+        val reusedImage = MigratedConditionBitmap("shared.png", wasCreated = false)
+        mockWhen(mockBitmapManager.migrateImageConditionBitmap(path, 10, 20)).thenReturn(newImage, reusedImage, newImage)
         mockWhen(mockConditionDao.getReferencedImagePaths(listOf(path))).thenReturn(emptySet())
+        mockWhen(mockConditionDao.getReferencedImagePaths(listOf(newImage.path))).thenReturn(emptySet())
         val retained = conditionImageWrites.retainForRead(paths = { it }) { listOf(path) }
         doThrow(SQLiteException("interrupted write")).doAnswer { Unit }
-            .`when`(mockConditionDao).replaceImageConditionPath(path, "converted.png")
+            .`when`(mockConditionDao).replaceImageConditionPath(path, newImage.path)
+        doThrow(SQLiteException("interrupted write"))
+            .`when`(mockConditionDao).replaceImageConditionPath(path, reusedImage.path)
 
         assertFalse(repository.migrateLegacyImageConditions())
+        verify(mockBitmapManager).deleteImageConditionBitmaps(listOf(newImage.path))
+        assertFalse(repository.migrateLegacyImageConditions())
+        verify(mockBitmapManager, never()).deleteImageConditionBitmaps(listOf(reusedImage.path))
         verify(mockConditionDao, never()).getReferencedImagePaths(listOf(path))
         verify(mockBitmapManager, never()).deleteImageConditionBitmaps(listOf(path))
 
         assertTrue(repository.migrateLegacyImageConditions())
 
-        verify(mockBitmapManager, times(2)).migrateImageConditionBitmap(path, 10, 20)
-        verify(mockConditionDao, times(2)).replaceImageConditionPath(path, "converted.png")
+        verify(mockBitmapManager, times(3)).migrateImageConditionBitmap(path, 10, 20)
+        verify(mockConditionDao, times(2)).replaceImageConditionPath(path, newImage.path)
         verify(mockBitmapManager, never()).deleteImageConditionBitmaps(listOf(path))
 
         repository.discardUnreferencedConditionImages(retained.release())

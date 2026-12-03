@@ -151,6 +151,33 @@ class LegacyImageMigrationTests {
         input.recycle()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun cancellationBeforeConversionHandoffReclaimsOnlyThePublishedPng() = runTest {
+        val source = directory.newFile("Condition_123").apply { writeBytes(ByteArray(24)) }
+        val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
+        val continuations = ArrayDeque<Runnable>()
+        val caller = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                continuations.addLast(block)
+            }
+        }
+        val conversion = async(caller, start = CoroutineStart.UNDISPATCHED) {
+            dataSource.migrateLegacyBitmap(source.name, 3, 2)
+        }
+
+        runCurrent()
+        assertEquals(2, directory.root.listFiles().orEmpty().size)
+        conversion.cancel()
+        continuations.removeFirst().run()
+        runCurrent()
+        continuations.removeFirst().run()
+        conversion.join()
+
+        assertTrue(conversion.isCancelled)
+        assertEquals(listOf(source), directory.root.listFiles()?.toList())
+    }
+
     @Test
     fun incompleteRawImageStaysAvailableForRetryWithoutPublishingAPng() = runTest {
         val pixelData = ByteArray(23)
@@ -178,11 +205,12 @@ class LegacyImageMigrationTests {
 
         val migrated = requireNotNull(repository.migrateImageConditionBitmap(source.name, 3, 2))
 
-        assertNotEquals(existing.name, migrated)
+        assertNotEquals(existing.name, migrated.path)
+        assertTrue(migrated.wasCreated)
         assertEquals(Color.CYAN, BitmapFactory.decodeFile(existing.absolutePath).getPixel(1, 1))
-        assertEquals(Color.MAGENTA, BitmapFactory.decodeFile(directory.root.resolve(migrated).absolutePath).getPixel(1, 1))
-        assertEquals(migrated, repository.migrateImageConditionBitmap(source.name, 3, 2))
-        assertEquals(setOf(source.name, existing.name, migrated), directory.root.list()?.toSet())
+        assertEquals(Color.MAGENTA, BitmapFactory.decodeFile(directory.root.resolve(migrated.path).absolutePath).getPixel(1, 1))
+        assertEquals(migrated.copy(wasCreated = false), repository.migrateImageConditionBitmap(source.name, 3, 2))
+        assertEquals(setOf(source.name, existing.name, migrated.path), directory.root.list()?.toSet())
     }
 
     @Test
@@ -195,12 +223,13 @@ class LegacyImageMigrationTests {
         val dataSource = ConditionBitmapsDataSource(StandardTestDispatcher(testScheduler), directory.root)
         val repository = BitmapRepositoryImpl(BitmapLRUCache(), dataSource)
 
-        val pngPath = requireNotNull(repository.migrateImageConditionBitmap(source.name, 3, 2))
-        val png = requireNotNull(BitmapFactory.decodeFile(File(directory.root, pngPath).absolutePath))
+        val publication = requireNotNull(repository.migrateImageConditionBitmap(source.name, 3, 2))
+        assertTrue(publication.wasCreated)
+        val png = requireNotNull(BitmapFactory.decodeFile(File(directory.root, publication.path).absolutePath))
         assertEquals(3, png.width)
         assertEquals(2, png.height)
         assertEquals(Color.MAGENTA, png.getPixel(1, 1))
         assertArrayEquals(pixelData, source.readBytes())
-        assertEquals(pngPath, repository.migrateImageConditionBitmap(source.name, 3, 2))
+        assertEquals(publication.copy(wasCreated = false), repository.migrateImageConditionBitmap(source.name, 3, 2))
     }
 }

@@ -53,25 +53,39 @@ internal class ConditionBitmapsDataSource @Inject constructor(
     private val imageWriteMutex = Mutex()
 
     /** Convert raw pixels and keep the source available until the database has committed the new path. */
-    suspend fun migrateLegacyBitmap(path: String, width: Int, height: Int): String? = withContext(ioDispatcher) {
-        val bitmap = loadLegacyBitmap(path, width, height, coroutineContext) ?: return@withContext null
+    suspend fun migrateLegacyBitmap(path: String, width: Int, height: Int): MigratedConditionBitmap? {
+        var unclaimedFile: File? = null
         try {
-            imageWriteMutex.withLock {
-                val staged = File.createTempFile("legacy-condition-", FILE_EXTENSION_PNG, appDataDir)
+            val result = withContext(ioDispatcher) {
+                val bitmap = loadLegacyBitmap(path, width, height, coroutineContext) ?: return@withContext null
                 try {
-                    writeBitmap(bitmap, staged)
-                    coroutineContext.ensureActive()
-                    publishMigratedBitmap(staged, bitmap.getBitmapIdentifier())
+                    imageWriteMutex.withLock {
+                        val staged = File.createTempFile("legacy-condition-", FILE_EXTENSION_PNG, appDataDir)
+                        try {
+                            writeBitmap(bitmap, staged)
+                            coroutineContext.ensureActive()
+                            val publication = publishMigratedBitmap(staged, bitmap.getBitmapIdentifier())
+                            if (publication.wasCreated) unclaimedFile = File(appDataDir, publication.path)
+                            publication
+                        } finally {
+                            staged.safeDelete()
+                        }
+                    }
                 } finally {
-                    staged.safeDelete()
+                    bitmap.recycle()
                 }
             }
+            currentCoroutineContext().ensureActive()
+            unclaimedFile = null
+            return result
         } finally {
-            bitmap.recycle()
+            unclaimedFile?.let { file ->
+                withContext(NonCancellable + ioDispatcher) { file.safeDelete() }
+            }
         }
     }
 
-    private fun publishMigratedBitmap(staged: File, preferredId: Int): String {
+    private fun publishMigratedBitmap(staged: File, preferredId: Int): MigratedConditionBitmap {
         // Probe filenames in the same order on retries. A matching name can belong to a different image.
         var id = preferredId
         while (true) {
@@ -81,9 +95,9 @@ internal class ConditionBitmapsDataSource @Inject constructor(
                     target.delete()
                     throw IOException("Could not publish migrated condition image ${target.name}")
                 }
-                return target.name
+                return MigratedConditionBitmap(target.name, wasCreated = true)
             }
-            if (staged.hasSameContents(target)) return target.name
+            if (staged.hasSameContents(target)) return MigratedConditionBitmap(target.name, wasCreated = false)
             id++
         }
     }

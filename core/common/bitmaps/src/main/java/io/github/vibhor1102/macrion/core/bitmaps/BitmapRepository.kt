@@ -69,9 +69,9 @@ interface BitmapRepository : Dumpable {
      * @param width the width of the bitmap.
      * @param height the height of the bitmap.
      *
-     * @return the PNG path, or null if the legacy bitmap could not be loaded.
+     * @return the PNG path and whether this conversion created the file, or null on decode failure.
      */
-    suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): String?
+    suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): MigratedConditionBitmap?
 
     /** Clear the cache of bitmaps. */
     fun clearCache()
@@ -87,6 +87,9 @@ interface BitmapRepository : Dumpable {
     /** Restore the default cache size, used when no detection is running. */
     fun resetCacheSize()
 }
+
+/** A reused PNG may already have owners and is never reclaimed by a failed conversion. */
+data class MigratedConditionBitmap(val path: String, val wasCreated: Boolean)
 
 /** The prefix appended to all bitmap file names. */
 const val CONDITION_FILE_PREFIX = "Condition_"

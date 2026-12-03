@@ -61,7 +61,7 @@ internal class BitmapRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): String? =
+    override suspend fun migrateImageConditionBitmap(path: String, width: Int, height: Int): MigratedConditionBitmap? =
         conditionBitmapsDataSource.migrateLegacyBitmap(path, width, height)
 
     override fun clearCache() {

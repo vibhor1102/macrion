@@ -192,27 +192,29 @@ internal class Repository @Inject internal constructor(
         for ((oldPath, conditions) in conditionsByPath) {
             if (oldPath == null || oldPath.endsWith(FILE_EXTENSION_PNG)) continue
             try {
-                val newPath = conditions.firstNotNullOfOrNull { condition ->
+                val converted = conditions.firstNotNullOfOrNull { condition ->
                     val width = (condition.areaRight ?: 0) - (condition.areaLeft ?: 0)
                     val height = (condition.areaBottom ?: 0) - (condition.areaTop ?: 0)
                     if (width <= 0 || height <= 0) null
                     else bitmapRepository.migrateImageConditionBitmap(oldPath, width, height)
                 }
-                if (newPath == null) {
+                if (converted == null) {
                     success = false
                     Log.w(TAG, "Can't migrate legacy image $oldPath")
                     continue
                 }
 
-                currentCoroutineContext().ensureActive()
-                withContext(NonCancellable) {
-                    dataSource.updateLegacyImageConditionPath(oldPath, newPath)
-                    try {
-                        clearRemovedConditionsBitmaps(listOf(oldPath))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        Log.w(TAG, "Could not clean up the converted legacy image $oldPath", error)
+                var committed = false
+                try {
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        dataSource.updateLegacyImageConditionPath(oldPath, converted.path)
+                        committed = true
+                        cleanUpLegacyConditionImage(oldPath)
+                    }
+                } finally {
+                    if (!committed && converted.wasCreated) {
+                        withContext(NonCancellable) { cleanUpLegacyConditionImage(converted.path) }
                     }
                 }
             } catch (error: IOException) {
@@ -225,6 +227,16 @@ internal class Repository @Inject internal constructor(
         }
 
         success
+    }
+
+    private suspend fun cleanUpLegacyConditionImage(path: String) {
+        try {
+            clearRemovedConditionsBitmaps(listOf(path))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not clean up legacy image conversion file $path", error)
+        }
     }
 
     /**
