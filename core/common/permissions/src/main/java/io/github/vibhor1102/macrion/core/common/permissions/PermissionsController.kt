@@ -34,14 +34,17 @@ sealed interface PermissionUiState {
 @ActivityRetainedScoped
 class PermissionsController @Inject constructor() {
 
-    private val permissionsRequestedLeft: MutableSet<Permission> = mutableSetOf()
+    private data class PendingFlow(
+        val activity: Context,
+        val remaining: ArrayDeque<Permission>,
+        val onAllGranted: () -> Unit,
+        val onMandatoryDenied: (() -> Unit)?,
+    )
 
     private val _uiState: MutableStateFlow<PermissionUiState> = MutableStateFlow(PermissionUiState.Idle)
     val uiState: StateFlow<PermissionUiState> = _uiState
 
-    private var currentContext: Context? = null
-    private var allGrantedCallback: (() -> Unit)? = null
-    private var mandatoryDeniedCallback: (() -> Unit)? = null
+    private var pendingFlow: PendingFlow? = null
 
     fun startPermissionsUiFlow(
         activity: Context,
@@ -52,52 +55,48 @@ class PermissionsController @Inject constructor() {
     ) {
         if (permissions.isEmpty()) return
 
-        allGrantedCallback = onAllGranted
-        mandatoryDeniedCallback = onMandatoryDenied
-        currentContext = activity
-        // ActivityRetainedScoped: replace callbacks capturing the old Activity after rotation,
-        // while preserving a permission dialog/result already in progress.
-        if (resumeExisting && _uiState.value != PermissionUiState.Idle) return
-
-        permissionsRequestedLeft.clear()
-
-        permissions.forEach { permission ->
-            if (!permission.checkIfGranted(activity)) permissionsRequestedLeft.add(permission)
+        val previous = pendingFlow
+        if (resumeExisting && previous != null) {
+            // Rebind callbacks to the recreated Activity without replacing the in-flight request.
+            pendingFlow = previous.copy(
+                activity = activity,
+                onAllGranted = onAllGranted,
+                onMandatoryDenied = onMandatoryDenied,
+            )
+            return
         }
 
-        Log.i(TAG, "Requesting missing permissions $permissions")
-
-        handleNextPermission(activity)
+        val flow = PendingFlow(activity, ArrayDeque(permissions.distinct()), onAllGranted, onMandatoryDenied)
+        pendingFlow = flow
+        Log.i(TAG, "Checking permissions $permissions")
+        requestNextPermission(flow)
     }
 
-    private fun handleNextPermission(context: Context) {
-        while (permissionsRequestedLeft.isNotEmpty()) {
-            val nextPermission = permissionsRequestedLeft.first()
-            permissionsRequestedLeft.remove(nextPermission)
-            if (nextPermission.isOptionalAndRequestedBefore(context)) {
-                Log.d(TAG, "Skipping already requested permission $nextPermission")
+    private fun requestNextPermission(flow: PendingFlow) {
+        while (flow.remaining.isNotEmpty()) {
+            val permission = flow.remaining.removeFirst()
+            if (permission.checkIfGranted(flow.activity)) continue
+            if (permission.isOptionalAndRequestedBefore(flow.activity)) {
+                Log.d(TAG, "Skipping already requested permission $permission")
                 continue
             }
 
-            Log.i(TAG, "show permission dialog for $nextPermission")
-            _uiState.value = PermissionUiState.Request(nextPermission)
+            Log.i(TAG, "show permission dialog for $permission")
+            _uiState.value = PermissionUiState.Request(permission)
             return
         }
-        notifyAllGranted()
+        clear()
+        flow.onAllGranted()
     }
 
     fun onPermissionResult(request: PermissionUiState.Request, isGranted: Boolean) {
         if (_uiState.value !== request) return
-        val currentPermission = request.permission
-        Log.i(TAG, "onPermissionResult: $currentPermission isGranted=$isGranted")
+        val flow = pendingFlow ?: return
+        val permission = request.permission
+        Log.i(TAG, "onPermissionResult: $permission isGranted=$isGranted")
 
-        val context = currentContext
-        if (isGranted || currentPermission.isOptional) {
-            if (context != null) {
-                handleNextPermission(context)
-            } else {
-                notifyAllGranted()
-            }
+        if (isGranted || permission.isOptional) {
+            requestNextPermission(flow)
         } else {
             _uiState.value = PermissionUiState.MandatoryDenied()
         }
@@ -105,22 +104,13 @@ class PermissionsController @Inject constructor() {
 
     fun onMandatoryDeniedDismissed(denial: PermissionUiState.MandatoryDenied) {
         if (_uiState.value !== denial) return
-        val callback = mandatoryDeniedCallback
+        val flow = pendingFlow ?: return
         clear()
-        callback?.invoke()
-    }
-
-    private fun notifyAllGranted() {
-        val callback = allGrantedCallback
-        clear()
-        callback?.invoke()
+        flow.onMandatoryDenied?.invoke()
     }
 
     private fun clear() {
-        allGrantedCallback = null
-        mandatoryDeniedCallback = null
-        currentContext = null
-        permissionsRequestedLeft.clear()
+        pendingFlow = null
         _uiState.value = PermissionUiState.Idle
     }
 

@@ -1,8 +1,10 @@
 package io.github.vibhor1102.macrion.core.common.permissions
 
 import android.content.Context
+import android.content.ComponentName
 import android.app.NotificationManager
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
+import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
 import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineStart
@@ -96,6 +98,32 @@ class PermissionsControllerLifecycleTests {
         controller.onMandatoryDeniedDismissed(active)
         assertEquals(PermissionUiState.Idle, controller.uiState.value)
         assertEquals(1, denials)
+    }
+
+    @Test fun aPermissionGrantedDuringAnEarlierPromptIsSkippedAfterRecreation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val notification = PermissionPostNotification()
+        var accessibilityConnected = false
+        val accessibility = PermissionAccessibilityService(
+            ComponentName(context.packageName, "TestAccessibilityService"),
+            isServiceRunning = { accessibilityConnected },
+        )
+        val controller = PermissionsController()
+        val permissions = listOf(notification, accessibility)
+        var completions = 0
+
+        controller.startPermissionsUiFlow(context, permissions, { fail("Original Activity completed") })
+        val firstRequest = controller.uiState.value as PermissionUiState.Request
+        assertEquals(notification, firstRequest.permission)
+
+        accessibilityConnected = true
+        controller.startPermissionsUiFlow(context, permissions, { completions++ }, resumeExisting = true)
+        assertSame(firstRequest, controller.uiState.value)
+        controller.onPermissionResult(firstRequest, true)
+
+        assertEquals(PermissionUiState.Idle, controller.uiState.value)
+        assertEquals(1, completions)
     }
 
     @Test fun grantingOnePermissionDoesNotPublishIdleWhileAnotherIsPending() = runBlocking {
