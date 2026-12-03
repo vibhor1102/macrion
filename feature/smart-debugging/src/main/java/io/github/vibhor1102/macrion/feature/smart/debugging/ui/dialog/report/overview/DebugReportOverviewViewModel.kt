@@ -22,7 +22,7 @@ import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
-import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.recoverReportRead
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.observeReportContents
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
@@ -33,47 +33,38 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.act
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.activity.toTriggerEventActivitySources
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DebugReportOverviewViewModel @Inject constructor(
     debuggingRepository: DebuggingRepository,
     smartRepository: IRepository,
 ) : ViewModel() {
 
-    private val reportData = debuggingRepository.getLastReportActivity().flatMapLatest { recording ->
-        if (recording == null) return@flatMapLatest flowOf(null)
-
-        combine(
-            smartRepository.observeScenarioName(recording.overview.scenarioId),
-            smartRepository.observeScenarioEvents(recording.overview.scenarioId),
-        ) { scenarioName, (screenEvents, triggerEvents) ->
-            OverviewReportData(recording.overview, scenarioName, screenEvents, triggerEvents, recording.occurrences)
+    val uiState: StateFlow<DebugReportOverviewUiState> = debuggingRepository.getLastReportActivity()
+        .observeReportContents(DebugReportOverviewUiState.NotAvailable) { recording ->
+            combine(
+                smartRepository.observeScenarioName(recording.overview.scenarioId),
+                smartRepository.observeScenarioEvents(recording.overview.scenarioId),
+            ) { scenarioName, (screenEvents, triggerEvents) ->
+                OverviewReportData(recording.overview, scenarioName, screenEvents, triggerEvents, recording.occurrences)
+                    .toUiState()
+            }
         }
-    }
-
-    val uiState: StateFlow<DebugReportOverviewUiState> = reportData
-        .map { data -> data.toUiState() }
         .flowOn(Dispatchers.Default)
-        .recoverReportRead(DebugReportOverviewUiState.NotAvailable)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = DebugReportOverviewUiState.Loading,
         )
 
-    private fun OverviewReportData?.toUiState(): DebugReportOverviewUiState {
-        if (this == null || scenarioName == null) return DebugReportOverviewUiState.NotAvailable
+    private fun OverviewReportData.toUiState(): DebugReportOverviewUiState {
+        if (scenarioName == null) return DebugReportOverviewUiState.NotAvailable
         val activity = buildEventActivityReport(
             screenEvents = screenEvents.toScreenEventActivitySources(),
             triggerEvents = triggerEvents.toTriggerEventActivitySources(),

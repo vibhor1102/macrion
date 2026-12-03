@@ -24,21 +24,17 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
-import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.recoverReportRead
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.observeReportContents
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ConditionPerformanceViewModel @Inject constructor(
     debuggingRepository: DebuggingRepository,
     smartRepository: IRepository,
@@ -48,8 +44,7 @@ class ConditionPerformanceViewModel @Inject constructor(
     private val sort = MutableStateFlow(ConditionPerformanceSort.TOTAL_TIME)
 
     val uiState: StateFlow<ConditionPerformanceUiState> = debuggingRepository.getLastReportConditionTimings()
-        .flatMapLatest { recording ->
-            if (recording == null) return@flatMapLatest flowOf(ConditionPerformanceUiState.NotAvailable)
+        .observeReportContents(ConditionPerformanceUiState.NotAvailable) { recording ->
 
             combine(
                 smartRepository.observeScenarioEvents(recording.overview.scenarioId),
@@ -69,7 +64,6 @@ class ConditionPerformanceViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
-        .recoverReportRead(ConditionPerformanceUiState.NotAvailable)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

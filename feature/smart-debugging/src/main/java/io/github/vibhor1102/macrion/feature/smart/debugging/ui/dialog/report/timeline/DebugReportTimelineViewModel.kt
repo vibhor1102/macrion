@@ -23,22 +23,18 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
-import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.recoverReportRead
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.observeReportContents
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFilter
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DebugReportTimelineViewModel @Inject constructor(
     @ApplicationContext context: Context,
     debuggingRepository: DebuggingRepository,
@@ -49,8 +45,7 @@ class DebugReportTimelineViewModel @Inject constructor(
     private val filters = MutableStateFlow<List<DebugReportTimelineFilter>>(emptyList())
 
     val uiState: StateFlow<DebugReportTimelineUiState> = debuggingRepository.getLastReportActivity()
-        .flatMapLatest { recording ->
-            if (recording == null) return@flatMapLatest flowOf(DebugReportTimelineUiState.NotAvailable)
+        .observeReportContents(DebugReportTimelineUiState.NotAvailable) { recording ->
             val scenarioId = recording.overview.scenarioId
             combine(
                 smartRepository.observeScenarioName(scenarioId),
@@ -62,7 +57,6 @@ class DebugReportTimelineViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
-        .recoverReportRead(DebugReportTimelineUiState.NotAvailable)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
