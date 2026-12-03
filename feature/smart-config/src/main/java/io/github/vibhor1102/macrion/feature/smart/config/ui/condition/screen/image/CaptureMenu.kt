@@ -213,6 +213,7 @@ internal class CaptureMenu(
     private fun onHelp() {
         context.getTutorialNavigator().showTipDialog(
             context = context,
+            lifecycle = lifecycle,
             tip = Tip.IMAGE_CAPTURE,
         )
     }

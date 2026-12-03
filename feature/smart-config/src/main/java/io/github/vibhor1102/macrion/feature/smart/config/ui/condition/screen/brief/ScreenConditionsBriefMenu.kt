@@ -194,7 +194,7 @@ class ScreenConditionsBriefMenu(
         val draft = viewModel.currentEventDraft ?: return
         val condition = (item.data as UiScreenCondition).condition
         if (viewModel.deleteScreenCondition(draft, condition) == ConditionDeletionResult.REQUIRES_CONFIRMATION) {
-            context.showDeleteConditionsWithAssociatedActionsDialog {
+            showDeleteConditionsWithAssociatedActionsDialog {
                 if (overlayManager.isCurrentOverlay(this)) viewModel.deleteScreenCondition(draft, condition, force = true)
             }
         }

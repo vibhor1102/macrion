@@ -277,8 +277,8 @@ class DumbMainMenu(
     }
 
     private fun showStopVolumeDownTutorialDialog() {
-        tutorialNavigator.showTipDialog(context, Tip.STOP_WITH_VOLUME_DOWN) {
-            viewModel.toggleScenarioPlay()
+        tutorialNavigator.showTipDialog(context, lifecycle, Tip.STOP_WITH_VOLUME_DOWN) {
+            if (overlayManager.isCurrentOverlay(this)) viewModel.startScenarioPlay()
         }
     }
 }

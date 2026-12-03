@@ -61,12 +61,17 @@ fun OverlayMessageDialog(
 }
 
 /** Hides an imperative message with its overlay and dismisses it when the overlay is destroyed. */
-fun Dialog.showAsOwnedOverlay(lifecycle: Lifecycle) {
+fun Dialog.showAsOwnedOverlay(
+    lifecycle: Lifecycle,
+    onDismissed: (() -> Unit)? = null,
+) {
     if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
 
+    var closedByOwner = false
     val observer = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
             if (!tryShowAsOverlay()) {
+                closedByOwner = true
                 lifecycle.removeObserver(this)
                 dismiss()
             }
@@ -74,8 +79,14 @@ fun Dialog.showAsOwnedOverlay(lifecycle: Lifecycle) {
 
         override fun onStop(owner: LifecycleOwner) = hide()
 
-        override fun onDestroy(owner: LifecycleOwner) = dismiss()
+        override fun onDestroy(owner: LifecycleOwner) {
+            closedByOwner = true
+            dismiss()
+        }
     }
-    setOnDismissListener { lifecycle.removeObserver(observer) }
+    setOnDismissListener {
+        lifecycle.removeObserver(observer)
+        if (!closedByOwner && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onDismissed?.invoke()
+    }
     lifecycle.addObserver(observer)
 }

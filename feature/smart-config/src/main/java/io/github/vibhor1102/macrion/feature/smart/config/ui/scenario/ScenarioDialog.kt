@@ -140,7 +140,7 @@ class ScenarioDialog(
 
     override fun back() {
         if (viewModel.hasUnsavedModifications()) {
-            context.showCloseWithoutSavingDialog {
+            showCloseWithoutSavingDialog {
                 onConfigDiscarded()
                 super.back()
             }

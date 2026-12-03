@@ -201,7 +201,7 @@ class CounterReachedConditionDialog(private val listener: OnConditionConfigCompl
 
     override fun back() {
         if (viewModel.hasUnsavedModifications()) {
-            context.showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return
+            showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return
         }
         listener.onDismissClicked(); super.back()
     }

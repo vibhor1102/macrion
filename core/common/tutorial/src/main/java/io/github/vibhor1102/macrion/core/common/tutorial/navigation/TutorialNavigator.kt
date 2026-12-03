@@ -17,6 +17,7 @@
 package io.github.vibhor1102.macrion.core.common.tutorial.navigation
 
 import android.content.Context
+import androidx.lifecycle.Lifecycle
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import dagger.hilt.EntryPoints
 
@@ -25,7 +26,7 @@ interface TutorialNavigator {
 
     fun startTutorialActivity(context: Context)
 
-    fun showTipDialog(context: Context, tip: Tip, onDismissed: (() -> Unit)? = null)
+    fun showTipDialog(context: Context, lifecycle: Lifecycle, tip: Tip, onDismissed: (() -> Unit)? = null)
 
 }
 

@@ -16,64 +16,56 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.common.dialogs
 
-import android.content.Context
 import androidx.annotation.StringRes
-import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
+import io.github.vibhor1102.macrion.core.common.overlays.base.BaseOverlay
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
 import io.github.vibhor1102.macrion.core.ui.compose.createMacrionMessageDialog
 
 import io.github.vibhor1102.macrion.feature.smart.config.R
 
 
 
-internal fun Context.showCloseWithoutSavingDialog(onOkPressed: () -> Unit): Unit =
+internal fun BaseOverlay.showCloseWithoutSavingDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
         title = R.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_close_without_saving,
         onOkPressed = onOkPressed,
     )
 
-internal fun Context.showCopyEventWithToggleEventFromAnotherScenarioDialog(onOkPressed: () -> Unit): Unit =
-    showConfirmationDialog(
-        title = R.string.dialog_overlay_title_warning,
-        message = R.string.warning_dialog_message_toggle_action_from_another_scenario,
-        onOkPressed = onOkPressed,
-    )
-
-internal fun Context.showDeleteEventWithAssociatedActionsDialog(onOkPressed: () -> Unit): Unit =
+internal fun BaseOverlay.showDeleteEventWithAssociatedActionsDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
         title = R.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_event_delete_associated_action,
         onOkPressed = onOkPressed,
     )
 
-internal fun Context.showDeleteConditionsWithAssociatedActionsDialog(onOkPressed: () -> Unit): Unit =
+internal fun BaseOverlay.showDeleteConditionsWithAssociatedActionsDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
         title = R.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_condition_delete_associated_action,
         onOkPressed = onOkPressed,
     )
 
-internal fun Context.showDeleteConfirmationDialog(onOkPressed: () -> Unit): Unit =
+internal fun BaseOverlay.showDeleteConfirmationDialog(onOkPressed: () -> Unit): Unit =
     showConfirmationDialog(
         title = R.string.dialog_overlay_title_warning,
         message = R.string.warning_dialog_message_delete,
         onOkPressed = onOkPressed,
     )
 
-private fun Context.showConfirmationDialog(@StringRes title: Int, @StringRes message: Int, onOkPressed: () -> Unit) {
-    createMacrionMessageDialog(
+private fun BaseOverlay.showConfirmationDialog(@StringRes title: Int, @StringRes message: Int, onOkPressed: () -> Unit) {
+    context.createMacrionMessageDialog(
         title = title,
         message = message,
         cancelLabel = android.R.string.cancel,
-        onConfirm = onOkPressed,
-    )
-        .showAsOverlay()
+        onConfirm = { if (overlayManager.isCurrentOverlay(this)) onOkPressed() },
+    ).showAsOwnedOverlay(lifecycle)
 }
 
-internal fun Context.showCopyImageUnavailable() {
-    createMacrionMessageDialog(
+internal fun BaseOverlay.showCopyImageUnavailable() {
+    context.createMacrionMessageDialog(
         title = R.string.dialog_overlay_title_warning,
         message = R.string.message_copy_image_unavailable,
         onConfirm = {},
-    ).showAsOverlay()
+    ).showAsOwnedOverlay(lifecycle)
 }

@@ -292,10 +292,10 @@ class EventDialog(private val onConfigComplete: () -> Unit, private val onDelete
         }
     }
 
-    override fun back() { if (viewModel.hasUnsavedModifications()) { context.showCloseWithoutSavingDialog { onDismiss(); super.back() }; return }
+    override fun back() { if (viewModel.hasUnsavedModifications()) { showCloseWithoutSavingDialog { onDismiss(); super.back() }; return }
         onDismiss(); super.back() }
     private fun save() { onConfigComplete(); super.back() }
-    private fun delete() { if (viewModel.isEventHaveRelatedActions()) context.showDeleteEventWithAssociatedActionsDialog { confirmDelete() } else confirmDelete() }
+    private fun delete() { if (viewModel.isEventHaveRelatedActions()) showDeleteEventWithAssociatedActionsDialog { confirmDelete() } else confirmDelete() }
     private fun confirmDelete() { onDelete(); super.back() }
     private fun showConditions() { if (viewModel.isConfiguringScreenEvent()) showImageConditionsBriefMenu() else showTriggerConditionsDialog() }
     private fun showImageConditionsBriefMenu(index: Int = 0) = overlayManager.navigateTo(context, ScreenConditionsBriefMenu(index), true)

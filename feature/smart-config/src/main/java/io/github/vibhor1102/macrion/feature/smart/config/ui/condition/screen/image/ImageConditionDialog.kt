@@ -33,7 +33,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import android.app.Dialog
-import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
@@ -246,17 +245,17 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
     }
 
     override fun back() {
-        if (viewModel.hasUnsavedModifications()) { context.showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
+        if (viewModel.hasUnsavedModifications()) { showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
         listener.onDismissClicked(); super.back()
     }
     private fun save() { listener.onConfirmClicked(); super.back() }
     private fun onDeleteClicked() {
-        if (viewModel.isConditionRequiredByAction()) context.showDeleteConditionsWithAssociatedActionsDialog(::confirmDelete)
+        if (viewModel.isConditionRequiredByAction()) showDeleteConditionsWithAssociatedActionsDialog(::confirmDelete)
         else confirmDelete()
     }
     private fun confirmDelete() { listener.onDeleteClicked(); super.back() }
     private fun showDetectionAreaSelector() = overlayManager.navigateTo(context, ConditionAreaSelectorMenu(
-        onHelpClicked = { context.getTutorialNavigator().showTipDialog(context, Tip.IMAGE_DETECTION_AREA) },
+        helpTip = Tip.IMAGE_DETECTION_AREA,
         onAreaSelected = viewModel::setDetectionArea), true)
 }
 

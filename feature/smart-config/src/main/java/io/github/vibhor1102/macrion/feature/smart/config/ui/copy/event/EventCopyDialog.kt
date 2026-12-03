@@ -134,7 +134,7 @@ class EventCopyDialog(
             if (!overlayManager.isCurrentOverlay(this@EventCopyDialog)) return@launch
             if (viewModel.currentScenarioDraft !== draft) return@launch
             if (events == null) {
-                context.showCopyImageUnavailable()
+                showCopyImageUnavailable()
                 return@launch
             }
             if (events.isEmpty()) return@launch

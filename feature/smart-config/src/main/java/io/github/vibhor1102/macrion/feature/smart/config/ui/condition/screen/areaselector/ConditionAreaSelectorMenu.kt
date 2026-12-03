@@ -39,10 +39,12 @@ import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.sel
 import io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.selector.SelectorOverlay
 
 import kotlinx.coroutines.launch
+import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
+import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 
 class ConditionAreaSelectorMenu(
-    private val onHelpClicked: (() -> Unit)? = null,
+    private val helpTip: Tip? = null,
     private val onAreaSelected: (Rect) -> Unit
 ) : OverlayMenu(theme = R.style.ScenarioConfigTheme) {
 
@@ -60,7 +62,7 @@ class ConditionAreaSelectorMenu(
     override fun onCreateMenu(layoutInflater: LayoutInflater): ViewGroup {
         val menuView = createValidationOverlayToolbar(context)
 
-        if (onHelpClicked == null) {
+        if (helpTip == null) {
             menuView.findOverlayView<View>(R.id.btn_help).visibility = View.GONE
         }
 
@@ -88,7 +90,7 @@ class ConditionAreaSelectorMenu(
         when (viewId) {
             R.id.btn_confirm -> onConfirm()
             R.id.btn_cancel -> onCancel()
-            R.id.btn_help -> onHelpClicked?.invoke()
+            R.id.btn_help -> helpTip?.let { context.getTutorialNavigator().showTipDialog(context, lifecycle, it) }
         }
     }
 

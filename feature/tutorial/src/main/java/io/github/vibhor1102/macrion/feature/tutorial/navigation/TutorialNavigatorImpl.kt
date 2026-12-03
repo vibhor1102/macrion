@@ -18,14 +18,15 @@ package io.github.vibhor1102.macrion.feature.tutorial.navigation
 
 import android.content.Context
 import android.content.Intent
+import androidx.lifecycle.Lifecycle
 
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
-import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialSlideshow
 import io.github.vibhor1102.macrion.feature.tutorial.ui.TutorialActivity
-import io.github.vibhor1102.macrion.feature.tutorial.ui.dialogs.createStopWithVolumeDownTutorialDialog
+import io.github.vibhor1102.macrion.feature.tutorial.ui.dialogs.showStopWithVolumeDownTutorialDialog
 import io.github.vibhor1102.macrion.feature.tutorial.ui.slideshow.createTutorialSlideshowDialog
 
 import javax.inject.Inject
@@ -38,33 +39,20 @@ internal class TutorialNavigatorImpl @Inject constructor(
         context.startActivity(Intent(context, TutorialActivity::class.java))
     }
 
-    override fun showTipDialog(context: Context, tip: Tip, onDismissed: (() -> Unit)?) {
-        when (tip) {
-            Tip.STOP_WITH_VOLUME_DOWN -> context.createStopWithVolumeDownTutorialDialog(
-                tutorialRepository = tutorialRepository,
-                onDismissed = onDismissed,
-            ).showAsOverlay()
-
-            Tip.IMAGE_CAPTURE -> context.createTutorialSlideshowDialog(
-                slideshowType = TutorialSlideshow.Type.IMAGE_CONDITION_CAPTURE,
-                onDismissed = onDismissed,
-            )?.showAsOverlay()
-
-            Tip.IMAGE_DETECTION_AREA -> context.createTutorialSlideshowDialog(
-                slideshowType = TutorialSlideshow.Type.IMAGE_CONDITION_DETECTION_AREA,
-                pageIndex = 1,
-                onDismissed = onDismissed,
-            )?.showAsOverlay()
-
-            Tip.NUMBER_DETECTION_AREA -> context.createTutorialSlideshowDialog(
-                slideshowType = TutorialSlideshow.Type.NUMBER_CONDITION_DETECTION_AREA,
-                onDismissed = onDismissed,
-            )?.showAsOverlay()
-
-            Tip.TEXT_DETECTION_AREA -> context.createTutorialSlideshowDialog(
-                slideshowType = TutorialSlideshow.Type.TEXT_CONDITION_DETECTION_AREA,
-                onDismissed = onDismissed,
-            )?.showAsOverlay()
+    override fun showTipDialog(context: Context, lifecycle: Lifecycle, tip: Tip, onDismissed: (() -> Unit)?) {
+        if (tip == Tip.STOP_WITH_VOLUME_DOWN) {
+            context.showStopWithVolumeDownTutorialDialog(lifecycle, tutorialRepository, onDismissed)
+            return
         }
+
+        val slideshow = when (tip) {
+            Tip.IMAGE_CAPTURE -> TutorialSlideshow.Type.IMAGE_CONDITION_CAPTURE
+            Tip.IMAGE_DETECTION_AREA -> TutorialSlideshow.Type.IMAGE_CONDITION_DETECTION_AREA
+            Tip.NUMBER_DETECTION_AREA -> TutorialSlideshow.Type.NUMBER_CONDITION_DETECTION_AREA
+            Tip.TEXT_DETECTION_AREA -> TutorialSlideshow.Type.TEXT_CONDITION_DETECTION_AREA
+            Tip.STOP_WITH_VOLUME_DOWN -> return
+        }
+        val pages = if (tip == Tip.IMAGE_CAPTURE) null else 1..1
+        context.createTutorialSlideshowDialog(slideshow, pages)?.showAsOwnedOverlay(lifecycle, onDismissed)
     }
 }

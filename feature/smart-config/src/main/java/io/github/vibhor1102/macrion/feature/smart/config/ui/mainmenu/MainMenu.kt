@@ -458,8 +458,10 @@ class MainMenu(
     }
 
     private fun showStopVolumeDownTutorialDialog() {
-        tutorialNavigator.showTipDialog(context, Tip.STOP_WITH_VOLUME_DOWN) {
-            viewModel.toggleDetection()
+        tutorialNavigator.showTipDialog(context, lifecycle, Tip.STOP_WITH_VOLUME_DOWN) {
+            if (overlayManager.isCurrentOverlay(this) && !viewModel.requestedDetectionRunning.value) {
+                viewModel.toggleDetection()
+            }
         }
     }
 

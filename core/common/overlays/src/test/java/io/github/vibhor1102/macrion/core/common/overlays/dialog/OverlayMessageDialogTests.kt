@@ -2,6 +2,7 @@
 package io.github.vibhor1102.macrion.core.common.overlays.dialog
 
 import android.app.Dialog
+import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -21,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowDialog
@@ -96,7 +98,8 @@ class OverlayMessageDialogTests {
             val owner = ParentOwner().apply { registry.currentState = Lifecycle.State.STARTED }
             val dialog = Dialog(controller.get())
 
-            dialog.showAsOwnedOverlay(owner.lifecycle)
+            var dismissals = 0
+            dialog.showAsOwnedOverlay(owner.lifecycle) { dismissals++ }
             assertTrue(dialog.isShowing)
             assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, dialog.window!!.attributes.type)
 
@@ -107,6 +110,28 @@ class OverlayMessageDialogTests {
             assertEquals(View.VISIBLE, dialog.window!!.decorView.visibility)
 
             owner.registry.currentState = Lifecycle.State.DESTROYED
+            assertFalse(dialog.isShowing)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, dismissals)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun dismissingOwnedMessageNormallyDeliversCallbackOnceAndDoesNotReopenIt() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val owner = ParentOwner().apply { registry.currentState = Lifecycle.State.STARTED }
+            val dialog = Dialog(controller.get())
+            var dismissals = 0
+            dialog.showAsOwnedOverlay(owner.lifecycle) { dismissals++ }
+
+            dialog.dismiss()
+            shadowOf(Looper.getMainLooper()).idle()
+            owner.registry.currentState = Lifecycle.State.CREATED
+            owner.registry.currentState = Lifecycle.State.STARTED
+
+            assertEquals(1, dismissals)
             assertFalse(dialog.isShowing)
         } finally {
             controller.pause().stop().destroy()

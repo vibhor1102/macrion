@@ -170,7 +170,7 @@ class ConditionCopyDialog(
             if (!overlayManager.isCurrentOverlay(this@ConditionCopyDialog)) return@launch
             if (viewModel.currentEventDraft !== draft) return@launch
             if (conditions == null) {
-                context.showCopyImageUnavailable()
+                showCopyImageUnavailable()
                 return@launch
             }
             if (conditions.isEmpty()) return@launch

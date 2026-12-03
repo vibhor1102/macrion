@@ -27,5 +27,6 @@ android {
 
 dependencies {
     api(libs.kotlinx.coroutines.core)
+    api(libs.androidx.lifecycle.common.java8)
     implementation(libs.androidx.annotation)
 }

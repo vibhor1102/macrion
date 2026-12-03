@@ -265,7 +265,7 @@ class CaptureScreenshotDialog(
 
     override fun back() {
         if (viewModel.hasUnsavedModifications()) {
-            context.showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }
+            showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }
             return
         }
         listener.onDismissClicked()

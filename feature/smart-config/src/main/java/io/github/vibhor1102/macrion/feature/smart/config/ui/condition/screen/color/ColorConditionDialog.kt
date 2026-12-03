@@ -226,12 +226,12 @@ class ColorConditionDialog(private val listener: OnConditionConfigCompleteListen
     }
 
     override fun back() {
-        if (viewModel.hasUnsavedModifications()) { context.showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
+        if (viewModel.hasUnsavedModifications()) { showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
         listener.onDismissClicked(); super.back()
     }
     private fun save() { listener.onConfirmClicked(); super.back() }
     private fun onDeleteClicked() {
-        if (viewModel.isConditionRequiredByAction()) context.showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
+        if (viewModel.isConditionRequiredByAction()) showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
         else onConfirmDelete()
     }
     private fun onConfirmDelete() { listener.onDeleteClicked(); super.back() }

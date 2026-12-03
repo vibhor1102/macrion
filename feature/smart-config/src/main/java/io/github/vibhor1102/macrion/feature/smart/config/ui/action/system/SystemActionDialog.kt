@@ -142,7 +142,7 @@ class SystemActionDialog(
 
     override fun back() {
         if (viewModel.hasUnsavedModifications()) {
-            context.showCloseWithoutSavingDialog {
+            showCloseWithoutSavingDialog {
                 listener.onDismissClicked()
                 super.back()
             }

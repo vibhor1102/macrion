@@ -80,21 +80,9 @@ fun TutorialSlideshowDialog(
 
 internal fun Context.createTutorialSlideshowDialog(
     slideshowType: TutorialSlideshow.Type,
-    pageIndex: Int,
-    onDismissed: (() -> Unit)?,
-): Dialog? = createDialog(slideshowType.toTutorialSlideshow(), IntRange(pageIndex, pageIndex), onDismissed)
-
-internal fun Context.createTutorialSlideshowDialog(
-    slideshowType: TutorialSlideshow.Type,
     pageRange: IntRange? = null,
-    onDismissed: (() -> Unit)?,
-): Dialog? = createDialog(slideshowType.toTutorialSlideshow(), pageRange, onDismissed)
-
-private fun Context.createDialog(
-    slideshow: TutorialSlideshow,
-    pageRange: IntRange?,
-    onDismissed: (() -> Unit)?,
 ): Dialog? {
+    val slideshow = slideshowType.toTutorialSlideshow()
 
     val pages = pageRange ?: IntRange(0, slideshow.slideshowItems.lastIndex)
     if (pageRange != null && (pageRange.first < 0 || pageRange.last > slideshow.slideshowItems.lastIndex)) {
@@ -132,7 +120,6 @@ private fun Context.createDialog(
             setDimAmount(0.6f)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
-        setOnDismissListener { onDismissed?.invoke() }
     }
     return dialog
 }

@@ -226,7 +226,7 @@ class CountersConfigDialog : OverlayDialog(R.style.ScenarioConfigTheme) {
     private fun onDeleteClicked(counter: CounterUiItem) {
         if (viewModel.getUiState() !is CountersUiState.Loaded) return
         if (counter.readByButtonIsEmpty && counter.setByButtonIsEmpty) {
-            context.showDeleteConfirmationDialog { viewModel.deleteCounter(counter) }
+            showDeleteConfirmationDialog { viewModel.deleteCounter(counter) }
         } else viewModel.selectForReplacement(counter)
     }
 

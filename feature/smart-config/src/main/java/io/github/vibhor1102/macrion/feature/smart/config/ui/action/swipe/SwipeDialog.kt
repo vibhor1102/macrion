@@ -131,7 +131,7 @@ class SwipeDialog(
     override fun back() {
         if (showingExistingPicker) { showingExistingPicker = false; return }
         if (viewModel.hasUnsavedModifications()) {
-            context.showCloseWithoutSavingDialog {
+            showCloseWithoutSavingDialog {
                 listener.onDismissClicked()
                 super.back()
             }

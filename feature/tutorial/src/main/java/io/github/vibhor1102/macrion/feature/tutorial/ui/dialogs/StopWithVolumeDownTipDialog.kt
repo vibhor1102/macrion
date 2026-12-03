@@ -20,6 +20,8 @@ import android.content.Context
 import android.view.WindowManager
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.lifecycle.Lifecycle
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
 import androidx.activity.ComponentDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -93,10 +95,11 @@ fun StopWithVolumeDownTipDialog(
 }
 
 
-internal fun Context.createStopWithVolumeDownTutorialDialog(
+internal fun Context.showStopWithVolumeDownTutorialDialog(
+    lifecycle: Lifecycle,
     tutorialRepository: TutorialRepository,
     onDismissed: (() -> Unit)?,
-): android.app.Dialog {
+) {
     val dialogContext = getDynamicColorsContext(R.style.AppTheme)
     var dontShowAgain by mutableStateOf(false)
     lateinit var dialog: ComponentDialog
@@ -130,12 +133,11 @@ internal fun Context.createStopWithVolumeDownTutorialDialog(
             setDimAmount(0.6f)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
-        setOnDismissListener {
-            if (dontShowAgain) tutorialRepository.dontShowTipAgain(Tip.STOP_WITH_VOLUME_DOWN)
-            onDismissed?.invoke()
-        }
     }
-    return dialog
+    dialog.showAsOwnedOverlay(lifecycle) {
+        if (dontShowAgain) tutorialRepository.dontShowTipAgain(Tip.STOP_WITH_VOLUME_DOWN)
+        onDismissed?.invoke()
+    }
 }
 
 /** This separate window starts playback on dismissal, so its final touch must also establish quiet time. */
@@ -153,6 +155,11 @@ internal class GestureCoordinatedTipDialog(
                 guard.onTouchFinished(this)
             }
         }
+    }
+
+    override fun hide() {
+        guard.onTouchFinished(this)
+        super.hide()
     }
 
     override fun onStop() {

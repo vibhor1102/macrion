@@ -105,6 +105,8 @@ class DumbMainMenuModel @Inject constructor(
         }
     }
 
+    fun startScenarioPlay() = dumbEngine.startDumbScenario()
+
     fun stopScenarioPlay(): Boolean {
         if (!isPlaying.value) return false
 

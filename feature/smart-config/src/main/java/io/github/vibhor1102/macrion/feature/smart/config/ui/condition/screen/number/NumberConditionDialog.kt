@@ -35,7 +35,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import android.app.Dialog
-import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.OverlayDialog
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
@@ -305,19 +304,19 @@ class NumberConditionDialog(private val listener: OnConditionConfigCompleteListe
     }
 
     override fun back() {
-        if (viewModel.hasUnsavedModifications()) { context.showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
+        if (viewModel.hasUnsavedModifications()) { showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
         listener.onDismissClicked(); super.back()
     }
     private fun save() { if (viewModel.numberInput.isValid) { listener.onConfirmClicked(); super.back() } }
     private fun onDeleteClicked() {
-        if (viewModel.isConditionRequiredByAction()) context.showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
+        if (viewModel.isConditionRequiredByAction()) showDeleteConditionsWithAssociatedActionsDialog(::onConfirmDelete)
         else onConfirmDelete()
     }
     private fun onConfirmDelete() { listener.onDeleteClicked(); super.back() }
     private fun showCounterSelectionDialog(onSelected: (String) -> Unit) =
         overlayManager.navigateTo(context, CounterSelectionDialog(onSelected), true)
     private fun showDetectionAreaSelector() = overlayManager.navigateTo(context,
-        ConditionAreaSelectorMenu(onHelpClicked = { context.getTutorialNavigator().showTipDialog(context, Tip.NUMBER_DETECTION_AREA) },
+        ConditionAreaSelectorMenu(helpTip = Tip.NUMBER_DETECTION_AREA,
             onAreaSelected = viewModel::setDetectionArea), true)
 }
 

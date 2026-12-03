@@ -165,7 +165,7 @@ class ClickDialog(
 
     override fun back() {
         if (showingExistingPicker) { showingExistingPicker = false; return }
-        if (viewModel.hasUnsavedModifications()) { context.showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
+        if (viewModel.hasUnsavedModifications()) { showCloseWithoutSavingDialog { listener.onDismissClicked(); super.back() }; return }
         listener.onDismissClicked(); super.back()
     }
     private fun save() { viewModel.saveLastConfig(); listener.onConfirmClicked(); super.back() }
