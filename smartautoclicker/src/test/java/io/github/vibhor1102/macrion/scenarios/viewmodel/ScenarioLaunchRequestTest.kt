@@ -3,7 +3,6 @@ package io.github.vibhor1102.macrion.scenarios.viewmodel
 
 import androidx.lifecycle.ViewModelStore
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityRepository
-import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.scenarios.viewmodel.ScenarioLaunchRequest.Step
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -34,23 +33,24 @@ class ScenarioLaunchRequestTest {
             whenever(quality.shouldShowTroubleshooting()).doSuspendableAnswer { result.await() }
             val model = model(quality)
             store.put("scenario", model)
-            val original = scenarioItem(1)
-            val next = scenarioItem(2)
+            val original = 1L
+            val next = 2L
 
-            assertTrue(model.beginLaunch(original))
+            assertTrue(model.beginLaunch(original, isSmart = true))
             val permissions = requireNotNull(model.launchRequest.value)
-            assertFalse(model.beginLaunch(next))
+            assertFalse(model.beginLaunch(next, isSmart = true))
             model.onPermissionsGranted(permissions)
             runCurrent()
             assertEquals(Step.CheckingTroubleshooting, model.launchRequest.value?.step)
-            assertFalse(model.beginLaunch(next))
+            assertFalse(model.beginLaunch(next, isSmart = true))
 
             result.complete(true)
             runCurrent()
             val troubleshooting = requireNotNull(model.launchRequest.value)
             assertEquals(Step.Troubleshooting, troubleshooting.step)
-            assertEquals(original, troubleshooting.item)
-            assertFalse(model.beginLaunch(next))
+            assertEquals(original, troubleshooting.scenarioId)
+            assertTrue(troubleshooting.isSmart)
+            assertFalse(model.beginLaunch(next, isSmart = true))
             assertFalse(model.consumeLaunch(troubleshooting))
 
             model.onTroubleshootingDismissed(troubleshooting)
@@ -59,7 +59,7 @@ class ScenarioLaunchRequestTest {
             assertTrue(model.consumeLaunch(ready))
             assertFalse(model.consumeLaunch(ready))
             assertNull(model.launchRequest.value)
-            assertTrue(model.beginLaunch(next))
+            assertTrue(model.beginLaunch(next, isSmart = true))
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -69,11 +69,11 @@ class ScenarioLaunchRequestTest {
     @Test
     fun aLatePermissionCallbackCannotCompleteAReplacementForTheSameScenario() {
         val model = model(mock())
-        val item = scenarioItem(1)
-        assertTrue(model.beginLaunch(item))
+        val item = 1L
+        assertTrue(model.beginLaunch(item, isSmart = true))
         val closed = requireNotNull(model.launchRequest.value)
         model.onPermissionsDenied(closed)
-        assertTrue(model.beginLaunch(item))
+        assertTrue(model.beginLaunch(item, isSmart = true))
         val replacement = requireNotNull(model.launchRequest.value)
 
         model.onPermissionsGranted(closed)
@@ -83,13 +83,6 @@ class ScenarioLaunchRequestTest {
         assertEquals(Step.Permissions, replacement.step)
     }
 
-    private fun scenarioItem(id: Long) = ScenarioListUiState.Item.ScenarioItem.Empty.Smart(
-        scenarioId = id,
-        displayName = "Scenario $id",
-        lastStartTimestamp = 0,
-        startCount = 0,
-    )
-
     private fun model(quality: QualityRepository) =
-        ScenarioViewModel(quality, mock(), mock(), mock(), mock(), mock())
+        ScenarioViewModel(quality, mock(), mock(), mock(), mock(), mock(), mock())
 }

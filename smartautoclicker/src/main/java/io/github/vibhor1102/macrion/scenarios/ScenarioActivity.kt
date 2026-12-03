@@ -225,7 +225,7 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun launchScenario(item: ScenarioListUiState.Item.ScenarioItem) {
-        if (pendingProjectionScenarioId != null || !scenarioViewModel.beginLaunch(item)) return
+        if (pendingProjectionScenarioId != null || !scenarioViewModel.beginLaunch(item.scenarioId, item.isSmart)) return
         scenarioViewModel.launchRequest.value?.let { startLaunchPermissions(it) }
     }
 
@@ -238,7 +238,7 @@ class ScenarioActivity : ComponentActivity() {
         )
     }
 
-    private fun continueScenarioLaunch(request: ScenarioLaunchRequest) {
+    private suspend fun continueScenarioLaunch(request: ScenarioLaunchRequest) {
         when (request.step) {
             ScenarioLaunchRequest.Step.Permissions,
             ScenarioLaunchRequest.Step.CheckingTroubleshooting -> Unit
@@ -247,9 +247,11 @@ class ScenarioActivity : ComponentActivity() {
                     scenarioViewModel.onTroubleshootingDismissed(request)
                 }
             ScenarioLaunchRequest.Step.Ready -> {
-                if (!scenarioViewModel.consumeLaunch(request)) return
-                if (request.item.isSmart) requestSmartProjection(request.item.scenarioId)
-                else launchDumbScenario(request.item.scenarioId)
+                if (request.isSmart) {
+                    if (scenarioViewModel.consumeLaunch(request)) requestSmartProjection(request.scenarioId)
+                } else {
+                    scenarioViewModel.launchSimpleScenario(this, request)?.let(::handleScenarioStartResult)
+                }
             }
         }
     }
@@ -284,13 +286,6 @@ class ScenarioActivity : ComponentActivity() {
      */
     private fun showUnsupportedDeviceDialog() {
         createNoMediaProjectionDialog { finish() }.show()
-    }
-
-    private fun launchDumbScenario(scenarioId: Long) {
-        handleScenarioStartResult(scenarioViewModel.loadDumbScenario(
-            context = this,
-            scenarioId = scenarioId,
-        ))
     }
 
     private fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario) {

@@ -38,15 +38,18 @@ import io.github.vibhor1102.macrion.core.common.permissions.scenarioLaunchPermis
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
+import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 internal data class ScenarioLaunchRequest(
-    val item: ScenarioListUiState.Item.ScenarioItem,
+    val scenarioId: Long,
+    val isSmart: Boolean,
     val step: Step,
 ) {
     enum class Step { Permissions, CheckingTroubleshooting, Troubleshooting, Ready }
@@ -63,13 +66,14 @@ class ScenarioViewModel @Inject constructor(
     private val appComponentsProvider: AppComponentsProvider,
     private val serviceConnection: LocalAccessibilityServiceConnection,
     private val scenarioRepository: IRepository,
+    private val simpleRepository: IDumbRepository,
 ) : ViewModel() {
 
     private val pendingLaunch = MutableStateFlow<ScenarioLaunchRequest?>(null)
     internal val launchRequest = pendingLaunch.asStateFlow()
 
-    internal fun beginLaunch(item: ScenarioListUiState.Item.ScenarioItem): Boolean =
-        pendingLaunch.compareAndSet(null, ScenarioLaunchRequest(item, ScenarioLaunchRequest.Step.Permissions))
+    internal fun beginLaunch(scenarioId: Long, isSmart: Boolean): Boolean =
+        pendingLaunch.compareAndSet(null, ScenarioLaunchRequest(scenarioId, isSmart, ScenarioLaunchRequest.Step.Permissions))
 
     internal fun onPermissionsDenied(request: ScenarioLaunchRequest) {
         if (pendingLaunch.value === request) pendingLaunch.value = null
@@ -161,8 +165,27 @@ class ScenarioViewModel @Inject constructor(
         serviceConnection.getLocalService()?.launchSmartScenario(resultCode, data, scenario) == true
     }
 
-    internal fun loadDumbScenario(context: Context, scenarioId: Long): ScenarioStartResult =
-        startScenario(context) { serviceConnection.getLocalService()?.launchDumbScenario(scenarioId) == true }
+    /** Keep the launch pending until the selected Simple scenario has been revalidated. */
+    internal suspend fun launchSimpleScenario(
+        context: Context,
+        request: ScenarioLaunchRequest,
+    ): ScenarioStartResult? {
+        if (request.isSmart || request.step != ScenarioLaunchRequest.Step.Ready || pendingLaunch.value !== request) return null
+
+        val exists = try {
+            simpleRepository.getScenarioName(request.scenarioId) != null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("ScenarioViewModel", "Could not verify the selected Simple scenario", error)
+            false
+        }
+
+        currentCoroutineContext().ensureActive()
+        if (!consumeLaunch(request)) return null
+        if (!exists) return ScenarioStartResult.Failed
+        return startScenario(context) { serviceConnection.getLocalService()?.launchDumbScenario(request.scenarioId) == true }
+    }
 
     private inline fun startScenario(context: Context, requestStart: () -> Boolean): ScenarioStartResult {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
