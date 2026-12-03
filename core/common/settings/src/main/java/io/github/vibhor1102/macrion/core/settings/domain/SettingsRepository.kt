@@ -40,7 +40,6 @@ interface SettingsRepository {
     fun toggleFilterScenarioUi()
 
     val isScenarioSwitcherEnabledFlow: Flow<Boolean>
-    suspend fun isScenarioSwitcherEnabled(): Boolean
     fun toggleScenarioSwitcher()
 
     val isHomeButtonEnabledFlow: Flow<Boolean>

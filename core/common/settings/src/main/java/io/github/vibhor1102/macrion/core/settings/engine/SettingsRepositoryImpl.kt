@@ -96,9 +96,6 @@ internal class SettingsRepositoryImpl @Inject constructor(
     override val isScenarioSwitcherEnabledFlow: Flow<Boolean> =
         dataSource.isScenarioSwitcherEnabled().distinctUntilChanged()
 
-    override suspend fun isScenarioSwitcherEnabled(): Boolean =
-        isScenarioSwitcherEnabledFlow.first()
-
     override val isHomeButtonEnabledFlow: Flow<Boolean> =
         dataSource.isHomeButtonEnabled().distinctUntilChanged()
 

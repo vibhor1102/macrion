@@ -119,22 +119,24 @@ class MainMenuModel @Inject constructor(
     /** The latest button choice, independent of detector setup and cleanup. */
     val requestedDetectionRunning: StateFlow<Boolean> = detectionIntent.requestedRunning
 
-    val toolbarDetectionState: Flow<UiState> = combine(requestedDetectionRunning, enginePhase) { requested, phase ->
-        if (requested || phase == DetectionPhase.STARTING || phase == DetectionPhase.DETECTING ||
-            phase == DetectionPhase.STOPPING) UiState.Detecting else UiState.Idle
-    }.distinctUntilChanged()
-
     val isTutorial: Boolean
         get() = tutorialRepository.isTutorialStarted()
 
-    val isSwitchButtonVisible: StateFlow<Boolean> = combine(
-        detectionState,
-        isMediaProjectionStarted,
-        settingsRepository.isScenarioSwitcherEnabledFlow,
+    private val switcherEnabled = settingsRepository.isScenarioSwitcherEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    internal val toolbarLayout: StateFlow<ToolbarLayoutState> = combine(
+        requestedDetectionRunning,
+        enginePhase,
+        switcherEnabled,
         tutorialRepository.tutorialState,
-    ) { state, isProjectionStarted, isEnabled, _ ->
-        !isTutorial && state == UiState.Idle && isProjectionStarted && isEnabled
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    ) { requested, phase, enabled, _ ->
+        toolbarLayoutState(requested, phase, enabled, isTutorial)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        toolbarLayoutState(requestedDetectionRunning.value, enginePhase.value, switcherEnabled.value, isTutorial),
+    )
 
     val toolbarAutoHideSettings = settingsRepository.toolbarAutoHideSettings
 
@@ -247,6 +249,27 @@ class MainMenuModel @Inject constructor(
 sealed class UiState {
     data object Detecting: UiState()
     data object Idle: UiState()
+}
+
+internal data class ToolbarLayoutState(
+    val playback: UiState,
+    val showScenarioSwitcher: Boolean,
+    val isTutorial: Boolean,
+)
+
+internal fun toolbarLayoutState(
+    requestedRunning: Boolean,
+    phase: DetectionPhase,
+    switcherEnabled: Boolean,
+    isTutorial: Boolean,
+): ToolbarLayoutState {
+    val playing = requestedRunning || phase == DetectionPhase.STARTING ||
+        phase == DetectionPhase.DETECTING || phase == DetectionPhase.STOPPING
+    return ToolbarLayoutState(
+        playback = if (playing) UiState.Detecting else UiState.Idle,
+        showScenarioSwitcher = !playing && phase == DetectionPhase.RECORDING && switcherEnabled && !isTutorial,
+        isTutorial = isTutorial,
+    )
 }
 
 internal fun canUsePlayPauseButton(

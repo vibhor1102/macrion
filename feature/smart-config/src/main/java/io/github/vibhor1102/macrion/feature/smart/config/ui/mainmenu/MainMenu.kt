@@ -71,7 +71,6 @@ class MainMenu(
     private val onStopClicked: () -> Unit,
     private val onOpenHomeClicked: () -> Unit,
     private val onSwitchScenarioClicked: () -> Unit,
-    private val isSwitchButtonInitiallyVisible: Boolean,
     private val isHomeButtonInitiallyVisible: Boolean,
     private val shouldConfirmStop: suspend () -> Boolean,
 ) : OverlayMenu() {
@@ -100,7 +99,7 @@ class MainMenu(
         context.getTutorialNavigator()
     }
 
-    private var hasReceivedSwitchVisibility = false
+    private var lastToolbarPlayback: UiState? = null
     private val warningDialogs = mutableMapOf<Int, Dialog>()
 
     private lateinit var viewBinding: MainMenuViews
@@ -154,9 +153,7 @@ class MainMenu(
                 AnimatedPlayPauseIcon(isDetecting)
             },
         )
-        val isTutorial = viewModel.isTutorial
-        viewBinding.btnSwitchScenario.isVisible = !isTutorial && isSwitchButtonInitiallyVisible
-        viewBinding.btnOpenHome.isVisible = !isTutorial && isHomeButtonInitiallyVisible
+        toolbarItemVisibility(viewModel.toolbarLayout.value).forEach { (view, visible) -> view.isVisible = visible }
         return viewBinding.root
     }
 
@@ -178,9 +175,8 @@ class MainMenu(
                     isDetecting = requested
                     resetAutoHideTimer()
                 } }
-                launch { viewModel.isSwitchButtonVisible.collect(::updateSwitchButtonVisibility) }
                 launch { viewModel.isMediaProjectionStarted.collect(::updateProjectionErrorBadge) }
-                launch { viewModel.toolbarDetectionState.collect(::updateDetectionState) }
+                launch { viewModel.toolbarLayout.collect(::updateToolbarLayout) }
                 launch { viewModel.nativeLibError.collect(::showNativeLibErrorDialogIfNeeded) }
                 launch { viewModel.screenCaptureError.collect(::showScreenCaptureErrorDialogIfNeeded) }
                 launch {
@@ -211,7 +207,7 @@ class MainMenu(
     override fun onStop() {
         super.onStop()
         autoHideJob?.cancel()
-        viewBinding.btnPlay.tag = null
+        lastToolbarPlayback = null
     }
 
     override fun onDestroy() {
@@ -327,70 +323,26 @@ class MainMenu(
     private fun updatePlayPauseButtonEnabledState(canStartDetection: Boolean) =
         setMenuItemViewEnabled(viewBinding.btnPlay, canStartDetection)
 
-    private fun updateSwitchButtonVisibility(isVisible: Boolean) {
-        val effectiveVisible = !viewModel.isTutorial && isVisible
-        if (!hasReceivedSwitchVisibility) {
-            hasReceivedSwitchVisibility = true
-            if (effectiveVisible != isSwitchButtonInitiallyVisible) return
-        }
-        if (viewBinding.btnSwitchScenario.isVisible == effectiveVisible) return
-
-        if (viewBinding.btnPlay.tag == null) {
-            viewBinding.btnSwitchScenario.visibility = if (effectiveVisible) View.VISIBLE else View.GONE
-            return
-        }
-
-        animateLayoutChanges {
-            setMenuItemVisibility(viewBinding.btnSwitchScenario, effectiveVisible)
-        }
+    private fun toolbarItemVisibility(state: ToolbarLayoutState): Map<View, Boolean> {
+        val isIdle = state.playback == UiState.Idle
+        return mapOf(
+            viewBinding.btnStop to isIdle,
+            viewBinding.btnClickList to isIdle,
+            viewBinding.btnSwitchScenario to state.showScenarioSwitcher,
+            viewBinding.btnOpenHome to (isIdle && !state.isTutorial && isHomeButtonInitiallyVisible),
+        )
     }
 
-    /** Refresh the menu layout according to the detection state. */
-    private fun updateDetectionState(newState: UiState) {
-        val currentState = viewBinding.btnPlay.tag
-        if (currentState == newState) return
-
-
-        viewBinding.btnPlay.tag = newState
-        val isTutorial = viewModel.isTutorial
-        when (newState) {
-            UiState.Idle -> {
-                if (currentState == null) {
-                    viewBinding.btnStop.isVisible = true
-                    viewBinding.btnClickList.isVisible = true
-                    viewBinding.btnSwitchScenario.isVisible = !isTutorial && isSwitchButtonInitiallyVisible
-                    viewBinding.btnOpenHome.isVisible = !isTutorial && isHomeButtonInitiallyVisible
-                } else {
-                    animateLayoutChanges {
-                        setMenuItemVisibility(viewBinding.btnStop, true)
-                        setMenuItemVisibility(viewBinding.btnClickList, true)
-                        setMenuItemVisibility(viewBinding.btnSwitchScenario, !isTutorial && viewModel.isSwitchButtonVisible.value)
-                        setMenuItemVisibility(viewBinding.btnOpenHome, !isTutorial && isHomeButtonInitiallyVisible)
-                    }
-                }
-                resetAutoHideTimer()
-            }
-
-            UiState.Detecting -> {
-                if (isMenuTucked) {
-                    untuckMenu()
-                }
-                autoHideJob?.cancel()
-                if (currentState == null) {
-                    viewBinding.btnStop.isVisible = false
-                    viewBinding.btnClickList.isVisible = false
-                    viewBinding.btnSwitchScenario.isVisible = false
-                    viewBinding.btnOpenHome.isVisible = false
-                } else {
-                    animateLayoutChanges {
-                        setMenuItemVisibility(viewBinding.btnStop, false)
-                        setMenuItemVisibility(viewBinding.btnClickList, false)
-                        setMenuItemVisibility(viewBinding.btnSwitchScenario, false)
-                        setMenuItemVisibility(viewBinding.btnOpenHome, false)
-                    }
-                }
-            }
+    private fun updateToolbarLayout(state: ToolbarLayoutState) {
+        val playbackChanged = lastToolbarPlayback != state.playback
+        lastToolbarPlayback = state.playback
+        if (playbackChanged && state.playback == UiState.Detecting) {
+            if (isMenuTucked) untuckMenu()
+            autoHideJob?.cancel()
         }
+
+        setMenuItemsVisibility(toolbarItemVisibility(state))
+        if (playbackChanged && state.playback == UiState.Idle) resetAutoHideTimer()
     }
 
     private fun updateProjectionErrorBadge(isProjectionStarted: Boolean) {

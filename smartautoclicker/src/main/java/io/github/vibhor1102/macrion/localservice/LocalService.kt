@@ -229,13 +229,11 @@ class LocalService(
         },
     ) { sessionId ->
         val isTutorial = tutorialRepository.isTutorialStarted()
-        val isScenarioSwitcherEnabled = !isTutorial && settingsRepository.isScenarioSwitcherEnabled()
         val isHomeButtonEnabled = !isTutorial && settingsRepository.isHomeButtonEnabled()
         val mainMenu = MainMenu(
             onStopClicked = { stopScenario(sessionId) },
             onOpenHomeClicked = { stopScenarioAndOpenHome(sessionId) },
             onSwitchScenarioClicked = ::openScenarioSwitcher,
-            isSwitchButtonInitiallyVisible = isScenarioSwitcherEnabled,
             isHomeButtonInitiallyVisible = isHomeButtonEnabled,
             shouldConfirmStop = settingsRepository::isStopConfirmationEnabled,
         )
