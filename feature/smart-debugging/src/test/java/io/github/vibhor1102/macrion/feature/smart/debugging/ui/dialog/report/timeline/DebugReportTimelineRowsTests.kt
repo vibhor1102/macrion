@@ -9,11 +9,14 @@ import io.github.vibhor1102.macrion.core.domain.model.AND
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
+import kotlin.time.Duration.Companion.milliseconds
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -38,13 +41,29 @@ class DebugReportTimelineRowsTests {
             occurrence(eventId = 2, detectedAtMs = 70, completedAtMs = 95),
         )
 
-        val state = occurrences.toTimelineUiState(
+        val report = DebugReportActivity(
+            overview = DebugReportOverview(
+                scenarioId = 1,
+                duration = 95.milliseconds,
+                frameCount = 0,
+                averageFrameProcessingDuration = 0.milliseconds,
+                imageEventFulfilledCount = 0,
+                triggerEventFulfilledCount = 4,
+                counterNames = emptySet(),
+            ),
+            occurrences = occurrences,
+            initialCounters = emptyList(),
+            revision = 7,
+        )
+        val state = report.toTimelineUiState(
             context, emptyList(), listOf(event),
             filters = listOf(DebugReportTimelineFilter.Time(30, 70)),
         ) as DebugReportTimelineUiState.Available
 
         val (first, second) = state.eventsOccurrences
-        assertEquals(listOf(2, 3), state.eventsOccurrences.map { it.id })
+        assertEquals(listOf(2, 3), state.eventsOccurrences.map { it.selection.index })
+        assertEquals(7L, first.selection.reportRevision)
+        assertEquals(1L, first.selection.scenarioId)
         assertEquals(70L, state.durationMs)
         assertEquals(1, state.activeFilterCount)
         assertEquals("+10.0", first.detectingDurationValue)

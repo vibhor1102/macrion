@@ -66,6 +66,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
         counterNames: Set<String>,
         initialValues: List<DebugReportCounterInitialValue>?,
         occurrences: List<DebugReportEventOccurrence>,
+        revision: Long = 0,
     ) {
         val overview = DebugReportOverview(
             scenarioId = 1L,
@@ -77,7 +78,7 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
             counterNames = counterNames,
         )
         mockWhen(mockDebuggingRepository.getLastReportActivity())
-            .thenReturn(flowOf(DebugReportActivity(overview, occurrences, initialValues.orEmpty())))
+            .thenReturn(flowOf(DebugReportActivity(overview, occurrences, initialValues.orEmpty(), revision)))
         useCase = GetDebugOccurrenceAllCounterStateUseCase(mockDebuggingRepository)
     }
 
@@ -122,6 +123,22 @@ class GetDebugOccurrenceAllCounterStateUseCaseTests {
         )
 
         assertEquals(emptyList<DebugEventOccurrenceCounterState>(), useCase(DebugReportOccurrenceSelection(1, 0, screenEvent(id = 1))).first())
+    }
+
+    @Test
+    fun aNewReportCannotSubstituteAnIdenticalOccurrenceAtTheSamePosition() = runTest {
+        val event = screenEvent(id = 1)
+        mockRepository(
+            counterNames = setOf("score"),
+            initialValues = listOf(DebugReportCounterInitialValue("score", 24.0)),
+            occurrences = listOf(event),
+            revision = 7,
+        )
+
+        val oldSelection = DebugReportOccurrenceSelection(1, 0, event, reportRevision = 5)
+        val newSelection = oldSelection.copy(reportRevision = 7)
+        assertEquals(emptyList<DebugEventOccurrenceCounterState>(), useCase(oldSelection).first())
+        assertEquals(listOf(counterState("score", 24.0)), useCase(newSelection).first())
     }
 
     @Test

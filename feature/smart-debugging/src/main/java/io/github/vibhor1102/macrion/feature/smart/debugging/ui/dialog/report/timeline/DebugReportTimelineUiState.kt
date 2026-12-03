@@ -18,7 +18,7 @@
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline
 
 import androidx.annotation.DrawableRes
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 
 
 sealed interface DebugReportTimelineUiState {
@@ -39,8 +39,7 @@ sealed interface DebugReportTimelineUiState {
 }
 
 data class DebugReportTimelineEventOccurrenceItem(
-    val id: Int,
-    val scenarioId: Long,
+    val selection: DebugReportOccurrenceSelection,
     val eventName: String,
     val legacyTimeText: String?,
     val detectingDurationValue: String?,
@@ -48,7 +47,6 @@ data class DebugReportTimelineEventOccurrenceItem(
     val occurrenceText: String,
     val conditionsText: String,
     val actions: List<DebugReportTimelineEventActionItem>,
-    val occurrence: DebugReportEventOccurrence,
 )
 
 data class DebugReportTimelineEventActionItem(

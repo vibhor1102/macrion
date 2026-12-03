@@ -6,20 +6,22 @@ data class DebugReportActivity(
     val overview: DebugReportOverview,
     val occurrences: List<DebugReportEventOccurrence>,
     val initialCounters: List<DebugReportCounterInitialValue>,
+    val revision: Long = 0,
 )
 
 /**
- * A Timeline row's position in the original recording, before hiding any rows with filters.
- * Its recorded value helps detect when another report has replaced the original.
+ * A Timeline row's position in one published recording, before hiding any rows with filters.
  */
 data class DebugReportOccurrenceSelection(
     val scenarioId: Long,
     val index: Int,
     val occurrence: DebugReportEventOccurrence,
+    val reportRevision: Long = 0,
 )
 
 internal fun DebugReportActivity.contains(selection: DebugReportOccurrenceSelection): Boolean =
-    overview.scenarioId == selection.scenarioId && occurrences.getOrNull(selection.index) == selection.occurrence
+    revision == selection.reportRevision && overview.scenarioId == selection.scenarioId &&
+        occurrences.getOrNull(selection.index) == selection.occurrence
 
 /** Aggregate timings for the same recording as [overview]. */
 data class DebugReportConditionTimings(

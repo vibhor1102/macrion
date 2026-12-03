@@ -24,7 +24,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.NavBarDialogContent
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.implementation.navbar.viewModels
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
-import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.di.DebuggingViewModelsEntryPoint
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.ReportEmptyMessage
@@ -99,9 +98,7 @@ class DebugReportTimelineContent(appContext: Context) : NavBarDialogContent(appC
     private fun onEventOccurrenceClicked(item: DebugReportTimelineEventOccurrenceItem) {
         dialogController.overlayManager.navigateTo(
             context,
-            DebugReportEventOccurrenceDetailsDialog(
-                DebugReportOccurrenceSelection(item.scenarioId, item.id, item.occurrence),
-            ),
+            DebugReportEventOccurrenceDetailsDialog(item.selection),
             hideCurrent = false,
         )
     }
@@ -128,7 +125,7 @@ private fun TimelineList(
     val listState = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            items(items, key = DebugReportTimelineEventOccurrenceItem::id) { item ->
+            items(items, key = { it.selection.index }) { item ->
                 ReportTimelineItem(item) { onItemClicked(item) }
             }
         }

@@ -157,7 +157,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
             message.toDomain()?.let(occurrences::add)
             yield()
         }
-        DebugReportActivity(overview, occurrences, counters.orEmpty())
+        DebugReportActivity(overview, occurrences, counters.orEmpty(), revision = reportRevision.value)
     }
 
     suspend fun readConditionTimings(): DebugReportConditionTimings? = readCompletedReport { overview, input ->

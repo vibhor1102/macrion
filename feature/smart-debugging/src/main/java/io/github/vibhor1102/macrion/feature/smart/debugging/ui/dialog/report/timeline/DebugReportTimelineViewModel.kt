@@ -58,7 +58,7 @@ class DebugReportTimelineViewModel @Inject constructor(
                 filters,
             ) { scenarioName, (screenEvents, triggerEvents), userFilters ->
                 if (scenarioName == null) return@combine DebugReportTimelineUiState.NotAvailable
-                recording.occurrences.toTimelineUiState(context, screenEvents, triggerEvents, userFilters)
+                recording.toTimelineUiState(context, screenEvents, triggerEvents, userFilters)
             }
         }
         .flowOn(Dispatchers.Default)

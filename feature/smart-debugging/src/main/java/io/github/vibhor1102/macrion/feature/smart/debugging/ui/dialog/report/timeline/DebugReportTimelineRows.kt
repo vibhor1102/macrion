@@ -37,8 +37,10 @@ import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.getDurationsNs
 import io.github.vibhor1102.macrion.feature.smart.debugging.R
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.timeline.filter.DebugReportTimelineFilter
@@ -47,15 +49,15 @@ import io.github.vibhor1102.macrion.feature.smart.debugging.utils.findWithId
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelinePhaseDurationValue
 import io.github.vibhor1102.macrion.feature.smart.debugging.utils.formatDebugTimelineTimestamp
 
-internal fun List<DebugReportEventOccurrence>.toTimelineUiState(
+internal fun DebugReportActivity.toTimelineUiState(
     context: Context,
     screenEvents: List<ScreenEvent>,
     triggerEvents: List<TriggerEvent>,
     filters: List<DebugReportTimelineFilter>,
 ): DebugReportTimelineUiState {
-    if (isEmpty()) return DebugReportTimelineUiState.Empty
+    if (occurrences.isEmpty()) return DebugReportTimelineUiState.Empty
 
-    val durationMs = last().relativeTimestampMs
+    val durationMs = occurrences.last().relativeTimestampMs
     val activeFilterCount = filters.getActiveCategoryCount(durationMs)
     val items = toUiStateItems(context, screenEvents, triggerEvents, filters)
 
@@ -83,7 +85,7 @@ private fun List<DebugReportTimelineFilter>.getActiveCategoryCount(durationMs: L
         }
     }
 
-private fun List<DebugReportEventOccurrence>.toUiStateItems(
+private fun DebugReportActivity.toUiStateItems(
     context: Context,
     screenEvents: List<ScreenEvent>,
     triggerEvents: List<TriggerEvent>,
@@ -93,7 +95,7 @@ private fun List<DebugReportEventOccurrence>.toUiStateItems(
     val triggerEventsById = triggerEvents.associateBy { it.id.databaseId }
     val actionsByEvent = mutableMapOf<Identifier, List<DebugReportTimelineEventActionItem>>()
 
-    return mapIndexedNotNull { index, occurrence ->
+    return occurrences.mapIndexedNotNull { index, occurrence ->
         if (filters.shouldFilter(occurrence))
             return@mapIndexedNotNull null
 
@@ -102,11 +104,15 @@ private fun List<DebugReportEventOccurrence>.toUiStateItems(
             is DebugReportEventOccurrence.TriggerEvent -> triggerEventsById[occurrence.eventId]
         } ?: return@mapIndexedNotNull null
         val actions = actionsByEvent.getOrPut(event.id) { event.actions.toUiStateItems() }
-        val durations = occurrence.getDurationsNs(getOrNull(index - 1)?.actionsCompletedAtNs)
+        val durations = occurrence.getDurationsNs(occurrences.getOrNull(index - 1)?.actionsCompletedAtNs)
 
         DebugReportTimelineEventOccurrenceItem(
-            id = index,
-            scenarioId = event.scenarioId.databaseId,
+            selection = DebugReportOccurrenceSelection(
+                scenarioId = overview.scenarioId,
+                index = index,
+                occurrence = occurrence,
+                reportRevision = revision,
+            ),
             eventName = event.name,
             legacyTimeText = if (durations == null)
                 occurrence.relativeTimestampMs.formatDebugTimelineTimestamp()
@@ -118,7 +124,6 @@ private fun List<DebugReportEventOccurrence>.toUiStateItems(
             occurrenceText = occurrence.getOccurrenceText(context),
             conditionsText = occurrence.conditionsResults.getConditionFulfilledText(context, event.conditions),
             actions = actions,
-            occurrence = occurrence,
         )
     }
 }
