@@ -60,7 +60,9 @@ private fun ConditionsMigrationContent(viewModel: ConditionsMigrationViewModel, 
         Text(stringResource(R.string.dialog_condition_migration_title), style = MaterialTheme.typography.titleLarge)
         HorizontalDivider()
         Text(stringResource(R.string.message_condition_migration_desc), modifier = Modifier.padding(horizontal = 16.dp), textAlign = TextAlign.Center)
-        state?.let { Text(it.textState, modifier = Modifier.padding(horizontal = 16.dp), textAlign = TextAlign.Center) }
+        state?.textState?.let { text ->
+            Text(text, modifier = Modifier.padding(horizontal = 16.dp), textAlign = TextAlign.Center)
+        }
         MacrionLoadableButton(
             text = buttonState?.text.orEmpty(),
             loading = buttonState is LoadableButtonState.Loading,

@@ -24,6 +24,7 @@ import io.github.vibhor1102.macrion.R
 
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
+import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.ui.bindings.buttons.LoadableButtonState
 
@@ -31,13 +32,18 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class ConditionsMigrationViewModel @Inject constructor(
     @ApplicationContext context: Context,
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
@@ -45,12 +51,21 @@ class ConditionsMigrationViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val migrationState: MutableStateFlow<MigrationState> = MutableStateFlow(MigrationState.NOT_STARTED)
-    private val conditionsToMigrate: Flow<Int> = smartRepository.legacyConditionsCount
+    private val conditionsToMigrate = smartRepository.legacyConditionsCount
+        .retryFailedRead { error -> Log.w(TAG, "Could not check for legacy images", error) }
+        .onStart { emit(null) }
 
-    val uiState: Flow<ConditionsMigrationUiState> =
-        combine(migrationState, conditionsToMigrate) { state, conditionCount ->
-            context.getUiState(state, conditionCount)
+    val uiState: Flow<ConditionsMigrationUiState> = migrationState.flatMapLatest { state ->
+        when (state) {
+            MigrationState.NOT_STARTED, MigrationState.STARTED ->
+                conditionsToMigrate.map { count -> context.getUiState(state, count) }
+
+            MigrationState.FINISHED, MigrationState.FINISHED_WITH_ERROR ->
+                flowOf(context.getUiState(state, conditionsCount = null))
         }
+    }
+
+    internal fun hasUnacknowledgedMigration(): Boolean = migrationState.value != MigrationState.NOT_STARTED
 
     fun startMigration() {
         if (!migrationState.compareAndSet(MigrationState.NOT_STARTED, MigrationState.STARTED)) return
@@ -76,27 +91,23 @@ class ConditionsMigrationViewModel @Inject constructor(
     }
 }
 
-private fun Context.getUiState(state: MigrationState, conditionsCount: Int): ConditionsMigrationUiState =
+private fun Context.getUiState(state: MigrationState, conditionsCount: Int?): ConditionsMigrationUiState =
     when (state) {
         MigrationState.NOT_STARTED ->
             ConditionsMigrationUiState(
                 migrationState = state,
-                textState = resources.getQuantityString(
-                    R.plurals.message_condition_migration_count,
-                    conditionsCount,
-                    conditionsCount,
-                ),
-                buttonState = LoadableButtonState.Loaded.Enabled(getString(R.string.button_condition_migration_start))
+                textState = conditionsCount?.let { getMigrationCountText(it) },
+                buttonState = if (conditionsCount == null) {
+                    LoadableButtonState.Loading(getString(R.string.button_condition_migration_start))
+                } else {
+                    LoadableButtonState.Loaded.Enabled(getString(R.string.button_condition_migration_start))
+                },
             )
 
         MigrationState.STARTED ->
             ConditionsMigrationUiState(
                 migrationState = state,
-                textState = resources.getQuantityString(
-                    R.plurals.message_condition_migration_count,
-                    conditionsCount,
-                    conditionsCount,
-                ),
+                textState = conditionsCount?.let { getMigrationCountText(it) },
                 buttonState = LoadableButtonState.Loading(getString(R.string.button_condition_migration_running))
             )
 
@@ -115,9 +126,12 @@ private fun Context.getUiState(state: MigrationState, conditionsCount: Int): Con
             )
     }
 
+private fun Context.getMigrationCountText(count: Int): String =
+    resources.getQuantityString(R.plurals.message_condition_migration_count, count, count)
+
 data class ConditionsMigrationUiState(
     val migrationState: MigrationState,
-    val textState: String,
+    val textState: String?,
     val buttonState: LoadableButtonState,
 )
 

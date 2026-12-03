@@ -92,6 +92,7 @@ class ScenarioListHost(
             scenarioListViewModel.deletion.value != null -> ActiveScenarioDialog.Delete
             scenarioCopyViewModel.state.value != null -> ActiveScenarioDialog.Copy
             scenarioCreationViewModel.state.value != null -> ActiveScenarioDialog.Create
+            conditionsMigrationViewModel.hasUnacknowledgedMigration() -> ActiveScenarioDialog.ConditionsMigration
             else -> null
         },
     )

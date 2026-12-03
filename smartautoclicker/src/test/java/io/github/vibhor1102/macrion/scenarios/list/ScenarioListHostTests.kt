@@ -11,6 +11,7 @@ import io.github.vibhor1102.macrion.scenarios.creation.ScenarioCreationViewModel
 import io.github.vibhor1102.macrion.scenarios.creation.ScenarioTypeSelection
 import io.github.vibhor1102.macrion.scenarios.list.copy.ScenarioCopyState
 import io.github.vibhor1102.macrion.scenarios.list.copy.ScenarioCopyViewModel
+import io.github.vibhor1102.macrion.scenarios.migration.ConditionsMigrationViewModel
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,17 +82,31 @@ class ScenarioListHostTests {
         recreated.destroy()
     }
 
+    @Test
+    fun recreatingHomeRestoresTheMigrationDialogWithoutASecondCount() {
+        val migration = mockk<ConditionsMigrationViewModel> {
+            every { hasUnacknowledgedMigration() } returns true
+        }
+        host(migration = migration).destroy()
+
+        val recreated = host(migration = migration)
+
+        assertTrue(recreated.hasActiveDialog())
+        recreated.destroy()
+    }
+
     private fun host(
         backup: BackupViewModel = mockk { every { activeRequest } returns null },
         creation: ScenarioCreationViewModel = mockk { every { state } returns MutableStateFlow(null) },
         copy: ScenarioCopyViewModel = mockk { every { state } returns MutableStateFlow(null) },
+        migration: ConditionsMigrationViewModel = mockk { every { hasUnacknowledgedMigration() } returns false },
     ) = ScenarioListHost(
         activity = activity,
         scenarioListViewModel = mockk { every { deletion } returns MutableStateFlow(null) },
         scenarioCreationViewModel = creation,
         scenarioCopyViewModel = copy,
         backupViewModel = backup,
-        conditionsMigrationViewModel = mockk(),
+        conditionsMigrationViewModel = migration,
         permissionsController = mockk(),
         onLaunchScenario = {},
     )
