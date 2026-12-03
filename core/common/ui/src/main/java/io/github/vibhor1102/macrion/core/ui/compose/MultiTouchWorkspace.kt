@@ -73,9 +73,60 @@ data class MultiTouchWorkspaceItem(
     @StringRes val deleteLabelRes: Int,
 )
 
+enum class MultiTouchEditorPage { Workspace, Settings, ExistingActions }
+
+/** Keeps stroke selection and field text while showing a different page of the same editor. */
+@Composable
+fun MultiTouchEditor(
+    page: MultiTouchEditorPage,
+    title: String,
+    saveEnabled: Boolean,
+    settingsWarning: String?,
+    onBack: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: () -> Unit,
+    onOpenSettings: () -> Unit,
+    headerActions: @Composable () -> Unit,
+    settings: @Composable () -> Unit,
+    existingActions: @Composable () -> Unit,
+    workspace: @Composable ColumnScope.() -> Unit,
+) {
+    val pageState = rememberSaveableStateHolder()
+    if (page == MultiTouchEditorPage.ExistingActions) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            existingActions()
+        }
+        return
+    }
+
+    val showingWorkspace = page == MultiTouchEditorPage.Workspace
+    MultiTouchEditorFrame(expanded = showingWorkspace) {
+        MultiTouchEditorTopBar(
+            title = title,
+            saveEnabled = saveEnabled,
+            onDismiss = onBack,
+            onDelete = onDelete,
+            onSave = onSave,
+            headerActions = { if (showingWorkspace) headerActions() },
+        )
+        pageState.SaveableStateProvider(page.name) {
+            if (showingWorkspace) {
+                if (settingsWarning != null) TextButton(onClick = onOpenSettings) {
+                    Icon(painterResource(R.drawable.ic_warning), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(settingsWarning)
+                }
+                workspace()
+            } else {
+                settings()
+            }
+        }
+    }
+}
+
 /** A bottom sheet in portrait and an editor that uses the whole available height in landscape. */
 @Composable
-fun MultiTouchEditorFrame(
+private fun MultiTouchEditorFrame(
     expanded: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -98,7 +149,7 @@ fun MultiTouchEditorFrame(
 }
 
 @Composable
-fun MultiTouchEditorTopBar(
+private fun MultiTouchEditorTopBar(
     title: String,
     saveEnabled: Boolean,
     onDismiss: () -> Unit,

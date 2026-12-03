@@ -5,13 +5,10 @@ import android.graphics.Point
 import android.graphics.PointF
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,8 +44,8 @@ import io.github.vibhor1102.macrion.core.ui.compose.ActionDelaysCard
 import io.github.vibhor1102.macrion.core.ui.compose.ExistingActionPicker
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
-import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchEditorFrame
-import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchEditorTopBar
+import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchEditor
+import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchEditorPage
 import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchWorkspace
 import io.github.vibhor1102.macrion.core.ui.compose.MultiTouchWorkspaceItem
 import io.github.vibhor1102.macrion.core.ui.compose.NumericField
@@ -73,7 +69,7 @@ class DumbSplitActionDialog(
     private val closeSourceEditorOnSave: Boolean = false,
 ) : OverlayDialog(R.style.AppTheme) {
     private var showDiscardConfirmation by mutableStateOf(false)
-    private var showingExistingPicker by mutableStateOf(false)
+    private var page by mutableStateOf(MultiTouchEditorPage.Workspace)
 
     private val viewModel: DumbSplitActionViewModel by viewModels(
         entryPoint = DumbConfigViewModelsEntryPoint::class.java,
@@ -92,19 +88,8 @@ class DumbSplitActionDialog(
     private fun Content() {
         val state by viewModel.uiState.collectAsStateWithLifecycle()
         val ui = state ?: return
-        var showingGroupSettings by rememberSaveable { mutableStateOf(false) }
-        val workspaceState = rememberSaveableStateHolder()
         val existing = combinationOptions?.existingActions.orEmpty().filter { details ->
             ui.subActions.size + ((details.action as? DumbAction.DumbSplitAction)?.subActions?.size ?: 1) <= MAX_TOUCH_STROKES
-        }
-        if (showingExistingPicker) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                ExistingActionPicker(existing.toPickerOptions(), onBack = { showingExistingPicker = false }) { other ->
-                    val source = viewModel.getEditedDumbSplit() ?: return@ExistingActionPicker
-                    combinationOptions?.onExisting?.invoke(source, other)
-                }
-            }
-            return
         }
         if (showDiscardConfirmation) {
             OverlayMessageDialog(
@@ -116,68 +101,67 @@ class DumbSplitActionDialog(
                 onConfirm = { showDiscardConfirmation = false; dismissDraft() },
             )
         }
-        MultiTouchEditorFrame(expanded = !showingGroupSettings) {
-            MultiTouchEditorTopBar(
-                title = if (showingGroupSettings) stringResource(R.string.split_action_group_settings)
-                    else ui.name.ifBlank { stringResource(R.string.dialog_title_split_action) },
-                saveEnabled = ui.canBeSaved,
-                onDismiss = { if (showingGroupSettings) showingGroupSettings = false else back() },
-                onDelete = ::onDeleteDialog,
-                onSave = ::onSaveDialog,
-                headerActions = {
-                    if (!showingGroupSettings) DumbActionHeaderMenu(
-                        showNewOptions = false,
-                        canAdd = false,
-                        canCombineExisting = existing.isNotEmpty(),
-                        canUnsplit = ui.canUnsplit && ui.canBeSaved,
-                        onGroupSettings = { showingGroupSettings = true },
-                        onExisting = { showingExistingPicker = true },
-                        onUnsplit = ::onUnsplitDialog,
-                    )
+        val groupError = ui.nameError || ui.repeatCountError || ui.repeatDelayError ||
+            listOf(ui.waitBefore, ui.waitAfter).any { value ->
+                value.isNotBlank() && value.toLongOrNull()?.let { it >= 0L } != true
+            }
+        MultiTouchEditor(
+            page = page,
+            title = if (page == MultiTouchEditorPage.Settings) stringResource(R.string.split_action_group_settings)
+                else ui.name.ifBlank { stringResource(R.string.dialog_title_split_action) },
+            saveEnabled = ui.canBeSaved,
+            settingsWarning = if (groupError) stringResource(R.string.split_action_check_group_settings) else null,
+            onBack = ::back,
+            onDelete = ::onDeleteDialog,
+            onSave = ::onSaveDialog,
+            onOpenSettings = { page = MultiTouchEditorPage.Settings },
+            headerActions = {
+                DumbActionHeaderMenu(
+                    showNewOptions = false,
+                    canAdd = false,
+                    canCombineExisting = existing.isNotEmpty(),
+                    canUnsplit = ui.canUnsplit && ui.canBeSaved,
+                    onGroupSettings = { page = MultiTouchEditorPage.Settings },
+                    onExisting = { page = MultiTouchEditorPage.ExistingActions },
+                    onUnsplit = ::onUnsplitDialog,
+                )
+            },
+            settings = { GroupSettings(ui) },
+            existingActions = {
+                ExistingActionPicker(existing.toPickerOptions(), onBack = ::back) { other ->
+                    val source = viewModel.getEditedDumbSplit() ?: return@ExistingActionPicker
+                    combinationOptions?.onExisting?.invoke(source, other)
+                }
+            },
+        ) {
+            MultiTouchWorkspace(
+                items = ui.subActions.map { item ->
+                    val type = when (item.action) {
+                        is DumbAction.DumbClick -> stringResource(R.string.item_title_dumb_click)
+                        is DumbAction.DumbSwipe -> stringResource(R.string.item_title_dumb_swipe)
+                        else -> item.name
+                    }
+                    val name = when (val action = item.action) {
+                        is DumbAction.DumbClick -> action.name
+                        is DumbAction.DumbSwipe -> action.name
+                        else -> item.name
+                    }
+                    MultiTouchWorkspaceItem(item.action.id.toString(), name, type,
+                        item.isComplete, when (item.action) {
+                            is DumbAction.DumbClick -> UiR.string.action_editor_delete_this_click
+                            is DumbAction.DumbSwipe -> UiR.string.action_editor_delete_this_swipe
+                            else -> UiR.string.action_editor_delete_this_action
+                        })
                 },
-            )
-            if (showingGroupSettings) GroupSettings(ui)
-            else {
-                val groupError = ui.nameError || ui.repeatCountError || ui.repeatDelayError ||
-                    listOf(ui.waitBefore, ui.waitAfter).any { value ->
-                        value.isNotBlank() && value.toLongOrNull()?.let { it >= 0L } != true
-                    }
-                if (groupError) TextButton(onClick = { showingGroupSettings = true }) {
-                    Icon(painterResource(UiR.drawable.ic_warning), null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.split_action_check_group_settings))
-                }
-                workspaceState.SaveableStateProvider("touch-workspace") {
-                    MultiTouchWorkspace(
-                        items = ui.subActions.map { item ->
-                            val type = when (item.action) {
-                                is DumbAction.DumbClick -> stringResource(R.string.item_title_dumb_click)
-                                is DumbAction.DumbSwipe -> stringResource(R.string.item_title_dumb_swipe)
-                                else -> item.name
-                            }
-                            val name = when (val action = item.action) {
-                                is DumbAction.DumbClick -> action.name
-                                is DumbAction.DumbSwipe -> action.name
-                                else -> item.name
-                            }
-                            MultiTouchWorkspaceItem(item.action.id.toString(), name, type,
-                                item.isComplete, when (item.action) {
-                                    is DumbAction.DumbClick -> UiR.string.action_editor_delete_this_click
-                                    is DumbAction.DumbSwipe -> UiR.string.action_editor_delete_this_swipe
-                                    else -> UiR.string.action_editor_delete_this_action
-                                })
-                        },
-                        canDeleteChild = ui.canDeleteSubAction,
-                        addClickLabel = stringResource(R.string.split_action_add_click),
-                        addSwipeLabel = stringResource(R.string.split_action_add_swipe),
-                        onAddClick = { viewModel.addClick()?.toString() },
-                        onAddSwipe = { viewModel.addSwipe()?.toString() },
-                        onDeleteChild = { viewModel.removeSubActionByKey(ui.id, it) },
-                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
-                    ) { index ->
-                        ChildEditor(ui.id, ui.subActions[index])
-                    }
-                }
+                canDeleteChild = ui.canDeleteSubAction,
+                addClickLabel = stringResource(R.string.split_action_add_click),
+                addSwipeLabel = stringResource(R.string.split_action_add_swipe),
+                onAddClick = { viewModel.addClick()?.toString() },
+                onAddSwipe = { viewModel.addSwipe()?.toString() },
+                onDeleteChild = { viewModel.removeSubActionByKey(ui.id, it) },
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
+            ) { index ->
+                ChildEditor(ui.id, ui.subActions[index])
             }
         }
     }
@@ -340,7 +324,10 @@ class DumbSplitActionDialog(
     private fun Point.toEditionPosition(): PointF? = if (x < 0 || y < 0) null else toPointF()
 
     override fun back() {
-        if (showingExistingPicker) { showingExistingPicker = false; return }
+        if (page != MultiTouchEditorPage.Workspace) {
+            page = MultiTouchEditorPage.Workspace
+            return
+        }
         if (viewModel.hasUnsavedModifications()) showDiscardConfirmation = true
         else dismissDraft()
     }

@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.core.common.overlays
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Bundle
 import android.view.Display
 import android.view.WindowManager
 
@@ -202,6 +203,38 @@ class BaseOverlayTests {
         verify(overlayControllerImpl, never()).onStop()
         verify(overlayControllerImpl, never()).onDismissed()
         assertEquals(expectedState, overlay.lifecycle.currentState)
+    }
+
+    @Test
+    fun rotationRestoresRegisteredStateForVisibleAndHiddenOverlays() {
+        val restoredText = mutableListOf<String?>()
+        var text = "Initial"
+        val rotatingOverlay = object : BaseOverlay(recreateOnRotation = true) {
+            override fun onCreate() {
+                restoredText += savedStateRegistry.consumeRestoredStateForKey("editor")?.getString("text")
+                savedStateRegistry.registerSavedStateProvider("editor") {
+                    Bundle().apply { putString("text", text) }
+                }
+            }
+        }
+        rotatingOverlay.create(mockContext)
+        rotatingOverlay.resume()
+        text = "Visible edit"
+
+        rotatingOverlay.changeOrientation()
+
+        assertEquals(Lifecycle.State.RESUMED, rotatingOverlay.lifecycle.currentState)
+        assertEquals(listOf(null, "Visible edit"), restoredText)
+
+        rotatingOverlay.stop()
+        text = "Hidden draft"
+        rotatingOverlay.changeOrientation()
+        assertEquals(listOf(null, "Visible edit"), restoredText)
+
+        rotatingOverlay.resume()
+
+        assertEquals(Lifecycle.State.RESUMED, rotatingOverlay.lifecycle.currentState)
+        assertEquals(listOf(null, "Visible edit", "Hidden draft"), restoredText)
     }
 
     @Test

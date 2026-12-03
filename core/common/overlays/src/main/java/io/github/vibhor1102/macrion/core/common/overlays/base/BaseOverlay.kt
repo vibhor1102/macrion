@@ -20,6 +20,7 @@ import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -155,7 +156,14 @@ abstract class BaseOverlay internal constructor(
      * @param appContext the application context.
      * @param dismissListener object notified upon the shown ui dismissing.
      */
-    override fun create(appContext: Context, dismissListener: ((Context, Overlay) -> Unit)?) {
+    override fun create(appContext: Context, dismissListener: ((Context, Overlay) -> Unit)?) =
+        create(appContext, dismissListener, restoredState = null)
+
+    private fun create(
+        appContext: Context,
+        dismissListener: ((Context, Overlay) -> Unit)?,
+        restoredState: Bundle?,
+    ) {
         if (lifecycleRegistry.currentState == State.DESTROYED) lifecycleRegistry.currentState = State.INITIALIZED
         if (lifecycleRegistry.currentState != State.INITIALIZED) return
 
@@ -168,7 +176,7 @@ abstract class BaseOverlay internal constructor(
 
             dismissListener?.let { listener -> onDestroyListener = { listener(appContext, this@BaseOverlay) } }
             savedStateController.performAttach()
-            savedStateController.performRestore(null)
+            savedStateController.performRestore(restoredState)
             CrashDiagnostics.record(CrashDiagnostics.Event.OVERLAY_CREATED, javaClass.name, lifecycleRegistry.currentState.ordinal)
             creating = true
             try {
@@ -311,12 +319,15 @@ abstract class BaseOverlay internal constructor(
 
         Log.d(TAG, "recreating overlay ${hashCode()}")
 
+        // Save before destroying the view and unregistering Compose's state providers.
+        val restoredState = Bundle().also(savedStateController::performSave)
         destroy()
         shouldBeRecreated = false
 
         lifecycleRegistry = LifecycleRegistry(this)
         savedStateController = SavedStateRegistryController.create(this)
-        create(if (this::parentAppContext.isInitialized) parentAppContext else context)
+        val appContext = if (this::parentAppContext.isInitialized) parentAppContext else context
+        create(appContext, dismissListener = null, restoredState = restoredState)
     }
 
     /**
