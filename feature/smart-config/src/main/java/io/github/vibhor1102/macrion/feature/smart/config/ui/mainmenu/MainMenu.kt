@@ -19,6 +19,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+import android.app.Dialog
 import android.graphics.Region
 import android.os.Build
 import android.view.KeyEvent
@@ -35,9 +36,8 @@ import io.github.vibhor1102.macrion.core.base.StopPlaybackKeyHandler
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.awaitCurrentOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
-import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.showAsOverlay
-import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.tryShowAsOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring.MonitoredOverlayType
@@ -102,6 +102,7 @@ class MainMenu(
     }
 
     private var hasReceivedSwitchVisibility = false
+    private val warningDialogs = mutableMapOf<Int, Dialog>()
 
     private lateinit var viewBinding: MainMenuViews
     private var liveDebugUiState by mutableStateOf<LiveDebuggingUiState?>(null)
@@ -215,6 +216,7 @@ class MainMenu(
     }
 
     override fun onDestroy() {
+        warningDialogs.clear()
         viewModel.onToolbarDestroyed()
         autoHideJob?.cancel()
         viewBinding.root.removeCallbacks(updateTouchableRegion)
@@ -444,16 +446,19 @@ class MainMenu(
         )
 
     private fun showScenarioSaveErrorDialog() {
-        val errorDialog = context.createMacrionMessageDialog(
-            title = R.string.dialog_overlay_title_warning,
-            message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,
-            confirmLabel = R.string.generic_modify,
-            cancelLabel = android.R.string.cancel,
-            onConfirm = { showScenarioConfigDialog() },
-            onCancel = { viewModel.cancelScenarioChanges() },
-        )
-        if (!errorDialog.tryShowAsOverlay() && overlayManager.isCurrentOverlay(this)) {
-            showScenarioConfigDialog()
+        lifecycleScope.launch {
+            awaitCurrentOverlay()
+            val errorDialog = context.createMacrionMessageDialog(
+                title = R.string.dialog_overlay_title_warning,
+                message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,
+                confirmLabel = R.string.generic_modify,
+                cancelLabel = android.R.string.cancel,
+                onConfirm = { if (overlayManager.isCurrentOverlay(this@MainMenu)) showScenarioConfigDialog() },
+                onCancel = { if (overlayManager.isCurrentOverlay(this@MainMenu)) viewModel.cancelScenarioChanges() },
+            )
+            errorDialog.showAsOwnedOverlay(lifecycle, onShowFailed = {
+                if (overlayManager.isCurrentOverlay(this@MainMenu)) showScenarioConfigDialog()
+            })
         }
     }
 
@@ -465,38 +470,49 @@ class MainMenu(
         }
     }
 
-    private fun showNativeLibErrorDialogIfNeeded(haveError: Boolean) {
-        if (!haveError) return
+    private fun showNativeLibErrorDialogIfNeeded(haveError: Boolean) =
+        showDetectionWarning(R.string.error_dialog_message_error_native_lib, haveError)
 
-        context.createMacrionMessageDialog(
-            title = R.string.dialog_overlay_title_warning,
-            message = R.string.error_dialog_message_error_native_lib,
-            confirmLabel = android.R.string.ok,
-            onConfirm = { onStopClicked() },
-        ).showAsOverlay()
-    }
+    private fun showScreenCaptureErrorDialogIfNeeded(haveError: Boolean) =
+        showDetectionWarning(R.string.error_dialog_message_screen_capture_unsupported, haveError)
 
-    private fun showScreenCaptureErrorDialogIfNeeded(haveError: Boolean) {
-        if (!haveError) return
+    private fun showDetectionWarning(message: Int, visible: Boolean) {
+        if (!visible) {
+            warningDialogs.remove(message)?.dismiss()
+            return
+        }
 
-        context.createMacrionMessageDialog(
-            title = R.string.dialog_overlay_title_warning,
-            message = R.string.error_dialog_message_screen_capture_unsupported,
-            confirmLabel = android.R.string.ok,
-            onConfirm = { onStopClicked() },
-        ).showAsOverlay()
+        showWarningOnce(message) {
+            context.createMacrionMessageDialog(
+                title = R.string.dialog_overlay_title_warning,
+                message = message,
+                onConfirm = {
+                    if (message in warningDialogs && overlayManager.isCurrentOverlay(this)) onStopClicked()
+                },
+            )
+        }
     }
 
     private fun showScreenshotRateLimitErrorDialog(limit: Int) {
-        context.createMacrionMessageDialog(
-            title = context.getString(R.string.dialog_screenshot_rate_limit_title),
-            message = context.resources.getQuantityString(
-                R.plurals.dialog_screenshot_rate_limit_message,
-                limit,
-                limit,
-            ),
-            confirmLabel = android.R.string.ok,
-            onConfirm = {},
-        ).showAsOverlay()
+        showWarningOnce(R.string.dialog_screenshot_rate_limit_title) {
+            context.createMacrionMessageDialog(
+                title = context.getString(R.string.dialog_screenshot_rate_limit_title),
+                message = context.resources.getQuantityString(
+                    R.plurals.dialog_screenshot_rate_limit_message,
+                    limit,
+                    limit,
+                ),
+                onConfirm = {},
+            )
+        }
+    }
+
+    private fun showWarningOnce(id: Int, create: () -> Dialog) {
+        if (id in warningDialogs || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+
+        val dialog = create()
+        warningDialogs[id] = dialog
+        val forgetDialog: () -> Unit = { warningDialogs.remove(id, dialog) }
+        dialog.showAsOwnedOverlay(lifecycle, onShowFailed = forgetDialog, onDismissed = forgetDialog)
     }
 }

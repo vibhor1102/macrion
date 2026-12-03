@@ -138,6 +138,30 @@ class OverlayMessageDialogTests {
         }
     }
 
+    @Test fun aRejectedWindowReportsFailureWithoutDeliveringUserDismissal() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val owner = ParentOwner().apply { registry.currentState = Lifecycle.State.STARTED }
+            val dialog = object : Dialog(controller.get()) {
+                override fun show() {
+                    throw WindowManager.BadTokenException("Test overlay token was withdrawn")
+                }
+            }
+            var failures = 0
+            var dismissals = 0
+
+            dialog.showAsOwnedOverlay(owner.lifecycle, onShowFailed = { failures++ }) { dismissals++ }
+            owner.registry.currentState = Lifecycle.State.CREATED
+            owner.registry.currentState = Lifecycle.State.STARTED
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, failures)
+            assertEquals(0, dismissals)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     private class ParentOwner : LifecycleOwner {
         val registry = LifecycleRegistry(this)
         override val lifecycle: Lifecycle get() = registry

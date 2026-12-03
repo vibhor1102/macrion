@@ -53,6 +53,6 @@ internal class TutorialNavigatorImpl @Inject constructor(
             Tip.STOP_WITH_VOLUME_DOWN -> return
         }
         val pages = if (tip == Tip.IMAGE_CAPTURE) null else 1..1
-        context.createTutorialSlideshowDialog(slideshow, pages)?.showAsOwnedOverlay(lifecycle, onDismissed)
+        context.createTutorialSlideshowDialog(slideshow, pages)?.showAsOwnedOverlay(lifecycle, onDismissed = onDismissed)
     }
 }

@@ -13,8 +13,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.vibhor1102.macrion.core.common.overlays.base.BaseOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.tryShowAsOverlay
 import io.github.vibhor1102.macrion.core.ui.compose.createMacrionMessageDialog
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 /**
  * A message window owned by an overlay composition. Compose's AlertDialog creates an
@@ -63,6 +66,7 @@ fun OverlayMessageDialog(
 /** Hides an imperative message with its overlay and dismisses it when the overlay is destroyed. */
 fun Dialog.showAsOwnedOverlay(
     lifecycle: Lifecycle,
+    onShowFailed: (() -> Unit)? = null,
     onDismissed: (() -> Unit)? = null,
 ) {
     if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
@@ -74,6 +78,7 @@ fun Dialog.showAsOwnedOverlay(
                 closedByOwner = true
                 lifecycle.removeObserver(this)
                 dismiss()
+                onShowFailed?.invoke()
             }
         }
 
@@ -89,4 +94,11 @@ fun Dialog.showAsOwnedOverlay(
         if (!closedByOwner && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onDismissed?.invoke()
     }
     lifecycle.addObserver(observer)
+}
+
+/** Wait for this overlay to return to the top, for example after a background save completes. */
+suspend fun BaseOverlay.awaitCurrentOverlay() {
+    combine(lifecycle.currentStateFlow, overlayManager.backStackTopFlow) { state, top ->
+        state == Lifecycle.State.RESUMED && top === this && overlayManager.isCurrentOverlay(this)
+    }.first { it }
 }

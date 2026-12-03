@@ -44,8 +44,8 @@ import io.github.vibhor1102.macrion.core.base.StopPlaybackKeyHandler
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.TutorialNavigator
 import io.github.vibhor1102.macrion.core.common.tutorial.navigation.getTutorialNavigator
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
+import io.github.vibhor1102.macrion.core.common.overlays.dialog.awaitCurrentOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.dialog.showAsOwnedOverlay
-import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager.Companion.tryShowAsOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
 import io.github.vibhor1102.macrion.core.common.overlays.menu.createOverlayMenuLayout
@@ -261,17 +261,19 @@ class DumbMainMenu(
 
     private fun saveScenarioChanges(reopenEditor: () -> Unit) {
         viewModel.saveEditions {
-            if (!overlayManager.isCurrentOverlay(this)) return@saveEditions
-            val errorDialog = context.createMacrionMessageDialog(
-                title = io.github.vibhor1102.macrion.core.ui.R.string.dialog_overlay_title_warning,
-                message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,
-                confirmLabel = R.string.split_keep_editing,
-                cancelLabel = R.string.split_discard_confirm,
-                onConfirm = reopenEditor,
-                onCancel = viewModel::stopEdition,
-            )
-            if (!errorDialog.tryShowAsOverlay() && overlayManager.isCurrentOverlay(this)) {
-                reopenEditor()
+            lifecycleScope.launch {
+                awaitCurrentOverlay()
+                val errorDialog = context.createMacrionMessageDialog(
+                    title = io.github.vibhor1102.macrion.core.ui.R.string.dialog_overlay_title_warning,
+                    message = io.github.vibhor1102.macrion.core.ui.R.string.error_dialog_message_scenario_saving,
+                    confirmLabel = R.string.split_keep_editing,
+                    cancelLabel = R.string.split_discard_confirm,
+                    onConfirm = { if (overlayManager.isCurrentOverlay(this@DumbMainMenu)) reopenEditor() },
+                    onCancel = { if (overlayManager.isCurrentOverlay(this@DumbMainMenu)) viewModel.stopEdition() },
+                )
+                errorDialog.showAsOwnedOverlay(lifecycle, onShowFailed = {
+                    if (overlayManager.isCurrentOverlay(this@DumbMainMenu)) reopenEditor()
+                })
             }
         }
     }
