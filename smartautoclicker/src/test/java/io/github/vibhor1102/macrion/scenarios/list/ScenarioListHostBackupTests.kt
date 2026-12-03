@@ -7,7 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupRequest
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupViewModel
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,7 +30,9 @@ class ScenarioListHostBackupTests {
         val activity = mockk<ComponentActivity>()
         fun host() = ScenarioListHost(
             activity = activity,
-            scenarioListViewModel = mockk(),
+            scenarioListViewModel = mockk {
+                every { deletion } returns MutableStateFlow(null)
+            },
             scenarioCreationViewModel = mockk(),
             scenarioCopyViewModel = mockk(),
             backupViewModel = backup,

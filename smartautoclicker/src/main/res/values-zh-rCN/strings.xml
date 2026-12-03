@@ -59,6 +59,7 @@
     <string name="message_empty_scenario_list">请创建首个场景，开始在手机上自动化任务</string>
 
     <string name="message_delete_scenario">将删除「%1$s」。是否确认？</string>
+    <string name="message_delete_scenario_failed">无法删除场景。请重试。</string>
 
     <string name="toast_denied_foreground_permission">用户已拒绝前台服务权限</string>
 

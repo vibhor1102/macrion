@@ -42,6 +42,7 @@
     <string name="item_title_smart_scenario">Thông minh</string>
     <string name="message_empty_scenario_list">Tạo kịch bản đầu tiên của bạn và bắt đầu tự động hóa các tác vụ trên điện thoại của bạn</string>
     <string name="message_delete_scenario">Thao tác này sẽ xóa %1$s. Bạn có chắc không?</string>
+    <string name="message_delete_scenario_failed">Không thể xóa kịch bản. Hãy thử lại.</string>
     <string name="toast_denied_foreground_permission">Người dùng bị từ chối quyền sử dụng dịch vụ trên nền trước</string>
     <string name="content_desc_add_scenario">Tạo một kịch bản mới</string>
     <string name="default_scenario_name">Chưa đặt tên</string>

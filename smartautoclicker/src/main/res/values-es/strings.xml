@@ -86,6 +86,7 @@
       - Views handles any length here, so no limitations.
       -->
     <string name="message_delete_scenario">Esto eliminará %1$s. Estás seguro ?</string>
+    <string name="message_delete_scenario_failed">No se pudo eliminar el escenario. Inténtalo de nuevo.</string>
 
     <!--
       - Section titles.

@@ -101,6 +101,7 @@
       - Views handles any length here, so no limitations.
       -->
     <string name="message_delete_scenario">سيتم حذف %1$s. هل أنت متأكد؟</string>
+    <string name="message_delete_scenario_failed">تعذّر حذف السيناريو. حاول مرة أخرى.</string>
 
     <!--
       - Section titles.

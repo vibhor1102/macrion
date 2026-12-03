@@ -25,6 +25,7 @@ import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioBackupSelection
+import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioDeletion
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupRequest
 import io.github.vibhor1102.macrion.core.domain.IRepository
@@ -36,7 +37,7 @@ import io.github.vibhor1102.macrion.core.domain.ext.getConditionBitmap
 
 import dagger.hilt.android.lifecycle.HiltViewModel
 
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,6 +70,9 @@ class ScenarioListViewModel @Inject constructor(
     /** The active scenario search. Null when the search controls are closed. */
     private val _searchQuery = MutableStateFlow<String?>(null)
     val searchQuery = _searchQuery.asStateFlow()
+
+    private val _deletion = MutableStateFlow<ScenarioDeletion?>(null)
+    internal val deletion = _deletion.asStateFlow()
 
     val uiState: StateFlow<ScenarioListUiState?> = combine(
         uiStateType,
@@ -186,18 +190,35 @@ class ScenarioListViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Delete a click scenario.
-     *
-     * This will also delete all child entities associated with the scenario.
-     *
-     * @param item the scenario to be deleted.
-     */
-    fun deleteScenario(item: ScenarioListUiState.Item.ScenarioItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val id = Identifier(databaseId = item.scenarioId)
-            if (item.isSmart) smartRepository.deleteScenario(id)
-            else dumbRepository.deleteDumbScenario(id)
+    internal fun requestDeletion(item: ScenarioListUiState.Item.ScenarioItem): Boolean =
+        _deletion.compareAndSet(null, ScenarioDeletion(item.scenarioId, item.isSmart, item.displayName))
+
+    internal fun dismissDeletion(): Boolean {
+        val current = _deletion.value ?: return true
+        if (current.status == ScenarioDeletion.Status.Deleting) return false
+        return _deletion.compareAndSet(current, null)
+    }
+
+    internal fun confirmDeletion() {
+        val current = _deletion.value ?: return
+        if (current.status != ScenarioDeletion.Status.Ready && current.status != ScenarioDeletion.Status.Failed) return
+        val deleting = current.copy(status = ScenarioDeletion.Status.Deleting)
+        if (!_deletion.compareAndSet(current, deleting)) return
+
+        viewModelScope.launch {
+            val id = Identifier(databaseId = deleting.id)
+            val result = try {
+                if (deleting.isSmart) smartRepository.deleteScenario(id)
+                else dumbRepository.deleteDumbScenario(id)
+                ScenarioDeletion.Status.Deleted
+            } catch (cancelled: CancellationException) {
+                _deletion.compareAndSet(deleting, current)
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("ScenarioList", "Could not delete scenario ${deleting.id}", error)
+                ScenarioDeletion.Status.Failed
+            }
+            _deletion.compareAndSet(deleting, deleting.copy(status = result))
         }
     }
 

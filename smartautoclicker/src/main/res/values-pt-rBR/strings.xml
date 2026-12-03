@@ -92,6 +92,7 @@
       - Views handles any length here, so no limitations.
       -->
     <string name="message_delete_scenario">Isso irá excluir %1$s. Você tem certeza?</string>
+    <string name="message_delete_scenario_failed">Não foi possível excluir o cenário. Tente novamente.</string>
 
 
     <!--

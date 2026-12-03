@@ -59,6 +59,7 @@
     <string name="message_empty_scenario_list">最初のシナリオを作成し、端末上の作業を自動化しましょう</string>
 
     <string name="message_delete_scenario">「%1$s」を削除します。よろしいですか。</string>
+    <string name="message_delete_scenario_failed">シナリオを削除できませんでした。もう一度お試しください。</string>
 
     <string name="toast_denied_foreground_permission">フォアグラウンド サービスの権限が拒否されました</string>
 

@@ -21,6 +21,7 @@ import android.content.Intent
 import androidx.activity.ComponentActivity
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -45,6 +46,7 @@ import io.github.vibhor1102.macrion.scenarios.creation.ScenarioCreationSheet
 import io.github.vibhor1102.macrion.scenarios.creation.ScenarioCreationViewModel
 import io.github.vibhor1102.macrion.scenarios.list.copy.ScenarioCopyDialog
 import io.github.vibhor1102.macrion.scenarios.list.copy.ScenarioCopyViewModel
+import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioDeletion
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 import io.github.vibhor1102.macrion.scenarios.migration.ConditionsMigrationDialog
 import io.github.vibhor1102.macrion.scenarios.migration.ConditionsMigrationViewModel
@@ -55,7 +57,7 @@ import kotlinx.coroutines.launch
 private sealed interface ActiveScenarioDialog {
     data object Create : ActiveScenarioDialog
     data class Copy(val item: ScenarioListUiState.Item.ScenarioItem.Valid) : ActiveScenarioDialog
-    data class Delete(val item: ScenarioListUiState.Item.ScenarioItem) : ActiveScenarioDialog
+    data object Delete : ActiveScenarioDialog
     data object ImportExport : ActiveScenarioDialog
     data object Backup : ActiveScenarioDialog
     data object ConditionsMigration : ActiveScenarioDialog
@@ -85,7 +87,11 @@ class ScenarioListHost(
     }
 
     private var activeDialog by mutableStateOf<ActiveScenarioDialog?>(
-        ActiveScenarioDialog.Backup.takeIf { backupViewModel.activeRequest != null },
+        when {
+            backupViewModel.activeRequest != null -> ActiveScenarioDialog.Backup
+            scenarioListViewModel.deletion.value != null -> ActiveScenarioDialog.Delete
+            else -> null
+        },
     )
     private var needsConditionMigration = false
 
@@ -108,6 +114,7 @@ class ScenarioListHost(
 
     private fun dismissActiveDialog() {
         val dismissed = activeDialog ?: return
+        if (dismissed == ActiveScenarioDialog.Delete && !scenarioListViewModel.dismissDeletion()) return
         activeDialog = null
         if (dismissed != ActiveScenarioDialog.ConditionsMigration && needsConditionMigration) {
             onConditionMigrationRequired(true)
@@ -176,15 +183,18 @@ class ScenarioListHost(
                     onDismiss = ::dismissActiveDialog,
                 )
             }
-            is ActiveScenarioDialog.Delete -> {
-                ScenarioDeleteDialog(
-                    name = currentDialog.item.displayName,
-                    onDelete = {
-                        scenarioListViewModel.deleteScenario(currentDialog.item)
-                        dismissActiveDialog()
-                    },
-                    onDismiss = ::dismissActiveDialog,
-                )
+            ActiveScenarioDialog.Delete -> {
+                val deletion by scenarioListViewModel.deletion.collectAsStateWithLifecycle()
+                val current = deletion
+                if (current == null || current.status == ScenarioDeletion.Status.Deleted) {
+                    LaunchedEffect(current) { dismissActiveDialog() }
+                } else {
+                    ScenarioDeleteDialog(
+                        deletion = current,
+                        onDelete = scenarioListViewModel::confirmDeletion,
+                        onDismiss = ::dismissActiveDialog,
+                    )
+                }
             }
             ActiveScenarioDialog.ImportExport -> {
                 ScenarioBackupActionsDialog(
@@ -291,7 +301,7 @@ class ScenarioListHost(
      * @param item the scenario to delete.
      */
     private fun onDeleteClicked(item: ScenarioListUiState.Item.ScenarioItem) {
-        activeDialog = ActiveScenarioDialog.Delete(item)
+        if (scenarioListViewModel.requestDeletion(item)) activeDialog = ActiveScenarioDialog.Delete
     }
 
     private fun showImportExportDialog() {

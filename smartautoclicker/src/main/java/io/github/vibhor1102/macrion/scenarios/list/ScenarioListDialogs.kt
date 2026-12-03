@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,10 +40,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioDeletion
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionDialogSurface
 
 @Composable
-internal fun ScenarioDeleteDialog(name: String, onDelete: () -> Unit, onDismiss: () -> Unit) {
+internal fun ScenarioDeleteDialog(
+    deletion: ScenarioDeletion,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val deleting = deletion.status == ScenarioDeletion.Status.Deleting
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -51,19 +59,29 @@ internal fun ScenarioDeleteDialog(name: String, onDelete: () -> Unit, onDismiss:
             )
         },
         text = {
-            Text(
-                stringResource(R.string.message_delete_scenario, name),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.message_delete_scenario, deletion.name),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (deletion.status == ScenarioDeletion.Status.Failed) {
+                    Text(
+                        stringResource(R.string.message_delete_scenario_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = onDelete) {
-                Text(stringResource(android.R.string.ok))
+            TextButton(onClick = onDelete, enabled = !deleting) {
+                if (deleting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text(stringResource(android.R.string.ok))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !deleting) {
                 Text(stringResource(android.R.string.cancel))
             }
         },

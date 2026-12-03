@@ -89,6 +89,7 @@
       - Views handles any length here, so no limitations.
       -->
     <string name="message_delete_scenario">Сценарий %1$s будет удалён. Продолжить?</string>
+    <string name="message_delete_scenario_failed">Не удалось удалить сценарий. Повторите попытку.</string>
 
     <!--
       - Toast messages.

@@ -88,6 +88,7 @@
       - Views handles any length here, so no limitations.
       -->
     <string name="message_delete_scenario">Це видалить %1$s. Ви впевнені?</string>
+    <string name="message_delete_scenario_failed">Не вдалося видалити сценарій. Спробуйте ще раз.</string>
 
     <!--
       - Section titles.

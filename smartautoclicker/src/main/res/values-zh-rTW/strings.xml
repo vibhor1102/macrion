@@ -59,6 +59,7 @@
     <string name="message_empty_scenario_list">請建立第一個情境，開始於手機上自動化工作</string>
 
     <string name="message_delete_scenario">將刪除「%1$s」。是否確認？</string>
+    <string name="message_delete_scenario_failed">無法刪除情境。請重試。</string>
 
     <string name="toast_denied_foreground_permission">使用者已拒絕前景服務權限</string>
 
