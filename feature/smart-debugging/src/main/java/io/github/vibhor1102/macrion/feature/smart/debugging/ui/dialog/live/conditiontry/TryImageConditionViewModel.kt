@@ -68,6 +68,7 @@ class TryImageConditionViewModel @Inject constructor(
         .map { state -> state == DetectionState.DETECTING }
         .distinctUntilChanged()
 
+    private var lastReportedThreshold = 0
     private val userThreshold: MutableStateFlow<Int> = MutableStateFlow(0)
     private val useUserThreshold: MutableStateFlow<Boolean> = MutableStateFlow(true)
 
@@ -96,6 +97,7 @@ class TryImageConditionViewModel @Inject constructor(
 
     fun initializePreview(condition: ScreenCondition) {
         useUserThreshold.value = condition !is ScreenCondition.Number
+        lastReportedThreshold = condition.threshold
         userThreshold.value = condition.threshold
     }
 
@@ -122,6 +124,13 @@ class TryImageConditionViewModel @Inject constructor(
     }
 
     fun getSelectedThreshold(): Int = userThreshold.value
+
+    fun takeThresholdChange(): Int? {
+        val selected = getSelectedThreshold()
+        if (selected == lastReportedThreshold) return null
+        lastReportedThreshold = selected
+        return selected
+    }
 }
 
 /** The minimum threshold value selectable by the user. */

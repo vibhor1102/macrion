@@ -93,7 +93,7 @@ class TryImageConditionOverlayMenu(
 
     override fun onStop() {
         viewModel.stopTry()
-        onNewThresholdSelected(viewModel.getSelectedThreshold())
+        viewModel.takeThresholdChange()?.let(onNewThresholdSelected)
     }
 
     override fun onMenuItemClicked(viewId: Int) {

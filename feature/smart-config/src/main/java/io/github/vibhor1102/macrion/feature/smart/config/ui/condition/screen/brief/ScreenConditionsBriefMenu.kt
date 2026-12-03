@@ -191,10 +191,11 @@ class ScreenConditionsBriefMenu(
     }
 
     override fun onDeleteItemClicked(item: ItemBrief) {
+        val draft = viewModel.currentEventDraft ?: return
         val condition = (item.data as UiScreenCondition).condition
-        if (viewModel.deleteScreenCondition(condition) == ConditionDeletionResult.REQUIRES_CONFIRMATION) {
+        if (viewModel.deleteScreenCondition(draft, condition) == ConditionDeletionResult.REQUIRES_CONFIRMATION) {
             context.showDeleteConditionsWithAssociatedActionsDialog {
-                if (overlayManager.isCurrentOverlay(this)) viewModel.deleteScreenCondition(condition, force = true)
+                if (overlayManager.isCurrentOverlay(this)) viewModel.deleteScreenCondition(draft, condition, force = true)
             }
         }
     }
@@ -217,6 +218,7 @@ class ScreenConditionsBriefMenu(
     }
 
     private fun showTryConditionOverlay(condition: ScreenCondition) {
+        val draft = viewModel.currentEventDraft ?: return
         viewModel.getEditedScenario()?.let { scenario ->
             overlayManager.navigateTo(
                 context = context,
@@ -224,7 +226,7 @@ class ScreenConditionsBriefMenu(
                     scenario = scenario,
                     imageCondition = condition,
                     onNewThresholdSelected = { threshold ->
-                        viewModel.updateConditionThreshold(scenario.id, condition, threshold)
+                        viewModel.updateConditionThreshold(draft, condition, threshold)
                     }
                 ),
                 hideCurrent = true,

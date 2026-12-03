@@ -130,7 +130,12 @@ class ScreenConditionsBriefViewModel @Inject constructor(
         return state.getEditedEventConditions<ScreenCondition>()?.firstOrNull { it.id == target.id }
     }
 
-    internal fun deleteScreenCondition(target: ScreenCondition, force: Boolean = false): ConditionDeletionResult {
+    internal fun deleteScreenCondition(
+        draft: ScenarioEditor.EventDraft,
+        target: ScreenCondition,
+        force: Boolean = false,
+    ): ConditionDeletionResult {
+        if (currentEventDraft !== draft) return ConditionDeletionResult.MISSING
         val condition = findCurrentCondition(target) ?: return ConditionDeletionResult.MISSING
         if (!editionRepository.startConditionEdition(condition)) return ConditionDeletionResult.MISSING
         if (!force && editionRepository.editionState.isEditedConditionRequiredByAction()) {
@@ -148,9 +153,13 @@ class ScreenConditionsBriefViewModel @Inject constructor(
     fun removeEditedCondition() = editionRepository.deleteEditedCondition()
     fun dismissEditedCondition() = editionRepository.stopConditionEdition()
 
-    fun updateConditionThreshold(scenarioId: Identifier, previewedCondition: ScreenCondition, newThreshold: Int) {
+    internal fun updateConditionThreshold(
+        draft: ScenarioEditor.EventDraft,
+        previewedCondition: ScreenCondition,
+        newThreshold: Int,
+    ) {
+        if (currentEventDraft !== draft) return
         val state = editionRepository.editionState
-        if (getEditedScenario()?.id != scenarioId) return
         if (state.getEditedCondition<Condition>() != null) return
         val condition = findCurrentCondition(previewedCondition) ?: return
         if (condition.threshold == newThreshold) return

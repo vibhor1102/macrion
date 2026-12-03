@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -77,6 +78,7 @@ class TryImageConditionViewModelTest {
 
             model.initializePreview(condition)
             assertEquals(4, model.getSelectedThreshold())
+            assertNull(model.takeThresholdChange())
             model.startTry(context, scenario, condition)
             advanceUntilIdle()
 
@@ -86,6 +88,10 @@ class TryImageConditionViewModelTest {
             advanceUntilIdle()
 
             assertEquals(12, model.getSelectedThreshold())
+            assertEquals(12, model.takeThresholdChange())
+            assertNull(model.takeThresholdChange())
+            model.setThreshold(4)
+            assertEquals(4, model.takeThresholdChange())
             verify(processing, times(2)).tryScreenCondition(context, scenario, condition)
             verify(preview).stop()
             verify(processing, never()).stopDetection()
