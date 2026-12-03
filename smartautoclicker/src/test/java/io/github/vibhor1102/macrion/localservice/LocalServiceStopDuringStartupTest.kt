@@ -128,6 +128,27 @@ class LocalServiceStopDuringStartupTest {
     }
 
     @Test
+    fun tileStopAppliesOnlyToTheSelectedScenarioInTheCurrentSession() = runTest {
+        withQueuedReplacement { service, stops ->
+            service.stopScenarioIfLoaded(scenarioId = 1L, isSmart = false)
+            runCurrent()
+            assertEquals(1, stops())
+            assertEquals(2L, service.getDumbScenarioId())
+
+            service.stopScenarioIfLoaded(scenarioId = 1L, isSmart = false)
+            service.stopScenarioIfLoaded(scenarioId = 2L, isSmart = true)
+            runCurrent()
+            assertEquals(1, stops())
+            assertEquals(2L, service.getDumbScenarioId())
+
+            service.stopScenarioIfLoaded(scenarioId = 2L, isSmart = false)
+            runCurrent()
+            assertEquals(2, stops())
+            assertFalse(service.isStarted)
+        }
+    }
+
+    @Test
     fun externalStopAlsoStopsTheAlreadyQueuedReplacement() = runTest {
         withQueuedReplacement { service, stops ->
             service.stopScenarioAfterPendingChanges()

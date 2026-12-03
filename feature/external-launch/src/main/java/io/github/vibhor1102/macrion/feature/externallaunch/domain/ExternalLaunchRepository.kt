@@ -108,6 +108,9 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun runCurrentScenario() =
         actionHandler.runCurrentScenario()
 
+    internal fun stopScenarioIfLoaded(scenarioId: Long, isSmart: Boolean) =
+        actionHandler.stopScenarioIfLoaded(scenarioId, isSmart)
+
     internal fun stopScenarios() =
         actionHandler.stop()
 }

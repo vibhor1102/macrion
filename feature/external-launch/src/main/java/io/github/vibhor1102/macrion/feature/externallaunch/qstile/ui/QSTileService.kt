@@ -102,7 +102,7 @@ class QSTileService : TileService() {
 
         when (tile.tileState) {
             Tile.STATE_ACTIVE ->
-                externalLaunchRepository.stopScenarios()
+                externalLaunchRepository.stopScenarioIfLoaded(selection.id, selection.isSmart)
             Tile.STATE_INACTIVE ->
                 startLauncherActivity(selection)
         }

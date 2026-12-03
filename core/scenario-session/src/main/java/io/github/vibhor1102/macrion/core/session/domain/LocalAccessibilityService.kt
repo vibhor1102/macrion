@@ -38,6 +38,9 @@ interface LocalAccessibilityService {
     fun runCurrentScenario()
     fun stopScenario()
 
+    /** Stops the selected scenario only while this session still owns it. */
+    fun stopScenarioIfLoaded(scenarioId: Long, isSmart: Boolean)
+
     /** Stops the scenario that is loaded after already queued replacements finish. */
     fun stopScenarioAfterPendingChanges()
 

@@ -47,6 +47,9 @@ internal class LocalServiceExternalActions @Inject constructor(
     override fun runCurrentScenario() {
         localServiceConnection.getLocalService()?.runCurrentScenario()
     }
+    override fun stopScenarioIfLoaded(scenarioId: Long, isSmart: Boolean) {
+        localServiceConnection.getLocalService()?.stopScenarioIfLoaded(scenarioId, isSmart)
+    }
     override fun stop() {
         localServiceConnection.getLocalService()?.stopScenarioAfterPendingChanges()
     }
