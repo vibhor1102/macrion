@@ -39,68 +39,68 @@ import androidx.core.content.ContextCompat
  */
 class MediaProjectionRequest {
 
-     private lateinit var resultLauncher: ActivityResultLauncher<Intent>
+    private data class Callbacks(
+        val onSuccess: (resultCode: Int, data: Intent) -> Unit,
+        val onFailure: () -> Unit,
+    )
 
-     private var successListener: ((resultCode: Int, data: Intent) -> Unit)? = null
-     private var failureListener: (() -> Unit)? = null
+    private lateinit var resultLauncher: ActivityResultLauncher<Intent>
+    private var pendingCallbacks: Callbacks? = null
 
-     fun registerForActivityResult(resultCaller: ActivityResultCaller) {
-          val contract = ActivityResultContracts.StartActivityForResult()
-          resultLauncher = resultCaller.registerForActivityResult(contract) { result -> onResult(result) }
-     }
+    fun registerForActivityResult(resultCaller: ActivityResultCaller) {
+        val contract = ActivityResultContracts.StartActivityForResult()
+        resultLauncher = resultCaller.registerForActivityResult(contract, ::onResult)
+    }
 
-     fun showMediaProjectionWarning(
-          context: Context,
-          forceEntireScreen: Boolean,
-          onSuccess: (resultCode: Int, data: Intent) -> Unit,
-          onFailure: () -> Unit,
-          onError: () -> Unit,
-          launchRequest: Boolean = true,
-     ) {
-          successListener = onSuccess
-          failureListener = onFailure
-          // Rebind a recreated Activity to its pending ActivityResult without launching twice.
-          if (!launchRequest) return
-          val projectionManager = ContextCompat
-               .getSystemService(context, MediaProjectionManager::class.java)
-          if (projectionManager == null) {
-               successListener = null
-               failureListener = null
-               onError()
-               return
-          }
+    fun showMediaProjectionWarning(
+        context: Context,
+        forceEntireScreen: Boolean,
+        onSuccess: (resultCode: Int, data: Intent) -> Unit,
+        onFailure: () -> Unit,
+        onError: () -> Unit,
+        launchRequest: Boolean = true,
+    ) {
+        // Keep an in-flight Android result with the caller that requested it.
+        if (pendingCallbacks != null) return
+        val callbacks = Callbacks(onSuccess, onFailure)
+        pendingCallbacks = callbacks
+        // Rebind a recreated Activity to its pending ActivityResult without launching twice.
+        if (!launchRequest) return
 
-          // The component name defined in com.android.internal.R.string.config_mediaProjectionPermissionDialogComponent
-          // specifying the dialog to start to request the permission is invalid on some devices (Chinese Honor6X Android 10).
-          // There is nothing to do in those cases, the app can't be used.
-          try {
-               Log.i(TAG, "Requesting MediaProjection")
-               resultLauncher.launch(projectionManager.createScreenCaptureIntentCompat(forceEntireScreen))
-          } catch (ex: Exception) {
-               Log.e(TAG, "Can't start projection permission screen", ex)
-               successListener = null
-               failureListener = null
-               onError()
-          }
-     }
+        try {
+            val projectionManager = ContextCompat
+                .getSystemService(context, MediaProjectionManager::class.java)
+            if (projectionManager != null) {
+                Log.i(TAG, "Requesting MediaProjection")
+                resultLauncher.launch(projectionManager.createScreenCaptureIntentCompat(forceEntireScreen))
+                return
+            }
+        } catch (error: Exception) {
+            // Some Android devices have no working system consent Activity.
+            Log.e(TAG, "Can't start projection permission screen", error)
+        }
+        if (pendingCallbacks !== callbacks) return
+        pendingCallbacks = null
+        onError()
+    }
 
-     private fun onResult(result: ActivityResult) {
-          val success = successListener
-          val failure = failureListener
-          successListener = null
-          failureListener = null
-          val projectionIntent = result.data
-          if (result.resultCode == RESULT_OK && projectionIntent != null) {
-               success?.invoke(result.resultCode, projectionIntent)
-          } else {
-               failure?.invoke()
-          }
-     }
+    private fun onResult(result: ActivityResult) {
+        val callbacks = pendingCallbacks ?: return
+        pendingCallbacks = null
+        val projectionIntent = result.data
+        if (result.resultCode == RESULT_OK && projectionIntent != null) {
+            callbacks.onSuccess(result.resultCode, projectionIntent)
+        } else {
+            callbacks.onFailure()
+        }
+    }
 
-     private fun MediaProjectionManager.createScreenCaptureIntentCompat(forceEntireScreen: Boolean): Intent =
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && forceEntireScreen)
-               createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-          else createScreenCaptureIntent()
+    private fun MediaProjectionManager.createScreenCaptureIntentCompat(forceEntireScreen: Boolean): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && forceEntireScreen) {
+            createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            createScreenCaptureIntent()
+        }
 
 }
 

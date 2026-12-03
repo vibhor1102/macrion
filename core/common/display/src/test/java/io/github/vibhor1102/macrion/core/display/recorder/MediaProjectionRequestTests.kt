@@ -37,6 +37,28 @@ class MediaProjectionRequestTests {
         assertEquals(0, error)
     }
 
+    @Test fun anotherRequestCannotReplacePendingConsentCallbacks() {
+        val caller = ResultCaller()
+        val request = MediaProjectionRequest()
+        request.registerForActivityResult(caller)
+        val context = mock(Context::class.java)
+        var originalGrants = 0
+
+        request.showMediaProjectionWarning(
+            context, false, { _, _ -> originalGrants++ },
+            { fail("Original request was denied") }, { fail("Original request failed") },
+            launchRequest = false,
+        )
+        request.showMediaProjectionWarning(
+            context, true, { _, _ -> fail("Duplicate received consent") },
+            { fail("Duplicate received denial") }, { fail("Duplicate attempted a launch") },
+        )
+
+        caller.deliver(ActivityResult(Activity.RESULT_OK, Intent()))
+        assertEquals(1, originalGrants)
+        assertEquals(0, caller.launchCount)
+    }
+
     @Test fun cancellationAndMissingProjectionServiceHaveCompletionCallbacks() {
         val caller = ResultCaller()
         val request = MediaProjectionRequest()
