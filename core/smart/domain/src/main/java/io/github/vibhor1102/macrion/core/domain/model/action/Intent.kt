@@ -54,10 +54,4 @@ data class Intent(
 
         return true
     }
-
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + isAdvanced.hashCode() + isBroadcast.hashCode() + intentAction.hashCode() +
-                componentName.hashCode() + flags.hashCode() + extras.hashCode()
-
-    override fun deepCopy(): Intent = copy(name = "" + name)
 }

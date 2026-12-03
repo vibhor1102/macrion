@@ -39,14 +39,6 @@ data class SplitAction(
     override fun isComplete(): Boolean =
         super.isComplete() && subActions.size in 2..MAX_TOUCH_STROKES && subActions.all { isSubActionComplete(it) }
 
-    override fun hashCodeNoIds(): Int =
-        (name?.hashCode() ?: 0) + subActions.sumOf { it.hashCodeNoIds() }
-
-    override fun deepCopy(): SplitAction = copy(
-        name = "" + name,
-        subActions = subActions.map { it.deepCopy() },
-    )
-
     companion object {
         fun isSubActionComplete(action: Action): Boolean = when (action) {
             is Swipe -> action.isComplete() && isCombinedTouchTimingValid(action.swipeDuration, action.waitBeforeMs, action.waitAfterMs)

@@ -32,8 +32,6 @@ sealed class Condition : Identifiable, Completable {
     override fun isComplete(): Boolean =
         name.isNotBlank()
 
-    abstract fun hashCodeNoIds(): Int
-
     fun copyForEvent(eventId: Identifier, id: Identifier = this.id): Condition = when (this) {
         is TriggerCondition.OnBroadcastReceived -> copy(id = id, eventId = eventId)
         is TriggerCondition.OnCounterCountReached -> copy(id = id, eventId = eventId)

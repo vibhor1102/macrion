@@ -27,14 +27,6 @@ data class Notification(
     val channelImportance: Int,
 ) : Action() {
 
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + channelImportance.hashCode() + messageText.hashCode()
-
-    override fun deepCopy(): Notification = copy(
-        name = "" + name,
-        messageText = "" + messageText,
-    )
-
     override fun isComplete(): Boolean =
         super.isComplete() && isMessageValid()
 

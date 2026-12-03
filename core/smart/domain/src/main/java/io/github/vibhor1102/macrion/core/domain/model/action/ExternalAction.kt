@@ -28,12 +28,4 @@ data class ExternalAction(
 
     override fun isComplete(): Boolean =
         super.isComplete() && externalActionName.isNotBlank()
-
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + externalActionName.hashCode()
-
-    override fun deepCopy(): ExternalAction = copy(
-        name = "" + name,
-        externalActionName = "" + externalActionName,
-    )
 }

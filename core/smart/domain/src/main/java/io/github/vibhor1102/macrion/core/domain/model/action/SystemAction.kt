@@ -27,7 +27,6 @@ data class SystemAction(
     val type: Type,
 ) : Action() {
 
-
     /**
      * Types of toggle of a [SystemAction].
      * Keep the same names as the db ones.
@@ -42,9 +41,4 @@ data class SystemAction(
 
         fun toEntity(): SystemActionType = SystemActionType.valueOf(name)
     }
-
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + type.hashCode()
-
-    override fun deepCopy(): SystemAction = copy(name = "" + name)
 }

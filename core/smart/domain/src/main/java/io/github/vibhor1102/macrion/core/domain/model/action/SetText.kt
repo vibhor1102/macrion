@@ -25,11 +25,4 @@ data class SetText(
     override val priority: Int,
     val text: String,
     val validateInput: Boolean,
-) : Action() {
-
-
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + text.hashCode() + validateInput.hashCode()
-
-    override fun deepCopy(): SetText = copy(name = "" + name)
-}
+) : Action()

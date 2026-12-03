@@ -37,15 +37,6 @@ data class PlaySound(
     val soundTitle: String? = null,
 ) : Action() {
 
-    override fun hashCodeNoIds(): Int =
-        (name?.hashCode() ?: 0) + (soundUri?.hashCode() ?: 0) + (soundTitle?.hashCode() ?: 0)
-
-    override fun deepCopy(): PlaySound = copy(
-        name = "" + name,
-        soundUri = soundUri?.let { "" + it },
-        soundTitle = soundTitle?.let { "" + it },
-    )
-
     override fun isComplete(): Boolean =
         super.isComplete() && !soundUri.isNullOrBlank()
 }

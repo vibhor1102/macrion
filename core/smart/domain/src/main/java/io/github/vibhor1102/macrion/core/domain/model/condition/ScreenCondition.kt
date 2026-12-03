@@ -66,12 +66,7 @@ sealed class ScreenCondition : Condition(), Prioritizable {
         @field:ColorInt val color: Int,
         val detectionArea: Rect,
         override val computeRate: Double = 0.0,
-    ) : ScreenCondition(), Prioritizable {
-
-        override fun hashCodeNoIds(): Int =
-            name.hashCode() + color.hashCode() + threshold.hashCode() + shouldBeDetected.hashCode() +
-                    detectionArea.hashCode() + priority.hashCode() + computeRate.hashCode()
-    }
+    ) : ScreenCondition(), Prioritizable
 
     /**
      * Image condition for a Event.
@@ -102,10 +97,6 @@ sealed class ScreenCondition : Condition(), Prioritizable {
         /** Tells if this condition is complete and valid to be saved. */
         override fun isComplete(): Boolean =
             super.isComplete() && (detectionType == IN_AREA && detectionArea != null || detectionType != IN_AREA)
-
-        override fun hashCodeNoIds(): Int =
-            name.hashCode() + path.hashCode() + area.hashCode() + threshold.hashCode() + detectionType.hashCode() +
-                    shouldBeDetected.hashCode() + detectionArea.hashCode() + priority.hashCode() + computeRate.hashCode()
     }
 
     data class Number(
@@ -125,12 +116,6 @@ sealed class ScreenCondition : Condition(), Prioritizable {
         /** Tells if this condition is complete and valid to be saved. */
         override fun isComplete(): Boolean =
             super.isComplete() && counterValue !is CounterOperationValue.ConditionPosition && counterValue.isComplete() && !detectionArea.isEmpty
-
-        override fun hashCodeNoIds(): Int =
-            name.hashCode() + counterValue.hashCode() + threshold.hashCode() + shouldBeDetected.hashCode() +
-                    detectionArea.hashCode() + priority.hashCode() + comparisonOperation.hashCode() +
-                    numberFormatType.hashCode() + computeRate.hashCode()
-
     }
 
     data class Text(
@@ -149,10 +134,5 @@ sealed class ScreenCondition : Condition(), Prioritizable {
         /** Tells if this condition is complete and valid to be saved. */
         override fun isComplete(): Boolean =
             super.isComplete() && text.isNotEmpty() && !detectionArea.isEmpty
-
-        override fun hashCodeNoIds(): Int =
-            name.hashCode() + text.hashCode() + threshold.hashCode() + shouldBeDetected.hashCode() +
-                    detectionArea.hashCode() + priority.hashCode() + computeRate.hashCode()
-
     }
 }

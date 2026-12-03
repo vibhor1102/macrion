@@ -72,14 +72,6 @@ data class Click(
     override fun isComplete(): Boolean =
         super.isComplete() && isTouchTimingValid(pressDuration, waitBeforeMs, waitAfterMs) && isPositionValid()
 
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + pressDuration.hashCode() + positionType.hashCode() + position.hashCode() +
-                clickOnConditionId.hashCode() + clickOffset.hashCode() + positionCounters.hashCode() +
-                waitBeforeMs.hashCode() + waitAfterMs.hashCode()
-
-
-    override fun deepCopy(): Click = copy(name = "" + name)
-
     private fun isPositionValid(): Boolean =
         when (positionType) {
             PositionType.USER_SELECTED -> isPositionConfigured(position, positionCounters)

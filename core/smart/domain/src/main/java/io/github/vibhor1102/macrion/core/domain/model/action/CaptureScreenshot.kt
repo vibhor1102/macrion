@@ -35,14 +35,4 @@ data class CaptureScreenshot(
     override val priority: Int = 0,
     val screenshotFolderUri: String? = null,
     val screenshotFolderName: String? = null,
-) : Action() {
-
-    override fun hashCodeNoIds(): Int =
-        (name?.hashCode() ?: 0) + (screenshotFolderUri?.hashCode() ?: 0) + (screenshotFolderName?.hashCode() ?: 0)
-
-    override fun deepCopy(): CaptureScreenshot = copy(
-        name = "" + name,
-        screenshotFolderUri = screenshotFolderUri?.let { "" + it },
-        screenshotFolderName = screenshotFolderName?.let { "" + it },
-    )
-}
+) : Action()

@@ -53,10 +53,4 @@ data class Swipe(
         super.isComplete() && isTouchTimingValid(swipeDuration, waitBeforeMs, waitAfterMs) &&
             isPositionConfigured(from, fromCounters) && isPositionConfigured(to, toCounters) &&
             (path == null || (fromCounters == null && toCounters == null && path.isValid() && path.start.toPoint() == from && path.end.toPoint() == to))
-
-    override fun hashCodeNoIds(): Int =
-        fromCounters.hashCode() + toCounters.hashCode() + name.hashCode() + swipeDuration.hashCode() + from.hashCode() + to.hashCode() + path.hashCode() +
-                waitBeforeMs.hashCode() + waitAfterMs.hashCode()
-
-    override fun deepCopy(): Swipe = copy(name = "" + name)
 }

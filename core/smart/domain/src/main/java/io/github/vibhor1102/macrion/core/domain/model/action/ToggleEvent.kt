@@ -64,9 +64,4 @@ data class ToggleEvent(
             eventToggles.areComplete()
         }
     }
-
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + toggleAll.hashCode() + toggleAllType.hashCode() + eventToggles.hashCode()
-
-    override fun deepCopy(): ToggleEvent = copy(name = "" + name)
 }

@@ -47,12 +47,4 @@ data class ChangeCounter(
 
     override fun isComplete(): Boolean =
         super.isComplete() && counterName.isNotEmpty() && operationValue.isComplete()
-
-    override fun hashCodeNoIds(): Int =
-        name.hashCode() + counterName.hashCode() + operation.hashCode() + operationValue.hashCode()
-
-    override fun deepCopy(): ChangeCounter = copy(
-        name = "" + name,
-        counterName = "" + counterName,
-    )
 }

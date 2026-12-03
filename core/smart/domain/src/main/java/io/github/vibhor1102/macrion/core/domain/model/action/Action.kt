@@ -33,11 +33,6 @@ sealed class Action : Identifiable, Completable, Prioritizable {
     /** @return true if this action is complete and can be transformed into its entity. */
     override fun isComplete(): Boolean = !name.isNullOrBlank()
 
-    abstract fun hashCodeNoIds(): Int
-
-    /** @return creates a deep copy of this action. */
-    abstract fun deepCopy(): Action
-
     fun copyBase(
         id: Identifier = this.id,
         eventId: Identifier = this.eventId,

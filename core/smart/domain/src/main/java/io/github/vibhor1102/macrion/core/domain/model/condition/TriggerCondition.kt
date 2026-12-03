@@ -22,9 +22,6 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperatio
 
 sealed class TriggerCondition: Condition() {
 
-    override fun hashCodeNoIds(): Int =
-        name.hashCode()
-
     data class OnBroadcastReceived(
         override val id: Identifier,
         override val eventId: Identifier,
@@ -34,9 +31,6 @@ sealed class TriggerCondition: Condition() {
 
         override fun isComplete(): Boolean =
             super.isComplete() && intentAction.isNotEmpty()
-
-        override fun hashCodeNoIds(): Int =
-            super.hashCode() + intentAction.hashCode()
     }
 
     data class OnCounterCountReached(
@@ -50,9 +44,6 @@ sealed class TriggerCondition: Condition() {
 
         override fun isComplete(): Boolean =
             super.isComplete() && counterName.isNotEmpty() && counterValue !is CounterOperationValue.ConditionPosition && counterValue.isComplete()
-
-        override fun hashCodeNoIds(): Int =
-            super.hashCode() + counterName.hashCode() + comparisonOperation.hashCode() + counterValue.hashCode()
     }
 
     data class OnTimerReached(
@@ -65,8 +56,5 @@ sealed class TriggerCondition: Condition() {
 
         override fun isComplete(): Boolean =
             super.isComplete() && durationMs > 0
-
-        override fun hashCodeNoIds(): Int =
-            super.hashCode() + durationMs.hashCode()
     }
 }
