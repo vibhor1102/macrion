@@ -16,15 +16,22 @@
  */
 package io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase
 
+import android.util.Log
+import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugEventOccurrenceEventState
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugInitialEvent
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportActivity
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOccurrenceSelection
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.contains
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
@@ -33,38 +40,50 @@ class GetDebugOccurrenceAllEventStateUseCase @Inject constructor(
     private val smartRepository: IRepository,
     private val debuggingRepository: DebuggingRepository,
 ) {
+    @OptIn(ExperimentalCoroutinesApi::class)
     operator fun invoke(selection: DebugReportOccurrenceSelection): Flow<List<DebugEventOccurrenceEventState>> =
-        debuggingRepository.getLastReportActivity().map { report ->
-            if (report == null || !report.contains(selection)) return@map emptyList()
-            val occurrenceIndex = selection.index
+        debuggingRepository.getLastReportActivity().flatMapLatest { report ->
+            if (report == null || !report.contains(selection)) return@flatMapLatest flowOf(emptyList())
 
             val initialEvents = report.overview.initialEvents
-                ?: readLegacyReportEvents(report.overview.scenarioId)
-            val currentValues = initialEvents.associateTo(mutableMapOf()) { it.id to it.enabledOnStart }
-            val previousValues = mutableMapOf<Long, Boolean>()
-
-            val context = currentCoroutineContext()
-            for (index in 0..occurrenceIndex) {
-                context.ensureActive()
-                for (change in report.occurrences[index].eventStateChanges) {
-                    val previousValue = currentValues[change.eventId] ?: continue
-                    if (index == occurrenceIndex) previousValues.putIfAbsent(change.eventId, previousValue)
-                    currentValues[change.eventId] = change.newValue
-                }
-            }
-
-            val (screenEvents, triggerEvents) = initialEvents.partition { it.screenPriority != null }
-            (screenEvents.sortedBy { it.screenPriority } + triggerEvents).map { event ->
-                val current = currentValues.getValue(event.id)
-                val previous = previousValues[event.id]
-                val priority = event.screenPriority
-                if (priority != null) {
-                    DebugEventOccurrenceEventState.Screen(event.id, event.name, current, previous, priority)
-                } else {
-                    DebugEventOccurrenceEventState.Trigger(event.id, event.name, current, previous)
-                }
+            if (initialEvents != null) {
+                flowOf(report.replayEventStates(selection.index, initialEvents))
+            } else {
+                flow<List<DebugInitialEvent>?> { emit(readLegacyReportEvents(report.overview.scenarioId)) }
+                    .retryFailedRead { Log.w("DebugReport", "Could not read legacy report events", it) }
+                    .map { events -> events?.let { report.replayEventStates(selection.index, it) }.orEmpty() }
             }
         }
+
+    private suspend fun DebugReportActivity.replayEventStates(
+        occurrenceIndex: Int,
+        initialEvents: List<DebugInitialEvent>,
+    ): List<DebugEventOccurrenceEventState> {
+        val currentValues = initialEvents.associateTo(mutableMapOf()) { it.id to it.enabledOnStart }
+        val previousValues = mutableMapOf<Long, Boolean>()
+
+        val context = currentCoroutineContext()
+        for (index in 0..occurrenceIndex) {
+            context.ensureActive()
+            for (change in occurrences[index].eventStateChanges) {
+                val previousValue = currentValues[change.eventId] ?: continue
+                if (index == occurrenceIndex) previousValues.putIfAbsent(change.eventId, previousValue)
+                currentValues[change.eventId] = change.newValue
+            }
+        }
+
+        val (screenEvents, triggerEvents) = initialEvents.partition { it.screenPriority != null }
+        return (screenEvents.sortedBy { it.screenPriority } + triggerEvents).map { event ->
+            val current = currentValues.getValue(event.id)
+            val previous = previousValues[event.id]
+            val priority = event.screenPriority
+            if (priority != null) {
+                DebugEventOccurrenceEventState.Screen(event.id, event.name, current, previous, priority)
+            } else {
+                DebugEventOccurrenceEventState.Trigger(event.id, event.name, current, previous)
+            }
+        }
+    }
 
     private suspend fun readLegacyReportEvents(scenarioId: Long): List<DebugInitialEvent> {
         val scenario = smartRepository.getScenarioContent(scenarioId) ?: return emptyList()

@@ -56,7 +56,16 @@ class DebugConditionContentViewModel @Inject constructor(
 
     internal fun getItems(event: Event, occurrence: DebugReportEventOccurrence): List<EventOccurrenceItem> = buildList {
         add(event.toHeaderItem(context))
-        addAll(occurrence.conditionsResults.toItems(context, event))
+        when (event) {
+            is ScreenEvent -> {
+                val results = (occurrence as? DebugReportEventOccurrence.ScreenEvent)?.conditionsResults.orEmpty()
+                addAll(results.toImageItems(context, event))
+            }
+            is TriggerEvent -> {
+                val results = (occurrence as? DebugReportEventOccurrence.TriggerEvent)?.conditionsResults.orEmpty()
+                addAll(results.toTriggerItems(context, event))
+            }
+        }
     }
 
     suspend fun loadConditionBitmap(condition: ScreenCondition.Image): Bitmap? =
@@ -66,16 +75,6 @@ class DebugConditionContentViewModel @Inject constructor(
         EventOccurrenceItem.Header(
             conditionOperatorValueText = conditionOperator.getOperatorDisplayName(context),
         )
-
-    @Suppress("UNCHECKED_CAST")
-    private fun List<DebugReportConditionResult>.toItems(
-        context: Context,
-        event: Event,
-    ): List<EventOccurrenceItem> =
-        when (event) {
-            is ScreenEvent -> (this@toItems as? List<DebugReportConditionResult.ScreenCondition>)?.toImageItems(context, event)
-            is TriggerEvent -> (this@toItems as? List<DebugReportConditionResult.TriggerCondition>)?.toTriggerItems(context, event)
-        } ?: emptyList()
 
     private fun List<DebugReportConditionResult.ScreenCondition>.toImageItems(
         context: Context,

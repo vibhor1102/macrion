@@ -18,12 +18,25 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
+@OptIn(ExperimentalCoroutinesApi::class)
 class GetDebugOccurrenceAllEventStateUseCaseTest {
     @Test
     fun bothEventKindsUseOneScenarioReadAndKeepTheValueBeforeRepeatedChanges() = runTest {
@@ -104,6 +117,64 @@ class GetDebugOccurrenceAllEventStateUseCaseTest {
 
         assertEquals(false, useCase(DebugReportOccurrenceSelection(7, 0, event)).first().single().currentValue)
         assertEquals(true, useCase(DebugReportOccurrenceSelection(7, 2, event)).first().single().currentValue)
+    }
+
+    @Test
+    fun aTemporaryLegacyLookupFailureClearsTheEventsAndRetries() = runTest {
+        val occurrence = occurrence(20)
+        val overview = mockk<DebugReportOverview> {
+            every { scenarioId } returns 7
+            every { initialEvents } returns null
+        }
+        val debugging = mockk<DebuggingRepository> {
+            every { getLastReportActivity() } returns flowOf(
+                DebugReportActivity(overview, listOf(occurrence), emptyList()),
+            )
+        }
+        val trigger = mockk<TriggerEvent> {
+            every { id } returns Identifier(databaseId = 2)
+            every { name } returns "Timer"
+            every { enabledOnStart } returns true
+        }
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(7) } throws IllegalStateException("Database unavailable") andThen
+                ScenarioContent(mockk(), emptyList(), listOf(trigger), emptyList())
+        }
+
+        val states = GetDebugOccurrenceAllEventStateUseCase(repository, debugging)(
+            DebugReportOccurrenceSelection(7, 0, occurrence),
+        ).take(2).toList()
+
+        assertEquals(listOf(emptyList(), listOf(
+            DebugEventOccurrenceEventState.Trigger(2, "Timer", true, previousValue = null),
+        )), states)
+        coVerify(exactly = 2) { repository.getScenarioContent(7) }
+    }
+
+    @Test
+    fun discardingTheReportCancelsTheLegacyLookupRetry() = runTest {
+        val occurrence = occurrence(20)
+        val overview = mockk<DebugReportOverview> {
+            every { scenarioId } returns 7
+            every { initialEvents } returns null
+        }
+        val activity = MutableStateFlow<DebugReportActivity?>(
+            DebugReportActivity(overview, listOf(occurrence), emptyList()),
+        )
+        val debugging = mockk<DebuggingRepository> {
+            every { getLastReportActivity() } returns activity
+        }
+        val repository = mockk<IRepository> {
+            coEvery { getScenarioContent(7) } throws IllegalStateException("Database unavailable")
+        }
+        val useCase = GetDebugOccurrenceAllEventStateUseCase(repository, debugging)
+        backgroundScope.launch { useCase(DebugReportOccurrenceSelection(7, 0, occurrence)).collect {} }
+        runCurrent()
+
+        activity.value = null
+        advanceTimeBy(5_001)
+
+        coVerify(exactly = 1) { repository.getScenarioContent(7) }
     }
 
     private fun occurrence(timestamp: Long, vararg changes: EventStateChange) = DebugReportEventOccurrence.TriggerEvent(

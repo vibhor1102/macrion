@@ -143,9 +143,8 @@ class DebugReportEventOccurrenceDetailsDialog(
     }
 
     private fun updateUiState(uiState: DebugReportEventOccurrenceUiState) {
-        if (uiState is DebugReportEventOccurrenceUiState.Available) {
-            topBarBinding.setTitle(uiState.event.name)
-        }
+        val eventName = (uiState as? DebugReportEventOccurrenceUiState.Available)?.event?.name
+        topBarBinding.setTitle(eventName.orEmpty())
     }
 }
 
