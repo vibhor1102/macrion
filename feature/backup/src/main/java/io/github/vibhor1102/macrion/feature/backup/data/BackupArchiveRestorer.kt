@@ -33,9 +33,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 
 /** Restores a reviewed backup snapshot into app storage. */
@@ -127,7 +129,10 @@ internal class BackupArchiveRestorer(
                 callbacks.onError(BackupRestoreError.MALFORMED_ARCHIVE)
             } catch (ioEx: IOException) {
                 Log.e(TAG, "Error while loading backup archive", ioEx)
-                callbacks.onError(BackupRestoreError.GENERIC)
+                callbacks.onError(
+                    if (ioEx is ZipException || ioEx is EOFException) BackupRestoreError.MALFORMED_ARCHIVE
+                    else BackupRestoreError.GENERIC,
+                )
             } catch (secEx: SecurityException) {
                 Log.e(TAG, "Error while loading backup archive, permission is denied", secEx)
                 callbacks.onError(BackupRestoreError.GENERIC)
@@ -144,11 +149,7 @@ internal class BackupArchiveRestorer(
                         discardUnreferencedImages(createdImagePaths)
                     }
                 } finally {
-                    try {
-                        if (!importStagingDir.deleteRecursively()) Log.w(TAG, "Could not remove backup staging files")
-                    } catch (error: SecurityException) {
-                        Log.w(TAG, "Could not remove backup staging files", error)
-                    }
+                    removeBackupStagingDirectory(importStagingDir)
                 }
             }
         }

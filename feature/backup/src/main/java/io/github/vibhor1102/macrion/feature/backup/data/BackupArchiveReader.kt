@@ -32,7 +32,9 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromStream
+import java.io.EOFException
 import java.io.InputStream
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -52,7 +54,7 @@ internal fun detectArchiveFormat(
     ZipInputStream(inputStream.checkingCancellation(context)).use { zipStream ->
         generateSequence {
             context.ensureActive()
-            zipStream.nextEntry
+            readZipContent { zipStream.nextEntry }
         }
             .forEach { zipEntry ->
                 val name = zipEntry.name
@@ -62,7 +64,7 @@ internal fun detectArchiveFormat(
                 val entry = BackupArchiveEntry.recognize(name)
                 archiveFormat = mergeDetectedFormat(archiveFormat, entry?.format)
                 val json = if (entry != null && entry.kind != BackupEntryKind.CONDITION_IMAGE) {
-                    zipStream.checkingCancellation(context).readBackupJson()
+                    readZipContent { zipStream.checkingCancellation(context).readBackupJson() }
                 } else null
 
                 if (json != null && entry != null) {
@@ -125,5 +127,13 @@ private fun InputStream.readBackupJson(): JsonObject = try {
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (error: RuntimeException) {
-    throw MalformedBackupArchiveException()
+    throw MalformedBackupArchiveException(error)
+}
+
+private inline fun <T> readZipContent(read: () -> T): T = try {
+    read()
+} catch (truncated: EOFException) {
+    throw MalformedBackupArchiveException(truncated)
+} catch (invalidZip: ZipException) {
+    throw MalformedBackupArchiveException(invalidZip)
 }

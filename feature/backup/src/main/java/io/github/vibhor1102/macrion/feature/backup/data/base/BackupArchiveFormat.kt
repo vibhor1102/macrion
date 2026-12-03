@@ -77,7 +77,8 @@ internal fun mergeDetectedFormat(
     return detected ?: current
 }
 
-internal class MalformedBackupArchiveException : IllegalArgumentException()
+internal class MalformedBackupArchiveException(cause: Throwable? = null) :
+    IllegalArgumentException("Malformed backup archive", cause)
 
 internal fun String.withMacrionSubExtension(): String {
     val extensionIndex = lastIndexOf('.')

@@ -27,5 +27,5 @@ internal data class BackupImportPlan(
     val recoverableCount: Int get() = scenarios.values.count { it != null }
     val excludedCount: Int get() = scenarios.values.count { it == null }
     val requiresReview: Boolean get() = issues.isNotEmpty()
-    override fun close() { directory.deleteRecursively() }
+    override fun close() = removeBackupStagingDirectory(directory)
 }

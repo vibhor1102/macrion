@@ -71,7 +71,7 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
                 BackupImportPlan(directory, snapshot, format, reviewedScenarios, referencedImages, issues)
             }
         } catch (error: Throwable) {
-            withContext(NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }
+            withContext(NonCancellable + Dispatchers.IO) { removeBackupStagingDirectory(directory) }
             throw error
         }
     }

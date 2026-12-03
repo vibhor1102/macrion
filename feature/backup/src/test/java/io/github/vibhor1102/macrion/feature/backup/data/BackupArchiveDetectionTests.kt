@@ -6,9 +6,15 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayInputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupArchiveDetectionTests {
@@ -42,6 +48,30 @@ class BackupArchiveDetectionTests {
     @Test(expected = MalformedBackupArchiveException::class)
     fun trailingJsonInAnEntryIsRejected() {
         detectArchiveFormat(BackupZipFixtures.zip("12/12.json" to """{"version":23} {}"""))
+    }
+
+    @Test
+    fun aTruncatedZipEntryIsReportedAsMalformed() {
+        val entryName = "12/12.json"
+        val archive = BackupZipFixtures.zip(entryName to """{"version":23}""").readBytes()
+        // The fixture has a 30-byte local header followed by the name and compressed data.
+        val truncated = ByteArrayInputStream(archive, 0, 30 + entryName.length + 3)
+
+        val error = assertThrows(MalformedBackupArchiveException::class.java) {
+            detectArchiveFormat(truncated)
+        }
+
+        assertTrue(error.cause is EOFException)
+    }
+
+    @Test
+    fun anInputReadFailureRemainsAnIoError() {
+        val failure = IOException("Storage temporarily unavailable")
+        val input = object : InputStream() {
+            override fun read(): Int = throw failure
+        }
+
+        assertSame(failure, assertThrows(IOException::class.java) { detectArchiveFormat(input) })
     }
 
     @Test

@@ -23,6 +23,15 @@ internal fun clearAbandonedBackupCache(cacheDir: File) {
     }
 }
 
+/** Remove an operation's private staging files without hiding its original result. */
+internal fun removeBackupStagingDirectory(directory: File) {
+    try {
+        if (!directory.deleteRecursively()) Log.w(TAG, "Could not remove backup staging directory ${directory.name}")
+    } catch (error: SecurityException) {
+        Log.w(TAG, "Could not remove backup staging directory ${directory.name}", error)
+    }
+}
+
 private val exportArchive = Regex("${BACKUP_EXPORT_PREFIX}[0-9]+\\.zip")
 private val reviewDirectory = Regex("${BACKUP_REVIEW_PREFIX}[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private const val TAG = "BackupScratchFiles"
