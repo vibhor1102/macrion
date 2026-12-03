@@ -72,6 +72,27 @@ class DebugReportLocalDataSourceTests {
     }
 
     @Test
+    fun replacingAndDiscardingAReportAdvancesItsRevision() = runTest {
+        val store = store()
+        val initialRevision = store.reportRevision.value
+        store.startReportWrite()
+        store.stopReportWrite(overview)
+        val completedRevision = store.reportRevision.value
+        assertTrue(completedRevision > initialRevision)
+
+        store.startReportWrite()
+        assertFalse(store.isReportAvailable.value)
+        assertTrue(store.reportRevision.value > completedRevision)
+        store.stopReportWrite(overview)
+        val replacementRevision = store.reportRevision.value
+        assertTrue(replacementRevision > completedRevision)
+
+        store.deleteReport()
+        assertFalse(store.isReportAvailable.value)
+        assertTrue(store.reportRevision.value > replacementRevision)
+    }
+
+    @Test
     fun recordedEventOrderAndInitialValuesSurviveReopeningTheStore() = runTest {
         val snapshot = overview.copy(initialEvents = listOf(
             DebugInitialEvent(1, "Screen", screenPriority = 0, enabledOnStart = false),

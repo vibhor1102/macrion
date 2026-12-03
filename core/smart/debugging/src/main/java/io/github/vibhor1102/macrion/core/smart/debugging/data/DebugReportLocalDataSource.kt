@@ -64,11 +64,20 @@ internal class DebugReportLocalDataSource @Inject constructor(
     private val _isReportAvailable = MutableStateFlow(hasCompletedReport())
     val isReportAvailable: StateFlow<Boolean> = _isReportAvailable
 
+    private val _reportRevision = MutableStateFlow(0L)
+    val reportRevision: StateFlow<Long> = _reportRevision
+
+    private fun updateReportAvailability(available: Boolean) {
+        if (_isReportAvailable.value == available) return
+        _isReportAvailable.value = available
+        _reportRevision.value++
+    }
+
     /** Start writing messages. The completed overview will be published only after they close. */
     suspend fun startReportWrite() {
         filesMutex.withLock {
             Log.i(LOG_TAG, "Start debug report writing")
-            _isReportAvailable.value = false
+            updateReportAvailability(available = false)
             closeUnfinishedMessages()
 
             try {
@@ -113,7 +122,7 @@ internal class DebugReportLocalDataSource @Inject constructor(
             try {
                 output.close()
                 writeOverview(overview)
-                _isReportAvailable.value = hasCompletedReport()
+                updateReportAvailability(hasCompletedReport())
             } catch (error: IOException) {
                 Log.e(LOG_TAG, "Cannot finish debug report", error)
             } catch (error: SecurityException) {
@@ -172,21 +181,21 @@ internal class DebugReportLocalDataSource @Inject constructor(
     private fun readCompletedOverview(): DebugReportOverview? {
         if (!_isReportAvailable.value) return null
         if (!hasCompletedReport()) {
-            _isReportAvailable.value = false
+            updateReportAvailability(available = false)
             return null
         }
 
         val overview = readReportFile(overviewFile) { input ->
             ProtoDebugReportOverview.parseDelimitedFrom(input)?.toDomain()
         }
-        if (overview == null) _isReportAvailable.value = false
+        if (overview == null) updateReportAvailability(available = false)
         return overview
     }
 
     /** Discard both the files and any recording still writing to them. */
     suspend fun deleteReport() {
         filesMutex.withLock {
-            _isReportAvailable.value = false
+            updateReportAvailability(available = false)
             closeUnfinishedMessages()
             overviewFile.safeDelete()
             messagesFile.safeDelete()
@@ -207,11 +216,11 @@ internal class DebugReportLocalDataSource @Inject constructor(
         file.inputStream().buffered().use(read)
     } catch (error: IOException) {
         Log.e(LOG_TAG, "Cannot read ${file.name}", error)
-        _isReportAvailable.value = false
+        updateReportAvailability(available = false)
         null
     } catch (error: SecurityException) {
         Log.e(LOG_TAG, "Cannot access ${file.name}", error)
-        _isReportAvailable.value = false
+        updateReportAvailability(available = false)
         null
     }
 }

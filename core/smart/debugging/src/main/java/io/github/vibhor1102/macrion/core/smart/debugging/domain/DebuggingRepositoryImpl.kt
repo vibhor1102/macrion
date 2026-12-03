@@ -17,6 +17,8 @@
  */
 package io.github.vibhor1102.macrion.core.smart.debugging.domain
 
+import android.util.Log
+
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfigurationLocalDataSource
@@ -27,16 +29,24 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
 import io.github.vibhor1102.macrion.core.smart.debugging.engine.DebugEngine
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.shareIn
 import javax.inject.Inject
 import javax.inject.Singleton
 
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 internal class DebuggingRepositoryImpl @Inject constructor(
     @param:Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
@@ -75,8 +85,29 @@ internal class DebuggingRepositoryImpl @Inject constructor(
         }.flowOn(ioDispatcher)
 
 
-    override fun getLastReportActivity(): Flow<DebugReportActivity?> =
-        flow { emit(debugReportDataSource.readActivity()) }.flowOn(ioDispatcher)
+    private val sharedReportActivity by lazy {
+        debugReportDataSource.reportRevision
+            .mapLatest { revision ->
+                val report = try {
+                    debugReportDataSource.readActivity()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w("DebugReport", "Could not read report activity", error)
+                    null
+                }
+                revision to report
+            }
+            .shareIn(
+                scope = CoroutineScope(ioDispatcher),
+                started = SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
+                replay = 1,
+            )
+    }
+
+    override fun getLastReportActivity(): Flow<DebugReportActivity?> = sharedReportActivity
+        .filter { (revision, _) -> revision == debugReportDataSource.reportRevision.value }
+        .map { (_, report) -> report }
 
     override fun getLastReportConditionTimings(): Flow<DebugReportConditionTimings?> =
         flow { emit(debugReportDataSource.readConditionTimings()) }.flowOn(ioDispatcher)

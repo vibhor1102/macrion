@@ -48,7 +48,7 @@ interface DebuggingRepository {
     /** Read the last detection session report overview, if any. */
     fun getLastReportOverview(): Flow<DebugReportOverview?>
 
-    /** Read the overview, event occurrences, and initial counter values together. */
+    /** Observe the latest completed report's overview, occurrences, and initial counters together. */
     fun getLastReportActivity(): Flow<DebugReportActivity?>
 
     /** Read the overview and aggregate condition timings together. */
