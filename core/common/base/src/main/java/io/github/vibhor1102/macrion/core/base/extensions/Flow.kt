@@ -16,8 +16,11 @@
  */
 package io.github.vibhor1102.macrion.core.base.extensions
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 
 /** Returns a flow containing the results of applying the given transform function to each value of the original flow. */
 inline fun <T, R> Flow<List<T>>.mapList(crossinline transform: suspend (value: T) -> R): Flow<List<R>> =
@@ -34,3 +37,15 @@ inline fun <T, R> Flow<List<T>>.mapListIndexed(crossinline transform: suspend (i
             transform(index, mapValue)
         }
     }
+
+/** Clear stale data and retry a failed read for as long as the caller observes it. */
+fun <T : Any> Flow<T?>.retryFailedRead(onFailure: (Exception) -> Unit): Flow<T?> =
+    retryWhen { error, attempt ->
+        if (error !is Exception || error is CancellationException) return@retryWhen false
+        if (attempt == 0L) onFailure(error)
+        emit(null)
+        delay(OBSERVED_READ_RETRY_MS)
+        true
+    }
+
+private const val OBSERVED_READ_RETRY_MS = 5_000L

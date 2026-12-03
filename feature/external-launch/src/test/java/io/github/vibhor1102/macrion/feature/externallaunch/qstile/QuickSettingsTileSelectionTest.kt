@@ -10,7 +10,6 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
-import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.NAME_READ_RETRY_MS
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QuickSettingsTileRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -171,7 +170,7 @@ class QuickSettingsTileSelectionTest {
         assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
         assertEquals(available, repository.displayInfo.value?.selection)
 
-        advanceTimeBy(NAME_READ_RETRY_MS)
+        advanceTimeBy(5_000L)
         runCurrent()
         verify(exactly = 1) { simpleRepository.observeScenarioName(missing.id) }
         assertEquals(available, repository.displayInfo.value?.selection)
@@ -200,7 +199,7 @@ class QuickSettingsTileSelectionTest {
         assertEquals(null, repository.displayInfo.value?.selection)
         verify(exactly = 1) { simpleRepository.observeScenarioName(selected.id) }
 
-        advanceTimeBy(NAME_READ_RETRY_MS)
+        advanceTimeBy(5_000L)
         runCurrent()
         assertEquals(Tile.STATE_INACTIVE, repository.displayInfo.value?.tileState)
         assertEquals(selected, repository.displayInfo.value?.selection)

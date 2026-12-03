@@ -23,6 +23,7 @@ import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
+import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
@@ -31,13 +32,11 @@ import io.github.vibhor1102.macrion.feature.externallaunch.R
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QsTileConfigDataSource
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui.QSTileService
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -48,7 +47,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -83,12 +81,8 @@ class QuickSettingsTileRepository @Inject constructor(
                     dumbRepository.observeScenarioName(selection.id)
                 }
                 emitAll(names.map { name -> name?.let { SelectedScenario(selection, it) } })
-            }.retryWhen { error, attempt ->
-                if (error !is Exception || error is CancellationException) return@retryWhen false
-                if (attempt == 0L) Log.w(TAG, "Could not read the Quick Settings scenario ${selection.id}", error)
-                emit(null)
-                delay(NAME_READ_RETRY_MS)
-                true
+            }.retryFailedRead { error ->
+                Log.w(TAG, "Could not read the Quick Settings scenario ${selection.id}", error)
             }
         }
 
@@ -146,5 +140,4 @@ class QuickSettingsTileRepository @Inject constructor(
     private data class SelectedScenario(val info: QSTileScenarioInfo, val name: String)
 }
 
-internal const val NAME_READ_RETRY_MS = 5_000L
 private const val TAG = "QuickSettingsTileRepository"

@@ -18,6 +18,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,24 +75,36 @@ class SmartProcessingScenarioSwitchTests {
     }
 
     @Test
-    fun availabilityContinuesObservingAfterAFailedScenarioRead() = runTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun availabilityRecoversAfterAFailedReadForTheSameScenario() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val detector = mockk<DetectorEngine>(relaxed = true)
         every { detector.state } returns MutableStateFlow(DetectorState.RECORDING)
         val scenarios = mockk<IRepository>()
-        every { scenarios.observeHasEnabledStartEvent(1) } returns flow { error("Test Room read failure") }
-        every { scenarios.observeHasEnabledStartEvent(2) } returns flowOf(true)
+        val failRead = CompletableDeferred<Unit>()
+        every { scenarios.observeHasEnabledStartEvent(1) } returnsMany listOf(
+            flow {
+                emit(true)
+                failRead.await()
+                error("Test Room read failure")
+            },
+            flowOf(true),
+        )
         val repository = SmartProcessingRepositoryImpl(context, StandardTestDispatcher(testScheduler), scenarios, detector, conditionImageWrites)
         val availability = mutableListOf<Boolean>()
         backgroundScope.launch { repository.canStartDetection.collect { availability.add(it) } }
 
         repository.setScenarioId(Identifier(databaseId = 1))
         testScheduler.runCurrent()
-        assertEquals(listOf(false), availability)
+        assertTrue(availability.last())
 
-        repository.setScenarioId(Identifier(databaseId = 2))
+        failRead.complete(Unit)
         testScheduler.runCurrent()
-        assertEquals(listOf(false, true), availability)
+        assertFalse(availability.last())
+
+        testScheduler.advanceTimeBy(5_000L)
+        testScheduler.runCurrent()
+        assertTrue(availability.last())
     }
 
     @Test

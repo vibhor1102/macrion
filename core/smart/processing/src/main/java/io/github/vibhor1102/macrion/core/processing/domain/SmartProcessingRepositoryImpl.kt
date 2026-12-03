@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.base.dumpWithTimeout
+import io.github.vibhor1102.macrion.core.base.extensions.retryFailedRead
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
@@ -63,7 +64,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -150,10 +150,8 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         if (id == null) flowOf(null)
         else flow {
             emitAll(scenarioRepository.observeHasEnabledStartEvent(id.databaseId).map { enabled -> id.takeIf { enabled } })
-        }.catch { error ->
-            if (error !is Exception || error is CancellationException) throw error
+        }.retryFailedRead { error ->
             Log.w(TAG, "Could not read playback availability for scenario ${id.databaseId}", error)
-            emit(null)
         }
     }
 

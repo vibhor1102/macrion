@@ -25,16 +25,16 @@ class DumbEngineStartTest {
     private val action = DumbAction.DumbPause(Identifier(databaseId = 2), Identifier(databaseId = 1), "Pause", pauseDurationMs = 100)
     private val scenario = DumbScenario(Identifier(databaseId = 1), "Test", listOf(action), 1, false, 1, true, false)
 
-    @Test fun scenarioObservationClearsStaleContentAndSurvivesAReadFailure() = runTest {
+    @Test fun scenarioObservationRecoversFromAReadFailureForTheSameSelection() = runTest {
         val repository = mock<IDumbRepository>()
-        val failed = scenario.copy(id = Identifier(databaseId = 2))
+        val temporarilyUnavailable = scenario.copy(id = Identifier(databaseId = 2))
         val replacement = scenario.copy(id = Identifier(databaseId = 3))
         val finishRead = CompletableDeferred<Unit>()
         whenever(repository.getDumbScenarioFlow(1)).thenReturn(flowOf(scenario))
         whenever(repository.getDumbScenarioFlow(2)).thenReturn(flow {
             finishRead.await()
             error("Test Room observation failure")
-        })
+        }).thenReturn(flowOf(temporarilyUnavailable))
         whenever(repository.getDumbScenarioFlow(3)).thenReturn(flowOf(replacement))
         val engine = DumbEngine(
             repository, mock<DumbActionExecutor>(), mock<SettingsRepository>(), StandardTestDispatcher(testScheduler),
@@ -46,12 +46,16 @@ class DumbEngineStartTest {
             runCurrent()
             assertEquals(scenario, observed.last())
 
-            engine.init(failed.id.databaseId)
+            engine.init(temporarilyUnavailable.id.databaseId)
             runCurrent()
             assertNull(observed.last())
             finishRead.complete(Unit)
             runCurrent()
             assertNull(observed.last())
+
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals(temporarilyUnavailable, observed.last())
 
             engine.init(replacement.id.databaseId)
             runCurrent()
