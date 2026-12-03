@@ -17,22 +17,19 @@
 package com.buzbuz.gradle.obfuscation
 
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
-import com.android.build.gradle.internal.tasks.factory.dependsOn
-import com.android.build.gradle.tasks.PackageApplication
 import com.buzbuz.gradle.obfuscation.application.ObfuscatedApplication
 import com.buzbuz.gradle.obfuscation.application.toDomain
 import com.buzbuz.gradle.obfuscation.component.buildComponentConfigSource
 import com.buzbuz.gradle.obfuscation.component.ObfuscatedComponent
+import com.buzbuz.gradle.obfuscation.component.relocateComponentSource
 import com.buzbuz.gradle.obfuscation.component.toDomain
 import com.buzbuz.gradle.obfuscation.extensions.ObfuscationConfigPluginExtension
-import com.buzbuz.gradle.obfuscation.tasks.GenerateComponentConfigTask
-import com.buzbuz.gradle.obfuscation.tasks.registerCleanupTask
-import com.buzbuz.gradle.obfuscation.tasks.registerRandomizeApplicationTask
-import com.buzbuz.gradle.obfuscation.tasks.registerRandomizeComponentTask
+import com.buzbuz.gradle.obfuscation.tasks.GenerateAndroidComponentsTask
 
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.compile.JavaCompile
 import kotlin.random.Random
 
 class ObfuscationPlugin : Plugin<Project> {
@@ -61,21 +58,9 @@ class ObfuscationPlugin : Plugin<Project> {
 
         // Create values for the manifests
         registerManifestPlaceholders(target)
-
-        target.afterEvaluate {
-            afterEvaluate()
-        }
     }
 
     private fun onConfigure() {
-        // Delete the build folder if we randomize
-        if (configPluginExtension.randomize) {
-            target.layout.buildDirectory.asFileTree.files.forEach { buildFile ->
-                buildFile.delete()
-            }
-        }
-
-        // Generate the randomized application id, if needed
         val actualAppId = generateApplicationId(
             shouldRandomize = configPluginExtension.randomize,
             regularApplicationId = configPluginExtension.originalApplicationId,
@@ -83,57 +68,60 @@ class ObfuscationPlugin : Plugin<Project> {
         target.setExtraOriginalApplicationId(configPluginExtension.originalApplicationId)
         target.setExtraActualApplicationId(actualAppId)
 
-        registerComponentConfigSource(target, configPluginExtension.originalApplicationId)
-    }
-
-    private fun afterEvaluate() {
-        if (!configPluginExtension.randomize) return
-
-        val randomizeApplicationTask = target.registerRandomizeApplicationTask(obfuscatedApplication)
-        val cleanupApplicationTask = target.registerCleanupTask(obfuscatedApplication)
-
-        target.tasks.withType(KotlinCompile::class.java).configureEach {
-            finalizedBy(cleanupApplicationTask)
-        }
-
-        obfuscatedComponents.forEach { component ->
-            target.logger.info("Randomizing ${component.originalClassName}")
-
-            // Hook the task into the build lifecycle
-            val randomizeComponentsTask = target.registerRandomizeComponentTask(component)
-            randomizeComponentsTask.dependsOn(randomizeApplicationTask)
-            target.tasks.withType(KotlinCompile::class.java).configureEach {
-                dependsOn(randomizeComponentsTask)
-            }
-
-            // Attach cleanup to APK packaging without realizing unrelated variant tasks.
-            val cleanupComponentsTask = target.registerCleanupTask(component)
-            target.tasks.withType(PackageApplication::class.java).configureEach {
-                finalizedBy(cleanupComponentsTask)
-            }
-        }
+        registerComponentSources(target, configPluginExtension.originalApplicationId)
     }
 
     private fun generateApplicationId(shouldRandomize: Boolean, regularApplicationId: String): String =
         if (shouldRandomize) random.nextApplicationId()
         else regularApplicationId
 
-    private fun registerComponentConfigSource(target: Project, originalAppId: String) {
-        val content = buildComponentConfigSource(originalAppId, obfuscatedComponents, configPluginExtension.randomize)
+    private fun registerComponentSources(target: Project, originalAppId: String) {
+        val randomized = configPluginExtension.randomize
+        val config = buildComponentConfigSource(originalAppId, obfuscatedComponents, randomized)
+        val applicationSourceName = obfuscatedApplication.originalFullClassName
+        val applicationClass = if (randomized) obfuscatedApplication.manifestPlaceholderValue else applicationSourceName
+        val applicationSource = target.readComponentSource("src/componentTemplates/kotlin", applicationSourceName, applicationClass)
+        val componentSources = if (randomized) {
+            obfuscatedComponents.associate { component ->
+                val className = component.manifestPlaceholderValue
+                className.kotlinPath() to target.readComponentSource("src/main/java", component.originalComponentName, className)
+            }
+        } else {
+            emptyMap()
+        }
+
         val androidComponents = target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
         androidComponents.onVariants { variant ->
             val kotlin = variant.sources.kotlin ?: return@onVariants
             val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
-            val generate = target.tasks.register(
-                "generate${variantName}ComponentConfig",
-                GenerateComponentConfigTask::class.java,
-            ) {
-                packageName.set(originalAppId)
-                sourceContent.set(content)
+            // Hilt's incremental Java compilation can retain generated sources for the old Application name.
+            target.tasks.withType(JavaCompile::class.java).configureEach {
+                if (name == "hiltJavaCompile$variantName") options.isIncremental = false
             }
-            kotlin.addGeneratedSourceDirectory(generate, GenerateComponentConfigTask::outputDirectory)
+            val generate = target.tasks.register(
+                "generate${variantName}AndroidComponents",
+                GenerateAndroidComponentsTask::class.java,
+            ) {
+                sources.put("$originalAppId.GeneratedComponentConfig".kotlinPath(), config)
+                sources.put(applicationClass.kotlinPath(), applicationSource)
+                componentSources.forEach { (path, content) -> sources.put(path, content) }
+            }
+            kotlin.addGeneratedSourceDirectory(generate, GenerateAndroidComponentsTask::outputDirectory)
         }
     }
+
+    private fun Project.readComponentSource(
+        sourceDirectory: String,
+        sourceClass: String,
+        generatedClass: String,
+    ): Provider<String> {
+        val file = layout.projectDirectory.file("$sourceDirectory/${sourceClass.kotlinPath()}")
+        val content = providers.fileContents(file).asText
+        if (sourceClass == generatedClass) return content
+        return content.map { relocateComponentSource(it, sourceClass, generatedClass) }
+    }
+
+    private fun String.kotlinPath(): String = replace('.', '/') + ".kt"
 
     private fun registerManifestPlaceholders(target: Project) {
         target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java).finalizeDsl { android ->

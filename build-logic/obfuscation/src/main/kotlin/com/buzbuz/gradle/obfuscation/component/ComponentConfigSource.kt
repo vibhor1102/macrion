@@ -38,3 +38,13 @@ internal fun buildComponentConfigSource(
     }
     appendLine("}")
 }
+
+internal fun relocateComponentSource(source: String, originalClass: String, newClass: String): String {
+    val originalPackage = Regex.escape(originalClass.substringBeforeLast('.'))
+    val originalName = Regex.escape(originalClass.substringAfterLast('.'))
+    val newPackage = newClass.substringBeforeLast('.')
+    val newName = newClass.substringAfterLast('.')
+    return source
+        .replace(Regex("""(?m)^package[ \t]+$originalPackage(?=[ \t]*\r?$)"""), "package $newPackage")
+        .replace(Regex("""\b$originalName\b"""), newName)
+}

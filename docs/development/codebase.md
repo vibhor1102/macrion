@@ -24,7 +24,7 @@ Bundled OCR extraction and downloaded OCR models share a startup cleanup. It rem
 
 The backup writer stages a complete ZIP before publishing it to Android's selected document. The restore path passes verified scenarios to the repository while their image files are protected. The repository inserts one scenario per Room transaction and reports the final counts. [Backup repository](../../feature/backup/src/main/java/io/github/vibhor1102/macrion/feature/backup/domain/BackupRepository.kt)
 
-The Android build generates the component names used at app startup for each variant. The variant's Kotlin sources include the generated file from the Gradle build directory. [Component configuration plugin](../../build-logic/obfuscation/src/main/kotlin/com/buzbuz/gradle/obfuscation/ObfuscationPlugin.kt)
+The Android build generates the Application class and component names for each variant. Edit the [Application template](../../smartautoclicker/src/componentTemplates/kotlin/io/github/vibhor1102/macrion/application/SmartAutoClickerApplication.kt) to change app startup. Builds with a randomized package also generate copies of the launch Activity and accessibility service under the variant's build directory. [Component configuration plugin](../../build-logic/obfuscation/src/main/kotlin/com/buzbuz/gradle/obfuscation/ObfuscationPlugin.kt)
 
 ## Follow a scenario through the code
 

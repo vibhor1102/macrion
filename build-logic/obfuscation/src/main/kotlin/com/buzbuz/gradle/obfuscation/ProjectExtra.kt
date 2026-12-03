@@ -20,9 +20,6 @@ import org.gradle.api.Project
 import org.gradle.internal.extensions.core.extra
 
 
-internal fun Project.sourceFolderPath(): String =
-    layout.projectDirectory.toString()
-
 
 internal fun Project.setExtraOriginalApplicationId(appId: String): Unit =
     rootProject.extra.set(EXTRA_APPLICATION_ID, appId)
