@@ -17,18 +17,16 @@
 package io.github.vibhor1102.macrion.core.smart.detectionmodels.text
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import kotlinx.coroutines.flow.Flow
 
 interface OCRModelsRepository {
 
-    val recognitionModels: Flow<Set<OCRModel.Recognition>>
+    val recognitionModels: Flow<Set<OCRRecognitionModel>>
 
     fun refreshOcrModels()
 
-    suspend fun getDetectionModel(): OCRModel.Detection?
-
-    suspend fun getRecognitionModel(alphabet: OCRAlphabet): OCRModel.Recognition?
+    suspend fun getDetectionModelPath(): String?
 
     suspend fun getRecognitionModelPath(alphabet: OCRAlphabet): String?
 

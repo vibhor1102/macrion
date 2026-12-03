@@ -17,7 +17,7 @@
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.alphabet
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 
 import io.mockk.every
@@ -100,12 +100,12 @@ class AreRequiredAlphabetModelsInstalledUseCaseTest {
 
     // region helpers
 
-    private fun mockRequiredModels(models: List<OCRModel.Recognition>) {
+    private fun mockRequiredModels(models: List<OCRRecognitionModel>) {
         every { mockGetRequiredAlphabetModelsUseCase(SCENARIO_ID) } returns flowOf(models)
     }
 
-    private fun recognitionModel(alphabet: OCRAlphabet, state: OCRModelState): OCRModel.Recognition =
-        OCRModel.Recognition(state = state, alphabet = alphabet)
+    private fun recognitionModel(alphabet: OCRAlphabet, state: OCRModelState): OCRRecognitionModel =
+        OCRRecognitionModel(state = state, alphabet = alphabet)
 
     // endregion
 

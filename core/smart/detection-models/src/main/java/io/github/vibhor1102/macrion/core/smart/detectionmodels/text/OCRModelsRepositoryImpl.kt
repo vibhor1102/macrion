@@ -20,7 +20,7 @@ import android.util.Log
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.OCRModelLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.data.RecognitionModelsRemoteDataSource
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 
 import kotlinx.coroutines.flow.Flow
@@ -35,7 +35,7 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
     private val remoteDataSource: RecognitionModelsRemoteDataSource,
 ) : OCRModelsRepository {
 
-    override val recognitionModels: Flow<Set<OCRModel.Recognition>> = localDataSource.recognitionModelsFiles
+    override val recognitionModels: Flow<Set<OCRRecognitionModel>> = localDataSource.recognitionModelsFiles
         .combine(remoteDataSource.currentlyDownloading) { installed, downloading ->
             installed.toModel(downloading)
         }
@@ -44,34 +44,14 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
         localDataSource.refreshModelsFiles()
     }
 
-    override suspend fun getDetectionModel(): OCRModel.Detection? {
+    override suspend fun getDetectionModelPath(): String? {
         localDataSource.awaitDefaultModels()
         if (!localDataSource.isDetectionModelAvailable()) {
             Log.e(TAG, "Can't get multilingual detection model")
             return null
         }
 
-        return OCRModel.Detection(
-            state = OCRModelState.Installed(path = localDataSource.getDetectionModelDir().path),
-        )
-    }
-
-    override suspend fun getRecognitionModel(alphabet: OCRAlphabet): OCRModel.Recognition {
-        val downloadState = remoteDataSource.currentlyDownloading.value[alphabet]
-        if (downloadState != null) {
-            return OCRModel.Recognition(alphabet = alphabet, state = OCRModelState.Downloading(downloadState))
-        }
-
-        if (alphabet == OCRAlphabet.LATIN) localDataSource.awaitDefaultModels()
-        if (!localDataSource.isRecognitionModelAvailable(alphabet)) {
-            Log.e(TAG, "Can't get model $alphabet, it is not downloaded.")
-            return OCRModel.Recognition(alphabet = alphabet, state = OCRModelState.Downloadable)
-        }
-
-        return OCRModel.Recognition(
-            alphabet = alphabet,
-            state = OCRModelState.Installed(path = localDataSource.getRecognitionModelDir(alphabet).path),
-        )
+        return localDataSource.getDetectionModelDir().path
     }
 
     override suspend fun getRecognitionModelPath(alphabet: OCRAlphabet): String? {
@@ -90,7 +70,7 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun Map<OCRAlphabet, String>.toModel(downloading: Map<OCRAlphabet, Int>): Set<OCRModel.Recognition> =
+    private fun Map<OCRAlphabet, String>.toModel(downloading: Map<OCRAlphabet, Int>): Set<OCRRecognitionModel> =
         OCRAlphabet.entries.map { alphabet ->
             val path = get(alphabet)
             val downloadProgress = downloading[alphabet]
@@ -100,7 +80,7 @@ internal class OCRModelsRepositoryImpl @Inject constructor(
                 else -> OCRModelState.Downloadable
             }
 
-            OCRModel.Recognition(
+            OCRRecognitionModel(
                 alphabet = alphabet,
                 state = state,
             )

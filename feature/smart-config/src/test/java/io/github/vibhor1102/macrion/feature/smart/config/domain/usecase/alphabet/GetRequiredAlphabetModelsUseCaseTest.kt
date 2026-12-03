@@ -18,7 +18,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.alphabe
 
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
@@ -166,7 +166,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
         every { mockRepository.getScreenEventsFlow(SCENARIO_ID) } returns flowOf(events)
     }
 
-    private fun mockAvailableModels(models: Set<OCRModel.Recognition>) {
+    private fun mockAvailableModels(models: Set<OCRRecognitionModel>) {
         every { mockOcrModelsRepository.recognitionModels } returns flowOf(models)
     }
 
@@ -179,7 +179,7 @@ class GetRequiredAlphabetModelsUseCaseTest {
     private fun recognitionModel(
         alphabet: OCRAlphabet,
         state: OCRModelState = OCRModelState.Installed("path/$alphabet"),
-    ): OCRModel.Recognition = OCRModel.Recognition(state = state, alphabet = alphabet)
+    ): OCRRecognitionModel = OCRRecognitionModel(state = state, alphabet = alphabet)
 
     // endregion
 

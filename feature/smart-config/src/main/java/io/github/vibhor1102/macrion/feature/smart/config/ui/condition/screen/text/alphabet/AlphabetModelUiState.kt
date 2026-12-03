@@ -18,7 +18,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.condition.screen.te
 
 import androidx.annotation.StringRes
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRRecognitionModel
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.getDescriptionResId
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.formatters.getDisplayNameResId
@@ -48,7 +48,7 @@ sealed class AlphabetDownloadUiState {
 }
 
 
-internal fun OCRModel.Recognition.toUiState(selected: Boolean, selectable: Boolean = true): AlphabetSelectionItem.Alphabet =
+internal fun OCRRecognitionModel.toUiState(selected: Boolean, selectable: Boolean = true): AlphabetSelectionItem.Alphabet =
     AlphabetSelectionItem.Alphabet(
         alphabet = alphabet,
         alphabetName = alphabet.getDisplayNameResId(),

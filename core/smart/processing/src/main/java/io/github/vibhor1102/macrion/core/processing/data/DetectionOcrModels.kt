@@ -24,7 +24,6 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 
 /** Load the recognition models needed by this scenario before processing frames. */
 internal suspend fun ImageDetector.loadRequiredOcrModels(
@@ -44,7 +43,7 @@ internal suspend fun ImageDetector.loadRequiredOcrModels(
     }
     if (requiredAlphabets.isEmpty()) return true
 
-    val detectionPath = (models.getDetectionModel()?.state as? OCRModelState.Installed)?.path
+    val detectionPath = models.getDetectionModelPath()
     val recognitionPaths = buildMap {
         for (alphabet in requiredAlphabets) {
             val path = models.getRecognitionModelPath(alphabet) ?: continue

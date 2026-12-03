@@ -10,8 +10,6 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -36,14 +34,14 @@ class DetectionOcrModelsTests {
     fun skipsLoadingWhenNoConditionNeedsOcr() = runTest {
         assertTrue(detector.loadRequiredOcrModels(models, listOf(event(mockk<ScreenCondition.Image>()))))
         verify(exactly = 0) { detector.loadTextDetectionModels(any(), any()) }
-        coVerify(exactly = 0) { models.getDetectionModel() }
+        coVerify(exactly = 0) { models.getDetectionModelPath() }
     }
 
     @Test
     fun loadsEachRequiredAlphabetOnceAndUsesLatinForNumbers() = runTest {
         val text = mockk<ScreenCondition.Text> { every { alphabet } returns OCRAlphabet.ARABIC }
         val paths = mapOf("ARABIC" to "/arabic", "LATIN" to "/latin")
-        coEvery { models.getDetectionModel() } returns OCRModel.Detection(OCRModelState.Installed("/detect"))
+        coEvery { models.getDetectionModelPath() } returns "/detect"
         coEvery { models.getRecognitionModelPath(OCRAlphabet.ARABIC) } returns "/arabic"
         coEvery { models.getRecognitionModelPath(OCRAlphabet.LATIN) } returns "/latin"
         every { detector.loadTextDetectionModels("/detect", paths) } returns true
@@ -57,7 +55,7 @@ class DetectionOcrModelsTests {
 
     @Test
     fun missingRecognitionModelPreventsLoadingPartialConfiguration() = runTest {
-        coEvery { models.getDetectionModel() } returns OCRModel.Detection(OCRModelState.Installed("/detect"))
+        coEvery { models.getDetectionModelPath() } returns "/detect"
         coEvery { models.getRecognitionModelPath(OCRAlphabet.LATIN) } returns null
 
         assertFalse(detector.loadRequiredOcrModels(models, listOf(event(mockk<ScreenCondition.Number>()))))

@@ -27,8 +27,6 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModel
-import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain.OCRModelState
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
@@ -331,8 +329,7 @@ class DetectorEngineLifecycleTests {
     }
 
     private fun ocrEventWithInstalledModels(): ScreenEvent {
-        coEvery { mockOcrModelsRepository.getDetectionModel() } returns
-            OCRModel.Detection(OCRModelState.Installed("/detect"))
+        coEvery { mockOcrModelsRepository.getDetectionModelPath() } returns "/detect"
         coEvery { mockOcrModelsRepository.getRecognitionModelPath(OCRAlphabet.LATIN) } returns "/latin"
         return mockk { every { conditions } returns listOf(mockk<ScreenCondition.Number>()) }
     }

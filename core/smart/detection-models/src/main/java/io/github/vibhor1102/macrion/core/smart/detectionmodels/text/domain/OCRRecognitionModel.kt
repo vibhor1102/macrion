@@ -18,16 +18,7 @@ package io.github.vibhor1102.macrion.core.smart.detectionmodels.text.domain
 
 import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
 
-sealed class OCRModel {
-
-    abstract val state: OCRModelState
-
-    data class Detection(
-        override val state: OCRModelState,
-    ): OCRModel()
-
-    data class Recognition(
-        override val state: OCRModelState,
-        val alphabet: OCRAlphabet,
-    ): OCRModel()
-}
+data class OCRRecognitionModel(
+    val state: OCRModelState,
+    val alphabet: OCRAlphabet,
+)
