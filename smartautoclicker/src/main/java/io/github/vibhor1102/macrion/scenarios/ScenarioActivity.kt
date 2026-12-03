@@ -30,6 +30,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.withResumed
+import io.github.vibhor1102.macrion.crash.NativeCrashRecovery
 import io.github.vibhor1102.macrion.crash.crashReportStore
 import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupViewModel
@@ -78,6 +79,7 @@ class ScenarioActivity : ComponentActivity() {
     private lateinit var scenarioListHost: ScenarioListHost
     @Inject lateinit var localePluginLaunchFailureStore: LocalePluginLaunchFailureStore
     @Inject lateinit var localePluginNotifications: LocalePluginNotificationController
+    @Inject internal lateinit var nativeCrashRecovery: NativeCrashRecovery
 
     /** The result launcher for the projection permission dialog. */
     private val mediaProjectionRequest: MediaProjectionRequest = MediaProjectionRequest()
@@ -211,6 +213,7 @@ class ScenarioActivity : ComponentActivity() {
         checkingCrashReport = true
         lifecycleScope.launch {
             try {
+                nativeCrashRecovery.awaitCompletion()
                 val store = applicationContext.crashReportStore()
                 val report = withContext(Dispatchers.IO) { runCatching { store.pending().firstOrNull { !it.prompted } }.getOrNull() }
                 if (report != null && canOfferCrashReport()) {

@@ -41,15 +41,22 @@ object NativeCrashHistory {
     }
 }
 
+internal fun Context.hasNativeExitCheckpoint(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        runCatching { nativeExitCheckpoint().baseFile.exists() }.getOrDefault(false)
+
+private fun Context.nativeExitCheckpoint() =
+    AtomicFile(File(noBackupFilesDir, "native-exit-checkpoint"))
+
 /** Detects Android-recorded native exits on API 30+. Reads only allowlisted native trace fields on API 31+. */
-fun Context.captureHistoricalNativeCrash() {
+internal fun Context.captureHistoricalNativeCrash() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
     runCatching { captureHistoricalNativeCrashApi30() }
 }
 
 @RequiresApi(Build.VERSION_CODES.R)
 private fun Context.captureHistoricalNativeCrashApi30() {
-    val checkpoint = AtomicFile(File(noBackupFilesDir, "native-exit-checkpoint"))
+    val checkpoint = nativeExitCheckpoint()
     val previous = try {
         checkpoint.readFully().toString(Charsets.US_ASCII).toLongOrNull()
     } catch (missing: FileNotFoundException) {

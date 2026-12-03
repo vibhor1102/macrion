@@ -20,7 +20,7 @@ import android.app.Application
 import android.content.Context
 import io.github.vibhor1102.macrion.crash.registerUiCrashDiagnostics
 import io.github.vibhor1102.macrion.crash.initializeLocalCrashReporting
-import io.github.vibhor1102.macrion.crash.captureHistoricalNativeCrash
+import io.github.vibhor1102.macrion.crash.NativeCrashRecovery
 import io.github.vibhor1102.macrion.GeneratedComponentConfig
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsManager
 import dagger.hilt.android.HiltAndroidApp
@@ -30,6 +30,7 @@ import javax.inject.Inject
 class SmartAutoClickerApplication : Application() {
 
     @Inject lateinit var appComponentsManager: AppComponentsManager
+    @Inject internal lateinit var nativeCrashRecovery: NativeCrashRecovery
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -44,7 +45,7 @@ class SmartAutoClickerApplication : Application() {
             androidx.compose.runtime.tooling.ComposeStackTraceMode.GroupKeys,
         )
         registerUiCrashDiagnostics()
-        captureHistoricalNativeCrash()
+        nativeCrashRecovery.start()
 
         val componentConfig = GeneratedComponentConfig
         appComponentsManager.apply {

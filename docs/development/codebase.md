@@ -44,6 +44,8 @@ The accessibility diagnostics read the previous session's metrics before writing
 
 Home and the Quick Settings launcher resolve the selected scenario while the capture grant is pending. The Android consent prompt keeps its original callbacks until the result arrives. Activity cancellation leaves the grant for the recreated screen. A missing scenario or lookup error clears the current grant so the user can retry. [Screen capture grant](../../core/common/display/src/main/java/io/github/vibhor1102/macrion/core/display/recorder/PendingProjectionGrant.kt)
 
+Native crash recovery establishes the initial checkpoint during startup. Later launches read Android's exit history on the I/O dispatcher, and Home waits for recovery before looking for a crash report to offer. [Native crash recovery](../../smartautoclicker/src/main/java/io/github/vibhor1102/macrion/crash/NativeCrashRecovery.kt)
+
 The tutorial repository owns the temporary Smart scenario and the accessibility connection that accepted it. It deletes that scenario after a rejected launch, a later startup failure, a normal close, a replacement, or an accessibility disconnect. A close event carries the Smart scenario ID, so it can finish only the matching tutorial. Tutorial callbacks can advance only the step that registered them. [Tutorial repository](../../feature/tutorial/src/main/java/io/github/vibhor1102/macrion/feature/tutorial/impl/TutorialRepositoryImpl.kt)
 
 The tutorial games share one Activity lifecycle host for toolbar visibility, menu position, and completion. Each game retains its own view model and handles its own controls and score. [Tutorial game host](../../feature/tutorial/src/main/java/io/github/vibhor1102/macrion/feature/tutorial/ui/game/TutorialGameHost.kt)
