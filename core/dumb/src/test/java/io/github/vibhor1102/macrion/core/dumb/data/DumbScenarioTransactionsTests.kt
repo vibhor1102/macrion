@@ -11,6 +11,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
+import io.github.vibhor1102.macrion.core.dumb.data.database.DumbScenarioStatsEntity
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import kotlinx.coroutines.async
@@ -228,6 +229,31 @@ class DumbScenarioTransactionsTests {
         List(12) { async { dataSource.markAsUsed(saved.id.databaseId) } }.awaitAll()
 
         assertEquals(12L, dataSource.getDumbScenario(saved.id.databaseId)?.stats?.startCount)
+    }
+
+    @Test
+    fun legacyUsageRowsAreCombinedForDetailsOverviewsAndBackupSnapshots() = runTest {
+        dataSource.addDumbScenario(newScenario())
+        val scenarioId = savedScenarios().single().id.databaseId
+        val dao = database.dumbScenarioDao()
+        dao.addScenarioStats(DumbScenarioStatsEntity(0, scenarioId, lastStartTimestampMs = 100, startCount = 2))
+        dao.addScenarioStats(DumbScenarioStatsEntity(0, scenarioId, lastStartTimestampMs = 200, startCount = 3))
+
+        val detailStats = checkNotNull(dataSource.getDumbScenario(scenarioId)?.stats)
+        val overview = dataSource.scenarioOverviews.first().single()
+        val snapshot = checkNotNull(dao.getScenarioWithActions(scenarioId)).toSnapshot()
+        assertEquals(5L, detailStats.startCount)
+        assertEquals(200L, detailStats.lastStartTimestampMs)
+        assertEquals(detailStats, overview.stats)
+        assertEquals(5L, snapshot.stats?.startCount)
+        assertEquals(200L, snapshot.stats?.lastStartTimestampMs)
+
+        dataSource.markAsUsed(scenarioId)
+
+        val updated = checkNotNull(dao.getScenarioWithActions(scenarioId))
+        assertEquals(2, updated.usage.size)
+        assertEquals(6L, updated.toSnapshot().stats?.startCount)
+        assertEquals(6L, dataSource.scenarioOverviews.first().single().stats.startCount)
     }
 
     @Test

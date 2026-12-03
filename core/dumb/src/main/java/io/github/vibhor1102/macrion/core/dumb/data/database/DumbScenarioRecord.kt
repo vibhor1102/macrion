@@ -23,14 +23,14 @@ import androidx.room.Relation
 data class DumbScenarioRecord(
     @Embedded val scenario: DumbScenarioEntity,
     @Relation(parentColumn = "id", entityColumn = "dumb_scenario_id")
-    val stats: DumbScenarioStatsEntity?,
+    val usage: List<DumbScenarioStatsEntity>,
     @Relation(entity = DumbActionEntity::class, parentColumn = "id", entityColumn = "dumb_scenario_id")
     val actions: List<DumbActionWithSubActions>,
 ) {
     fun toSnapshot(): DumbScenarioWithActions = DumbScenarioWithActions(
         scenario = scenario,
         dumbActions = actions.map { it.action },
-        stats = stats,
+        stats = usage.combinedUsage(),
         dumbActionsWithSubActions = actions,
     )
 }

@@ -50,3 +50,12 @@ data class DumbScenarioStatsEntity(
     @ColumnInfo(name = "last_start_timestamp_ms") val lastStartTimestampMs: Long,
     @ColumnInfo(name = "start_count") val startCount: Long,
 ) : EntityWithId
+
+/** Older builds could create several usage rows during concurrent launches. */
+internal fun List<DumbScenarioStatsEntity>.combinedUsage(): DumbScenarioStatsEntity? {
+    val first = minByOrNull { it.id } ?: return null
+    return first.copy(
+        lastStartTimestampMs = maxOf { it.lastStartTimestampMs },
+        startCount = sumOf { it.startCount },
+    )
+}

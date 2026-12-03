@@ -32,7 +32,7 @@ internal fun DumbScenarioWithActions.toScenarioRecord(): DumbScenarioRecord {
     val groupsByActionId = dumbActionsWithSubActions.groupBy { it.action.id }
     return DumbScenarioRecord(
         scenario = scenario,
-        stats = stats,
+        usage = listOfNotNull(stats),
         actions = dumbActions.map { action ->
             val strokes = groupsByActionId[action.id].orEmpty().flatMap { it.splitItems }
             DumbActionWithSubActions(action, strokes)

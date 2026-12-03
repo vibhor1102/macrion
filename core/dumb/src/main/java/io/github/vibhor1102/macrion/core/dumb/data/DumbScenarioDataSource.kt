@@ -132,7 +132,7 @@ class DumbScenarioDataSource @Inject constructor(
 
     suspend fun markAsUsed(scenarioDbId: Long) {
         database.withTransaction {
-            val previousStats = dumbScenarioDao.getScenarioStats(scenarioDbId)
+            val previousStats = dumbScenarioDao.getPrimaryScenarioStats(scenarioDbId)
             if (previousStats != null) {
                 dumbScenarioDao.updateScenarioStats(
                     previousStats.copy(

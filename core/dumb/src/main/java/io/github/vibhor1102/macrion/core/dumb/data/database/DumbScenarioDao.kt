@@ -133,13 +133,9 @@ interface DumbScenarioDao {
     @Delete
     suspend fun deleteDumbActions(dumbActions: List<DumbActionEntity>)
 
-    /**
-     * Get a scenario stats
-     *
-     * @return the scenario stats.
-     */
-    @Query("SELECT * FROM dumb_scenario_stats_table WHERE dumb_scenario_id=:scenarioId")
-    suspend fun getScenarioStats(scenarioId: Long): DumbScenarioStatsEntity?
+    /** Increment a single usage row even when older versions created several for the same scenario. */
+    @Query("SELECT * FROM dumb_scenario_stats_table WHERE dumb_scenario_id=:scenarioId ORDER BY id LIMIT 1")
+    suspend fun getPrimaryScenarioStats(scenarioId: Long): DumbScenarioStatsEntity?
 
     /**
      * Add the stats for a scenario.

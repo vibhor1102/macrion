@@ -8,7 +8,7 @@ import androidx.room.Relation
 data class DumbScenarioOverviewRow(
     @Embedded val scenario: DumbScenarioEntity,
     @Relation(parentColumn = "id", entityColumn = "dumb_scenario_id")
-    val stats: DumbScenarioStatsEntity?,
+    val usage: List<DumbScenarioStatsEntity>,
     val actionCount: Int,
     val clickCount: Int,
     val swipeCount: Int,
