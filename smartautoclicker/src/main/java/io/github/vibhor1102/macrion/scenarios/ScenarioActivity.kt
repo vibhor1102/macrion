@@ -172,26 +172,39 @@ class ScenarioActivity : ComponentActivity() {
     private fun checkStartupHelp() {
         if (startupCheckJob?.isActive == true) return
         startupHelpChecked = false
-        if (scenarioListHost.isShowingBackupDialog()) return
+        if (!canShowStartupDialog()) return
         startupCheckJob = lifecycleScope.launch {
-            val needsHelp = localePluginLaunchFailureStore.consumePendingDirectLaunchFailure()
+            val failedRequestId = localePluginLaunchFailureStore.pendingDirectLaunchFailure()
             lifecycle.withResumed {
-                if (needsHelp) showLocalePluginBackgroundLaunchHelp()
+                if (!canShowStartupDialog()) return@withResumed
                 startupHelpChecked = true
-                if (!needsHelp) offerLocalCrashReport()
+                if (failedRequestId == null) {
+                    offerLocalCrashReport()
+                } else {
+                    scenarioListHost.showLocalePluginBackgroundLaunchHelp {
+                        startupHelpChecked = true
+                        lifecycleScope.launch {
+                            localePluginLaunchFailureStore.clearDirectLaunchFailure(failedRequestId)
+                        }
+                    }
+                }
             }
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) offerLocalCrashReport()
+        if (!hasFocus) return
+        if (startupHelpChecked) offerLocalCrashReport() else checkStartupHelp()
     }
 
-    private fun canOfferCrashReport() = startupHelpChecked && !crashPromptOffered &&
-        !isFinishing && scenarioViewModel.launchRequest.value == null && pendingProjectionScenarioId == null && hasWindowFocus() &&
-        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-        !scenarioListHost.hasActiveDialog()
+    private fun canShowStartupDialog(): Boolean =
+        !isFinishing && !scenarioListHost.hasActiveDialog() &&
+            scenarioViewModel.launchRequest.value == null && pendingProjectionScenarioId == null
+
+    private fun canOfferCrashReport(): Boolean =
+        startupHelpChecked && !crashPromptOffered && canShowStartupDialog() && hasWindowFocus() &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
     private fun offerLocalCrashReport() {
         if (checkingCrashReport || !canOfferCrashReport()) return
@@ -207,11 +220,6 @@ class ScenarioActivity : ComponentActivity() {
                 }
             } finally { checkingCrashReport = false }
         }
-    }
-
-    private fun showLocalePluginBackgroundLaunchHelp() {
-        if (scenarioListHost.isShowingBackgroundLaunchHelp()) return
-        scenarioListHost.showLocalePluginBackgroundLaunchHelp()
     }
 
     private fun launchScenario(item: ScenarioListUiState.Item.ScenarioItem) {

@@ -39,6 +39,10 @@ class ScenarioListHostBackupTests {
 
         val originalHost = host()
         assertTrue(originalHost.isShowingBackupDialog())
+        originalHost.showLocalePluginBackgroundLaunchHelp {
+            throw AssertionError("Background launch help was never displayed")
+        }
+        assertTrue(originalHost.isShowingBackupDialog())
         originalHost.destroy()
 
         val recreatedHost = host()

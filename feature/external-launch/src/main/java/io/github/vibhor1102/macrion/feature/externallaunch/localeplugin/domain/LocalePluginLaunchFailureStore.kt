@@ -17,6 +17,7 @@ import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,7 +48,7 @@ class LocalePluginLaunchFailureStore @Inject constructor(
         }
     }
 
-    internal suspend fun clearDirectLaunchFailure(requestId: String) {
+    suspend fun clearDirectLaunchFailure(requestId: String) {
         dataStore.edit { preferences ->
             if (preferences[KEY_PENDING_FAILURE_REQUEST_ID] == requestId) {
                 preferences.remove(KEY_PENDING_FAILURE_REQUEST_ID)
@@ -114,18 +115,9 @@ class LocalePluginLaunchFailureStore @Inject constructor(
         return matches
     }
 
-    /**
-     * Returns whether Macrion should explain a failed direct launch when its normal UI is next opened.
-     * Reading and clearing are one transaction so the message is shown at most once per failed attempt.
-     */
-    suspend fun consumePendingDirectLaunchFailure(): Boolean {
-        var hasPendingFailure = false
-        dataStore.edit { preferences ->
-            hasPendingFailure = preferences.contains(KEY_PENDING_FAILURE_REQUEST_ID)
-            preferences.remove(KEY_PENDING_FAILURE_REQUEST_ID)
-        }
-        return hasPendingFailure
-    }
+    /** Keep the failure pending until its explanation is dismissed or the same launch recovers. */
+    suspend fun pendingDirectLaunchFailure(): String? =
+        dataStore.data.first()[KEY_PENDING_FAILURE_REQUEST_ID]
 }
 
 private const val PREFERENCES_FILE_NAME = "locale_plugin_launch_failures"

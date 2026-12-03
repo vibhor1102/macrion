@@ -6,7 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,7 +33,7 @@ class LocalePluginLaunchFailureStoreTest {
         store.replacePendingLaunchWithFallback("first", failed = true) { true }
 
         assertFalse(store.consumeFallbackPending("first"))
-        assertFalse(store.consumePendingDirectLaunchFailure())
+        assertNull(store.pendingDirectLaunchFailure())
         assertTrue(store.consumeLaunchPending("second"))
         assertFalse(store.consumeLaunchPending("second"))
     }
@@ -43,7 +45,7 @@ class LocalePluginLaunchFailureStoreTest {
         store.replacePendingLaunchWithFallback("first", failed = true) { false }
 
         assertFalse(store.consumeFallbackPending("first"))
-        assertFalse(store.consumePendingDirectLaunchFailure())
+        assertNull(store.pendingDirectLaunchFailure())
     }
 
     @Test
@@ -55,8 +57,22 @@ class LocalePluginLaunchFailureStoreTest {
         assertFalse(store.consumeLaunchPending("current"))
         assertTrue(store.consumeFallbackPending("current"))
         assertFalse(store.consumeFallbackPending("current"))
-        assertTrue(store.consumePendingDirectLaunchFailure())
-        assertFalse(store.consumePendingDirectLaunchFailure())
+        assertEquals("current", store.pendingDirectLaunchFailure())
+        assertEquals("current", store.pendingDirectLaunchFailure())
+        store.clearDirectLaunchFailure("current")
+        assertNull(store.pendingDirectLaunchFailure())
+    }
+
+    @Test
+    fun dismissingAnOlderExplanationKeepsTheNewerFailurePending() = runTest {
+        val store = failureStore()
+        store.markProjectionLaunchFailed("first") { true }
+        val displayed = requireNotNull(store.pendingDirectLaunchFailure())
+
+        store.markProjectionLaunchFailed("second") { true }
+        store.clearDirectLaunchFailure(displayed)
+
+        assertEquals("second", store.pendingDirectLaunchFailure())
     }
 
     @Test

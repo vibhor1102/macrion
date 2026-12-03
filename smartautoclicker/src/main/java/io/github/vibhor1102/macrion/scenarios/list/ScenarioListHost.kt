@@ -60,7 +60,7 @@ private sealed interface ActiveScenarioDialog {
     data object Backup : ActiveScenarioDialog
     data object ConditionsMigration : ActiveScenarioDialog
     data class CrashReport(val reportId: String) : ActiveScenarioDialog
-    data object BackgroundLaunchHelp : ActiveScenarioDialog
+    data class BackgroundLaunchHelp(val onDismissed: () -> Unit) : ActiveScenarioDialog
     data class AccessibilityTroubleshooting(val onDismissed: () -> Unit) : ActiveScenarioDialog
 }
 
@@ -93,14 +93,13 @@ class ScenarioListHost(
 
     fun hasActiveDialog(): Boolean = activeDialog != null
 
-    fun isShowingBackgroundLaunchHelp(): Boolean = activeDialog == ActiveScenarioDialog.BackgroundLaunchHelp
-
     fun showCrashReportDialog(reportId: String) {
         activeDialog = ActiveScenarioDialog.CrashReport(reportId)
     }
 
-    fun showLocalePluginBackgroundLaunchHelp() {
-        activeDialog = ActiveScenarioDialog.BackgroundLaunchHelp
+    fun showLocalePluginBackgroundLaunchHelp(onDismissed: () -> Unit) {
+        if (hasActiveDialog()) return
+        activeDialog = ActiveScenarioDialog.BackgroundLaunchHelp(onDismissed)
     }
 
     fun showAccessibilityTroubleshootingDialog(onDismissed: () -> Unit) {
@@ -108,9 +107,11 @@ class ScenarioListHost(
     }
 
     private fun dismissActiveDialog() {
-        val migrationWasDeferred = isShowingBackupDialog() || activeDialog is ActiveScenarioDialog.AccessibilityTroubleshooting
+        val dismissed = activeDialog ?: return
         activeDialog = null
-        if (migrationWasDeferred && needsConditionMigration) onConditionMigrationRequired(true)
+        if (dismissed != ActiveScenarioDialog.ConditionsMigration && needsConditionMigration) {
+            onConditionMigrationRequired(true)
+        }
         onDialogDismissed()
     }
 
@@ -207,12 +208,17 @@ class ScenarioListHost(
                     onDismiss = ::dismissActiveDialog,
                 )
             }
-            ActiveScenarioDialog.BackgroundLaunchHelp -> {
+            is ActiveScenarioDialog.BackgroundLaunchHelp -> {
                 BackgroundLaunchTroubleshootingDialog(
                     title = activity.getString(R.string.dialog_title_locale_plugin_background_launch),
                     message = activity.getString(R.string.message_locale_plugin_background_launch),
                     helpUrl = DONT_KILL_MY_APP_URL,
-                    onDismiss = ::dismissActiveDialog,
+                    onDismiss = {
+                        if (activeDialog === currentDialog) {
+                            currentDialog.onDismissed()
+                            dismissActiveDialog()
+                        }
+                    },
                 )
             }
             is ActiveScenarioDialog.AccessibilityTroubleshooting -> {
@@ -251,8 +257,7 @@ class ScenarioListHost(
 
     private fun onConditionMigrationRequired(isRequired: Boolean) {
         needsConditionMigration = isRequired
-        if (!isRequired || isShowingBackupDialog() || activeDialog is ActiveScenarioDialog.AccessibilityTroubleshooting) return
-        if (activeDialog == ActiveScenarioDialog.ConditionsMigration) return
+        if (!isRequired || hasActiveDialog()) return
         activeDialog = ActiveScenarioDialog.ConditionsMigration
     }
 
