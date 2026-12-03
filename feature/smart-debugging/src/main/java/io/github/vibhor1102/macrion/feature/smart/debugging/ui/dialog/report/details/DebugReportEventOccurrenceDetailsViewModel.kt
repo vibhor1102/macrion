@@ -16,49 +16,45 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.details
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.report.observeReportContents
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DebugReportEventOccurrenceDetailsViewModel @Inject constructor(
     private val smartRepository: IRepository,
 ) : ViewModel() {
-
 
     private data class Request(val scenarioId: Long, val eventId: Long, val isScreenEvent: Boolean)
 
     private val request = MutableStateFlow<Request?>(null)
 
-    val uiState = request.flatMapLatest { current ->
-        flow<DebugReportEventOccurrenceUiState> {
-            if (current == null) return@flow
-            val event = smartRepository.getEvent(current.scenarioId, current.eventId)
-                ?.takeIf { (it is ScreenEvent) == current.isScreenEvent }
-            emit(event?.let { DebugReportEventOccurrenceUiState.Available(it) }
-                ?: DebugReportEventOccurrenceUiState.Unavailable)
-        }.onStart {
-            emit(DebugReportEventOccurrenceUiState.Loading)
-        }.catch { error ->
-            Log.w("DebugOccurrenceDetails", "Could not load event details", error)
-            emit(DebugReportEventOccurrenceUiState.Unavailable)
+    val uiState = request.filterNotNull()
+        .observeReportContents(DebugReportEventOccurrenceUiState.Unavailable) { current ->
+            flow<DebugReportEventOccurrenceUiState> {
+                emit(DebugReportEventOccurrenceUiState.Loading)
+                val event = smartRepository.getEvent(current.scenarioId, current.eventId)
+                    ?.takeIf { (it is ScreenEvent) == current.isScreenEvent }
+                emit(event?.let { DebugReportEventOccurrenceUiState.Available(it) }
+                    ?: DebugReportEventOccurrenceUiState.Unavailable)
+            }
         }
-    }.stateIn(viewModelScope, SharingStarted.Lazily, DebugReportEventOccurrenceUiState.Loading)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            DebugReportEventOccurrenceUiState.Loading,
+        )
 
     fun setOccurrence(scenarioId: Long, occurrence: DebugReportEventOccurrence) {
         request.value = Request(scenarioId, occurrence.eventId, occurrence is DebugReportEventOccurrence.ScreenEvent)

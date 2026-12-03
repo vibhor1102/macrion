@@ -11,17 +11,24 @@ import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.Deb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebugOccurrenceDetailsViewModelTest {
     private val occurrence = DebugReportEventOccurrence.ScreenEvent(
@@ -54,6 +61,35 @@ class DebugOccurrenceDetailsViewModelTest {
             verify(repository).getEvent(5, 12)
         } finally {
             store.clear()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun aTemporaryLookupFailureRecoversForTheOpenOccurrence() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val repository = mock<IRepository>()
+            val event = mock<ScreenEvent>()
+            whenever(repository.getEvent(5, 12))
+                .thenThrow(IllegalStateException("Database unavailable"))
+                .thenReturn(event)
+            val factory = viewModelFactory { initializer { DebugReportEventOccurrenceDetailsViewModel(repository) } }
+            val model = ViewModelProvider.create(store, factory)[DebugReportEventOccurrenceDetailsViewModel::class]
+            model.setOccurrence(5, occurrence)
+            val observer = backgroundScope.launch { model.uiState.collect {} }
+            runCurrent()
+            assertEquals(DebugReportEventOccurrenceUiState.Unavailable, model.uiState.value)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(DebugReportEventOccurrenceUiState.Available(event), model.uiState.value)
+            observer.cancel()
+        } finally {
+            store.clear()
+            runCurrent()
             Dispatchers.resetMain()
         }
     }
@@ -76,6 +112,7 @@ class DebugOccurrenceDetailsViewModelTest {
             )
         } finally {
             store.clear()
+            runCurrent()
             Dispatchers.resetMain()
         }
     }
