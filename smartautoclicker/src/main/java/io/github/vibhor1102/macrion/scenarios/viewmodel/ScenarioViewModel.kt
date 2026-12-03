@@ -35,9 +35,7 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
+import io.github.vibhor1102.macrion.core.common.permissions.scenarioLaunchPermissions
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -128,13 +126,9 @@ class ScenarioViewModel @Inject constructor(
     ) {
         permissionController.startPermissionsUiFlow(
             activity = activity,
-            permissions = listOf(
-                PermissionOverlay(),
-                PermissionAccessibilityService(
-                    componentName = appComponentsProvider.macrionServiceComponentName,
-                    isServiceRunning = { serviceConnection.isServiceStarted() },
-                ),
-                PermissionPostNotification(optional = true),
+            permissions = scenarioLaunchPermissions(
+                serviceComponent = appComponentsProvider.macrionServiceComponentName,
+                isServiceRunning = { serviceConnection.isServiceStarted() },
             ),
             onAllGranted = onAllGranted,
             onMandatoryDenied = onMandatoryDenied,

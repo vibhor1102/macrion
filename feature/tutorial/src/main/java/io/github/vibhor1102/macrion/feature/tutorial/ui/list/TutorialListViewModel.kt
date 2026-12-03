@@ -25,9 +25,7 @@ import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
+import io.github.vibhor1102.macrion.core.common.permissions.scenarioLaunchPermissions
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialRepository
 import io.github.vibhor1102.macrion.feature.tutorial.data.mapping.toTutorialItem
 import io.github.vibhor1102.macrion.feature.tutorial.domain.model.TutorialCategory
@@ -75,13 +73,9 @@ class TutorialListViewModel @Inject constructor(
     ) {
         permissionsController.startPermissionsUiFlow(
             activity = activity,
-            permissions = listOf(
-                PermissionOverlay(),
-                PermissionAccessibilityService(
-                    componentName = appComponentsProvider.macrionServiceComponentName,
-                    isServiceRunning = { accessibilityServiceConnection.isServiceStarted() },
-                ),
-                PermissionPostNotification(optional = true),
+            permissions = scenarioLaunchPermissions(
+                serviceComponent = appComponentsProvider.macrionServiceComponentName,
+                isServiceRunning = { accessibilityServiceConnection.isServiceStarted() },
             ),
             onAllGranted = onAllGranted,
             onMandatoryDenied = onMandatoryDenied,

@@ -129,6 +129,18 @@ class PermissionsControllerLifecycleTests {
         assertEquals(1, completions)
     }
 
+    @Test fun launchPermissionsKeepRequiredChecksInOrderAndNotificationsOptional() {
+        val component = ComponentName("test.macrion", "TestAccessibilityService")
+        val serviceRunning = { true }
+        val required = listOf(PermissionOverlay(), PermissionAccessibilityService(component, serviceRunning))
+
+        assertEquals(
+            required + PermissionPostNotification(optional = true),
+            scenarioLaunchPermissions(component, serviceRunning),
+        )
+        assertEquals(required, scenarioLaunchPermissions(component, serviceRunning, requestOptionalNotifications = false))
+    }
+
     @Test fun notificationSettingsOpenForTheRunningPackage() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         var launchedIntent: Intent? = null

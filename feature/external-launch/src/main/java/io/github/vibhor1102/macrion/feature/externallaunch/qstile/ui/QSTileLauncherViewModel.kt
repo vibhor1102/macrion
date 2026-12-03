@@ -30,9 +30,7 @@ import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionPostNotification
+import io.github.vibhor1102.macrion.core.common.permissions.scenarioLaunchPermissions
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 
@@ -60,13 +58,9 @@ class QSTileLauncherViewModel @Inject constructor(
     fun startPermissionFlowIfNeeded(activity: Context, onAllGranted: () -> Unit, onMandatoryDenied: () -> Unit, resumeExisting: Boolean = false) {
         permissionController.startPermissionsUiFlow(
             activity = activity,
-            permissions = listOf(
-                PermissionOverlay(),
-                PermissionAccessibilityService(
-                    componentName = appComponentsProvider.macrionServiceComponentName,
-                    isServiceRunning = { qsTileRepository.isAccessibilityServiceStarted() },
-                ),
-                PermissionPostNotification(optional = true),
+            permissions = scenarioLaunchPermissions(
+                serviceComponent = appComponentsProvider.macrionServiceComponentName,
+                isServiceRunning = { qsTileRepository.isAccessibilityServiceStarted() },
             ),
             onAllGranted = onAllGranted,
             onMandatoryDenied = onMandatoryDenied,

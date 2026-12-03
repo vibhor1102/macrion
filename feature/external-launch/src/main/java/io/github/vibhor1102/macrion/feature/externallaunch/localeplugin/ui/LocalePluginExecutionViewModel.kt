@@ -14,8 +14,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.common.permissions.PermissionsController
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionAccessibilityService
-import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOverlay
+import io.github.vibhor1102.macrion.core.common.permissions.scenarioLaunchPermissions
 import io.github.vibhor1102.macrion.core.display.recorder.PendingProjectionGrant
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
@@ -64,12 +63,10 @@ internal class LocalePluginExecutionViewModel @Inject constructor(
     ) {
         permissionController.startPermissionsUiFlow(
             activity = activity,
-            permissions = listOf(
-                PermissionOverlay(),
-                PermissionAccessibilityService(
-                    componentName = appComponentsProvider.macrionServiceComponentName,
-                    isServiceRunning = { externalLaunchRepository.isAccessibilityServiceStarted() },
-                ),
+            permissions = scenarioLaunchPermissions(
+                serviceComponent = appComponentsProvider.macrionServiceComponentName,
+                isServiceRunning = { externalLaunchRepository.isAccessibilityServiceStarted() },
+                requestOptionalNotifications = false,
             ),
             onAllGranted = onAllGranted,
             onMandatoryDenied = onMandatoryDenied,
