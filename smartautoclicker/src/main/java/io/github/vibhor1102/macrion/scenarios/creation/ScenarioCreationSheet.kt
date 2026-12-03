@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -53,27 +52,21 @@ fun ScenarioCreationSheet(
         confirmValueChange = { it != SheetValue.Hidden || viewModel.canDismiss() },
     )
 
-    fun dismiss() {
-        if (!viewModel.canDismiss()) return
-        viewModel.reset()
-        onDismiss()
-    }
-
     ModalBottomSheet(
-        onDismissRequest = ::dismiss,
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = null,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         MacrionDialogSurface {
-            ScenarioCreationContent(viewModel, ::dismiss)
+            ScenarioCreationContent(viewModel, onDismiss)
         }
     }
 }
 
 @Composable
 private fun ScenarioCreationContent(viewModel: ScenarioCreationViewModel, onDismiss: () -> Unit) {
-    val draft by viewModel.state.collectAsStateWithLifecycle()
+    val draft = viewModel.state.collectAsStateWithLifecycle().value ?: return
     LaunchedEffect(draft.status) {
         if (draft.status == CreationStatus.Saved) onDismiss()
     }

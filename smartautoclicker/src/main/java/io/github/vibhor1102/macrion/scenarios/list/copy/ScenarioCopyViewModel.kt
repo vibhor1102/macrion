@@ -35,44 +35,51 @@ class ScenarioCopyViewModel @Inject constructor(
     private val dumbRepository: IDumbRepository,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(ScenarioCopyState())
+    private val _state = MutableStateFlow<ScenarioCopyState?>(null)
     internal val state = _state.asStateFlow()
 
-    fun open(defaultName: String): Boolean {
-        if (_state.value.status == CopyStatus.Copying) return false
-        _state.value = ScenarioCopyState(name = defaultName)
-        return true
+    internal fun open(scenarioId: Long, isSmart: Boolean, defaultName: String): Boolean =
+        _state.compareAndSet(null, ScenarioCopyState(scenarioId, isSmart, defaultName))
+
+    internal fun dismiss(): Boolean {
+        val draft = _state.value ?: return true
+        if (draft.status == CopyStatus.Copying) return false
+        return _state.compareAndSet(draft, null)
     }
 
     fun setCopyName(name: String) {
-        if (_state.value.status == CopyStatus.Copying) return
-        _state.value = ScenarioCopyState(name = name)
+        val draft = _state.value ?: return
+        if (draft.status == CopyStatus.Copying || draft.status == CopyStatus.Copied) return
+        _state.value = draft.copy(name = name, status = CopyStatus.Ready)
     }
 
-    fun copyScenario(scenarioId: Long, isSmart: Boolean) {
-        val current = _state.value
-        if (!current.canSubmit) return
-        _state.value = current.copy(status = CopyStatus.Copying)
+    fun copyScenario() {
+        val draft = _state.value ?: return
+        if (!draft.canSubmit) return
+        _state.value = draft.copy(status = CopyStatus.Copying)
 
         viewModelScope.launch {
-            val name = current.name.trim()
+            val name = draft.name.trim()
             val copyId = try {
-                if (isSmart) smartRepository.addScenarioCopy(scenarioId, name)
-                else dumbRepository.addDumbScenarioCopy(scenarioId, name)
+                if (draft.isSmart) smartRepository.addScenarioCopy(draft.scenarioId, name)
+                else dumbRepository.addDumbScenarioCopy(draft.scenarioId, name)
             } catch (cancelled: CancellationException) {
+                _state.value = draft
                 throw cancelled
             } catch (error: Exception) {
-                Log.e(TAG, "Could not copy scenario $scenarioId", error)
+                Log.e(TAG, "Could not copy scenario ${draft.scenarioId}", error)
                 null
             }
             val result = if (copyId == null) CopyStatus.Failed else CopyStatus.Copied
-            _state.value = current.copy(status = result)
+            _state.value = draft.copy(status = result)
         }
     }
 }
 
 internal data class ScenarioCopyState(
-    val name: String = "",
+    val scenarioId: Long,
+    val isSmart: Boolean,
+    val name: String,
     val status: CopyStatus = CopyStatus.Ready,
 ) {
     val canSubmit: Boolean

@@ -33,6 +33,8 @@ Import that ZIP through Macrion’s Android file picker and confirm all three sc
 
 Use these only when they help diagnose a failure in the main paths or fit a later pass.
 
+- If a pass creates or copies a disposable scenario from Home, enter its unique name, rotate with the sheet open, and verify the name and scenario type or copy source before saving. Use that same fixture for the main playback or ZIP check.
+
 - If the pass already opens a Smart report, open Timeline filters and uncheck one event in the event selector. Rotate before saving, verify the checkbox stays unchecked, save the selector and filters, and confirm the matching rows disappear.
 
 - In a disposable Smart draft, make an unsaved condition edit and press Back. Cancel the discard confirmation and verify the draft remains open, then confirm discard.

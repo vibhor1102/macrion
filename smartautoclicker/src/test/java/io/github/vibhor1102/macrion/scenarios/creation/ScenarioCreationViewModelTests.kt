@@ -46,12 +46,13 @@ class ScenarioCreationViewModelTests {
         val finishSave = CompletableDeferred<Unit>()
         try {
             coEvery { dumbRepository.addDumbScenario(any()) } coAnswers { finishSave.await() }
+            model.open()
             model.setName(" First draft ")
             model.setSelectedType(ScenarioTypeSelection.DUMB)
 
             model.createScenario()
             assertFalse(model.canDismiss())
-            model.reset()
+            assertFalse(model.dismiss())
             model.setName("Changed")
             model.setSelectedType(ScenarioTypeSelection.SMART)
             model.createScenario()
@@ -59,10 +60,10 @@ class ScenarioCreationViewModelTests {
 
             coVerify(exactly = 1) { dumbRepository.addDumbScenario(match { it.name == "First draft" }) }
             coVerify(exactly = 0) { smartRepository.addScenario(any()) }
-            assertEquals(CreationStatus.Saving, model.state.value.status)
+            assertEquals(CreationStatus.Saving, model.state.value?.status)
             finishSave.complete(Unit)
             runCurrent()
-            assertEquals(CreationStatus.Saved, model.state.value.status)
+            assertEquals(CreationStatus.Saved, model.state.value?.status)
         } finally {
             finishSave.complete(Unit)
             runCurrent()
@@ -75,6 +76,7 @@ class ScenarioCreationViewModelTests {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             coEvery { smartRepository.addScenario(match { it.name == "Smart draft" }) } returnsMany listOf(-1L, 12L)
+            model.open()
             model.setName("Smart draft")
             model.createScenario()
             runCurrent()
@@ -82,7 +84,7 @@ class ScenarioCreationViewModelTests {
 
             model.createScenario()
             runCurrent()
-            assertEquals(CreationStatus.Saved, model.state.value.status)
+            assertEquals(CreationStatus.Saved, model.state.value?.status)
         } finally {
             Dispatchers.resetMain()
         }

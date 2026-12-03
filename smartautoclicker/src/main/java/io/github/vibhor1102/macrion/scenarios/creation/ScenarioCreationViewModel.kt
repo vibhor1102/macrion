@@ -51,24 +51,33 @@ class ScenarioCreationViewModel @Inject constructor(
     private val displayConfigManager: DisplayConfigManager,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(defaultDraft())
+    private val _state = MutableStateFlow<ScenarioCreationDraft?>(null)
     internal val state = _state.asStateFlow()
-    fun canDismiss(): Boolean = _state.value.status != CreationStatus.Saving
 
-    fun reset() {
-        if (canDismiss()) _state.value = defaultDraft()
+    internal fun open(): Boolean = _state.compareAndSet(null, defaultDraft())
+
+    fun canDismiss(): Boolean = _state.value?.status != CreationStatus.Saving
+
+    internal fun dismiss(): Boolean {
+        val draft = _state.value ?: return true
+        if (draft.status == CreationStatus.Saving) return false
+        return _state.compareAndSet(draft, null)
     }
 
     fun setName(name: String) {
-        if (canDismiss()) _state.value = _state.value.copy(name = name, status = CreationStatus.Editing)
+        val draft = _state.value ?: return
+        if (draft.status == CreationStatus.Saving || draft.status == CreationStatus.Saved) return
+        _state.value = draft.copy(name = name, status = CreationStatus.Editing)
     }
 
     fun setSelectedType(type: ScenarioTypeSelection) {
-        if (canDismiss()) _state.value = _state.value.copy(type = type, status = CreationStatus.Editing)
+        val draft = _state.value ?: return
+        if (draft.status == CreationStatus.Saving || draft.status == CreationStatus.Saved) return
+        _state.value = draft.copy(type = type, status = CreationStatus.Editing)
     }
 
     fun createScenario() {
-        val draft = _state.value
+        val draft = _state.value ?: return
         if (!draft.canSubmit) return
         _state.value = draft.copy(status = CreationStatus.Saving)
 
@@ -83,6 +92,7 @@ class ScenarioCreationViewModel @Inject constructor(
                     ScenarioTypeSelection.SMART -> createSmartScenario(name)
                 }
             } catch (cancelled: CancellationException) {
+                _state.value = draft
                 throw cancelled
             } catch (error: Exception) {
                 Log.e(TAG, "Could not create scenario", error)

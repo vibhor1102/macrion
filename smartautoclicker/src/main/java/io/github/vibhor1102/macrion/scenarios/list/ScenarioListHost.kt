@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
 
 private sealed interface ActiveScenarioDialog {
     data object Create : ActiveScenarioDialog
-    data class Copy(val item: ScenarioListUiState.Item.ScenarioItem.Valid) : ActiveScenarioDialog
+    data object Copy : ActiveScenarioDialog
     data object Delete : ActiveScenarioDialog
     data object ImportExport : ActiveScenarioDialog
     data object Backup : ActiveScenarioDialog
@@ -90,6 +90,8 @@ class ScenarioListHost(
         when {
             backupViewModel.activeRequest != null -> ActiveScenarioDialog.Backup
             scenarioListViewModel.deletion.value != null -> ActiveScenarioDialog.Delete
+            scenarioCopyViewModel.state.value != null -> ActiveScenarioDialog.Copy
+            scenarioCreationViewModel.state.value != null -> ActiveScenarioDialog.Create
             else -> null
         },
     )
@@ -114,7 +116,13 @@ class ScenarioListHost(
 
     private fun dismissActiveDialog() {
         val dismissed = activeDialog ?: return
-        if (dismissed == ActiveScenarioDialog.Delete && !scenarioListViewModel.dismissDeletion()) return
+        val canDismiss = when (dismissed) {
+            ActiveScenarioDialog.Create -> scenarioCreationViewModel.dismiss()
+            ActiveScenarioDialog.Copy -> scenarioCopyViewModel.dismiss()
+            ActiveScenarioDialog.Delete -> scenarioListViewModel.dismissDeletion()
+            else -> true
+        }
+        if (!canDismiss) return
         activeDialog = null
         if (dismissed != ActiveScenarioDialog.ConditionsMigration && needsConditionMigration) {
             onConditionMigrationRequired(true)
@@ -175,10 +183,8 @@ class ScenarioListHost(
                     onDismiss = ::dismissActiveDialog,
                 )
             }
-            is ActiveScenarioDialog.Copy -> {
+            ActiveScenarioDialog.Copy -> {
                 ScenarioCopyDialog(
-                    scenarioId = currentDialog.item.scenarioId,
-                    isSmart = currentDialog.item is ScenarioListUiState.Item.ScenarioItem.Valid.Smart,
                     viewModel = scenarioCopyViewModel,
                     onDismiss = ::dismissActiveDialog,
                 )
@@ -292,7 +298,7 @@ class ScenarioListHost(
      * Called when the user clicks on the add scenario button.
      */
     private fun onCreateClicked() {
-        activeDialog = ActiveScenarioDialog.Create
+        if (scenarioCreationViewModel.open()) activeDialog = ActiveScenarioDialog.Create
     }
 
     /**
@@ -315,8 +321,8 @@ class ScenarioListHost(
     }
 
     private fun showCopyScenarioDialog(scenarioItem: ScenarioListUiState.Item.ScenarioItem.Valid) {
-        if (scenarioCopyViewModel.open(scenarioItem.displayName)) {
-            activeDialog = ActiveScenarioDialog.Copy(scenarioItem)
+        if (scenarioCopyViewModel.open(scenarioItem.scenarioId, scenarioItem.isSmart, scenarioItem.displayName)) {
+            activeDialog = ActiveScenarioDialog.Copy
         }
     }
 

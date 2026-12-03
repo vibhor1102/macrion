@@ -30,16 +30,16 @@ class ScenarioCopyViewModelTests {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             coEvery { smartRepository.addScenarioCopy(3, "My copy") } returnsMany listOf(null, 12L)
-            viewModel.open("Default name")
+            viewModel.open(scenarioId = 3, isSmart = true, defaultName = "Default name")
             viewModel.setCopyName("My copy")
 
-            viewModel.copyScenario(3, isSmart = true)
+            viewModel.copyScenario()
             advanceUntilIdle()
-            assertEquals(ScenarioCopyState("My copy", CopyStatus.Failed), viewModel.state.value)
+            assertEquals(ScenarioCopyState(3, true, "My copy", CopyStatus.Failed), viewModel.state.value)
 
-            viewModel.copyScenario(3, isSmart = true)
+            viewModel.copyScenario()
             advanceUntilIdle()
-            assertEquals(ScenarioCopyState("My copy", CopyStatus.Copied), viewModel.state.value)
+            assertEquals(ScenarioCopyState(3, true, "My copy", CopyStatus.Copied), viewModel.state.value)
         } finally {
             Dispatchers.resetMain()
         }
@@ -51,17 +51,17 @@ class ScenarioCopyViewModelTests {
         try {
             val result = CompletableDeferred<Long?>()
             coEvery { dumbRepository.addDumbScenarioCopy(7, "Simple copy") } coAnswers { result.await() }
-            viewModel.open("Simple copy")
+            viewModel.open(scenarioId = 7, isSmart = false, defaultName = "Simple copy")
 
-            viewModel.copyScenario(7, isSmart = false)
-            assertEquals(CopyStatus.Copying, viewModel.state.value.status)
-            viewModel.copyScenario(7, isSmart = false)
-            assertFalse(viewModel.open("Another scenario"))
+            viewModel.copyScenario()
+            assertEquals(CopyStatus.Copying, viewModel.state.value?.status)
+            viewModel.copyScenario()
+            assertFalse(viewModel.open(scenarioId = 18, isSmart = true, defaultName = "Another scenario"))
             result.complete(null)
             advanceUntilIdle()
 
             coVerify(exactly = 1) { dumbRepository.addDumbScenarioCopy(7, "Simple copy") }
-            assertEquals(ScenarioCopyState("Simple copy", CopyStatus.Failed), viewModel.state.value)
+            assertEquals(ScenarioCopyState(7, false, "Simple copy", CopyStatus.Failed), viewModel.state.value)
         } finally {
             Dispatchers.resetMain()
         }

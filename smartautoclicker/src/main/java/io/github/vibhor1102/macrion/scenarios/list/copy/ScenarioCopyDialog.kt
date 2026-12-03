@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -23,12 +22,10 @@ import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 
 @Composable
 fun ScenarioCopyDialog(
-    scenarioId: Long,
-    isSmart: Boolean,
     viewModel: ScenarioCopyViewModel,
     onDismiss: () -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state = viewModel.state.collectAsStateWithLifecycle().value ?: return
     val isSubmitting = state.status == CopyStatus.Copying
     LaunchedEffect(state.status) {
         if (state.status == CopyStatus.Copied) onDismiss()
@@ -65,7 +62,7 @@ fun ScenarioCopyDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { viewModel.copyScenario(scenarioId, isSmart) },
+                onClick = viewModel::copyScenario,
                 enabled = state.canSubmit,
             ) {
                 Text(stringResource(android.R.string.ok))
