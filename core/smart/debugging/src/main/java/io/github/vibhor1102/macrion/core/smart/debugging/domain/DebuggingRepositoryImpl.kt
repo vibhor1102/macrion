@@ -37,7 +37,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -80,35 +79,38 @@ internal class DebuggingRepositoryImpl @Inject constructor(
     }
 
     override fun getLastReportOverview(): Flow<DebugReportOverview?> =
-        flow {
-            emit(debugReportDataSource.readOverview())
-        }.flowOn(ioDispatcher)
+        readReportRevisions(debugReportDataSource::readOverview).currentReports()
 
+    override fun getLastReportConditionTimings(): Flow<DebugReportConditionTimings?> =
+        readReportRevisions(debugReportDataSource::readConditionTimings).currentReports()
 
     private val sharedReportActivity by lazy {
+        readReportRevisions(debugReportDataSource::readActivity).shareIn(
+            scope = CoroutineScope(ioDispatcher),
+            started = SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
+            replay = 1,
+        )
+    }
+
+    override fun getLastReportActivity(): Flow<DebugReportActivity?> =
+        sharedReportActivity.currentReports()
+
+    private fun <T> readReportRevisions(read: suspend () -> T?): Flow<Pair<Long, T?>> =
         debugReportDataSource.reportRevision
             .mapLatest { revision ->
                 val report = try {
-                    debugReportDataSource.readActivity()
+                    read()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    Log.w("DebugReport", "Could not read report activity", error)
+                    Log.w("DebugReport", "Could not read the debug report", error)
                     null
                 }
                 revision to report
             }
-            .shareIn(
-                scope = CoroutineScope(ioDispatcher),
-                started = SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
-                replay = 1,
-            )
-    }
+            .flowOn(ioDispatcher)
 
-    override fun getLastReportActivity(): Flow<DebugReportActivity?> = sharedReportActivity
-        .filter { (revision, _) -> revision == debugReportDataSource.reportRevision.value }
-        .map { (_, report) -> report }
-
-    override fun getLastReportConditionTimings(): Flow<DebugReportConditionTimings?> =
-        flow { emit(debugReportDataSource.readConditionTimings()) }.flowOn(ioDispatcher)
+    private fun <T> Flow<Pair<Long, T?>>.currentReports(): Flow<T?> =
+        filter { (revision, _) -> revision == debugReportDataSource.reportRevision.value }
+            .map { (_, report) -> report }
 }

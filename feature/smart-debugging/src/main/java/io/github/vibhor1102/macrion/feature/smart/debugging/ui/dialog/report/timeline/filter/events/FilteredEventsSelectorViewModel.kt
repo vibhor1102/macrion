@@ -30,10 +30,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class FilteredEventsSelectorViewModel @Inject constructor(
     debuggingRepository: DebuggingRepository,
     smartRepository: IRepository,
@@ -46,12 +47,11 @@ class FilteredEventsSelectorViewModel @Inject constructor(
 
     /** The scenario referenced by the last debug report. Null if not found or no reports. */
     private val scenario: Flow<Scenario?> = debuggingRepository.getLastReportOverview()
-        .map { overview ->
+        .mapLatest { overview ->
             overview?.scenarioId?.let { id -> smartRepository.getScenario(id) }
         }
 
     /** The events of the scenario referenced by the last debug report. Null if not found or no reports. */
-    @OptIn(ExperimentalCoroutinesApi::class)
     private val allEvents: Flow<List<Event>?> = scenario
         .combine(userFilter) { scenario, filter -> scenario to filter }
         .flatMapLatest { (scenario, filter) ->
