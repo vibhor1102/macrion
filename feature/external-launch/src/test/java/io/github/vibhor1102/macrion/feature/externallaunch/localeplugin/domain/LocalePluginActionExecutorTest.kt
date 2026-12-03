@@ -13,7 +13,6 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -23,6 +22,7 @@ import io.mockk.verify
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -121,9 +121,7 @@ class LocalePluginActionExecutorTest {
 
     @Test
     fun `dumb launch resolves and uses atomic replacement`() = runTest {
-        val scenario = mockk<DumbScenario>()
-        every { scenario.id } returns Identifier(databaseId = 7L)
-        coEvery { dumbRepository.getDumbScenario(7L) } returns scenario
+        coEvery { dumbRepository.getScenarioName(7L) } returns "Simple"
 
         val action = executor.resolve(
             LocalePluginConfiguration(
@@ -134,19 +132,27 @@ class LocalePluginActionExecutorTest {
         )
 
         assertTrue(action is ResolvedLocalePluginAction.LaunchDumb)
+        assertEquals("Simple", action?.scenarioName)
         executor.launchDumb(action as ResolvedLocalePluginAction.LaunchDumb)
-        verify(exactly = 1) { externalLaunchRepository.replaceDumbScenario(scenario) }
+        verify(exactly = 1) { externalLaunchRepository.replaceDumbScenario(7L) }
     }
 
     @Test
     fun `dumb launch leaves the already running scenario untouched`() {
-        val scenario = mockk<DumbScenario>()
-        every { scenario.id } returns Identifier(databaseId = 7L)
         every { externalLaunchRepository.isDumbScenarioLoaded(7L) } returns true
 
-        executor.launchDumb(ResolvedLocalePluginAction.LaunchDumb(scenario))
+        executor.launchDumb(ResolvedLocalePluginAction.LaunchDumb(7L, "Simple"))
 
         verify(exactly = 0) { externalLaunchRepository.replaceDumbScenario(any()) }
+    }
+
+    @Test
+    fun `a deleted Simple scenario has no launch target`() = runTest {
+        coEvery { dumbRepository.getScenarioName(99L) } returns null
+
+        assertNull(executor.resolve(
+            LocalePluginConfiguration(operation = LocalePluginOperation.LAUNCH, scenarioId = 99L, isSmart = false),
+        ))
     }
 
     @Test

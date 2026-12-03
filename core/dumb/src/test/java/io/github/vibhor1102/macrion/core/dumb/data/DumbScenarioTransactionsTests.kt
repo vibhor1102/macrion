@@ -297,6 +297,7 @@ class DumbScenarioTransactionsTests {
         assertEquals(1, overview.pauseCount)
         assertEquals(3, overview.repeatCount)
         assertEquals(5, overview.maxDurationMin)
+        assertEquals("Zebra", dataSource.getScenarioName(overview.id.databaseId))
 
         dataSource.markAsUsed(overview.id.databaseId)
         val used = dataSource.scenarioOverviews.first().last()

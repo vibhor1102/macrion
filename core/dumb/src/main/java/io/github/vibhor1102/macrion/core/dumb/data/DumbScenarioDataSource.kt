@@ -61,6 +61,9 @@ class DumbScenarioDataSource @Inject constructor(
         dumbScenarioDao.getScenarioWithActionsFlow(dbId)
             .map { it?.toDomain() }
 
+    suspend fun getScenarioName(dbId: Long): String? =
+        dumbScenarioDao.getScenarioName(dbId)
+
     fun observeScenarioName(dbId: Long): Flow<String?> =
         dumbScenarioDao.observeScenarioName(dbId)
 

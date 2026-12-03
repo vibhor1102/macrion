@@ -11,7 +11,6 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchActionHandler
 import javax.inject.Inject
@@ -31,14 +30,14 @@ internal class LocalServiceExternalActions @Inject constructor(
         localServiceConnection.getLocalService()?.getSmartScenarioId()
     override fun getDumbScenarioId(): Long? =
         localServiceConnection.getLocalService()?.getDumbScenarioId()
-    override fun launchDumbScenario(dumbScenario: DumbScenario): Boolean =
-        localServiceConnection.getLocalService()?.launchDumbScenario(dumbScenario.id.databaseId) == true
+    override fun launchDumbScenario(scenarioId: Long): Boolean =
+        localServiceConnection.getLocalService()?.launchDumbScenario(scenarioId) == true
 
     override fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario): Boolean =
         localServiceConnection.getLocalService()?.launchSmartScenario(resultCode, data, scenario) == true
 
-    override fun replaceDumbScenario(dumbScenario: DumbScenario) {
-        localServiceConnection.getLocalService()?.replaceDumbScenario(dumbScenario.id.databaseId)
+    override fun replaceDumbScenario(scenarioId: Long) {
+        localServiceConnection.getLocalService()?.replaceDumbScenario(scenarioId)
     }
     override fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean) =
         localServiceConnection.getLocalService()?.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)

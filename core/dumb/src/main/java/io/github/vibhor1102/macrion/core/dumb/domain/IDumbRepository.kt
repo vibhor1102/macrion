@@ -32,6 +32,8 @@ interface IDumbRepository {
 
     fun getDumbScenarioFlow(dbId: Long): Flow<DumbScenario?>
 
+    suspend fun getScenarioName(dbId: Long): String?
+
     fun observeScenarioName(dbId: Long): Flow<String?>
 
     fun getAllDumbActionsFlowExcept(scenarioDbId: Long): Flow<List<DumbAction>>

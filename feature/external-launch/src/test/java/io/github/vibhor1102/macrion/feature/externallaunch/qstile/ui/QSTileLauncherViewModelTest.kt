@@ -5,7 +5,6 @@ import android.content.Intent
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.mockk.coEvery
 import io.mockk.every
@@ -41,10 +40,9 @@ class QSTileLauncherViewModelTest {
             settingsRepository = mockk(),
             appComponentsProvider = mockk(),
         )
-        val scenario = mockk<DumbScenario>()
         val lookupStarted = CompletableDeferred<Unit>()
-        val releaseLookup = CompletableDeferred<DumbScenario>()
-        coEvery { scenarios.getDumbScenario(42L) } coAnswers {
+        val releaseLookup = CompletableDeferred<String>()
+        coEvery { scenarios.getScenarioName(42L) } coAnswers {
             lookupStarted.complete(Unit)
             releaseLookup.await()
         }
@@ -54,9 +52,9 @@ class QSTileLauncherViewModelTest {
         assertFalse(launcher.isCompleted)
         verify(exactly = 0) { launches.launchDumbScenario(any()) }
 
-        releaseLookup.complete(scenario)
+        releaseLookup.complete("Simple")
         launcher.join()
-        verify(exactly = 1) { launches.launchDumbScenario(scenario) }
+        verify(exactly = 1) { launches.launchDumbScenario(42L) }
     }
 
     @Test
@@ -72,16 +70,15 @@ class QSTileLauncherViewModelTest {
             settingsRepository = mockk(),
             appComponentsProvider = mockk(),
         )
-        val scenario = mockk<DumbScenario>()
-        coEvery { scenarios.getDumbScenario(42L) } throws IllegalStateException("Cannot read scenario")
+        coEvery { scenarios.getScenarioName(42L) } throws IllegalStateException("Cannot read scenario")
 
         assertEquals(TileLaunchResult.Failed, viewModel.launchDumbScenario(42L))
         verify(exactly = 0) { launches.launchDumbScenario(any()) }
 
-        coEvery { scenarios.getDumbScenario(42L) } returns scenario
-        every { launches.launchDumbScenario(scenario) } returns true
+        coEvery { scenarios.getScenarioName(42L) } returns "Simple"
+        every { launches.launchDumbScenario(42L) } returns true
         assertEquals(TileLaunchResult.Accepted, viewModel.launchDumbScenario(42L))
-        verify(exactly = 1) { launches.launchDumbScenario(scenario) }
+        verify(exactly = 1) { launches.launchDumbScenario(42L) }
     }
 
     @Test

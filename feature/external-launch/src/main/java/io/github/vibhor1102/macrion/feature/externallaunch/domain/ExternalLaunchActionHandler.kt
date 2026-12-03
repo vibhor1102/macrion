@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.feature.externallaunch.domain
 
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import kotlinx.coroutines.Job
 
 interface ExternalLaunchActionHandler {
@@ -31,12 +30,12 @@ interface ExternalLaunchActionHandler {
     fun getDumbScenarioId(): Long?
 
     /** Return whether the service accepted the startup request. */
-    fun launchDumbScenario(dumbScenario: DumbScenario): Boolean
+    fun launchDumbScenario(scenarioId: Long): Boolean
 
     /** Return whether the service accepted the startup request. */
     fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario): Boolean
 
-    fun replaceDumbScenario(dumbScenario: DumbScenario)
+    fun replaceDumbScenario(scenarioId: Long)
     fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job?
     suspend fun replaceSmartScenarioWithCurrentProjection(scenario: Scenario): Boolean
     fun runCurrentScenario()

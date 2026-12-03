@@ -23,7 +23,6 @@ import android.util.Log
 import androidx.annotation.MainThread
 
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.core.common.actions.external.LocalePluginProtocol
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioState
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.scenariostate.ScenarioStatePluginContract
@@ -90,14 +89,14 @@ class ExternalLaunchRepository @Inject constructor(
     internal fun isDumbScenarioLoaded(scenarioId: Long): Boolean =
         actionHandler.isRunning() && actionHandler.getDumbScenarioId() == scenarioId
 
-    internal fun launchDumbScenario(scenario: DumbScenario): Boolean =
-        actionHandler.launchDumbScenario(scenario)
+    internal fun launchDumbScenario(scenarioId: Long): Boolean =
+        actionHandler.launchDumbScenario(scenarioId)
 
     internal fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario): Boolean =
         actionHandler.launchSmartScenario(resultCode, data, scenario)
 
-    internal fun replaceDumbScenario(scenario: DumbScenario) =
-        actionHandler.replaceDumbScenario(scenario)
+    internal fun replaceDumbScenario(scenarioId: Long) =
+        actionHandler.replaceDumbScenario(scenarioId)
 
     internal fun replaceSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Job? =
         actionHandler.replaceSmartScenario(resultCode, data, scenario, autoStart = autoStart)

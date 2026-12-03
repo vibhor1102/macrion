@@ -93,15 +93,16 @@ class QSTileLauncherViewModel @Inject constructor(
     }
 
     internal suspend fun launchDumbScenario(scenarioId: Long): TileLaunchResult {
-        val scenario = try {
-            withContext(ioDispatcher) { dumbRepository.getDumbScenario(scenarioId) }
+        val name = try {
+            withContext(ioDispatcher) { dumbRepository.getScenarioName(scenarioId) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Log.w("QSTileLauncherViewModel", "Could not load the selected scenario", error)
             null
-        } ?: return TileLaunchResult.Failed
-        return if (qsTileRepository.launchDumbScenario(scenario)) TileLaunchResult.Accepted else TileLaunchResult.Failed
+        }
+        if (name == null) return TileLaunchResult.Failed
+        return if (qsTileRepository.launchDumbScenario(scenarioId)) TileLaunchResult.Accepted else TileLaunchResult.Failed
     }
 
     fun isEntireScreenCaptureForced(): Boolean =

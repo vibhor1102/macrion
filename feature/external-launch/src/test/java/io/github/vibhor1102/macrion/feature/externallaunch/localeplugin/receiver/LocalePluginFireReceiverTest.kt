@@ -9,7 +9,6 @@
 package io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.receiver
 
 import android.content.Context
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginActionExecutor
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginCommandAdmission
 import io.github.vibhor1102.macrion.feature.externallaunch.localeplugin.domain.LocalePluginConfiguration
@@ -65,7 +64,7 @@ class LocalePluginFireReceiverTest {
     fun `a newer quick lookup wins over an older slow lookup`() = runTest {
         val resolveFirst = pauseFirstLookup()
         val second = launchConfiguration(2)
-        val secondAction = simpleAction("Second")
+        val secondAction = ResolvedLocalePluginAction.LaunchDumb(2L, "Second")
         every { codec.decode("second") } returns second
         coEvery { executor.resolve(second) } returns secondAction
 
@@ -87,7 +86,7 @@ class LocalePluginFireReceiverTest {
         coEvery { executor.resolve(first) } coAnswers {
             firstStarted.complete(Unit)
             resolveFirst.await()
-            simpleAction("First")
+            ResolvedLocalePluginAction.LaunchDumb(1L, "First")
         }
         launch { receiver().handleFire(context, "first") }
         firstStarted.await()
@@ -107,6 +106,4 @@ class LocalePluginFireReceiverTest {
     private fun launchConfiguration(id: Long) =
         LocalePluginConfiguration(operation = LocalePluginOperation.LAUNCH, scenarioId = id, isSmart = false)
 
-    private fun simpleAction(name: String) =
-        ResolvedLocalePluginAction.LaunchDumb(mockk<DumbScenario> { every { this@mockk.name } returns name })
 }

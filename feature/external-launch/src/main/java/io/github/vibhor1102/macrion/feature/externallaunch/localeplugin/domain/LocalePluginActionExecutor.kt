@@ -16,7 +16,6 @@ import io.github.vibhor1102.macrion.core.common.permissions.model.PermissionOver
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
-import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbScenario
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -41,7 +40,7 @@ internal class LocalePluginActionExecutor @Inject constructor(
                     if (configuration.isSmart == true) {
                         smartRepository.getScenario(id)?.let(ResolvedLocalePluginAction::LaunchSmart)
                     } else {
-                        dumbRepository.getDumbScenario(id)?.let(ResolvedLocalePluginAction::LaunchDumb)
+                        dumbRepository.getScenarioName(id)?.let { ResolvedLocalePluginAction.LaunchDumb(id, it) }
                     }
                 }
             }
@@ -57,8 +56,8 @@ internal class LocalePluginActionExecutor @Inject constructor(
     fun executeRunCurrent() = externalLaunchRepository.runCurrentScenario()
 
     fun launchDumb(action: ResolvedLocalePluginAction.LaunchDumb) {
-        if (externalLaunchRepository.isDumbScenarioLoaded(action.scenario.id.databaseId)) return
-        externalLaunchRepository.replaceDumbScenario(action.scenario)
+        if (externalLaunchRepository.isDumbScenarioLoaded(action.scenarioId)) return
+        externalLaunchRepository.replaceDumbScenario(action.scenarioId)
     }
 
     fun launchSmart(
@@ -77,13 +76,13 @@ internal sealed interface ResolvedLocalePluginAction {
     data object Stop : ResolvedLocalePluginAction
     data object RunCurrent : ResolvedLocalePluginAction
     data class LaunchSmart(val scenario: Scenario) : ResolvedLocalePluginAction
-    data class LaunchDumb(val scenario: DumbScenario) : ResolvedLocalePluginAction
+    data class LaunchDumb(val scenarioId: Long, val name: String) : ResolvedLocalePluginAction
 
     val scenarioName: String?
         get() = when (this) {
             Stop -> null
             RunCurrent -> null
             is LaunchSmart -> scenario.name
-            is LaunchDumb -> scenario.name
+            is LaunchDumb -> name
         }
 }
