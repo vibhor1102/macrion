@@ -152,7 +152,6 @@ abstract class OverlayMenu(
 
     var isMenuTucked: Boolean = false
         private set
-    private var wasTuckedBeforeStop: Boolean = false
 
     protected open fun onMenuTuckedChanged(isTucked: Boolean) {}
     protected open fun onUserInteraction() {}
@@ -436,7 +435,6 @@ abstract class OverlayMenu(
 
         // A child dialog can close while navigation is still fading out the parent toolbar.
         if (animations.hideAnimationIsRunning) {
-            wasTuckedBeforeStop = false
             showMenuViews()
         }
 
@@ -453,6 +451,7 @@ abstract class OverlayMenu(
 
     final override fun hide() {
         if (destroyOnceHidden) return
+        if (lifecycle.currentState == Lifecycle.State.RESUMED) saveExpandedMenuPosition()
         cancelPendingStart()
         moveTouchEventHandler.reset()
 
@@ -477,16 +476,13 @@ abstract class OverlayMenu(
         tuckedMenuTouchHandler.reset()
         if (animations.hideAnimationIsRunning) return
         val wasTucked = isMenuTucked
-        wasTuckedBeforeStop = wasTucked
         val stoppingLifecycle = lifecycle
         if (lifecycle.currentState == Lifecycle.State.RESUMED) pause()
         if (lifecycle !== stoppingLifecycle || lifecycle.currentState != Lifecycle.State.STARTED ||
             animations.hideAnimationIsRunning
         ) return
 
-        if (!wasTucked) {
-            saveMenuPosition(displayConfigManager.displayConfig.orientation)
-        }
+        saveExpandedMenuPosition()
 
         // Start the hide animation for the menu
         Log.d(TAG, "Start overlay ${hashCode()} hide animation...")
@@ -523,12 +519,8 @@ abstract class OverlayMenu(
             return
         }
 
-        // Save last user position
         positionDataSource.removeOnLockedPositionChangedListener(onLockedPositionChangedListener)
         menuLayout.removeOnLayoutChangeListener(onMenuLayoutChangeListener)
-        if (!isMenuTucked && !wasTuckedBeforeStop) {
-            saveMenuPosition(displayConfigManager.displayConfig.orientation)
-        }
 
         // Cancel pending attachments before destroying the lifecycle Compose observes on attach.
         windowManager.safeRemoveView(menuLayout, immediate = !menuLayout.isAttachedToWindow)
@@ -549,12 +541,9 @@ abstract class OverlayMenu(
         tuckedMenuTouchHandler.reset()
         val wasTucked = isMenuTucked
         val currentOrientation = displayConfigManager.displayConfig.orientation
-        val previousOrientation =
-            if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) Configuration.ORIENTATION_PORTRAIT
-            else Configuration.ORIENTATION_LANDSCAPE
 
         if (!wasTucked) {
-            saveMenuPosition(previousOrientation)
+            saveExpandedMenuPosition()
             loadMenuPosition(currentOrientation)
         } else {
             updateTuckedPositionForNewOrientation(currentOrientation)
@@ -787,11 +776,8 @@ abstract class OverlayMenu(
         val displaySize = displayConfigManager.displayConfig.sizePx
         val isLeft = (menuLayoutParams.x + menuLayout.width / 2) < (displaySize.x / 2)
 
-        // Save current full toolbar position before tucking
+        saveExpandedMenuPosition()
         awaitingDefaultPosition = false
-        saveMenuPosition(displayConfigManager.displayConfig.orientation)
-
-        wasTuckedBeforeStop = false
         isMenuTucked = true
         host.isDockedOnLeft = isLeft
         host.isTucked = true
@@ -843,7 +829,6 @@ abstract class OverlayMenu(
         val currentOrientation = displayConfigManager.displayConfig.orientation
 
         isMenuTucked = false
-        wasTuckedBeforeStop = false
         host.isTucked = false
 
         val savedPosition = positionDataSource.loadMenuPosition(currentOrientation)
@@ -898,19 +883,23 @@ abstract class OverlayMenu(
         )
     }
 
-    private fun saveMenuPosition(orientation: Int) {
+    private fun saveExpandedMenuPosition() {
+        if (isMenuTucked || awaitingDefaultPosition || animations.hideAnimationIsRunning ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        ) return
+
         positionDataSource.saveMenuPosition(
             position = Point(menuLayoutParams.x, menuLayoutParams.y),
-            orientation = orientation,
+            orientation = lastAppliedOrientation,
         )
     }
 
     private fun onLockedPositionChanged(lockedPosition: Point?) {
         if (lockedPosition != null) {
+            saveExpandedMenuPosition()
             awaitingDefaultPosition = false
             Log.d(TAG, "Locking menu position of overlay ${hashCode()}")
             moveButton?.let { setMenuItemVisibility(it, false) }
-            saveMenuPosition(displayConfigManager.displayConfig.orientation)
             updateMenuPosition(lockedPosition)
         } else {
             Log.d(TAG, "Unlocking menu position of overlay ${hashCode()}")

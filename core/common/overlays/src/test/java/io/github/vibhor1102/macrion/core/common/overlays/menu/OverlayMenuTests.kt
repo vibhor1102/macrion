@@ -53,6 +53,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any as anyNonNull
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mock
@@ -325,6 +326,58 @@ class OverlayMenuTests {
         mockWhen(menuView.width).thenReturn(150)
         listener.value.onLayoutChange(menuView, 0, 0, 150, 60, 0, 0, 100, 60)
         assertEquals(default, Point(params.x, params.y))
+    }
+
+    @Test
+    fun hidingAnUnmeasuredToolbarDoesNotSaveThePlaceholderPosition() {
+        mockViewsFromImpl()
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        menu.create(mockContext)
+        menu.resume()
+        menu.finishShowAnimationForTest()
+
+        menu.hide()
+
+        verify(mockOverlayMenuPositionDataSource, never()).saveMenuPosition(anyNonNull(), anyInt())
+    }
+
+    @Test
+    fun visibleRotationAndTemporaryHideSaveTheirOwnOrientation() {
+        val portrait = DEFAULT_DISPLAY_CONFIG.copy(orientation = Configuration.ORIENTATION_PORTRAIT)
+        val landscape = portrait.copy(orientation = Configuration.ORIENTATION_LANDSCAPE, sizePx = Point(600, 800))
+        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(portrait)
+        mockWhen(mockOverlayMenuPositionDataSource.loadMenuPosition(portrait.orientation)).thenReturn(Point(80, 140))
+        mockWhen(mockOverlayMenuPositionDataSource.loadMenuPosition(landscape.orientation)).thenReturn(Point(160, 70))
+        mockViewsFromImpl()
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        menu.create(mockContext)
+        menu.resume()
+        menu.finishShowAnimationForTest()
+
+        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(landscape)
+        menu.changeOrientation()
+        menu.hide()
+
+        verify(mockOverlayMenuPositionDataSource).saveMenuPosition(Point(80, 140), portrait.orientation)
+        verify(mockOverlayMenuPositionDataSource).saveMenuPosition(Point(160, 70), landscape.orientation)
+    }
+
+    @Test
+    fun aHiddenToolbarCannotOverwriteSharedPositionsDuringRotationAndDestruction() {
+        val portrait = DEFAULT_DISPLAY_CONFIG.copy(orientation = Configuration.ORIENTATION_PORTRAIT)
+        val landscape = portrait.copy(orientation = Configuration.ORIENTATION_LANDSCAPE, sizePx = Point(600, 800))
+        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(portrait)
+        mockWhen(mockOverlayMenuPositionDataSource.loadMenuPosition(portrait.orientation)).thenReturn(Point(80, 140))
+        mockWhen(mockOverlayMenuPositionDataSource.loadMenuPosition(landscape.orientation)).thenReturn(Point(160, 70))
+        mockViewsFromImpl()
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        menu.create(mockContext)
+
+        mockWhen(mockDisplayConfigManager.displayConfig).thenReturn(landscape)
+        menu.changeOrientation()
+        menu.destroy()
+
+        verify(mockOverlayMenuPositionDataSource, never()).saveMenuPosition(anyNonNull(), anyInt())
     }
 
     @Test
