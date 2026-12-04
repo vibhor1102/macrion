@@ -27,8 +27,6 @@ import android.widget.Toast
 
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
-import io.github.vibhor1102.macrion.core.base.extensions.requestFilterKeyEvents
-import io.github.vibhor1102.macrion.core.base.extensions.startForegroundMediaProjectionServiceCompat
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
 import io.github.vibhor1102.macrion.core.bitmaps.BitmapRepository
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityService

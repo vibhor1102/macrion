@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.base.extensions
+package io.github.vibhor1102.macrion
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -25,7 +25,7 @@ import android.os.Build
 
 import androidx.core.app.ServiceCompat
 
-fun Service.startForegroundMediaProjectionServiceCompat(notificationId : Int, notification: Notification) {
+internal fun Service.startForegroundMediaProjectionServiceCompat(notificationId: Int, notification: Notification) {
     when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
             ServiceCompat.startForeground(
@@ -39,12 +39,10 @@ fun Service.startForegroundMediaProjectionServiceCompat(notificationId : Int, no
     }
 }
 
-fun AccessibilityService.requestFilterKeyEvents(enabled: Boolean) {
+internal fun AccessibilityService.requestFilterKeyEvents(enabled: Boolean) {
     val info = serviceInfo
 
-    // On some Xiaomi devices, serviceInfo is null. As a AOSP framework developer, I can tell you
-    // this is REALLY bad. Try to force an empty one, but i'm not even sure this call is really
-    // interpreted in their shitty phones.
+    // Some Xiaomi devices return null service info. Supply a new instance with the requested flag.
     if (info == null) {
         serviceInfo = AccessibilityServiceInfo().apply {
             flags = if (enabled) AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS else 0

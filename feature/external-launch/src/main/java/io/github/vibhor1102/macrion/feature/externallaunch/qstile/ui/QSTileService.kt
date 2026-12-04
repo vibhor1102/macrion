@@ -26,7 +26,6 @@ import android.service.quicksettings.TileService
 import android.util.Log
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers
-import io.github.vibhor1102.macrion.core.base.extensions.startActivityAndCollapseCompat
 import io.github.vibhor1102.macrion.feature.externallaunch.domain.ExternalLaunchRepository
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.data.QSTileScenarioInfo
 import io.github.vibhor1102.macrion.feature.externallaunch.qstile.domain.QSTileDisplayInfo

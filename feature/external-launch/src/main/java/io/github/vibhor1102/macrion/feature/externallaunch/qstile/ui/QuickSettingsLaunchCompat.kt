@@ -14,14 +14,14 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.base.extensions
+package io.github.vibhor1102.macrion.feature.externallaunch.qstile.ui
 
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.TileService
 
-fun TileService.startActivityAndCollapseCompat(intent: Intent) {
+internal fun TileService.startActivityAndCollapseCompat(intent: Intent) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         startActivityAndCollapse(
             PendingIntent.getActivity(
