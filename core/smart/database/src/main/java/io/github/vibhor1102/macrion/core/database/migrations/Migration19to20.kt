@@ -20,10 +20,10 @@ import android.content.ContentValues
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-import io.github.vibhor1102.macrion.core.base.migrations.SQLiteColumn
-import io.github.vibhor1102.macrion.core.base.migrations.SQLiteTable
-import io.github.vibhor1102.macrion.core.base.migrations.forEachRow
-import io.github.vibhor1102.macrion.core.base.migrations.getSQLiteTableReference
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.SQLiteColumn
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.SQLiteTable
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.forEachRow
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.getSQLiteTableReference
 import io.github.vibhor1102.macrion.core.base.text.appendCounterReference
 import io.github.vibhor1102.macrion.core.database.ACTION_TABLE
 import io.github.vibhor1102.macrion.core.database.CONDITION_TABLE

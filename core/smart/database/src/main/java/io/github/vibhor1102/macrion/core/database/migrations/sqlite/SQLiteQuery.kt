@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.base.migrations
+package io.github.vibhor1102.macrion.core.database.migrations.sqlite
 
 import android.database.Cursor
 

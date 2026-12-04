@@ -33,7 +33,7 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.datastore)
-    implementation(libs.androidx.room.ktx)
+    implementation(libs.androidx.room.common)
 
     testImplementation(libs.kotlinx.coroutines.test)
 

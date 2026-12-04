@@ -149,6 +149,8 @@ The Room schemas, preference keys, and ZIP entry names and versions describe dat
 
 ### Scenario records and image files
 
+Smart migrations and their SQLite helpers live together in the database module. The Simple and Smart databases share the swipe-path Room converter, which reads and writes the same JSON that stores the recorded geometry. [Smart migrations](../../core/smart/database/src/main/java/io/github/vibhor1102/macrion/core/database/migrations) · [Swipe-path converter](../../core/common/base/src/main/java/io/github/vibhor1102/macrion/core/base/gesture/SwipePathRoomConverter.kt)
+
 Copying a saved Smart scenario reads the source and writes the copy in the same Room transaction. Both scenarios can reference the same condition image. The transaction ensures a concurrent source deletion sees the copy's reference, or the copy sees that the source is already gone. [Scenario data source](../../core/smart/domain/src/main/java/io/github/vibhor1102/macrion/core/domain/data/ScenarioDataSource.kt)
 
 Copying a saved Simple scenario reads and writes the Room record in one transaction. ZIP restore reattaches the archive’s stroke groups by action ID before calling the same writer. The writer assigns new IDs to the scenario, actions, and strokes. If Room skips any insert, the transaction rolls back the copy. [Simple scenario data source](../../core/dumb/src/main/java/io/github/vibhor1102/macrion/core/dumb/data/DumbScenarioDataSource.kt)

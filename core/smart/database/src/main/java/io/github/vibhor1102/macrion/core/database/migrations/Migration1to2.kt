@@ -19,8 +19,8 @@ package io.github.vibhor1102.macrion.core.database.migrations
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-import io.github.vibhor1102.macrion.core.base.migrations.SQLiteColumn
-import io.github.vibhor1102.macrion.core.base.migrations.getSQLiteTableReference
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.SQLiteColumn
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.getSQLiteTableReference
 import io.github.vibhor1102.macrion.core.database.CONDITION_TABLE
 
 /**

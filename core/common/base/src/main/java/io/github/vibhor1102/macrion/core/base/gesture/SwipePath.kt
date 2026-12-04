@@ -3,9 +3,7 @@ package io.github.vibhor1102.macrion.core.base.gesture
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.PointF
-import androidx.room.TypeConverter
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlin.math.hypot
 
 /** Geometry of one continuous finger stroke. Timing belongs to the swipe, not its nodes. */
@@ -80,13 +78,4 @@ data class SwipePath(val nodes: List<SwipeNode>) {
         fun line(from: SwipePoint, to: SwipePoint): SwipePath =
             SwipePath(listOf(SwipeNode(from), SwipeNode(to)))
     }
-}
-
-/** Room stores one small path value; native backup serializes [SwipePath] as readable JSON. */
-class SwipePathRoomConverter {
-    @TypeConverter
-    fun fromColumn(value: String?): SwipePath? = value?.let { Json.decodeFromString<SwipePath>(it) }
-
-    @TypeConverter
-    fun toColumn(value: SwipePath?): String? = value?.let { Json.encodeToString(it) }
 }

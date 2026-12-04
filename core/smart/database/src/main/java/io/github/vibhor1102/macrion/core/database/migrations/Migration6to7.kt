@@ -20,10 +20,10 @@ import androidx.room.ForeignKey
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-import io.github.vibhor1102.macrion.core.base.migrations.SQLiteColumn
-import io.github.vibhor1102.macrion.core.base.migrations.SQLiteTable
-import io.github.vibhor1102.macrion.core.base.migrations.copyColumn
-import io.github.vibhor1102.macrion.core.base.migrations.getSQLiteTableReference
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.SQLiteColumn
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.SQLiteTable
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.copyColumn
+import io.github.vibhor1102.macrion.core.database.migrations.sqlite.getSQLiteTableReference
 import io.github.vibhor1102.macrion.core.database.END_CONDITION_TABLE
 import io.github.vibhor1102.macrion.core.database.SCENARIO_TABLE
 
