@@ -14,10 +14,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion.core.common.actions.text
+package io.github.vibhor1102.macrion.core.base.text
 
 import io.github.vibhor1102.macrion.core.base.extensions.toNaturalString
-import java.util.regex.Pattern
 
 fun String.appendCounterReference(counterName: String, atIndex: Int = -1): String {
     val reference = "{$counterName}"
@@ -26,23 +25,9 @@ fun String.appendCounterReference(counterName: String, atIndex: Int = -1): Strin
     else StringBuilder(this).insert(atIndex, reference).toString()
 }
 
-fun String.findCounterReferences(): List<String> {
-    val counterReferences = mutableListOf<String>()
-    // Looks for an opening brace {, then captures one or more characters that are NOT closing braces ([^}]+), and
-    // finally matches the closing brace }.
-    val regex = "\\{([^}]+)\\}"
-    val matcher = Pattern.compile(regex).matcher(this)
-
-    while (matcher.find()) {
-        // group(0) would be the full match (e.g., "{counterName}")
-        // group(1) is the content inside the braces (e.g., "counterName")
-        matcher.group(1)?.let { counterName ->
-            counterReferences.add(counterName)
-        }
-    }
-
-    return counterReferences
-}
+/** Counter names in appearance order, including repeated references. */
+fun String.findCounterReferences(): List<String> =
+    counterReferencePattern.findAll(this).map { it.groupValues[1] }.toList()
 
 fun String.replaceCounterReferences(counterToValueMap: Map<String, Double>): String {
     var result = this
@@ -55,3 +40,5 @@ fun String.replaceCounterReferences(counterToValueMap: Map<String, Double>): Str
 
     return result
 }
+
+private val counterReferencePattern = Regex("\\{([^}]+)\\}")

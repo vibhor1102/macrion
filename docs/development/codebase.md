@@ -127,6 +127,8 @@ The Capture Screenshot action retains the selected document folder across rotati
 
 ### Copy, save, and reference repair
 
+Set Text and Notification store counter references as text such as `{Count}`. The Smart editor, Room migrations, legacy backup decoder, and playback share the same parser. [Counter references](../../core/common/base/src/main/java/io/github/vibhor1102/macrion/core/base/text/CounterReferences.kt)
+
 Copy controls use Room existence queries when the draft has no items to offer. The picker loads full saved items when it opens. A temporary saved-item read failure leaves the current draft choices available while the picker retries. Smart action and condition pickers apply the same grouping rules for the current event, other events in the draft, and other saved scenarios. [Smart copy sources](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/usecase/copy/CopySources.kt) · [Simple draft repository](../../feature/dumb-config/src/main/java/io/github/vibhor1102/macrion/feature/dumb/config/domain/DumbEditionRepository.kt)
 
 The Smart editor holds image paths from the moment it opens a saved scenario. It checks and retains images selected for event or condition copy before showing copy review. Capturing a new image publishes it under the same lock. The draft releases these holds on successful save, discard, or toolbar teardown. Failed saves keep the draft available for another attempt. [Smart edition repository](../../feature/smart-config/src/main/java/io/github/vibhor1102/macrion/feature/smart/config/domain/EditionRepository.kt)

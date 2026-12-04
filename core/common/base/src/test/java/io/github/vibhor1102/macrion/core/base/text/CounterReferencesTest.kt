@@ -1,9 +1,15 @@
-package io.github.vibhor1102.macrion.core.common.actions.text
+package io.github.vibhor1102.macrion.core.base.text
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class TextCountersTest {
+class CounterReferencesTest {
+    @Test fun insertingAReferenceUsesTheRequestedIndexOrAppends() {
+        assertEquals("left{Counter}right", "leftright".appendCounterReference("Counter", 4))
+        assertEquals("{Counter}", "".appendCounterReference("Counter"))
+        assertEquals("left{Counter}", "left".appendCounterReference("Counter", 12))
+    }
+
     @Test fun textOutputUsesWholeNumbersAndRetainsRealFractions() {
         assertEquals(" 42 / -5 / 1.25 / 0 ",
             " {A} / {B} / {C} / {D} ".replaceCounterReferences(

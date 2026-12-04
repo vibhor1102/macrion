@@ -24,7 +24,7 @@ import io.github.vibhor1102.macrion.core.base.migrations.SQLiteColumn
 import io.github.vibhor1102.macrion.core.base.migrations.SQLiteTable
 import io.github.vibhor1102.macrion.core.base.migrations.forEachRow
 import io.github.vibhor1102.macrion.core.base.migrations.getSQLiteTableReference
-import io.github.vibhor1102.macrion.core.common.actions.text.appendCounterReference
+import io.github.vibhor1102.macrion.core.base.text.appendCounterReference
 import io.github.vibhor1102.macrion.core.database.ACTION_TABLE
 import io.github.vibhor1102.macrion.core.database.CONDITION_TABLE
 import io.github.vibhor1102.macrion.core.database.COUNTERS_TABLE

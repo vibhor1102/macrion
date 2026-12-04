@@ -17,7 +17,7 @@
  */
 package io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.counter
 
-import io.github.vibhor1102.macrion.core.common.actions.text.findCounterReferences
+import io.github.vibhor1102.macrion.core.base.text.findCounterReferences
 import io.github.vibhor1102.macrion.core.domain.model.action.positionCounterNames
 import io.github.vibhor1102.macrion.core.domain.model.action.Action
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter

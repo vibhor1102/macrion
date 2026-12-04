@@ -20,8 +20,8 @@ import io.github.vibhor1102.macrion.core.base.extensions.getEnum
 import io.github.vibhor1102.macrion.core.base.extensions.getInt
 import io.github.vibhor1102.macrion.core.base.extensions.getLong
 import io.github.vibhor1102.macrion.core.base.extensions.getString
-import io.github.vibhor1102.macrion.core.common.actions.text.appendCounterReference
-import io.github.vibhor1102.macrion.core.common.actions.text.findCounterReferences
+import io.github.vibhor1102.macrion.core.base.text.appendCounterReference
+import io.github.vibhor1102.macrion.core.base.text.findCounterReferences
 import io.github.vibhor1102.macrion.core.database.entity.ActionEntity
 import io.github.vibhor1102.macrion.core.database.entity.ActionType
 import io.github.vibhor1102.macrion.core.database.entity.CompleteScenario

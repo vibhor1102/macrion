@@ -28,8 +28,8 @@ import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureSchedule
 import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
-import io.github.vibhor1102.macrion.core.common.actions.text.findCounterReferences
-import io.github.vibhor1102.macrion.core.common.actions.text.replaceCounterReferences
+import io.github.vibhor1102.macrion.core.base.text.findCounterReferences
+import io.github.vibhor1102.macrion.core.base.text.replaceCounterReferences
 import io.github.vibhor1102.macrion.core.common.actions.utils.getPauseDurationMs
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.action.Intent

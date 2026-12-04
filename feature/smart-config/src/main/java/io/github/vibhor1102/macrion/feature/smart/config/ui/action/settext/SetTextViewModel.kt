@@ -18,7 +18,7 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.action.settext
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import io.github.vibhor1102.macrion.core.common.actions.text.appendCounterReference
+import io.github.vibhor1102.macrion.core.base.text.appendCounterReference
 import io.github.vibhor1102.macrion.core.domain.model.action.Notification
 
 import io.github.vibhor1102.macrion.core.domain.model.action.SetText
