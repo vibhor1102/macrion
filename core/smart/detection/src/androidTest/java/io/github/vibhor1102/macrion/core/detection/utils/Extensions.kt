@@ -22,6 +22,7 @@ import android.graphics.BitmapFactory
 import io.github.vibhor1102.macrion.core.detection.data.TestImage
 import java.io.File
 
+internal const val TEST_OCR_LATIN_ID = "LATIN"
 
 internal fun Context.loadTestBitmap(image: TestImage) : Bitmap {
     return resources.openRawResource(image.fileRes).use { inputStream ->
@@ -45,7 +46,7 @@ internal fun Context.extractTestOcrModels(): Pair<String, Map<String, String>> {
     copyAssetDir("models/text/detect",          detectDir)
     copyAssetDir("models/text/recognize/latin", latinDir)
 
-    return detectDir.absolutePath to mapOf("latin" to latinDir.absolutePath)
+    return detectDir.absolutePath to mapOf(TEST_OCR_LATIN_ID to latinDir.absolutePath)
 }
 
 private fun Context.copyAssetDir(assetDir: String, targetDir: File) {

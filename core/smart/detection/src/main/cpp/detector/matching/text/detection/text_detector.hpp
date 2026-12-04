@@ -54,12 +54,6 @@ namespace smartautoclicker {
         std::vector<TextDetectorResult> detectText(const cv::Mat& screenCrop);
 
     private:
-        /**
-         * Maximum size we want to process for conditions, in pixels.
-         * Bigger ones get scaled down to this size as their biggest side.
-         */
-        static constexpr int maxSize = 960;
-
         /** Image normalization mean values (RGB) for PP-OCRv3/v4 Multilingual. */
         static constexpr float meanVals[3] = {
                 127.5f,
@@ -80,20 +74,6 @@ namespace smartautoclicker {
 
         /** NCNN text detector.*/
         std::unique_ptr<ncnn::Net> ncnnDetector = std::make_unique<ncnn::Net>();
-
-        /**
-         * Calculates the optimal detection size while preserving aspect ratio.
-         * @param rgbCondition The input image.
-         * @return The resized dimensions (bounded by maxSize).
-         */
-        static cv::Size getDetectionSize(const cv::Mat& rgbCondition) ;
-
-        /**
-         * Calculates the padded size required by the NCNN model (multiples of 32).
-         * @param detectionSize The resized image size.
-         * @return The dimensions for the zero-padded input.
-         */
-        static cv::Size getDetectionPaddedSize(const cv::Size& detectionSize);
 
         /**
          * Performs the neural network inference.
