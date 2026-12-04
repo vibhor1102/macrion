@@ -58,9 +58,10 @@ The first connection check runs alongside the build. The helper tries a silent
 reconnect and checks the connection again before playing the first alert. If the
 phone remains unreachable, another alert plays about 10 seconds into recovery,
 which ends after 35 seconds. The phone is checked again before installation
-and ART compilation. A transport interruption can retry the affected operation
-once; package-manager errors fail immediately. A timeout during the initial
-check cancels the active build client. No daemon-wide stop/kill is used.
+and ART compilation. An explicit ADB transport error retries the affected operation
+once, even if ADB has already reconnected. Package-manager errors fail immediately.
+A timeout during the initial check cancels the active build client. The helper
+leaves shared Gradle daemons running.
 
 ## Output and failures
 

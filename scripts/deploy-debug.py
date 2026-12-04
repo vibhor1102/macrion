@@ -265,13 +265,16 @@ def device_step(device, runner, label, arguments, timeout, success):
         output = log.read_text(errors="replace")
         if code == 0 and success(output):
             return output
-        transport_error = (any(fragment in output.lower() for fragment in (
+        message = output.lower()
+        transport_error = any(fragment in message for fragment in (
             "device offline", "device not found", "no devices/emulators found",
-            "connection reset", "connection closed", "closed", "broken pipe",
+            "connection reset", "connection closed", "broken pipe",
             "transport error", "failed to read", "failed to write",
-        )) or re.search(r"device .+ not found", output.lower())) and "failure [" not in output.lower()
-        if attempt == 0 and (transport_error or code == 124) and not device.online():
-            continue
+        )) or re.search(r"device .+ not found|: closed$", message, re.MULTILINE)
+        if attempt == 0 and "failure [" not in message:
+            # ADB may have already reconnected. Explicit transport errors still warrant one retry.
+            if transport_error or (code == 124 and not device.online()):
+                continue
         sys.stderr.write(output)
         raise Failure(f"{label} failed; full output: {log}", code or 1)
 
