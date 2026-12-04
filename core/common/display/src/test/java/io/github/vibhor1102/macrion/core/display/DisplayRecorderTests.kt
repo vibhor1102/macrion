@@ -513,6 +513,38 @@ class DisplayRecorderTests {
     }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+    fun callbacksFromAStoppedProjectionCannotAffectItsReplacement() = runBlocking {
+        displayRecorder.startProjection(
+            TEST_DATA_RESULT_CODE,
+            TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped,
+        )
+        displayRecorder.stopProjection()
+
+        val replacementSizes = mutableListOf<Point>()
+        displayRecorder.startProjection(
+            TEST_DATA_RESULT_CODE,
+            TEST_DATA_PROJECTION_DATA_INTENT,
+            mockStoppedListener::onStopped,
+            onContentResize = replacementSizes::add,
+        )
+        assertTrue(displayRecorder.startScreenRecord(TEST_DISPLAY_CONFIG))
+        val callbacks = ArgumentCaptor.forClass(MediaProjection.Callback::class.java)
+        verify(mockMediaProjection, times(2)).registerCallback(callbacks.capture(), anyNotNull())
+        val (retired, active) = callbacks.allValues
+
+        retired.onCapturedContentResize(600, 500)
+        retired.onCapturedContentVisibilityChanged(false)
+        retired.onStop()
+        active.onCapturedContentResize(800, 600)
+
+        verify(mockStoppedListener, never()).onStopped()
+        assertEquals(listOf(Point(800, 600)), replacementSizes)
+        assertTrue(displayRecorder.isCaptureGeometryReady())
+    }
+
+    @Test
     fun onStoppedCallback() = runBlocking {
         displayRecorder.startProjection(TEST_DATA_RESULT_CODE, TEST_DATA_PROJECTION_DATA_INTENT,
             mockStoppedListener::onStopped)

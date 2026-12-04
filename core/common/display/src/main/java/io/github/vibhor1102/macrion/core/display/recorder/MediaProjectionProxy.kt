@@ -34,19 +34,15 @@ import javax.inject.Inject
 
 internal class MediaProjectionProxy @Inject constructor() {
 
-    /**
-     * The object granting applications the ability to capture screen contents by creating a [VirtualDisplay].
-     * Can only be not null if the user have granted the permission displayed by
-     * [MediaProjectionManager.createScreenCaptureIntent].
-     */
-    private var projection: MediaProjection? = null
-    /** Listener to notify upon projection ends. */
-    private var onStopListener: (() -> Unit)? = null
-    @Volatile private var projectionCallback: MediaProjection.Callback? = null
+    private data class ActiveProjection(
+        val projection: MediaProjection,
+        val callback: MediaProjection.Callback,
+    )
 
+    // The recorder serializes start and stop. The callback also reads this on Android's main thread.
+    @Volatile private var activeProjection: ActiveProjection? = null
 
-    fun isMediaProjectionStarted(): Boolean =
-        projection != null
+    fun isMediaProjectionStarted(): Boolean = activeProjection != null
 
     suspend fun startMediaProjection(
         context: Context,
@@ -58,51 +54,43 @@ internal class MediaProjectionProxy @Inject constructor() {
     ): Boolean {
         Log.i(TAG, "Get MediaProjection")
 
-        onStopListener = stopListener
+        val projection = getMediaProjectionWithRetryDelay(context.getAndroidMediaProjectionManager(), resultCode, data)
+            ?: return false
 
-        projection = getMediaProjectionWithRetryDelay(context.getAndroidMediaProjectionManager(), resultCode, data)
-        projection?.let { activeProjection ->
-            val callback = object : MediaProjection.Callback() {
-                override fun onStop() {
-                    if (projectionCallback !== this) return
-                    Log.i(TAG, "Projection stopped")
-                    stopListener()
-                }
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (activeProjection?.callback !== this) return
+                Log.i(TAG, "Projection stopped")
+                stopListener()
+            }
 
-                override fun onCapturedContentResize(width: Int, height: Int) {
-                    if (projectionCallback === this && width > 0 && height > 0) {
-                        onContentResize(Point(width, height))
-                    }
-                }
-
-                override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
-                    if (projectionCallback === this) onContentVisibilityChanged(isVisible)
+            override fun onCapturedContentResize(width: Int, height: Int) {
+                if (activeProjection?.callback === this && width > 0 && height > 0) {
+                    onContentResize(Point(width, height))
                 }
             }
-            projectionCallback = callback
-            activeProjection.registerCallback(callback, Handler(Looper.getMainLooper()))
-        }
 
-        if (projection == null) {
-            onStopListener = null
-            return false
+            override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                if (activeProjection?.callback === this) onContentVisibilityChanged(isVisible)
+            }
         }
-
+        activeProjection = ActiveProjection(projection, callback)
+        projection.registerCallback(callback, Handler(Looper.getMainLooper()))
         return true
     }
 
     fun createVirtualDisplay(displaySize: Point, densityDpi: Int, surface: Surface): VirtualDisplay? {
-        val mediaProjection = projection ?: run {
+        val active = activeProjection ?: run {
             Log.e(TAG, "Can't create virtual display, MediaProjection is null")
             return null
         }
 
         return try {
-            mediaProjection.createVirtualDisplay(VIRTUAL_DISPLAY_NAME, displaySize.x, displaySize.y, densityDpi,
+            active.projection.createVirtualDisplay(VIRTUAL_DISPLAY_NAME, displaySize.x, displaySize.y, densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null)
         } catch (sEx: SecurityException) {
             Log.e(TAG, "Can't create VirtualDisplay, screencast permission is no longer valid", sEx)
-            onStopListener?.invoke()
+            active.callback.onStop()
             null
         }
     }
@@ -110,17 +98,12 @@ internal class MediaProjectionProxy @Inject constructor() {
     fun stopMediaProjection() {
         Log.i(TAG, "Stop MediaProjection")
 
-        val callback = projectionCallback
-        val activeProjection = projection
-        projectionCallback = null
-        projection = null
-        onStopListener = null
-        activeProjection?.apply {
-            try {
-                callback?.let(::unregisterCallback)
-            } finally {
-                stop()
-            }
+        val active = activeProjection ?: return
+        activeProjection = null
+        try {
+            active.projection.unregisterCallback(active.callback)
+        } finally {
+            active.projection.stop()
         }
     }
 
@@ -145,8 +128,6 @@ internal class MediaProjectionProxy @Inject constructor() {
         }
         return null
     }
-
-
 }
 
 private fun Context.getAndroidMediaProjectionManager(): MediaProjectionManager =
