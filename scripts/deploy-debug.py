@@ -266,15 +266,23 @@ def device_step(device, runner, label, arguments, timeout, success):
         if code == 0 and success(output):
             return output
         message = output.lower()
+        package_failure = re.search(r"failure\s*\[|install_failed_", message)
         transport_error = any(fragment in message for fragment in (
             "device offline", "device not found", "no devices/emulators found",
             "connection reset", "connection closed", "broken pipe",
             "transport error", "failed to read", "failed to write",
         )) or re.search(r"device .+ not found|: closed$", message, re.MULTILINE)
-        if attempt == 0 and "failure [" not in message:
-            # ADB may have already reconnected. Explicit transport errors still warrant one retry.
-            if transport_error or (code == 124 and not device.online()):
-                continue
+        empty_reply = code == 255 and not output.strip()
+        bare_install_failure = False
+        if code and arguments and arguments[0] == "install":
+            failure_line = f"adb: failed to install {arguments[-1]}:"
+            bare_install_failure = output.strip() in (
+                failure_line, f"Performing Streamed Install\n{failure_line}",
+            )
+        if attempt == 0 and not package_failure and (
+            transport_error or empty_reply or bare_install_failure or (code == 124 and not device.online())
+        ):
+            continue
         sys.stderr.write(output)
         raise Failure(f"{label} failed; full output: {log}", code or 1)
 
