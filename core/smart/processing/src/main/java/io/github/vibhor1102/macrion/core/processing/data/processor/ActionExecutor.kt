@@ -156,6 +156,8 @@ internal class ActionExecutor(
                     is PlaySound -> executePlaySound(action)
                     is SplitAction -> if (!gestures.executeSplitAction(event, action, results)) return false
                     is CaptureScreenshot -> {
+                        // Capture cannot resize until the current event releases its frame.
+                        if (canDispatchGesture?.invoke() == false) return false
                         val allowed = executeCaptureScreenshot(action)
                         if (!allowed) {
                             onScreenshotRateLimitExceeded?.invoke()

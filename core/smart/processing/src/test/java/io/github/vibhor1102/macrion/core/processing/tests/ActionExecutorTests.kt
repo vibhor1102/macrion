@@ -463,6 +463,30 @@ class ActionExecutorTests {
     }
 
     @Test
+    fun screenshotAfterRecentsRotationInterruptsWithoutUsingCaptureQuota() = runTest {
+        var frameIsCurrent = true
+        var completedActionCount = 0
+        val executor = ActionExecutor(
+            mockAndroidExecutor, mockProcessingState, randomize = false,
+            canDispatchGesture = { frameIsCurrent },
+        )
+        val recents = SystemAction(Identifier(databaseId = 1), TEST_EVENT_ID, TEST_NAME, 0, SystemAction.Type.RECENT_APPS)
+        val screenshot = CaptureScreenshot(
+            Identifier(databaseId = 3), TEST_EVENT_ID, TEST_NAME, 2, null, null,
+        )
+        doAnswer { frameIsCurrent = false }.whenever(mockAndroidExecutor)
+            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+
+        val completed = executor.executeActions(getNewDefaultEvent(actions = listOf(
+            recents, getNewDefaultPause(2), screenshot,
+        ))) { completedActionCount++ }
+
+        assertFalse(completed)
+        assertEquals(2, completedActionCount)
+        verify(mockAndroidExecutor, never()).captureScreenshot(anyOrNull(), anyOrNull())
+    }
+
+    @Test
     fun rotationGuardsCounterCoordinatesInClicksSwipesAndSplitActions() = runTest {
         var frameIsCurrent = true
         val executor = ActionExecutor(
