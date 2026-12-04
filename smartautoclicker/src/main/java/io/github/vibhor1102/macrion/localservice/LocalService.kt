@@ -40,7 +40,6 @@ import io.github.vibhor1102.macrion.core.processing.domain.model.ScenarioSwitchR
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.isRequestingNotificationPermission
-import io.github.vibhor1102.macrion.feature.smart.config.ui.common.starters.requestScreenCapture
 import io.github.vibhor1102.macrion.feature.smart.config.ui.mainmenu.MainMenu
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.DumbMainMenu
 import io.github.vibhor1102.macrion.feature.notifications.ServiceNotificationController
@@ -67,7 +66,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionPhase
 
 class LocalService(
     private val context: Context,
@@ -91,21 +89,24 @@ class LocalService(
     private val serviceScope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     /** Coroutine job for the delayed start of engine & ui. */
     private var startJob: Job? = null
-    /** Smart playback requested through the service, including while capture is being set up. */
-    private var smartPlaybackStartJob: Job? = null
-    /** Prevents repeated notification taps from opening multiple switcher pickers during pause settling. */
-    private var scenarioSwitcherOpeningJob: Job? = null
-    /** Serializes a scenario switch against starting detection for the same Smart service session. */
-    private val smartScenarioTransitionMutex = Mutex()
     /** Changes for every service start so stale picker work cannot affect a later session. */
     private var nextServiceSessionId: Long = 0L
+
+    private val smartPlayback = SmartPlaybackCoordinator(
+        context = context,
+        scope = serviceScope,
+        processing = smartProcessingRepository,
+        debugging = debuggingRepository,
+        overlays = overlayManager,
+        activeSessionId = ::activeSmartSessionId,
+    )
 
     private val smartScenarioSwitcher: SmartScenarioSwitcher by lazy {
         SmartScenarioSwitcher(
             smartProcessingRepository = smartProcessingRepository,
             smartRepository = smartRepository,
-            activeSmartSessionId = { state.takeIf { it.isStarted && it.isSmartLoaded }?.sessionId },
-            scenarioTransitionMutex = smartScenarioTransitionMutex,
+            activeSmartSessionId = ::activeSmartSessionId,
+            scenarioTransitionMutex = smartPlayback.transitionMutex,
             onScenarioChanged = ::synchronizeScenarioChanged,
         )
     }
@@ -124,7 +125,10 @@ class LocalService(
                 override fun onShow() = showMenu()
                 override fun onHide() = hideMenu()
                 override fun onStop() = stopScenario()
-                override fun onSwitch() = openScenarioSwitcherAfterPause()
+                override fun onSwitch() = smartPlayback.openSwitcherAfterPause(
+                    awaitStartup = { startJob?.join() },
+                    openSwitcher = ::openScenarioSwitcher,
+                )
                 override fun onDismiss() = onNotificationDismissed()
             }
         )
@@ -135,6 +139,9 @@ class LocalService(
     /** True if the overlay is started, false if not. */
     internal val isStarted: Boolean
         get() = state.isStarted
+
+    private fun activeSmartSessionId(): Long? =
+        state.takeIf { it.isSmartLoaded }?.sessionId
 
     override fun isSmartScreenRecordActive(): Boolean =
         state.isStarted && state.isSmartLoaded && smartProcessingRepository.isScreenRecordActive()
@@ -250,7 +257,7 @@ class LocalService(
             data = data,
         )
 
-        if (autoStart) startSmartScenario(onlyIfRootVisible = true, requestCaptureIfInactive = false)
+        if (autoStart) smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.AFTER_CAPTURE_GRANT)
     }
 
     private fun startScenarioSession(
@@ -382,8 +389,8 @@ class LocalService(
                 if (state.sessionId != sessionId || !isSmartScreenRecordActive()) return@withLock false
                 if (smartProcessingRepository.scenarioId.value == scenario.id) return@withLock true
 
-                cancelSmartPlaybackStart()
-                val outcome = smartScenarioSwitcher.switchTo(scenario, pauseDetection = ::pauseForScenarioSwitch)
+                smartPlayback.cancelPendingStart()
+                val outcome = smartScenarioSwitcher.switchTo(scenario, pauseDetection = smartPlayback::pauseForScenarioSwitch)
                 val handled = outcome == ScenarioSwitchResult.Success || outcome == ScenarioSwitchResult.CurrentScenario
                 if (handled && state.sessionId == sessionId && overlayManager.isStackHidden.value) {
                     overlayManager.restoreVisibility()
@@ -407,13 +414,11 @@ class LocalService(
         try {
             val closedScenario = state.loadedScenario
             state = state.copy(loadedScenario = null)
-            scenarioSwitcherOpeningJob?.cancel()
-            scenarioSwitcherOpeningJob = null
+            smartPlayback.cancelPendingRequests()
             cleanupStep("publish stopped scenario state", onScenarioStateChanged)
 
             startJob?.cancelAndJoin()
             startJob = null
-            cancelSmartPlaybackStart()
 
             releaseScenarioEnginesAndOverlay()
             if (closedScenario is LoadedScenario.Smart) notifySmartScenarioClosed(closedScenario.scenarioId)
@@ -450,9 +455,7 @@ class LocalService(
         state = LocalServiceState(sessionId = ++nextServiceSessionId)
         startJob?.cancel()
         startJob = null
-        cancelSmartPlaybackStart()
-        scenarioSwitcherOpeningJob?.cancel()
-        scenarioSwitcherOpeningJob = null
+        smartPlayback.cancelPendingRequests()
 
         try {
             releaseScenarioEnginesAndOverlay()
@@ -490,7 +493,7 @@ class LocalService(
         serviceScope.launch {
             if (state.sessionId != sessionId || !state.isStarted) return@launch
             if (state.isSmartLoaded && !smartProcessingRepository.isDetectionActive()) {
-                startSmartScenario()
+                smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.NOTIFICATION)
             } else if (!state.isSmartLoaded && !dumbEngine.isRunning.value) {
                 dumbEngine.startDumbScenario()
             }
@@ -515,7 +518,7 @@ class LocalService(
             ) return@launch
 
             if (state.isSmartLoaded) {
-                startSmartScenario(onlyIfRootVisible = true)
+                smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.VISIBLE_ROOT)
             } else {
                 dumbEngine.startDumbScenario()
             }
@@ -526,54 +529,10 @@ class LocalService(
         val sessionId = state.sessionId
         serviceScope.launch {
             if (state.sessionId != sessionId) return@launch
-            cancelSmartPlaybackStart()
+            smartPlayback.cancelPendingStart()
             when {
                 dumbEngine.isRunning.value -> dumbEngine.stopDumbScenario()
                 smartProcessingRepository.isDetectionActive() -> smartProcessingRepository.stopDetection()
-            }
-        }
-    }
-
-    private fun cancelSmartPlaybackStart() {
-        smartPlaybackStartJob?.cancel()
-        smartPlaybackStartJob = null
-    }
-
-    private fun startSmartScenario(
-        onlyIfRootVisible: Boolean = false,
-        requestCaptureIfInactive: Boolean = true,
-    ) {
-        if (smartPlaybackStartJob?.isActive == true) return
-        val sessionId = state.sessionId
-        CrashDiagnostics.record(CrashDiagnostics.Event.SCENARIO_START_REQUESTED)
-        smartPlaybackStartJob = serviceScope.launch {
-            // Ignore Play while a switch owns this transition. Starting afterward could silently start detection on a
-            // scenario different from the one the user saw when they pressed Play.
-            if (!smartScenarioTransitionMutex.tryLock()) return@launch
-            try {
-                val phase = smartProcessingRepository.detectionPhase.first {
-                    it != DetectionPhase.PROJECTION_TRANSITION && it != DetectionPhase.STOPPING
-                }
-                if (!state.isSmartLoaded || state.sessionId != sessionId ||
-                    smartProcessingRepository.isDetectionActive()
-                ) return@launch
-                if (onlyIfRootVisible &&
-                    (overlayManager.isOverlayStackHidden() || overlayManager.hasOverlayAboveRoot())
-                ) return@launch
-
-                if (phase == DetectionPhase.INACTIVE && requestCaptureIfInactive) {
-                    if (overlayManager.isOverlayStackHidden()) overlayManager.restoreVisibility()
-                    overlayManager.requestScreenCapture(context)
-                }
-                if (phase != DetectionPhase.RECORDING) return@launch
-
-                smartProcessingRepository.startDetection(
-                    context = context,
-                    liveDebugging = debuggingRepository.isDebugViewEnabled(),
-                    generateReport = debuggingRepository.isDebugReportEnabled(),
-                )
-            } finally {
-                smartScenarioTransitionMutex.unlock()
             }
         }
     }
@@ -613,42 +572,6 @@ class LocalService(
         overlayManager.restoreVisibility()
     }
 
-    private fun openScenarioSwitcherAfterPause() {
-        if (scenarioSwitcherOpeningJob?.isActive == true) return
-
-        val sessionId = state.sessionId
-        scenarioSwitcherOpeningJob = serviceScope.launch {
-            startJob?.join()
-            if (state.sessionId != sessionId || !state.isSmartLoaded || overlayManager.isRequestingNotificationPermission()) {
-                return@launch
-            }
-
-            cancelSmartPlaybackStart()
-            if (!pauseForScenarioSwitch()) return@launch
-            if (state.sessionId != sessionId || !state.isSmartLoaded ||
-                smartProcessingRepository.scenarioId.value == null
-            ) return@launch
-
-            openScenarioSwitcher()
-        }.also { openingJob ->
-            openingJob.invokeOnCompletion {
-                if (scenarioSwitcherOpeningJob === openingJob) {
-                    scenarioSwitcherOpeningJob = null
-                }
-            }
-        }
-    }
-
-    private suspend fun pauseForScenarioSwitch(): Boolean {
-        if (smartProcessingRepository.isDetectionActive()) smartProcessingRepository.stopDetection()
-        val settledPhase = withTimeoutOrNull(SCENARIO_SWITCHER_PAUSE_TIMEOUT_MS) {
-            smartProcessingRepository.detectionPhase.first { phase ->
-                phase == DetectionPhase.RECORDING || phase == DetectionPhase.INACTIVE || phase == DetectionPhase.ERROR
-            }
-        }
-        return settledPhase == DetectionPhase.RECORDING
-    }
-
     private fun openScenarioSwitcher() {
         if (!state.isStarted || !state.isSmartLoaded) return
         if (smartProcessingRepository.scenarioId.value == null) return
@@ -680,7 +603,6 @@ class LocalService(
     }
 }
 
-private const val SCENARIO_SWITCHER_PAUSE_TIMEOUT_MS = 5_000L
 private const val SCENARIO_STOP_TIMEOUT_MS = 5_000L
 private const val TAG = "LocalService"
 
