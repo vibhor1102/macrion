@@ -52,15 +52,21 @@ class BackupViewModel @Inject constructor(
     private val displayConfigManager: DisplayConfigManager,
 ) : ViewModel() {
 
-    private class RequestSession(val request: BackupRequest)
+    private class RequestSession(val request: BackupRequest) {
+        var klickrCompatibleExport = false
+        var reviewedExport: PreparedBackupExport? = null
+        var reviewedImport: BackupImportPlan? = null
+        var operation: Job? = null
+
+        val isBusy: Boolean get() = operation?.isActive == true
+
+        fun takeReviewedExport(): PreparedBackupExport? = reviewedExport.also { reviewedExport = null }
+        fun takeReviewedImport(): BackupImportPlan? = reviewedImport.also { reviewedImport = null }
+    }
 
     private var requestSession: RequestSession? = null
     val activeRequest: BackupRequest?
         get() = requestSession?.request
-    private var klickrCompatibleExport: Boolean = false
-    private var preparedKlickrExport: PreparedBackupExport? = null
-    private var preparedImport: BackupImportPlan? = null
-    private var backupJob: Job? = null
     private var documentSelection: RequestSession? = null
 
     /** The state of the backup. Null if not started yet. */
@@ -70,58 +76,52 @@ class BackupViewModel @Inject constructor(
 
     fun openRequest(context: Context, request: BackupRequest) {
         if (activeRequest != null) return
-        requestSession = RequestSession(request)
-        _backupState.value = BackupDialogPresentation.initial(
-            context, isImport = request == BackupRequest.Import, klickrCompatibleExport = klickrCompatibleExport,
-        )
+        val session = RequestSession(request)
+        requestSession = session
+        publish(session, BackupDialogPresentation.initial(
+            context, isImport = request == BackupRequest.Import, klickrCompatibleExport = false,
+        ))
     }
 
     fun reset() {
-        val operation = backupJob
-        val importPlan = preparedImport
-        val exportPlan = preparedKlickrExport
-        backupJob = null
+        val session = requestSession
         requestSession = null
-        preparedImport = null
-        preparedKlickrExport = null
-        klickrCompatibleExport = false
-
-        operation?.cancel()
-        importPlan?.let(repository::releasePreparedImport)
-        exportPlan?.let(repository::releasePreparedExport)
+        session?.operation?.cancel()
+        session?.takeReviewedImport()?.let(repository::releasePreparedImport)
+        session?.takeReviewedExport()?.let(repository::releasePreparedExport)
         if (requestSession == null) _backupState.value = null
     }
 
     fun setKlickrCompatibleExport(context: Context, enabled: Boolean) {
-        if (activeRequest !is BackupRequest.Export || documentSelection != null || backupJob?.isActive == true) return
-        klickrCompatibleExport = enabled
-        discardReviewedExport()
-        _backupState.value = BackupDialogPresentation.initial(
+        val session = requestSession ?: return
+        if (session.request !is BackupRequest.Export || documentSelection != null || session.isBusy) return
+        session.klickrCompatibleExport = enabled
+        session.takeReviewedExport()?.let(repository::releasePreparedExport)
+        publish(session, BackupDialogPresentation.initial(
             context, isImport = false, klickrCompatibleExport = enabled,
-        )
+        ))
     }
 
     fun prepareKlickrCompatibleExport(context: Context) {
-        val request = activeRequest as? BackupRequest.Export ?: return
-        if (!klickrCompatibleExport) return
-
-        if (documentSelection != null || backupJob?.isActive == true) return
-        discardReviewedExport()
-        launchBackup {
+        val session = requestSession ?: return
+        val request = session.request as? BackupRequest.Export ?: return
+        if (!session.klickrCompatibleExport || documentSelection != null || session.isBusy) return
+        session.takeReviewedExport()?.let(repository::releasePreparedExport)
+        launchBackup(session) {
             try {
-                _backupState.value = BackupDialogPresentation.compatibilityAnalysis(context)
+                publish(session, BackupDialogPresentation.compatibilityAnalysis(context))
                 currentCoroutineContext().ensureActive()
                 val plan = repository.prepareScenarioBackup(
                     request.dumbScenarioIds, request.smartScenarioIds, klickrCompatible = true,
                 ).releaseIfCancelled(repository::releasePreparedExport)
-                preparedKlickrExport = plan
-                _backupState.value = BackupDialogPresentation.compatibilityReview(context, plan.value)
+                session.reviewedExport = plan
+                publish(session, BackupDialogPresentation.compatibilityReview(context, plan.value))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
-                discardReviewedExport()
-                reportBackupError(context, isImport = false, error)
+                session.takeReviewedExport()?.let(repository::releasePreparedExport)
+                reportBackupError(session, context, isImport = false, error)
             }
         }
     }
@@ -130,8 +130,8 @@ class BackupViewModel @Inject constructor(
     internal fun beginDocumentSelection(): Intent? {
         val session = requestSession ?: return null
         val request = session.request
-        if (documentSelection != null || backupJob?.isActive == true) return null
-        if (request is BackupRequest.Export && klickrCompatibleExport && preparedKlickrExport == null) return null
+        if (documentSelection != null || session.isBusy) return null
+        if (request is BackupRequest.Export && session.klickrCompatibleExport && session.reviewedExport == null) return null
 
         documentSelection = session
         return Intent(
@@ -142,7 +142,7 @@ class BackupViewModel @Inject constructor(
             if (request is BackupRequest.Export) {
                 putExtra(
                     Intent.EXTRA_TITLE,
-                    if (klickrCompatibleExport) "Klickr-Compatible-Backup.zip" else "Macrion-Backup.macrion.zip",
+                    if (session.klickrCompatibleExport) "Klickr-Compatible-Backup.zip" else "Macrion-Backup.macrion.zip",
                 )
             }
         }
@@ -156,91 +156,99 @@ class BackupViewModel @Inject constructor(
 
     /** Start the backup associated with the open dialog using the selected document. */
     internal fun startBackup(context: Context, uri: Uri) {
-        val request = activeRequest ?: return
-        if (backupJob?.isActive == true) return
-        val isImport = request == BackupRequest.Import
-        discardReviewedImport()
-        launchBackup {
+        val session = requestSession ?: return
+        if (session.isBusy) return
+        session.takeReviewedImport()?.let(repository::releasePreparedImport)
+        launchBackup(session) {
             try {
-                if (isImport) {
-                    _backupState.value = BackupDialogPresentation.importAnalysis(context)
-                    currentCoroutineContext().ensureActive()
-                    val plan = repository.prepareScenarioImport(uri).releaseIfCancelled {
-                        repository.releasePreparedImport(it)
-                    }
-                    if (plan.requiresReview) {
-                        preparedImport = plan
-                        _backupState.value = BackupDialogPresentation.importReview(context, plan, partial = false)
-                    } else {
-                        restorePreparedImport(context, plan, allowPartial = false)
-                    }
-                } else if (request is BackupRequest.Export) {
-                    val prepared = preparedKlickrExport
-                    check(!klickrCompatibleExport || prepared != null) { "Klick'r export requires a reviewed plan" }
-                    preparedKlickrExport = null
-                    try {
-                        val screenSize = displayConfigManager.readCurrentDisplaySize()
-                        val backupFlow = if (prepared != null) {
-                            repository.createPreparedScenarioBackup(uri, prepared, screenSize)
-                        } else {
-                            repository.createNativeScenarioBackup(
-                                uri, request.dumbScenarioIds, request.smartScenarioIds, screenSize,
-                            )
-                        }
-                        backupFlow.collect { backup ->
-                            _backupState.value = BackupDialogPresentation.progress(
-                                context, backup, isImport = false, klickrCompatibleExport = prepared != null,
-                            )
-                        }
-                    } finally {
-                        prepared?.let(repository::releasePreparedExport)
-                    }
+                when (val request = session.request) {
+                    BackupRequest.Import -> analyzeImport(session, context, uri)
+                    is BackupRequest.Export -> export(session, request, context, uri)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                reportBackupError(context, isImport, error)
+                reportBackupError(session, context, session.request == BackupRequest.Import, error)
             }
+        }
+    }
+
+    private suspend fun analyzeImport(session: RequestSession, context: Context, uri: Uri) {
+        publish(session, BackupDialogPresentation.importAnalysis(context))
+        currentCoroutineContext().ensureActive()
+        val plan = repository.prepareScenarioImport(uri).releaseIfCancelled { repository.releasePreparedImport(it) }
+        if (plan.requiresReview) {
+            session.reviewedImport = plan
+            publish(session, BackupDialogPresentation.importReview(context, plan, partial = false))
+        } else {
+            restorePreparedImport(session, context, plan, allowPartial = false)
+        }
+    }
+
+    private suspend fun export(session: RequestSession, request: BackupRequest.Export, context: Context, uri: Uri) {
+        val prepared = session.takeReviewedExport()
+        try {
+            check(!session.klickrCompatibleExport || prepared != null) { "Klick'r export requires a reviewed plan" }
+            val screenSize = displayConfigManager.readCurrentDisplaySize()
+            val backupFlow = if (prepared != null) {
+                repository.createPreparedScenarioBackup(uri, prepared, screenSize)
+            } else {
+                repository.createNativeScenarioBackup(uri, request.dumbScenarioIds, request.smartScenarioIds, screenSize)
+            }
+            backupFlow.collect { backup ->
+                publish(session, BackupDialogPresentation.progress(
+                    context, backup, isImport = false, klickrCompatibleExport = prepared != null,
+                ))
+            }
+        } finally {
+            prepared?.let(repository::releasePreparedExport)
         }
     }
 
     fun reviewPartialImport(context: Context) {
-        val plan = preparedImport ?: return
+        val session = requestSession ?: return
+        val plan = session.reviewedImport ?: return
         if (_backupState.value?.confirmation != BackupConfirmation.REVIEW_PARTIAL_IMPORT || plan.recoverableCount == 0) return
-        _backupState.value = BackupDialogPresentation.importReview(context, plan, partial = true)
+        publish(session, BackupDialogPresentation.importReview(context, plan, partial = true))
     }
 
     fun confirmPartialImport(context: Context) {
-        val plan = preparedImport ?: return
-        if (_backupState.value?.confirmation != BackupConfirmation.RESTORE_PARTIAL_IMPORT || backupJob?.isActive == true) return
-        launchBackup {
-            preparedImport = null
-            restorePreparedImport(context, plan, allowPartial = true)
+        val session = requestSession ?: return
+        if (_backupState.value?.confirmation != BackupConfirmation.RESTORE_PARTIAL_IMPORT || session.isBusy) return
+        launchBackup(session) {
+            val plan = session.takeReviewedImport() ?: return@launchBackup
+            restorePreparedImport(session, context, plan, allowPartial = true)
         }
     }
 
-    private suspend fun restorePreparedImport(context: Context, plan: BackupImportPlan, allowPartial: Boolean) {
+    private suspend fun restorePreparedImport(
+        session: RequestSession,
+        context: Context,
+        plan: BackupImportPlan,
+        allowPartial: Boolean,
+    ) {
         try {
-            if (allowPartial) _backupState.value = BackupDialogPresentation.loading(context, Backup.Loading(), true)
+            if (allowPartial) publish(session, BackupDialogPresentation.loading(context, Backup.Loading(), true))
             currentCoroutineContext().ensureActive()
             repository.restorePreparedScenarioBackup(plan, displayConfigManager.readCurrentDisplaySize(), allowPartial).collect { backup ->
-                _backupState.value = BackupDialogPresentation.progress(
+                publish(session, BackupDialogPresentation.progress(
                     context, backup, isImport = true, partialPlan = plan.takeIf { allowPartial },
-                )
+                ))
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            reportBackupError(context, isImport = true, error)
+            reportBackupError(session, context, isImport = true, error)
         } finally {
             repository.releasePreparedImport(plan)
         }
     }
 
-    private fun launchBackup(operation: suspend () -> Unit) {
+    private fun launchBackup(session: RequestSession, operation: suspend () -> Unit) {
+        if (requestSession !== session || session.isBusy) return
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) { operation() }
         // State observers can close or replace the request as soon as progress is published.
-        backupJob = job
+        session.operation = job
         job.start()
     }
 
@@ -254,20 +262,14 @@ class BackupViewModel @Inject constructor(
         }
     }
 
-    private suspend fun reportBackupError(context: Context, isImport: Boolean, error: Exception) {
+    private suspend fun reportBackupError(session: RequestSession, context: Context, isImport: Boolean, error: Exception) {
         currentCoroutineContext().ensureActive()
         Log.e(TAG, "Backup operation failed", error)
-        _backupState.value = BackupDialogPresentation.error(context, isImport, error is MalformedBackupArchiveException)
+        publish(session, BackupDialogPresentation.error(context, isImport, error is MalformedBackupArchiveException))
     }
 
-    private fun discardReviewedImport() {
-        preparedImport?.let(repository::releasePreparedImport)
-        preparedImport = null
-    }
-
-    private fun discardReviewedExport() {
-        preparedKlickrExport?.let(repository::releasePreparedExport)
-        preparedKlickrExport = null
+    private fun publish(session: RequestSession, state: BackupDialogUiState) {
+        if (requestSession === session) _backupState.value = state
     }
 
     override fun onCleared() {

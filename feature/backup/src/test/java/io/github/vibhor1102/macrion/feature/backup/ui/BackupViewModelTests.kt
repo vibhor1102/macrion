@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.feature.backup.R
+import io.github.vibhor1102.macrion.feature.backup.domain.Backup
 import io.github.vibhor1102.macrion.feature.backup.domain.BackupRepository
 import io.github.vibhor1102.macrion.feature.backup.data.KlickrCompatibilityProjector
 import io.mockk.coEvery
@@ -19,6 +20,8 @@ import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -190,6 +193,41 @@ class BackupViewModelTests {
             assertEquals(context.getString(R.string.message_backup_create_error), state.textStatusText)
             assertTrue(state.cancelEnabled)
             assertNull(state.confirmation)
+        } finally {
+            model.reset()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun delayedExportProgressCannotReplaceTheNextRequestsState() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = mockk<BackupRepository>()
+        val display = mockk<DisplayConfigManager>()
+        every { display.readCurrentDisplaySize() } returns Point(1080, 1920)
+        every { repository.createNativeScenarioBackup(any(), any(), any(), any()) } returns object : Flow<Backup> {
+            override suspend fun collect(collector: FlowCollector<Backup>) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    collector.emit(Backup.Completed(successCount = 1, failureCount = 0, compatWarning = false))
+                }
+            }
+        }
+        val model = BackupViewModel(repository, display)
+        try {
+            model.openRequest(context, BackupRequest.Export(emptyList(), emptyList()))
+            model.startBackup(context, Uri.parse("content://backup/export"))
+            runCurrent()
+
+            model.reset()
+            model.openRequest(context, BackupRequest.Import)
+            val importState = model.backupState.value
+            runCurrent()
+
+            assertEquals(BackupRequest.Import, model.activeRequest)
+            assertEquals(importState, model.backupState.value)
         } finally {
             model.reset()
             Dispatchers.resetMain()

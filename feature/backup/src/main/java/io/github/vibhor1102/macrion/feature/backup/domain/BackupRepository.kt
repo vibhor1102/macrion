@@ -26,6 +26,8 @@ import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveRestorer
 import io.github.vibhor1102.macrion.feature.backup.data.BackupArchiveWriter
 
 import io.github.vibhor1102.macrion.core.database.ClickDatabase
+import io.github.vibhor1102.macrion.core.base.di.Dispatcher
+import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.domain.ConditionImageWrites
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.core.dumb.data.database.DumbDatabase
@@ -37,20 +39,14 @@ import io.github.vibhor1102.macrion.feature.backup.data.BackupRestoreCallbacks
 import io.github.vibhor1102.macrion.feature.backup.data.BackupRestoreError
 import io.github.vibhor1102.macrion.feature.backup.data.KlickrCompatibilityProjector
 import io.github.vibhor1102.macrion.feature.backup.data.base.BackupArchiveFormat
-import io.github.vibhor1102.macrion.feature.backup.data.clearAbandonedBackupCache
 import io.github.vibhor1102.macrion.feature.backup.data.smart.exportedConditionImagePaths
 import dagger.hilt.android.qualifiers.ApplicationContext
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -65,6 +61,7 @@ class BackupRepository @Inject constructor(
     private val smartDatabase: ClickDatabase,
     private val smartRepository: IRepository,
     private val conditionImageWrites: ConditionImageWrites,
+    @Dispatcher(IO) private val ioDispatcher: CoroutineDispatcher,
 ) {
 
     private val archiveRestorer: BackupArchiveRestorer = BackupArchiveRestorer(
@@ -75,21 +72,14 @@ class BackupRepository @Inject constructor(
 
     private val archiveWriter = BackupArchiveWriter(context.filesDir, context.cacheDir, context.contentResolver)
     private val importPreparer = BackupImportPreparer(context.cacheDir, context.contentResolver)
-    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    // One cleanup per process, before any operation can create a new cache file.
-    private val abandonedCacheCleanup = cleanupScope.async(start = CoroutineStart.LAZY) {
-        clearAbandonedBackupCache(context.cacheDir)
-    }
+    private val cleanup = BackupCleanup(context.cacheDir, ioDispatcher, smartRepository::discardUnreferencedConditionImages)
 
     internal suspend fun prepareScenarioImport(uri: Uri): BackupImportPlan {
-        abandonedCacheCleanup.await()
+        cleanup.awaitInitialCleanup()
         return importPreparer.prepare(uri)
     }
 
-    internal fun releasePreparedImport(plan: BackupImportPlan): Job = cleanupScope.launch {
-        plan.close()
-    }
+    internal fun releasePreparedImport(plan: BackupImportPlan): Job = cleanup.releaseImport(plan)
 
     /**
      * Create a backup of the provided scenario into the provided file.
@@ -128,7 +118,7 @@ class BackupRepository @Inject constructor(
         return conditionImageWrites.retainForRead(
             paths = { plan -> plan.smartScenarios.asSequence().flatMap { it.exportedConditionImagePaths() }.asIterable() },
         ) {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 val smartScenarios = smartScenarioIds.map { id ->
                     checkNotNull(smartDatabase.scenarioDao().getCompleteScenario(id)) {
                         "Selected Smart scenario $id is no longer available for export"
@@ -140,12 +130,7 @@ class BackupRepository @Inject constructor(
         }
     }
 
-    internal fun releasePreparedExport(plan: PreparedBackupExport) {
-        val candidates = plan.release()
-        if (candidates.isNotEmpty()) cleanupScope.launch {
-            smartRepository.discardUnreferencedConditionImages(candidates)
-        }
-    }
+    internal fun releasePreparedExport(plan: PreparedBackupExport) = cleanup.releaseExport(plan)
 
     internal fun createPreparedScenarioBackup(
         zipFileUri: Uri,
@@ -156,7 +141,7 @@ class BackupRepository @Inject constructor(
         require(
             plan.format != BackupArchiveFormat.KLICKR_COMPATIBLE || plan.profile != null
         ) { "A Klick'r-compatible export requires an explicit compatibility profile." }
-        abandonedCacheCleanup.await()
+        cleanup.awaitInitialCleanup()
         val written = archiveWriter.write(zipFileUri, plan, screenSize) { current, total ->
             send(Backup.Loading(current, total))
         }

@@ -35,6 +35,7 @@ import io.github.vibhor1102.macrion.feature.backup.data.base.MalformedBackupArch
 import io.github.vibhor1102.macrion.feature.backup.data.smart.ScenarioBackup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -50,6 +51,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
 import java.util.zip.ZipEntry
@@ -60,6 +62,23 @@ import kotlin.random.Random
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class BackupImportPreparationTests {
+    @Test
+    fun aProviderThatCannotOpenTheDocumentLeavesNoReviewAndReportsAStorageFailure() = runTest {
+        val resolver = mockk<ContentResolver>()
+        val cache = Files.createTempDirectory("backup-unavailable-document").toFile()
+        val uri = Uri.parse("content://backup.test/source")
+        every { resolver.openInputStream(uri) } returns null
+        try {
+            val failure = runCatching { BackupImportPreparer(cache, resolver).prepare(uri) }.exceptionOrNull()
+
+            assertTrue(failure is IOException)
+            assertFalse(failure is MalformedBackupArchiveException)
+            assertTrue(cache.listFiles().orEmpty().isEmpty())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
     @Test fun nativeRoundTripRestoresOneRawFileSharedByTwoConditions() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = Files.createTempDirectory("native-raw-image").toFile()
@@ -202,7 +221,7 @@ class BackupImportPreparationTests {
         coEvery { scenarioDao.getCompleteScenario(1) } returns mockk<CompleteScenario>()
         coEvery { scenarioDao.getCompleteScenario(2) } returns null
         val smartDatabase = mockk<ClickDatabase> { every { scenarioDao() } returns scenarioDao }
-        val repository = BackupRepository(context, mockk(), mockk(), smartDatabase, mockk(), ConditionImageWrites())
+        val repository = BackupRepository(context, mockk(), mockk(), smartDatabase, mockk(), ConditionImageWrites(), Dispatchers.IO)
         val destination = File.createTempFile("backup-selection", ".zip", context.cacheDir)
         try {
             destination.writeText("original contents")
@@ -449,7 +468,7 @@ class BackupImportPreparationTests {
         try {
             val source = directory.resolve("source.zip")
             zip(source, "dumb-42/42.json" to simple(1))
-            val repository = BackupRepository(context, mockk(), mockk(), mockk(), mockk(), ConditionImageWrites())
+            val repository = BackupRepository(context, mockk(), mockk(), mockk(), mockk(), ConditionImageWrites(), Dispatchers.IO)
             val plan = repository.prepareScenarioImport(Uri.fromFile(source))
             try {
                 assertTrue(plan.source.isFile)
@@ -480,7 +499,7 @@ class BackupImportPreparationTests {
             val source = directory.resolve("source.zip")
             zip(source, "dumb-42/42.json" to simple(1))
 
-            val repository = BackupRepository(context, mockk(), mockk(), mockk(), mockk(), ConditionImageWrites())
+            val repository = BackupRepository(context, mockk(), mockk(), mockk(), mockk(), ConditionImageWrites(), Dispatchers.IO)
             repository.prepareScenarioImport(Uri.fromFile(source)).use { first ->
                 assertFalse(abandonedReview.exists())
                 assertFalse(abandonedExport.exists())
@@ -558,7 +577,7 @@ class BackupImportPreparationTests {
         try {
             val source = directory.resolve("source.zip")
             zip(source, "dumb-42/42.json" to simple(1))
-            val repository = BackupRepository(context, database, dumbRepository, mockk(), mockk(), ConditionImageWrites())
+            val repository = BackupRepository(context, database, dumbRepository, mockk(), mockk(), ConditionImageWrites(), Dispatchers.IO)
             val plan = repository.prepareScenarioImport(Uri.fromFile(source))
             try {
                 val completed = repository.restorePreparedScenarioBackup(plan, Point(1080, 1920)).toList().filterIsInstance<Backup.Completed>().single()

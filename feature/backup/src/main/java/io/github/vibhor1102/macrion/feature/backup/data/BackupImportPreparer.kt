@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -27,9 +28,10 @@ internal class BackupImportPreparer(private val cacheDir: File, private val reso
         val directory = File(cacheDir, "$BACKUP_REVIEW_PREFIX${UUID.randomUUID()}")
         try {
             return withContext(Dispatchers.IO) {
-                check(directory.mkdirs())
+                if (!directory.mkdirs()) throw IOException("Could not create the backup review directory")
                 val snapshot = File(directory, "source.zip")
-                val input = resolver.openInputStream(uri) ?: throw MalformedBackupArchiveException()
+                val input = resolver.openInputStream(uri)
+                    ?: throw IOException("The backup provider did not open an input stream")
                 input.checkingCancellation(coroutineContext).use { source ->
                     snapshot.outputStream().use { source.copyTo(it) }
                 }
