@@ -49,9 +49,8 @@ abstract class ActionDao {
     @Query("SELECT * FROM $ACTION_TABLE ORDER BY name")
     abstract fun getAllActions(): Flow<List<CompleteActionEntity>>
 
-    /** @return the flow on the count of actions. */
-    @Query("SELECT COUNT(*) FROM $ACTION_TABLE")
-    abstract fun getActionsCount(): Flow<Int>
+    @Query("SELECT EXISTS(SELECT 1 FROM $ACTION_TABLE)")
+    abstract fun observeHasActions(): Flow<Boolean>
 
     /**
      * Get the action rows for an event, ordered by priority.

@@ -41,7 +41,7 @@ class IsScreenEventCopyAvailableUseCaseTest {
     private val editedScreenEventsStateFlow = MutableStateFlow(
         EditedListState<ScreenEvent>(value = null, itemValidity = emptyList(), hasChanged = false, canBeSaved = false)
     )
-    private val screenEventsCountFlow = MutableStateFlow(0)
+    private val savedItemsFlow = MutableStateFlow(false)
 
     private val mockEditionState: IEditionState = mockk()
     private val mockEditionRepository: EditionRepository = mockk {
@@ -55,7 +55,7 @@ class IsScreenEventCopyAvailableUseCaseTest {
     @Before
     fun setUp() {
         every { mockEditionState.editedScreenEventsState } returns editedScreenEventsStateFlow
-        every { mockSmartRepository.screenEventsCount } returns screenEventsCountFlow
+        every { mockSmartRepository.hasSavedScreenEvents } returns savedItemsFlow
         useCase = IsScreenEventCopyAvailableUseCase(
             dispatcherIo = UnconfinedTestDispatcher(),
             editionRepository = mockEditionRepository,
@@ -66,7 +66,7 @@ class IsScreenEventCopyAvailableUseCaseTest {
     @Test
     fun `no edited events and no db events returns false`() = runTest {
         mockEditedEvents(emptyList())
-        mockEventsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertFalse(useCase().first())
     }
@@ -74,7 +74,7 @@ class IsScreenEventCopyAvailableUseCaseTest {
     @Test
     fun `edited events exist returns true`() = runTest {
         mockEditedEvents(listOf(mockk(relaxed = true)))
-        mockEventsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertTrue(useCase().first())
     }
@@ -82,7 +82,7 @@ class IsScreenEventCopyAvailableUseCaseTest {
     @Test
     fun `database events exist returns true`() = runTest {
         mockEditedEvents(emptyList())
-        mockEventsCount(3)
+        mockSavedItemsAvailable(true)
 
         assertTrue(useCase().first())
     }
@@ -90,7 +90,7 @@ class IsScreenEventCopyAvailableUseCaseTest {
     @Test
     fun `both edited and database events exist returns true`() = runTest {
         mockEditedEvents(listOf(mockk(relaxed = true)))
-        mockEventsCount(2)
+        mockSavedItemsAvailable(true)
 
         assertTrue(useCase().first())
     }
@@ -98,7 +98,7 @@ class IsScreenEventCopyAvailableUseCaseTest {
     @Test
     fun `null edited events list returns false when db is empty`() = runTest {
         editedScreenEventsStateFlow.value = EditedListState(value = null, itemValidity = emptyList(), hasChanged = false, canBeSaved = false)
-        mockEventsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertFalse(useCase().first())
     }
@@ -114,8 +114,8 @@ class IsScreenEventCopyAvailableUseCaseTest {
         )
     }
 
-    private fun mockEventsCount(count: Int) {
-        screenEventsCountFlow.value = count
+    private fun mockSavedItemsAvailable(available: Boolean) {
+        savedItemsFlow.value = available
     }
 
     // endregion

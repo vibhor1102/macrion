@@ -96,13 +96,11 @@ abstract class EventDao {
     @Query("SELECT id, name FROM $EVENT_TABLE WHERE scenario_id=:scenarioId AND type='TRIGGER_EVENT' ORDER BY name")
     abstract fun observeTriggerEventLabels(scenarioId: Long): Flow<List<EventLabelRow>>
 
-    /** @return the flow on the count of screen events. */
-    @Query("SELECT COUNT(*) FROM $EVENT_TABLE WHERE type='IMAGE_EVENT'")
-    abstract fun getScreenEventsCount(): Flow<Int>
+    @Query("SELECT EXISTS(SELECT 1 FROM $EVENT_TABLE WHERE type='IMAGE_EVENT')")
+    abstract fun observeHasScreenEvents(): Flow<Boolean>
 
-    /** @return the flow on the count of trigger events. */
-    @Query("SELECT COUNT(*) FROM $EVENT_TABLE WHERE type='TRIGGER_EVENT'")
-    abstract fun getTriggerEventsCount(): Flow<Int>
+    @Query("SELECT EXISTS(SELECT 1 FROM $EVENT_TABLE WHERE type='TRIGGER_EVENT')")
+    abstract fun observeHasTriggerEvents(): Flow<Boolean>
 
     /**
      * Get the name of an event by its identifier.

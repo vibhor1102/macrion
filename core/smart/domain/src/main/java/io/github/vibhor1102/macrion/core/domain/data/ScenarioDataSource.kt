@@ -72,20 +72,17 @@ internal class ScenarioDataSource @Inject constructor(
     fun allImageEvents(): Flow<List<CompleteEventEntity>> =
         database.eventDao().getAllScreenEventsFlow()
 
-    fun screenEventsCount(): Flow<Int> =
-        database.eventDao().getScreenEventsCount()
+    fun observeHasScreenEvents(): Flow<Boolean> =
+        database.eventDao().observeHasScreenEvents()
 
-    fun triggerEventsCount(): Flow<Int> =
-        database.eventDao().getTriggerEventsCount()
+    fun observeHasTriggerEvents(): Flow<Boolean> =
+        database.eventDao().observeHasTriggerEvents()
 
-    fun screenConditionsCount(): Flow<Int> =
-        database.conditionDao().getScreenConditionsCount()
+    fun observeHasTriggerConditions(): Flow<Boolean> =
+        database.conditionDao().observeHasTriggerConditions()
 
-    fun triggerConditionsCount(): Flow<Int> =
-        database.conditionDao().getTriggerConditionsCount()
-
-    fun actionsCount(): Flow<Int> =
-        database.actionDao().getActionsCount()
+    fun observeHasActions(): Flow<Boolean> =
+        database.actionDao().observeHasActions()
 
 
     suspend fun getScenario(scenarioId: Long): ScenarioSummaryRow? =
@@ -271,8 +268,8 @@ internal class ScenarioDataSource @Inject constructor(
     suspend fun getLegacyImageConditions(): List<ConditionEntity> =
         database.conditionDao().getLegacyImageConditions()
 
-    fun getLegacyImageConditionsFlow(): Flow<List<ConditionEntity>> = flow {
-        emitAll(database.conditionDao().getLegacyImageConditionsFlow())
+    fun observeLegacyImageConditionCount(): Flow<Int> = flow {
+        emitAll(database.conditionDao().observeLegacyImageConditionCount())
     }
 
     suspend fun updateLegacyImageConditionPath(oldPath: String, newPath: String) {

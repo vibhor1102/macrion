@@ -42,7 +42,7 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
     private val editedTriggerEventsStateFlow = MutableStateFlow(
         EditedListState<TriggerEvent>(value = null, itemValidity = emptyList(), hasChanged = false, canBeSaved = false)
     )
-    private val triggerConditionsCountFlow = MutableStateFlow(0)
+    private val savedItemsFlow = MutableStateFlow(false)
 
     private val mockEditionState: IEditionState = mockk()
     private val mockEditionRepository: EditionRepository = mockk {
@@ -56,7 +56,7 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
     @Before
     fun setUp() {
         every { mockEditionState.editedTriggerEventsState } returns editedTriggerEventsStateFlow
-        every { mockSmartRepository.triggerConditionsCount } returns triggerConditionsCountFlow
+        every { mockSmartRepository.hasSavedTriggerConditions } returns savedItemsFlow
         useCase = IsTriggerConditionCopyAvailableUseCase(
             dispatcherIo = UnconfinedTestDispatcher(),
             editionRepository = mockEditionRepository,
@@ -67,7 +67,7 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
     @Test
     fun `no edited conditions and no db conditions returns false`() = runTest {
         mockEditedEvents(listOf(triggerEventWithConditions(emptyList())))
-        mockConditionsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertFalse(useCase().first())
     }
@@ -76,7 +76,7 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
     fun `event with trigger conditions exists returns true`() = runTest {
         val condition = mockk<TriggerCondition>(relaxed = true)
         mockEditedEvents(listOf(triggerEventWithConditions(listOf(condition))))
-        mockConditionsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertTrue(useCase().first())
     }
@@ -84,7 +84,7 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
     @Test
     fun `database trigger conditions exist returns true`() = runTest {
         mockEditedEvents(listOf(triggerEventWithConditions(emptyList())))
-        mockConditionsCount(6)
+        mockSavedItemsAvailable(true)
 
         assertTrue(useCase().first())
     }
@@ -92,7 +92,7 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
     @Test
     fun `events exist but have no conditions returns false when db is empty`() = runTest {
         mockEditedEvents(listOf(triggerEventWithConditions(emptyList()), triggerEventWithConditions(emptyList())))
-        mockConditionsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertFalse(useCase().first())
     }
@@ -100,7 +100,7 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
     @Test
     fun `null edited events list returns false when db is empty`() = runTest {
         editedTriggerEventsStateFlow.value = EditedListState(value = null, itemValidity = emptyList(), hasChanged = false, canBeSaved = false)
-        mockConditionsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertFalse(useCase().first())
     }
@@ -116,8 +116,8 @@ class IsTriggerConditionCopyAvailableUseCaseTest {
         )
     }
 
-    private fun mockConditionsCount(count: Int) {
-        triggerConditionsCountFlow.value = count
+    private fun mockSavedItemsAvailable(available: Boolean) {
+        savedItemsFlow.value = available
     }
 
     private fun triggerEventWithConditions(conditions: List<TriggerCondition>): TriggerEvent =

@@ -18,6 +18,8 @@ import io.github.vibhor1102.macrion.core.database.ClickDatabase
 import io.github.vibhor1102.macrion.core.database.entity.EventEntity
 import io.github.vibhor1102.macrion.core.database.entity.EventType
 import io.github.vibhor1102.macrion.core.database.entity.ScenarioEntity
+import io.github.vibhor1102.macrion.core.domain.model.action.ActionTestsData
+import io.github.vibhor1102.macrion.core.domain.model.condition.ConditionTestsData
 import io.github.vibhor1102.macrion.core.domain.model.scenario.toScenarioEvents
 
 import kotlinx.coroutines.Dispatchers
@@ -191,6 +193,33 @@ class ScenarioDataSourceUsageTests {
 
         events.updateEvent(listOf(screen.copy(id = ids[1], name = "Renamed screen")))
         assertEquals("Renamed screen", dataSource.observeScreenEventLabels(scenarioId).first().first().name)
+    }
+
+    @Test
+    fun savedCopyAvailabilityAndLegacyImageCountsReadOnlyTheMatchingRows() = runTest {
+        val screen = EventEntity(DATABASE_ID_INSERTION, scenarioId, "Screen", 0, 0, type = EventType.IMAGE_EVENT)
+        val screenId = database.eventDao().addEvents(listOf(screen)).single()
+        assertTrue(dataSource.observeHasScreenEvents().first())
+        assertFalse(dataSource.observeHasTriggerEvents().first())
+        assertFalse(dataSource.observeHasActions().first())
+
+        val conditions = database.conditionDao()
+        val oldImage = ConditionTestsData.getNewImageConditionEntity(
+            id = DATABASE_ID_INSERTION, eventId = screenId, path = "old-image.raw",
+        )
+        conditions.addConditions(listOf(oldImage, oldImage.copy(path = "new-image.png")))
+        assertEquals(1, dataSource.observeLegacyImageConditionCount().first())
+        assertFalse(dataSource.observeHasTriggerConditions().first())
+
+        val triggerId = database.eventDao().addEvents(listOf(screen.copy(type = EventType.TRIGGER_EVENT))).single()
+        conditions.addConditions(listOf(ConditionTestsData.getNewTimerReachedConditionEntity(eventId = triggerId)))
+        database.actionDao().addActions(listOf(ActionTestsData.getNewPauseEntity(eventId = screenId).action))
+        assertTrue(dataSource.observeHasTriggerEvents().first())
+        assertTrue(dataSource.observeHasTriggerConditions().first())
+        assertTrue(dataSource.observeHasActions().first())
+
+        dataSource.updateLegacyImageConditionPath("old-image.raw", "converted.png")
+        assertEquals(0, dataSource.observeLegacyImageConditionCount().first())
     }
 
     @Test

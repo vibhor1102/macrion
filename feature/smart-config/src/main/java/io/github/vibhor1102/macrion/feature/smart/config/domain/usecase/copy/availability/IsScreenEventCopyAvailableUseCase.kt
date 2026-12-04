@@ -20,11 +20,10 @@ import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.withSavedCopyAvailability
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
@@ -37,13 +36,10 @@ class IsScreenEventCopyAvailableUseCase @Inject constructor(
     private val haveEditedEvents: Flow<Boolean> = editionRepository.editionState.editedScreenEventsState
         .map { editedEventsState -> editedEventsState.value?.isNotEmpty() ?: false }
 
-    private val haveDatabaseEvents: Flow<Boolean> = smartRepository.screenEventsCount
-        .flowOn(dispatcherIo)
-        .map { eventCount ->  eventCount > 0 }
+    private val availability = haveEditedEvents.withSavedCopyAvailability(
+        savedAvailability = smartRepository.hasSavedScreenEvents,
+        dispatcher = dispatcherIo,
+    )
 
-    operator fun invoke(): Flow<Boolean> =
-        combine(haveEditedEvents, haveDatabaseEvents) { haveEdited, haveDatabase ->
-            haveEdited || haveDatabase
-        }
-
+    operator fun invoke(): Flow<Boolean> = availability
 }

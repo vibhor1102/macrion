@@ -39,7 +39,7 @@ import org.junit.Test
 class IsActionCopyAvailableUseCaseTest {
 
     private val allEditedEventsFlow = MutableStateFlow<List<Event>>(emptyList())
-    private val actionsCountFlow = MutableStateFlow(0)
+    private val savedItemsFlow = MutableStateFlow(false)
 
     private val mockEditionState: IEditionState = mockk()
     private val mockEditionRepository: EditionRepository = mockk {
@@ -53,7 +53,7 @@ class IsActionCopyAvailableUseCaseTest {
     @Before
     fun setUp() {
         every { mockEditionState.allEditedEventsFlow } returns allEditedEventsFlow
-        every { mockSmartRepository.actionsCount } returns actionsCountFlow
+        every { mockSmartRepository.hasSavedActions } returns savedItemsFlow
         useCase = IsActionCopyAvailableUseCase(
             dispatcherIo = UnconfinedTestDispatcher(),
             editionRepository = mockEditionRepository,
@@ -64,7 +64,7 @@ class IsActionCopyAvailableUseCaseTest {
     @Test
     fun `no edited actions and no db actions returns false`() = runTest {
         mockEditedEvents(listOf(eventWithActions(emptyList())))
-        mockActionsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertFalse(useCase().first())
     }
@@ -73,7 +73,7 @@ class IsActionCopyAvailableUseCaseTest {
     fun `edited event with actions returns true`() = runTest {
         val action = mockk<Action>(relaxed = true)
         mockEditedEvents(listOf(eventWithActions(listOf(action))))
-        mockActionsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertTrue(useCase().first())
     }
@@ -81,7 +81,7 @@ class IsActionCopyAvailableUseCaseTest {
     @Test
     fun `database actions exist returns true`() = runTest {
         mockEditedEvents(listOf(eventWithActions(emptyList())))
-        mockActionsCount(5)
+        mockSavedItemsAvailable(true)
 
         assertTrue(useCase().first())
     }
@@ -90,7 +90,7 @@ class IsActionCopyAvailableUseCaseTest {
     fun `both edited and database actions exist returns true`() = runTest {
         val action = mockk<Action>(relaxed = true)
         mockEditedEvents(listOf(eventWithActions(listOf(action))))
-        mockActionsCount(3)
+        mockSavedItemsAvailable(true)
 
         assertTrue(useCase().first())
     }
@@ -98,7 +98,7 @@ class IsActionCopyAvailableUseCaseTest {
     @Test
     fun `no edited events returns false when db is empty`() = runTest {
         mockEditedEvents(emptyList())
-        mockActionsCount(0)
+        mockSavedItemsAvailable(false)
 
         assertFalse(useCase().first())
     }
@@ -109,8 +109,8 @@ class IsActionCopyAvailableUseCaseTest {
         allEditedEventsFlow.value = events
     }
 
-    private fun mockActionsCount(count: Int) {
-        actionsCountFlow.value = count
+    private fun mockSavedItemsAvailable(available: Boolean) {
+        savedItemsFlow.value = available
     }
 
     private fun eventWithActions(actions: List<Action>): Event =

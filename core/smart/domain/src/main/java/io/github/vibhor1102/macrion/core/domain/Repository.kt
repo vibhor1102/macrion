@@ -89,24 +89,20 @@ internal class Repository @Inject internal constructor(
     override val allActions: Flow<List<Action>>
         get() = dataSource.getAllActions().mapList { it.toDomain() }
 
-    override val screenEventsCount: Flow<Int>
-        get() = dataSource.screenEventsCount()
+    override val hasSavedScreenEvents: Flow<Boolean>
+        get() = dataSource.observeHasScreenEvents()
 
-    override val triggerEventsCount: Flow<Int>
-        get() = dataSource.triggerEventsCount()
+    override val hasSavedTriggerEvents: Flow<Boolean>
+        get() = dataSource.observeHasTriggerEvents()
 
-    override val screenConditionsCount: Flow<Int>
-        get() = dataSource.screenConditionsCount()
+    override val hasSavedTriggerConditions: Flow<Boolean>
+        get() = dataSource.observeHasTriggerConditions()
 
-    override val triggerConditionsCount: Flow<Int>
-        get() = dataSource.triggerConditionsCount()
-
-    override val actionsCount: Flow<Int>
-        get() = dataSource.actionsCount()
+    override val hasSavedActions: Flow<Boolean>
+        get() = dataSource.observeHasActions()
 
     override val legacyConditionsCount: Flow<Int>
-        get() = dataSource.getLegacyImageConditionsFlow()
-            .map { it.size }
+        get() = dataSource.observeLegacyImageConditionCount()
             .distinctUntilChanged()
 
 

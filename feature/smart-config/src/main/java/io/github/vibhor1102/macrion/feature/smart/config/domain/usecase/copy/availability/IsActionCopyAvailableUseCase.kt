@@ -20,11 +20,10 @@ import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.feature.smart.config.domain.EditionRepository
+import io.github.vibhor1102.macrion.feature.smart.config.domain.usecase.copy.withSavedCopyAvailability
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
@@ -35,15 +34,12 @@ class IsActionCopyAvailableUseCase @Inject constructor(
 ) {
 
     private val haveEditedActions: Flow<Boolean> = editionRepository.editionState.allEditedEventsFlow
-        .map { editedEvents -> editedEvents.find { event -> event.actions.isNotEmpty() } != null }
+        .map { editedEvents -> editedEvents.any { event -> event.actions.isNotEmpty() } }
 
-    private val haveDatabaseActions: Flow<Boolean> = smartRepository.actionsCount
-        .flowOn(dispatcherIo)
-        .map { actionCount ->  actionCount > 0 }
+    private val availability = haveEditedActions.withSavedCopyAvailability(
+        savedAvailability = smartRepository.hasSavedActions,
+        dispatcher = dispatcherIo,
+    )
 
-    operator fun invoke(): Flow<Boolean> =
-        combine(haveEditedActions, haveDatabaseActions) { haveEdited, haveDatabase ->
-            haveEdited || haveDatabase
-        }
-
+    operator fun invoke(): Flow<Boolean> = availability
 }

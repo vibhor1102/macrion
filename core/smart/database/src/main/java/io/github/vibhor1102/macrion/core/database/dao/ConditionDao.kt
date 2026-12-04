@@ -53,18 +53,14 @@ abstract class ConditionDao {
     @Query("SELECT * FROM $CONDITION_TABLE WHERE eventId=:eventId ORDER BY priority")
     abstract suspend fun getConditions(eventId: Long): List<ConditionEntity>
 
-    /**
-     * Get the list of image conditions that uses the legacy image format
-     * @return the list of legacy conditions.
-     */
-    @Query("SELECT * FROM $CONDITION_TABLE WHERE type='ON_IMAGE_DETECTED' AND path IS NOT NULL AND path NOT LIKE '%.png'")
-    abstract fun getLegacyImageConditionsFlow(): Flow<List<ConditionEntity>>
+    @Query("SELECT COUNT(*) $LEGACY_IMAGE_CONDITIONS")
+    abstract fun observeLegacyImageConditionCount(): Flow<Int>
 
     /**
      * Get the list of image conditions that uses the legacy image format
      * @return the list of legacy conditions.
      */
-    @Query("SELECT * FROM $CONDITION_TABLE WHERE type='ON_IMAGE_DETECTED' AND path IS NOT NULL AND path NOT LIKE '%.png'")
+    @Query("SELECT * $LEGACY_IMAGE_CONDITIONS")
     abstract suspend fun getLegacyImageConditions(): List<ConditionEntity>
 
     @Query("SELECT DISTINCT path FROM $CONDITION_TABLE WHERE eventId IN (:eventIds) AND type='ON_IMAGE_DETECTED' AND path IS NOT NULL")
@@ -96,13 +92,8 @@ abstract class ConditionDao {
     @Query("SELECT name FROM $CONDITION_TABLE WHERE id=:conditionId")
     abstract suspend fun getConditionName(conditionId: Long): String?
 
-    /** @return the flow on the count of screen conditions. */
-    @Query("SELECT COUNT(*) FROM $CONDITION_TABLE WHERE type IN ('ON_IMAGE_DETECTED', 'ON_COLOR_DETECTED', 'ON_NUMBER_DETECTED', 'ON_TEXT_DETECTED')")
-    abstract fun getScreenConditionsCount(): Flow<Int>
-
-    /** @return the flow on the count of trigger conditions. */
-    @Query("SELECT COUNT(*) FROM $CONDITION_TABLE WHERE type IN ('ON_BROADCAST_RECEIVED', 'ON_COUNTER_REACHED', 'ON_TIMER_REACHED')")
-    abstract fun getTriggerConditionsCount(): Flow<Int>
+    @Query("SELECT EXISTS(SELECT 1 FROM $CONDITION_TABLE WHERE type IN ('ON_BROADCAST_RECEIVED', 'ON_COUNTER_REACHED', 'ON_TIMER_REACHED'))")
+    abstract fun observeHasTriggerConditions(): Flow<Boolean>
 
     /**
      * Add conditions to the database.
@@ -136,3 +127,6 @@ abstract class ConditionDao {
     @Delete
     abstract suspend fun deleteConditions(conditions: List<ConditionEntity>)
 }
+
+private const val LEGACY_IMAGE_CONDITIONS =
+    "FROM $CONDITION_TABLE WHERE type='ON_IMAGE_DETECTED' AND path IS NOT NULL AND path NOT LIKE '%.png'"
