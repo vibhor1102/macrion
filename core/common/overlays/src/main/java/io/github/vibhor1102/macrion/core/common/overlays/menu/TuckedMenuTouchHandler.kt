@@ -51,8 +51,8 @@ internal class TuckedMenuTouchHandler(
         return true
     }
 
-    fun reset(restoreDock: Boolean = false) {
-        if (restoreDock) restoreInitialDock()
+    fun reset() {
+        restoreInitialDock()
         activeTouch = null
         dismissTarget?.destroy()
         dismissTarget = null

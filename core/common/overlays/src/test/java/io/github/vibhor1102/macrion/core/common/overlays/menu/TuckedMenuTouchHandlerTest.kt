@@ -73,6 +73,24 @@ class TuckedMenuTouchHandlerTest {
         verify(dismissTarget).hide()
     }
 
+    @Test
+    fun displayResizeCancelsTheDragAndRestoresTheOriginalDockWithinTheNewBounds() {
+        touch(MotionEvent.ACTION_DOWN, 10f, 100f)
+        touch(MotionEvent.ACTION_MOVE, 700f, 250f)
+        assertFalse(host.isDockedOnLeft)
+
+        displaySize.set(500, 160)
+        handler.reset()
+        touch(MotionEvent.ACTION_UP, 700f, 250f)
+
+        assertTrue(host.isDockedOnLeft)
+        assertEquals(0, layoutParams.x)
+        assertEquals(48, layoutParams.y)
+        assertFalse(dismissed)
+        assertFalse(clicked)
+        verify(dismissTarget).destroy()
+    }
+
     private fun touch(action: Int, x: Float, y: Float) {
         val event = MotionEvent.obtain(0L, 10L, action, x, y, 0)
         try {

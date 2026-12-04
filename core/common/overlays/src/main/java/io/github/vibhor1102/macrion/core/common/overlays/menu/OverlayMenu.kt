@@ -456,8 +456,7 @@ abstract class OverlayMenu(
         moveTouchEventHandler.reset()
 
         // Commit temporary stack hides synchronously so a restore cannot race a fade-out.
-        // Keep a tucked tab at its saved position.
-        tuckedMenuTouchHandler.reset(restoreDock = true)
+        tuckedMenuTouchHandler.reset()
         animations.cancel()
         hideMenuViews()
         super.stop()
@@ -493,8 +492,7 @@ abstract class OverlayMenu(
             hideMenuViews()
 
             if (wasTucked) {
-                isMenuTucked = false
-                menuLayout.isTucked = false
+                setTuckedState(false)
                 onMenuTuckedChanged(false)
             }
 
@@ -563,10 +561,7 @@ abstract class OverlayMenu(
         moveTouchEventHandler.reset()
         tuckedMenuTouchHandler.reset()
         if (isMenuTucked) {
-            val size = displayConfigManager.displayConfig.sizePx
-            val geometry = TuckedMenuGeometry(size, scaledDensity)
-            menuLayoutParams.x = geometry.dockX(menuLayout.isDockedOnLeft)
-            menuLayoutParams.y = geometry.dockY(menuLayoutParams.y)
+            positionTuckedTab(displayConfigManager.displayConfig.sizePx, menuLayout.isDockedOnLeft, menuLayoutParams.y)
         } else {
             updateMenuPosition(Point(menuLayoutParams.x, menuLayoutParams.y))
         }
@@ -771,17 +766,9 @@ abstract class OverlayMenu(
 
         saveExpandedMenuPosition()
         awaitingDefaultPosition = false
-        isMenuTucked = true
-        menuLayout.isDockedOnLeft = isLeft
-        menuLayout.isTucked = true
-
-        val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
-        menuLayoutParams.x = geometry.dockX(isLeft)
-        menuLayoutParams.y = geometry.dockY(menuLayoutParams.y)
-
-        menuLayoutParams.enableMoveAnimations()
-        windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
-        menuLayoutParams.disableMoveAnimations()
+        setTuckedState(true)
+        positionTuckedTab(displaySize, isLeft, menuLayoutParams.y)
+        animateMenuMove()
 
         onMenuTuckedChanged(true)
     }
@@ -794,16 +781,22 @@ abstract class OverlayMenu(
         val isLeft = if (savedPosition == null) menuLayout.isDockedOnLeft
             else (position.x + menuSize.x / 2) < (displaySize.x / 2)
 
-        menuLayout.isDockedOnLeft = isLeft
-        menuLayout.isTucked = true
-        isMenuTucked = true
-
-        val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
-        menuLayoutParams.x = geometry.dockX(isLeft)
-        menuLayoutParams.y = geometry.dockY(position.y)
+        positionTuckedTab(displaySize, isLeft, position.y)
         menuLayoutParams.disableMoveAnimations()
 
         onMenuTuckedChanged(true)
+    }
+
+    private fun positionTuckedTab(displaySize: Point, dockOnLeft: Boolean, y: Int) {
+        val geometry = TuckedMenuGeometry(displaySize, scaledDensity)
+        menuLayout.isDockedOnLeft = dockOnLeft
+        menuLayoutParams.x = geometry.dockX(dockOnLeft)
+        menuLayoutParams.y = geometry.dockY(y)
+    }
+
+    private fun setTuckedState(tucked: Boolean) {
+        isMenuTucked = tucked
+        menuLayout.isTucked = tucked
     }
 
     private fun createDismissTarget() = OverlayDismissTargetController(
@@ -819,19 +812,22 @@ abstract class OverlayMenu(
         val displaySize = displayConfigManager.displayConfig.sizePx
         val orientation = displayConfigManager.displayConfig.menuPositionOrientation
 
-        isMenuTucked = false
-        menuLayout.isTucked = false
+        tuckedMenuTouchHandler.reset()
+        setTuckedState(false)
 
         val savedPosition = positionDataSource.loadMenuPosition(orientation)
         val position = expandedMenuPosition(displaySize, expandedSizeEstimate(), savedPosition)
         menuLayoutParams.x = position.x
         menuLayoutParams.y = position.y
+        animateMenuMove()
 
+        onMenuTuckedChanged(false)
+    }
+
+    private fun animateMenuMove() {
         menuLayoutParams.enableMoveAnimations()
         windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
         menuLayoutParams.disableMoveAnimations()
-
-        onMenuTuckedChanged(false)
     }
 
     /** Safe setter for the position of the overlay menu ensuring it will not be displayed outside the screen. */
