@@ -37,6 +37,6 @@ Current releases aim to keep familiar Klick'r workflows while a Python-based Adv
 
 ## Development
 
-Start with the [codebase guide](docs/development/codebase.md) to find the module for a feature. The [local deployment guide](scripts/DEPLOY_DEBUG.md) covers emulator builds and focused tests.
+The [local deployment guide](scripts/DEPLOY_DEBUG.md) covers emulator builds and focused tests.
 
 Licensed under the [GNU General Public License v3.0 or later](LICENSE).
