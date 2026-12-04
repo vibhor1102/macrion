@@ -19,7 +19,8 @@
 #include "../../../../logs/log.h"
 
 #include <opencv2/imgproc.hpp>
-#include <fstream>
+#include <cmath>
+#include <stdexcept>
 
 using namespace smartautoclicker;
 
@@ -56,8 +57,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
 
     auto it = alphabetRecognizers.find(recognitionModelId);
     if (it == alphabetRecognizers.end()) {
-        LOGE("TextRecognizer", "Unknown model id: %s", recognitionModelId.c_str());
-        return {};
+        throw std::runtime_error("OCR recognition model is not loaded: " + recognitionModelId);
     }
     auto& recognizer = it->second;
 
@@ -74,11 +74,12 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         extractor.set_light_mode(true);
 
         ncnn::Mat output;
-        extractor.input("in0", input);
-        int result = extractor.extract("out0", output);
-        if (result != 0) {
-            LOGE("TextRecognizer","Inference failed");
-            continue;
+        if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
+            throw std::runtime_error("OCR recognition inference failed");
+        }
+        if (output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
+                (output.dims != 2 && output.dims != 3)) {
+            throw std::runtime_error("OCR recognition returned an invalid probability tensor");
         }
 
         // 3. Decode
@@ -134,6 +135,10 @@ TextRecognizerResult TextRecognizer::decode(
 
     const int numClasses = output.w;
     const int sequenceLength = output.h;
+    if (dictionary.size() != static_cast<size_t>(numClasses) || dictionary.empty() ||
+            !dictionary.front().empty()) {
+        throw std::runtime_error("OCR recognition returned an incompatible dictionary size");
+    }
 
     float totalConfidence = 0.f;
     int confidenceCount = 0;
@@ -143,11 +148,15 @@ TextRecognizerResult TextRecognizer::decode(
     for (int t = 0; t < sequenceLength; t++) {
         const float* scores = output.row(t);
         int bestIndex = 0;
-        float bestScore = scores[0];
+        float bestScore = -1.f;
 
-        for (int c = 1; c < numClasses; c++) {
-            if (scores[c] > bestScore) {
-                bestScore = scores[c];
+        for (int c = 0; c < numClasses; c++) {
+            const float score = scores[c];
+            if (!std::isfinite(score) || score < 0.f || score > 1.f) {
+                throw std::runtime_error("OCR recognition returned an invalid character probability");
+            }
+            if (score > bestScore) {
+                bestScore = score;
                 bestIndex = c;
             }
         }
@@ -160,11 +169,9 @@ TextRecognizerResult TextRecognizer::decode(
         if (bestIndex == previousIndex) continue;
         previousIndex = bestIndex;
 
-        if (bestIndex >= 0 && static_cast<size_t>(bestIndex) < dictionary.size()) {
-            tokens.push_back(dictionary[bestIndex]);
-            totalConfidence += bestScore;
-            confidenceCount++;
-        }
+        tokens.push_back(dictionary[bestIndex]);
+        totalConfidence += bestScore;
+        confidenceCount++;
     }
 
     // Reverse token order for RTL alphabets

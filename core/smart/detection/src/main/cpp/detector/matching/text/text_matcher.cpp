@@ -20,6 +20,7 @@
 #include <cctype>
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 #include "text_matcher.hpp"
 #include "text_line_candidates.hpp"
@@ -29,14 +30,22 @@
 using namespace smartautoclicker;
 
 bool TextMatcher::init(const std::string& detectionModelPath, const std::map<std::string, std::string>& recognitionModels) {
-    if (!recognitionModels.empty()) {
-        defaultRecognitionModelId = recognitionModels.begin()->first;
-    }
-    return textLocator->init(detectionModelPath) && textRecognizer->init(recognitionModels);
+    if (recognitionModels.empty()) return false;
+
+    auto locator = std::make_unique<TextDetector>();
+    auto recognizer = std::make_unique<TextRecognizer>();
+    if (!locator->init(detectionModelPath) || !recognizer->init(recognitionModels)) return false;
+
+    const auto latin = recognitionModels.find("LATIN");
+    std::string numberModel = (latin != recognitionModels.end() ? latin : recognitionModels.begin())->first;
+    textLocator.swap(locator);
+    textRecognizer.swap(recognizer);
+    defaultRecognitionModelId.swap(numberModel);
+    return true;
 }
 
 bool TextMatcher::isInitialized() const {
-    return textLocator->isInitialized && textRecognizer->isInitialized;
+    return textLocator && textRecognizer;
 }
 
 void TextMatcher::clearResults() {
@@ -52,7 +61,8 @@ TextMatchingResult* TextMatcher::matchText(
 {
     clearResults();
 
-    if (!isInitialized() || !isRoiValidForMatching(screenImage.getRoi(), detectionArea)) {
+    if (!isInitialized()) throw std::runtime_error("OCR models are not loaded");
+    if (!isRoiValidForMatching(screenImage.getRoi(), detectionArea)) {
         LOGE("TextMatcher", "Can't match text, invalid state or RoI (x=%d, y=%d, w=%d, h=%d)",
              detectionArea.x, detectionArea.y, detectionArea.width, detectionArea.height);
         return &currentMatchingResult;
@@ -93,7 +103,8 @@ TextMatchingResult* TextMatcher::matchNumber(
 ) {
     clearResults();
 
-    if (!isInitialized() || !isRoiValidForMatching(screenImage.getRoi(), detectionArea)) {
+    if (!isInitialized()) throw std::runtime_error("OCR models are not loaded");
+    if (!isRoiValidForMatching(screenImage.getRoi(), detectionArea)) {
         LOGE("TextMatcher", "Can't match text, invalid state or RoI (x=%d, y=%d, w=%d, h=%d)",
              detectionArea.x, detectionArea.y, detectionArea.width, detectionArea.height);
         return &currentMatchingResult;
@@ -109,11 +120,10 @@ TextMatchingResult* TextMatcher::matchNumber(
 
     // Parse results and find matching candidate, if any
     for (const auto& recognizerResult: recognizerResults) {
-        if (!isNumber(recognizerResult.text)) continue;
-
+        const auto recognizedNumber = parseOcrNumber(recognizerResult.text, numberFormat);
+        if (!recognizedNumber) continue;
         float score = recognizerResult.confidence * 100;
-        auto recognizedNumber = stringToDouble(recognizerResult.text, numberFormat);
-        LOGD("TextMatcher", "Score=%f; recognized=%f", score, recognizedNumber);
+        LOGD("TextMatcher", "Score=%f; recognized=%f", score, *recognizedNumber);
 
         // Score is below the best confidence, skip
         if (score < currentMatchingResult.getResultConfidence()) continue;
@@ -122,7 +132,7 @@ TextMatchingResult* TextMatcher::matchNumber(
                 detectionArea,
                 recognizerResult.boundingBox,
                 score,
-                recognizedNumber);
+                *recognizedNumber);
 
         if ((int) score >= threshold) {
             currentMatchingResult.markResultAsDetected();
@@ -256,77 +266,4 @@ float TextMatcher::similarity(const std::string &recognized, const std::string &
 char TextMatcher::normalizeChar(char c) {
     if (c >= 'A' && c <= 'Z') return static_cast<char>(c + 32);
     return c;
-}
-
-bool TextMatcher::isNumber(const std::string& text) {
-    if (text.empty()) return false;
-
-    bool hasDigit = false;
-    for (char c : text) {
-        if (std::isdigit(static_cast<unsigned char>(c))) {
-            hasDigit = true;
-            continue;
-        }
-
-        if (c == '.' || c == ',' || c == ' ' || c == '-' || c == '+') continue;
-
-        return false;
-    }
-
-    return hasDigit;
-}
-
-double TextMatcher::stringToDouble(const std::string& text, NumberFormat format) {
-    std::string s = text;
-    // Remove spaces
-    s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
-
-    char decimalSep;
-    char thousandsSep;
-
-    if (format == NumberFormat::DOT_DECIMAL) {
-        decimalSep   = '.';
-        thousandsSep = ',';
-    } else if (format == NumberFormat::COMMA_DECIMAL) {
-        decimalSep   = ',';
-        thousandsSep = '.';
-    } else {
-        // AUTO: infer from structure.
-        // If both separators are present, the last one is the decimal separator.
-        size_t lastDot   = s.rfind('.');
-        size_t lastComma = s.rfind(',');
-
-        if (lastDot != std::string::npos && lastComma != std::string::npos) {
-            decimalSep   = (lastDot > lastComma) ? '.' : ',';
-            thousandsSep = (lastDot > lastComma) ? ',' : '.';
-        } else if (lastComma != std::string::npos) {
-            // Only a comma: thousands separator if exactly 3 digits follow it, else decimal.
-            size_t digitsAfterComma = s.size() - lastComma - 1;
-            if (digitsAfterComma == 3 && lastComma > 0) {
-                decimalSep   = '.';
-                thousandsSep = ',';
-            } else {
-                decimalSep   = ',';
-                thousandsSep = '.';
-            }
-        } else {
-            // Only a dot (or none): treat dot as decimal separator.
-            decimalSep   = '.';
-            thousandsSep = ',';
-        }
-    }
-
-    // Strip thousands separators, then normalise decimal separator to '.'.
-    std::string sanitized;
-    sanitized.reserve(s.size());
-    for (char c : s) {
-        if (c == thousandsSep) continue;
-        sanitized += (c == decimalSep) ? '.' : c;
-    }
-
-    try {
-        return std::stod(sanitized);
-    } catch (...) {
-        return std::numeric_limits<double>::lowest();
-    }
 }

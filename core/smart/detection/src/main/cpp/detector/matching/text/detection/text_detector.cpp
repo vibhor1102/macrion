@@ -16,6 +16,7 @@
  */
 #include <opencv2/imgproc/imgproc.hpp>
 #include <opencv2/imgproc/imgproc_c.h>
+#include <stdexcept>
 
 #include "text_detector.hpp"
 #include "paddle_db_crop.hpp"
@@ -57,7 +58,6 @@ std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScree
     // Run text detection
     ncnn::Mat detectionOutput;
     detectText(padded, detectionOutput);
-    if (detectionOutput.empty()) return {};
 
     // Process results and get the textboxes
     cv::Mat scoreMap(detectionOutput.h, detectionOutput.w, CV_32FC1, (void*)detectionOutput.data);
@@ -98,12 +98,12 @@ void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const
 
     // Inference
     ncnn::Extractor extractor = ncnnDetector->create_extractor();
-    extractor.input("in0", input);
-
-    int result = extractor.extract("out0", output);
-    if (result != 0) {
-        LOGE("TextDetector", "Inference failed");
-        return;
+    if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
+        throw std::runtime_error("OCR text detection inference failed");
+    }
+    if (output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
+            (output.dims != 2 && output.dims != 3)) {
+        throw std::runtime_error("OCR text detection returned an invalid score map");
     }
 }
 

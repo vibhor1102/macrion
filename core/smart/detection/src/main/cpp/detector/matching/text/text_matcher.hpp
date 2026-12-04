@@ -23,18 +23,12 @@
 #include <limits>
 
 #include "text_matching_result.hpp"
+#include "ocr_number_parser.hpp"
 #include "detection/text_detector.hpp"
 #include "recognition/text_recognizer.hpp"
 #include "../../images/screen_image.hpp"
 
 namespace smartautoclicker {
-
-    /** How to interpret the decimal and thousands separators in a detected number string. */
-    enum class NumberFormat {
-        AUTO        = 0,
-        DOT_DECIMAL = 1,
-        COMMA_DECIMAL = 2,
-    };
 
     /**
      * Orchestrates the text matching process by combining text detection and recognition.
@@ -45,9 +39,9 @@ namespace smartautoclicker {
 
     private:
         /** Handles the localization of text bounding boxes. */
-        std::unique_ptr<TextDetector> textLocator = std::make_unique<TextDetector>();
+        std::unique_ptr<TextDetector> textLocator;
         /** Handles the conversion of image crops to text. */
-        std::unique_ptr<TextRecognizer> textRecognizer = std::make_unique<TextRecognizer>();
+        std::unique_ptr<TextRecognizer> textRecognizer;
 
         /** Buffer for Levenshtein distance calculations (previous row). */
         std::vector<int> comparisonPrevRow;
@@ -59,24 +53,7 @@ namespace smartautoclicker {
         /** Stores the result of the most recent match operation. */
         TextMatchingResult currentMatchingResult;
 
-        /** Identifier of the first loaded recognition model, used for generic matching (like numbers). */
         std::string defaultRecognitionModelId;
-
-        /**
-         * Checks if the provided text represents a numeric value.
-         * @param text The text to check.
-         * @return true if it is a number, false otherwise.
-         */
-        static bool isNumber(const std::string& text);
-
-        /**
-         * Parses a string into a double according to the given number format.
-         * AUTO infers the format from the structure of the string.
-         * @param text The text to parse.
-         * @param format How to interpret decimal and thousands separators.
-         * @return The double value, or std::numeric_limits<double>::lowest() on failure.
-         */
-        static double stringToDouble(const std::string& text, NumberFormat format);
 
         /**
          * Runs the text detection and recognition on a specific area of the screen.

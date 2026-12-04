@@ -23,6 +23,7 @@
 #include <opencv2/imgproc/imgproc.hpp>
 #include <string>
 #include <map>
+#include <stdexcept>
 
 #include "jni/jni.hpp"
 #include "detector/detector.hpp"
@@ -84,14 +85,19 @@ extern "C" {
                 auto key = static_cast<jstring>(env->GetObjectArrayElement(recognitionModelIds, i));
                 if (!key) return JNI_FALSE;
                 auto value = static_cast<jstring>(env->GetObjectArrayElement(recognitionModelPaths, i));
-                if (!value) return JNI_FALSE;
+                if (!value) {
+                    env->DeleteLocalRef(key);
+                    return JNI_FALSE;
+                }
 
                 {
                     const ScopedUtfChars nativeKey(env, key);
                     if (!nativeKey.get()) return JNI_FALSE;
                     const ScopedUtfChars nativeValue(env, value);
                     if (!nativeValue.get()) return JNI_FALSE;
-                    recognitionModels[nativeKey.get()] = nativeValue.get();
+                    if (!recognitionModels.emplace(nativeKey.get(), nativeValue.get()).second) {
+                        throw std::invalid_argument("OCR recognition model identifiers must be distinct");
+                    }
                 }
 
                 env->DeleteLocalRef(key);
@@ -99,6 +105,9 @@ extern "C" {
             }
 
             return detector->loadModels(nativeDetectionPath.get(), recognitionModels) ? JNI_TRUE : JNI_FALSE;
+        } catch (const std::exception& error) {
+            if (!env->ExceptionCheck()) throwRuntimeException(env, error.what());
+            return JNI_FALSE;
         } catch (...) {
             if (!env->ExceptionCheck()) throwRuntimeException(env, "Could not load text recognition models");
             return JNI_FALSE;
@@ -220,10 +229,12 @@ extern "C" {
                     nativeRecognitionModelId.get(),
                     cv::Rect(x, y, width, height),
                     threshold));
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
         } catch (...) {
-            throwRuntimeException(env, "Invalid detection arguments for text detection");
-            return nullptr;
+            throwRuntimeException(env, "Text detection failed in the native engine");
         }
+        return nullptr;
     }
 
     JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_detectNumberNative(
@@ -244,8 +255,10 @@ extern "C" {
                     cv::Rect(x, y, width, height),
                     threshold,
                     static_cast<NumberFormat>(numberFormat)));
+        } catch (const std::exception& error) {
+            throwRuntimeException(env, error.what());
         } catch (...) {
-            throwRuntimeException(env, "Invalid detection arguments for number detection");
+            throwRuntimeException(env, "Number detection failed in the native engine");
         }
 
         return nullptr;

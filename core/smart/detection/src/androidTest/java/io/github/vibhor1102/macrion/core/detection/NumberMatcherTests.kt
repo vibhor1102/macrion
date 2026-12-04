@@ -18,20 +18,25 @@ package io.github.vibhor1102.macrion.core.detection
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.vibhor1102.macrion.core.detection.data.NumberTestCase
 import io.github.vibhor1102.macrion.core.detection.data.TestImage
+import io.github.vibhor1102.macrion.core.detection.utils.TEST_OCR_LATIN_ID
 import io.github.vibhor1102.macrion.core.detection.utils.extractTestOcrModels
 import io.github.vibhor1102.macrion.core.detection.utils.loadTestBitmap
+import io.github.vibhor1102.macrion.core.detection.utils.renderNumberScreen
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @LargeTest
 @RunWith(AndroidJUnit4::class)
@@ -59,7 +64,11 @@ class NumberMatcherTests {
 
     @After
     fun tearDown() {
-        testedDetector.close()
+        if (::screenBitmap.isInitialized) {
+            testedDetector.releaseScreenBitmap(screenBitmap)
+            screenBitmap.recycle()
+        }
+        if (::testedDetector.isInitialized) testedDetector.close()
     }
 
     @Test
@@ -95,6 +104,90 @@ class NumberMatcherTests {
     @Test
     fun detection_Number_1comma234comma567dot890_DotDecimal() {
         assertNumberDetected(TestImage.NumberConditionsScreen.numberTestCases[6])
+    }
+
+    @Test
+    fun numberRecognitionPrefersLatinAndSurvivesFailedReplacement() {
+        val (detectionPath, models) = context.extractTestOcrModels()
+        val example = TestImage.NumberConditionsScreen.numberTestCases.first()
+        val mixedModels = models + ("ARABIC" to models.getValue(TEST_OCR_LATIN_ID))
+        assertTrue(testedDetector.loadTextDetectionModels(detectionPath, mixedModels))
+        assertNumberDetected(example)
+
+        assertFalse(testedDetector.loadTextDetectionModels(detectionPath, mixedModels + ("MISSING" to "$detectionPath/missing")))
+        assertFalse(testedDetector.loadTextDetectionModels(detectionPath, emptyMap()))
+        assertNumberDetected(example)
+    }
+
+    @Test
+    fun autoPreservesSavedSingleSeparatorInterpretations() {
+        val cases = TestImage.NumberConditionsScreen.numberTestCases
+        assertNumberDetected(cases[3].copy(expectedValue = 42.588, numberFormatType = NumberFormatType.AUTO))
+        assertNumberDetected(cases[4].copy(expectedValue = 42588.0, numberFormatType = NumberFormatType.AUTO))
+    }
+
+    @Test
+    fun autoPreservesLegacyCommaGrouping() {
+        for ((label, expected) in listOf("-,123" to -123.0, "1234,567" to 1234567.0)) {
+            withRecognizedNumberFixture(label) { area ->
+                assertNumberDetected(NumberTestCase(area, expected, NumberFormatType.AUTO))
+            }
+        }
+    }
+
+    @Test
+    fun malformedNumberCannotMatchByParsingJustItsPrefix() = withRecognizedNumberFixture("12.3.4") { area ->
+        assertFalse(testedDetector.detectNumber(area, 0).isDetected)
+    }
+
+    private fun withRecognizedNumberFixture(label: String, check: (Rect) -> Unit) {
+        val bitmap = renderNumberScreen(listOf(label))
+        val area = Rect(0, 0, bitmap.width, bitmap.height)
+        testedDetector.setScreenBitmap(bitmap, "")
+        try {
+            assertTrue("Fixture must be recognized as drawn",
+                testedDetector.detectText(label, TEST_OCR_LATIN_ID, area, 100).isDetected)
+            check(area)
+        } finally {
+            testedDetector.releaseScreenBitmap(bitmap)
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun unknownRecognitionModelIsAnError() {
+        val example = TestImage.NumberConditionsScreen.numberTestCases.first()
+        val error = runCatching {
+            testedDetector.detectText("42", "MISSING", example.detectionArea, 90)
+        }.exceptionOrNull()
+        assertTrue(error is RuntimeException && error.message.orEmpty().contains("recognition model is not loaded"))
+        assertNumberDetected(example)
+    }
+
+    @Test
+    fun missingRecognitionOutputIsReportedForTextAndNumber() {
+        val (detectionPath, models) = context.extractTestOcrModels()
+        val original = File(models.getValue(TEST_OCR_LATIN_ID))
+        val modified = File.createTempFile("ocr-fixture-", null, context.cacheDir)
+        check(modified.delete() && modified.mkdir())
+        try {
+            for (filename in listOf("rec.ncnn.param", "rec.ncnn.bin", "dict.txt")) {
+                original.resolve(filename).copyTo(modified.resolve(filename))
+            }
+            val parameters = modified.resolve("rec.ncnn.param")
+            val outputName = Regex("\\bout0\\b")
+            val contents = parameters.readText()
+            assertTrue(outputName.containsMatchIn(contents))
+            parameters.writeText(contents.replace(outputName, "test_missing_output"))
+            assertTrue(testedDetector.loadTextDetectionModels(detectionPath, mapOf(TEST_OCR_LATIN_ID to modified.path)))
+            val area = TestImage.NumberConditionsScreen.numberTestCases.first().detectionArea
+            val textError = runCatching { testedDetector.detectText("42", TEST_OCR_LATIN_ID, area, 90) }.exceptionOrNull()
+            val numberError = runCatching { testedDetector.detectNumber(area, 0) }.exceptionOrNull()
+            assertTrue(textError?.message.orEmpty().contains("OCR recognition inference failed"))
+            assertTrue(numberError?.message.orEmpty().contains("OCR recognition inference failed"))
+        } finally {
+            modified.deleteRecursively()
+        }
     }
 
     private fun assertNumberDetected(testCase: NumberTestCase) {

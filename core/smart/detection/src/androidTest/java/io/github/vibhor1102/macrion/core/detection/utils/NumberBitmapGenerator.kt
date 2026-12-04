@@ -61,7 +61,7 @@ private const val FONT_SIZE = 48f
 private const val PADDING   = 20
 private const val ROW_GAP   = 20
 
-internal fun renderNumberScreen(): Bitmap {
+internal fun renderNumberScreen(numbers: List<String> = NUMBERS): Bitmap {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
         textSize = FONT_SIZE
@@ -70,13 +70,13 @@ internal fun renderNumberScreen(): Bitmap {
 
     val fm = paint.fontMetrics
     val rowHeight = (-fm.ascent + fm.descent).toInt() + PADDING * 2
-    val canvasW = NUMBERS.maxOf { paint.measureText(it).toInt() } + PADDING * 2
-    val canvasH = rowHeight * NUMBERS.size + ROW_GAP * (NUMBERS.size - 1)
+    val canvasW = numbers.maxOf { paint.measureText(it).toInt() } + PADDING * 2
+    val canvasH = rowHeight * numbers.size + ROW_GAP * (numbers.size - 1)
 
     val bitmap = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888)
     Canvas(bitmap).apply {
         drawColor(Color.WHITE)
-        NUMBERS.forEachIndexed { index, text ->
+        numbers.forEachIndexed { index, text ->
             val rowY = index * (rowHeight + ROW_GAP)
             val baseline = rowY + PADDING + (-fm.ascent)
             drawText(text, PADDING.toFloat(), baseline, paint)
