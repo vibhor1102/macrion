@@ -38,6 +38,7 @@ jobs:
           gradle/wrapper/gradle-wrapper.properties
 
     - name: Run unit tests
+      id: gradle_unit_tests
       shell: bash
       run: |
         ./gradlew --no-daemon --max-workers=6 --parallel --build-cache --continue \
@@ -50,6 +51,8 @@ jobs:
       shell: bash
       run: |
         python3 scripts/ci/format_unit_test_summary.py
+      env:
+        MACRION_VERIFICATION_OUTCOME: ${{ steps.gradle_unit_tests.outcome }}
 
     - name: Upload unit-test results
       if: ${{ !cancelled() }}
@@ -84,6 +87,7 @@ jobs:
           gradle/wrapper/gradle-wrapper.properties
 
     - name: Run Android Lint
+      id: gradle_lint
       shell: bash
       run: |
         ./gradlew --no-daemon --max-workers=6 --parallel --build-cache --continue \
@@ -96,6 +100,8 @@ jobs:
       shell: bash
       run: |
         python3 scripts/ci/format_lint_summary.py
+      env:
+        MACRION_VERIFICATION_OUTCOME: ${{ steps.gradle_lint.outcome }}
 
     - name: Upload lint results
       if: ${{ !cancelled() }}

@@ -14,15 +14,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 
-def escape_markdown(text: str) -> str:
-    return text.replace("|", "\\|").replace("\n", " ").strip()
-
-
-def truncate(text: str, max_length: int = 150) -> str:
-    text = text.strip()
-    if len(text) <= max_length:
-        return text
-    return text[:max_length] + "…"
+from report_summary import escape_markdown, incomplete_report_notes, output_summary, truncate
 
 
 def main():
@@ -44,10 +36,13 @@ def main():
     failed_cases = []
     skipped_cases = []
 
+    unreadable_reports = 0
     for file_path in xml_files:
         try:
             tree = ET.parse(file_path)
             root = tree.getroot()
+            if root.tag not in {"testsuite", "testsuites"}:
+                raise ValueError(f"Unexpected JUnit root element {root.tag!r}")
             suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
 
             for suite in suites:
@@ -89,16 +84,25 @@ def main():
                             "suite": classname,
                             "case": case_name,
                         })
-        except Exception as e:
+        except (OSError, ET.ParseError, ValueError) as e:
+            unreadable_reports += 1
             print(f"Warning: Failed to parse {file_path}: {e}", file=sys.stderr)
 
     total_failed = total_failures + total_errors
     total_passed = total_tests - total_failed - total_skipped
 
+    notes = incomplete_report_notes(unreadable_reports)
     lines = []
 
     if total_failed == 0:
-        lines.append(f"## ✅ Unit Tests: All {total_passed} tests passed ({total_time:.2f}s)")
+        if notes:
+            lines.append(f"## ⚠️ Unit Tests: Incomplete results ({total_passed} passed in available reports)")
+        elif total_tests == 0:
+            lines.append("## ⚠️ Unit Tests: No tests recorded")
+        elif total_passed == 0:
+            lines.append("## ⚠️ Unit Tests: All tests skipped")
+        else:
+            lines.append(f"## ✅ Unit Tests: All {total_passed} tests passed ({total_time:.2f}s)")
         if skipped_cases:
             lines.append(f"\n_{len(skipped_cases)} skipped test(s)_\n")
     else:
@@ -132,19 +136,11 @@ def main():
                 lines.append(f"| `{s['suite']}` | `{escape_markdown(s['case'])}` |")
             lines.append("</details>\n")
 
+    if notes:
+        lines.extend(["", *notes, ""])
+
     summary_content = "\n".join(lines)
     output_summary(summary_content)
-
-
-def output_summary(content: str):
-    print(content)
-    summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary_file:
-        try:
-            with open(summary_file, "a", encoding="utf-8") as fp:
-                fp.write(content + "\n")
-        except Exception as e:
-            print(f"Error writing to GITHUB_STEP_SUMMARY: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

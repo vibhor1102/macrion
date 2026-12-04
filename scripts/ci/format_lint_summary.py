@@ -14,15 +14,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 
-def escape_markdown(text: str) -> str:
-    return text.replace("|", "\\|").replace("\n", " ").strip()
-
-
-def truncate(text: str, max_length: int = 150) -> str:
-    text = text.strip()
-    if len(text) <= max_length:
-        return text
-    return text[:max_length] + "…"
+from report_summary import escape_markdown, incomplete_report_notes, output_summary, truncate
 
 
 def main():
@@ -39,10 +31,13 @@ def main():
     warnings = []
     infos = []
 
+    unreadable_reports = 0
     for file_path in xml_files:
         try:
             tree = ET.parse(file_path)
             root = tree.getroot()
+            if root.tag != "issues":
+                raise ValueError(f"Unexpected Lint root element {root.tag!r}")
             for issue in root.findall("issue"):
                 issue_id = issue.get("id", "UnknownIssue")
                 severity = issue.get("severity", "Warning").capitalize()
@@ -76,14 +71,18 @@ def main():
                     warnings.append(item)
                 else:
                     infos.append(item)
-        except Exception as e:
+        except (OSError, ET.ParseError, ValueError) as e:
+            unreadable_reports += 1
             print(f"Warning: Failed to parse lint file {file_path}: {e}", file=sys.stderr)
 
+    notes = incomplete_report_notes(unreadable_reports)
     lines = []
 
     # 1. Main Header
     if errors:
         lines.append(f"## ❌ Android Lint: {len(errors)} Error(s), {len(warnings)} Warning(s)\n")
+    elif notes:
+        lines.append(f"## ⚠️ Android Lint: Incomplete results ({len(warnings)} warning(s) in available reports)\n")
     elif warnings:
         lines.append(f"## ⚠️ Android Lint: 0 Errors, {len(warnings)} Warning(s)\n")
     else:
@@ -127,19 +126,11 @@ def main():
             lines.append(f"| `{info['id']}` | `{escape_markdown(info['location'])}` | {msg} |")
         lines.append("</details>\n")
 
+    if notes:
+        lines.extend(["", *notes, ""])
+
     summary_content = "\n".join(lines)
     output_summary(summary_content)
-
-
-def output_summary(content: str):
-    print(content)
-    summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary_file:
-        try:
-            with open(summary_file, "a", encoding="utf-8") as fp:
-                fp.write(content + "\n")
-        except Exception as e:
-            print(f"Error writing to GITHUB_STEP_SUMMARY: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":
