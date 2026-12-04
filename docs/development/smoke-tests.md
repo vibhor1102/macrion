@@ -8,9 +8,9 @@ The main thread deploys the chosen build with `scripts/deploy-debug.py`. The tes
 
 The next pass can start at or after 2026-12-04 04:14:22 UTC, five hours after the confirmed start of the `0cc270efc` pass.
 
+- Use an inert Simple Wait scenario for Quick Settings launch and stop. Add the Macrion tile temporarily if needed. Capture the fully expanded shade with the selected scenario label before tapping, wait for the toolbar, and capture app and Android activity-manager logs if the shade collapses without a launch. Then open Quick Settings again and confirm Stop clears that same session. Remove the temporary tile if it was added.
 - From Home, name a disposable Smart copy and rotate before confirming. Verify its name and source, save, and confirm the copy has a visible image condition thumbnail. Export the copy as a native ZIP. Delete only the copy, then import the ZIP and confirm the import count and restored pixels.
 - Use the restored Smart copy on the screen its condition was captured from. Confirm a live match, pause with the foreground notification, and open Timeline in the debug report. Locate the actual Pause button from a fresh native screenshot. In Timeline Filters, uncheck one event, rotate before saving, then save both screens and verify that event’s rows are hidden.
-- Use an inert Simple Wait scenario for Quick Settings launch and stop. Add the Macrion tile temporarily if needed. Capture the fully expanded shade with the selected scenario label before tapping, wait for the toolbar, and capture app and Android activity-manager logs if the shade collapses without a launch. Then open Quick Settings again and confirm Stop clears that same session. Remove the temporary tile if it was added.
 
 ### Prepare the Toggle Event and Simple Wait fixtures
 
