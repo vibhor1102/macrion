@@ -43,6 +43,13 @@ class EventOccurrenceTimingMappingTests {
     }
 
     @Test
+    fun `failed action indices survive protobuf mapping`() {
+        val expected = occurrence(100L, 200L).copy(failedActionIndices = listOf(1, 3))
+
+        assertEquals(expected, expected.toProtobuf().toDomain())
+    }
+
+    @Test
     fun `legacy protobuf keeps modern timing absent`() {
         val legacy = debugReportMessage {
             relativeTimestampMs = 900L

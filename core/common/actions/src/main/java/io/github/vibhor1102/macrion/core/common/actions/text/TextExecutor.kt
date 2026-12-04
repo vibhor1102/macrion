@@ -24,6 +24,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,6 +32,18 @@ import javax.inject.Singleton
 internal class TextExecutor @Inject constructor() {
 
     fun writeText(service: AccessibilityService, text: String, validateInput: Boolean) {
+        try {
+            writeToFocusedInput(service, text, validateInput)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: IllegalStateException) {
+            Log.w(TAG, "Focused input became unavailable", error)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Android denied text input", error)
+        }
+    }
+
+    private fun writeToFocusedInput(service: AccessibilityService, text: String, validateInput: Boolean) {
         // Find the view to write on
         val focusedItem = service.findTextInputNode() ?: let {
             Log.d(TAG, "Cannot write text, no focused item found")

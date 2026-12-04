@@ -30,6 +30,7 @@ sealed class DebugReportEventOccurrence {
     abstract val actionsCompletedAtNs: Long?
     /** Number of actions that finished before interruption. Null for fully processed or legacy occurrences. */
     abstract val completedActionCountBeforeInterruption: Int?
+    abstract val failedActionIndices: List<Int>
     /** The results for all conditions interpreted for this event occurrence.*/
     abstract val conditionsResults: List<DebugReportConditionResult>
     /** The list of value changes for the counters. Empty if none have changed. */
@@ -47,6 +48,7 @@ sealed class DebugReportEventOccurrence {
         override val counterChanges: List<DebugReportActionResult.CounterChange>,
         override val eventStateChanges: List<DebugReportActionResult.EventStateChange>,
         override val completedActionCountBeforeInterruption: Int? = null,
+        override val failedActionIndices: List<Int> = emptyList(),
     ) : DebugReportEventOccurrence()
 
     /**
@@ -64,6 +66,7 @@ sealed class DebugReportEventOccurrence {
         override val eventStateChanges: List<DebugReportActionResult.EventStateChange>,
         val frameNumber: Long,
         override val completedActionCountBeforeInterruption: Int? = null,
+        override val failedActionIndices: List<Int> = emptyList(),
     ) : DebugReportEventOccurrence()
 }
 

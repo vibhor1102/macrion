@@ -205,16 +205,17 @@ internal class ScenarioProcessor(
     ): Boolean {
         val listener = progressListener ?: return actionExecutor.executeActions(event, results)
         var completedActionCount = 0
+        val failedActions = mutableListOf<Int>()
         var completed = false
         try {
-            completed = actionExecutor.executeActions(event, results) { completedActionCount++ }
+            completed = actionExecutor.executeActions(event, results, failedActions::add) { completedActionCount++ }
             return completed
         } finally {
             val timing = detectedAtNs?.let(::completeOccurrenceTiming)
             if (completed) {
-                listener.onEventActionsExecuted(event, conditionResults, timing)
+                listener.onEventActionsExecuted(event, conditionResults, timing, failedActions)
             } else {
-                listener.onEventActionsInterrupted(event, conditionResults, timing, completedActionCount)
+                listener.onEventActionsInterrupted(event, conditionResults, timing, completedActionCount, failedActions)
             }
         }
     }

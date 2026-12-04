@@ -74,6 +74,7 @@ interface SmartProcessingListener {
         event: Event,
         results: List<ProcessedConditionResult>,
         timing: EventOccurrenceTiming? = null,
+        failedActionIndices: List<Int> = emptyList(),
     ) = Unit
 
     /** A fulfilled event ended before its full action list finished. */
@@ -82,6 +83,7 @@ interface SmartProcessingListener {
         results: List<ProcessedConditionResult>,
         timing: EventOccurrenceTiming?,
         completedActionCount: Int,
+        failedActionIndices: List<Int> = emptyList(),
     ) = Unit
 
     /** Processing has finished for the current frame. */

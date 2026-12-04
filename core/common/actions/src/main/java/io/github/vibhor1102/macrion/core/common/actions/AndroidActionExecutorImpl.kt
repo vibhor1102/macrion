@@ -28,6 +28,7 @@ import android.widget.Toast
 import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureExecutor
 import io.github.vibhor1102.macrion.core.common.actions.gesture.GestureDispatchResult
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.common.actions.notification.NotificationRequestExecutor
 import io.github.vibhor1102.macrion.core.common.actions.text.TextExecutor
 import io.github.vibhor1102.macrion.core.common.actions.external.ExternalActionEventContract
@@ -206,7 +207,7 @@ internal class AndroidActionExecutorImpl @Inject constructor(
         soundExecutor.playSound(soundUri)
     }
 
-    override suspend fun captureScreenshot(folderUri: String?, folderName: String?): Boolean {
+    override suspend fun captureScreenshot(folderUri: String?, folderName: String?): ScreenshotCaptureResult {
         return screenshotExecutor.captureScreenshot(folderUri)
     }
 

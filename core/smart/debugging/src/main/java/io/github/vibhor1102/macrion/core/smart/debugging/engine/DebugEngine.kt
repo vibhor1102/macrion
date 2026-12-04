@@ -254,20 +254,23 @@ internal class DebugEngine @Inject constructor(
         event: Event,
         results: List<ProcessedConditionResult>,
         timing: EventOccurrenceTiming?,
-    ) = recordEventOccurrence(event, results, timing, completedActionCountBeforeInterruption = null)
+        failedActionIndices: List<Int>,
+    ) = recordEventOccurrence(event, results, timing, null, failedActionIndices)
 
     override fun onEventActionsInterrupted(
         event: Event,
         results: List<ProcessedConditionResult>,
         timing: EventOccurrenceTiming?,
         completedActionCount: Int,
-    ) = recordEventOccurrence(event, results, timing, completedActionCount)
+        failedActionIndices: List<Int>,
+    ) = recordEventOccurrence(event, results, timing, completedActionCount, failedActionIndices)
 
     private fun recordEventOccurrence(
         event: Event,
         results: List<ProcessedConditionResult>,
         timing: EventOccurrenceTiming?,
         completedActionCountBeforeInterruption: Int?,
+        failedActionIndices: List<Int>,
     ) {
         if (!isReportEnabled) return
         val completedAtMs = SystemClock.elapsedRealtime()
@@ -279,7 +282,9 @@ internal class DebugEngine @Inject constructor(
             @Suppress("UNCHECKED_CAST")
             hasOpenReport = when (event) {
                 is ScreenEvent -> {
-                    val written = writeImageEventToReport(event, timing, relativeTimestampMs, completedActionCountBeforeInterruption)
+                    val written = writeImageEventToReport(
+                        event, timing, relativeTimestampMs, completedActionCountBeforeInterruption, failedActionIndices,
+                    )
                     screenConditionOccurrenceRecorder.reset()
                     written
                 }
@@ -287,7 +292,7 @@ internal class DebugEngine @Inject constructor(
                 is TriggerEvent ->
                     writeTriggerEventToReport(
                         event, results as List<ProcessedConditionResult.Trigger>, timing, relativeTimestampMs,
-                        completedActionCountBeforeInterruption,
+                        completedActionCountBeforeInterruption, failedActionIndices,
                     )
             }
         }
@@ -439,6 +444,7 @@ internal class DebugEngine @Inject constructor(
         timing: EventOccurrenceTiming?,
         relativeTimestampMs: Long,
         completedActionCountBeforeInterruption: Int?,
+        failedActionIndices: List<Int>,
     ): Boolean =
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.ScreenEvent(
@@ -448,6 +454,7 @@ internal class DebugEngine @Inject constructor(
                 detectedAtNs = timing?.detectedAtNs,
                 actionsCompletedAtNs = timing?.actionsCompletedAtNs,
                 completedActionCountBeforeInterruption = completedActionCountBeforeInterruption,
+                failedActionIndices = failedActionIndices,
                 conditionsResults = screenConditionOccurrenceRecorder.screenConditionResults.toList(),
                 counterChanges = counterValuesRecorder.eventCounterChanges.toList(),
                 eventStateChanges = eventStateRecorder.changes.toList(),
@@ -460,6 +467,7 @@ internal class DebugEngine @Inject constructor(
         timing: EventOccurrenceTiming?,
         relativeTimestampMs: Long,
         completedActionCountBeforeInterruption: Int?,
+        failedActionIndices: List<Int>,
     ): Boolean =
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.TriggerEvent(
@@ -468,6 +476,7 @@ internal class DebugEngine @Inject constructor(
                 detectedAtNs = timing?.detectedAtNs,
                 actionsCompletedAtNs = timing?.actionsCompletedAtNs,
                 completedActionCountBeforeInterruption = completedActionCountBeforeInterruption,
+                failedActionIndices = failedActionIndices,
                 counterChanges = counterValuesRecorder.eventCounterChanges.toList(),
                 eventStateChanges = eventStateRecorder.changes.toList(),
                 conditionsResults = results.map { result ->

@@ -98,7 +98,7 @@ internal fun SmartProcessingListener.monitorImageEventProcessing(
     val results = mutableMapOf<Long, Boolean>()
     events.forEach { event ->
         results.put(event.id.databaseId, false)
-        `when`(onEventActionsExecuted(eq(event), anyNotNull(), anyOrNull())).doAnswer {
+        `when`(onEventActionsExecuted(eq(event), anyNotNull(), anyOrNull(), eq(emptyList()))).doAnswer {
             results.put(event.id.databaseId, true)
             Unit
         }

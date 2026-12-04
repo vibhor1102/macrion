@@ -26,7 +26,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter.OperationType
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
@@ -593,8 +595,8 @@ class ProcessingTests {
 
         scenarioProcessor.process(testsData.newMockedScreenBitmap())
 
-        verify(mockProcessingListener).onEventActionsInterrupted(eq(event), any(), eq(null), eq(1))
-        verify(mockProcessingListener, never()).onEventActionsExecuted(eq(event), any(), eq(null))
+        verify(mockProcessingListener).onEventActionsInterrupted(eq(event), any(), eq(null), eq(1), eq(emptyList()))
+        verify(mockProcessingListener, never()).onEventActionsExecuted(eq(event), any(), eq(null), any())
     }
 
     @Test
@@ -718,6 +720,43 @@ class ProcessingTests {
      * event1 has keepDetecting = true so event2 is also evaluated on the same frame.
      * Expected behaviour: on frame 2, event1 is skipped due to cooldown but event2 is still processed normally.
      */
+    @Test
+    fun `A failed screenshot preserves event cooldown and sibling processing`() = runTest {
+        val scenarioId = testsData.newScenarioId()
+        val eventId = testsData.newEventId()
+        val siblingId = testsData.newEventId()
+        val condition = testsData.newTestImageCondition(eventId)
+        val siblingCondition = testsData.newTestImageCondition(siblingId)
+        val event = testsData.newTestImageEvent(
+            eventId, scenarioId,
+            keepDetecting = true,
+            cooldownMs = 10_000L,
+            conditions = listOf(condition),
+            actions = listOf(
+                testsData.newPauseAction(eventId),
+                CaptureScreenshot(Identifier(databaseId = 100), eventId, null, 1, null, null),
+            ),
+        )
+        val sibling = testsData.newTestImageEvent(
+            siblingId, scenarioId,
+            conditions = listOf(siblingCondition),
+            actions = listOf(testsData.newPauseAction(siblingId)),
+        )
+        for (testCondition in listOf(condition, siblingCondition)) {
+            mockBitmapSupplier.mockBitmapProviding(testCondition)
+            mockScalingManager.mockScaling(testCondition)
+            mockImageDetector.mockDetectionResult(testCondition, true)
+        }
+        whenever(mockAndroidExecutor.captureScreenshot(null, null)).thenReturn(ScreenshotCaptureResult.FAILED)
+        scenarioProcessor = createScenarioProcessor(testsData.newTestScenario(scenarioId, screenEvents = listOf(event, sibling)))
+
+        repeat(2) { scenarioProcessor.process(testsData.newMockedScreenBitmap()) }
+
+        verify(mockProcessingListener).onEventActionsExecuted(eq(event), any(), eq(null), eq(listOf(1)))
+        mockProcessingListener.verifyImageConditionProcessed(condition, true, processedCount = 1)
+        mockProcessingListener.verifyImageConditionProcessed(siblingCondition, true, processedCount = 2)
+    }
+
     @Test
     fun `Cooldown on one event does not affect sibling events`() = runTest {
         // Given

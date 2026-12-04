@@ -22,6 +22,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 
 interface AndroidActionExecutor: Dumpable {
 
@@ -122,6 +123,5 @@ interface AndroidActionExecutor: Dumpable {
     /** Prepare and start a sound without blocking the UI; return before audio playback finishes. */
     suspend fun playSound(soundUri: String)
 
-    /** Capture a screenshot and save it to storage. Returns false if rate limit was exceeded. */
-    suspend fun captureScreenshot(folderUri: String?, folderName: String?): Boolean
+    suspend fun captureScreenshot(folderUri: String?, folderName: String?): ScreenshotCaptureResult
 }

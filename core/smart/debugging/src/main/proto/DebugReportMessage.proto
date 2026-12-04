@@ -40,6 +40,8 @@ message DebugReportMessage {
     /** Number of actions completed before an interruption. Absent for complete or legacy occurrences. */
     optional int32 completedActionCountBeforeInterruption = 8;
 
+    repeated int32 failedActionIndices = 9;
+
     /** Declares all types of possible events. */
     oneof messageType {
 

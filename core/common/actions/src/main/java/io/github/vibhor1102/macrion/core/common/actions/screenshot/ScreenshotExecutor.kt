@@ -16,17 +16,22 @@
  */
 package io.github.vibhor1102.macrion.core.common.actions.screenshot
 
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.base.di.Dispatcher
 import io.github.vibhor1102.macrion.core.base.di.HiltCoroutineDispatchers.IO
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
 import io.github.vibhor1102.macrion.core.display.recorder.ScreenCaptureException
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,8 +43,7 @@ internal class ScreenshotExecutor @Inject constructor(
     private val displayRecorder: DisplayRecorder,
     private val settingsRepository: SettingsRepository,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    // Reserve capacity before taking a bitmap. Keep accepted captures even if playback stops.
+    private val saveScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val captureSlots = Semaphore(MAX_IN_FLIGHT_CAPTURES)
     private val captureTimestamps = ArrayDeque<Long>()
 
@@ -49,41 +53,49 @@ internal class ScreenshotExecutor @Inject constructor(
         }
     }
 
-    suspend fun captureScreenshot(folderUri: String?): Boolean {
+    suspend fun captureScreenshot(folderUri: String?): ScreenshotCaptureResult {
         captureSlots.acquire()
-        var saving = false
+        var saveOwnsSlot = false
         try {
-            if (!reserveCapture()) return false
+            currentCoroutineContext().ensureActive()
+            if (!reserveCapture()) return ScreenshotCaptureResult.RATE_LIMITED
             val screenshot = try {
                 displayRecorder.takeScreenshot()
             } catch (error: ScreenCaptureException) {
                 Log.w(TAG, "Cannot capture screenshot: display frame could not be read", error)
-                return true
+                return ScreenshotCaptureResult.FAILED
             }
             if (screenshot == null) {
                 Log.w(TAG, "Cannot capture screenshot: DisplayRecorder returned null frame")
-                return true
+                return ScreenshotCaptureResult.FAILED
             }
 
-            scope.launch {
+            // Playback can stop while a provider is still writing the captured image.
+            val saving = saveScope.async { saveScreenshot(screenshot, folderUri) }
+            saving.invokeOnCompletion {
                 try {
-                    storage.save(screenshot, folderUri)
-                } catch (error: Exception) {
-                    Log.e(TAG, "Failed to save screenshot", error)
+                    screenshot.recycle()
                 } finally {
-                    try {
-                        screenshot.recycle()
-                    } finally {
-                        captureSlots.release()
-                    }
+                    captureSlots.release()
                 }
             }
-            saving = true
-            return true
+            saveOwnsSlot = true
+            return saving.await()
         } finally {
-            if (!saving) captureSlots.release()
+            if (!saveOwnsSlot) captureSlots.release()
         }
     }
+
+    private fun saveScreenshot(screenshot: Bitmap, folderUri: String?): ScreenshotCaptureResult =
+        try {
+            storage.save(screenshot, folderUri)
+            ScreenshotCaptureResult.SAVED
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.e(TAG, "Failed to save screenshot", error)
+            ScreenshotCaptureResult.FAILED
+        }
 
     private fun reserveCapture(): Boolean {
         val limit = settingsRepository.getScreenshotRateLimitPerMinute()

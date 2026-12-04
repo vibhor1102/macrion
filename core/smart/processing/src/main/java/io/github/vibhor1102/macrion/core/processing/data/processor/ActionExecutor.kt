@@ -28,6 +28,7 @@ import io.github.vibhor1102.macrion.core.base.workarounds.UnblockGestureSchedule
 import io.github.vibhor1102.macrion.core.base.workarounds.buildUnblockGesture
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.model.ActionNotificationRequest
+import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.base.text.findCounterReferences
 import io.github.vibhor1102.macrion.core.base.text.replaceCounterReferences
 import io.github.vibhor1102.macrion.core.common.actions.utils.getPauseDurationMs
@@ -116,10 +117,11 @@ internal class ActionExecutor(
     suspend fun executeActions(
         event: Event,
         results: ConditionsResults? = null,
+        onActionFailed: (Int) -> Unit = {},
         onActionCompleted: () -> Unit = {},
     ): Boolean {
         if (event is ScreenEvent && canDispatchGesture?.invoke() == false) return false
-        for (action in event.actions) {
+        for ((index, action) in event.actions.withIndex()) {
             currentCoroutineContext().ensureActive()
             CrashDiagnostics.record(when (action) {
                 is Click -> CrashDiagnostics.Event.CLICK
@@ -158,10 +160,16 @@ internal class ActionExecutor(
                     is CaptureScreenshot -> {
                         // Capture cannot resize until the current event releases its frame.
                         if (canDispatchGesture?.invoke() == false) return false
-                        val allowed = executeCaptureScreenshot(action)
-                        if (!allowed) {
-                            onScreenshotRateLimitExceeded?.invoke()
-                            return false
+                        when (androidExecutor.captureScreenshot(action.screenshotFolderUri, action.screenshotFolderName)) {
+                            ScreenshotCaptureResult.SAVED -> Unit
+                            ScreenshotCaptureResult.RATE_LIMITED -> {
+                                onScreenshotRateLimitExceeded?.invoke()
+                                return false
+                            }
+                            ScreenshotCaptureResult.FAILED -> {
+                                onActionFailed(index)
+                                continue
+                            }
                         }
                     }
                 }
@@ -318,9 +326,6 @@ internal class ActionExecutor(
         androidExecutor.playSound(soundUri)
     }
 
-    private suspend fun executeCaptureScreenshot(action: CaptureScreenshot): Boolean {
-        return androidExecutor.captureScreenshot(action.screenshotFolderUri, action.screenshotFolderName)
-    }
 }
 
 /** Tag for logs. */
