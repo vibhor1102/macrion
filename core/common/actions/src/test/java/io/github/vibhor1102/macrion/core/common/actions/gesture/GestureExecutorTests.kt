@@ -22,6 +22,7 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Build
 import io.github.vibhor1102.macrion.core.base.gesture.GestureInteractionGuard
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -196,6 +197,25 @@ class GestureExecutorTests {
 
         assertEquals(GestureDispatchResult.SKIPPED, pending.await())
         verify(service, never()).dispatchGesture(any(), any(), any())
+    }
+
+    @Test fun waitsForToolbarTouchThatStartsDuringTheReadinessCheck() = runTest {
+        val ready = CompletableDeferred<Boolean>()
+        val pending = async { executor.dispatchGesture(service, gesture()) { ready.await() } }
+        runCurrent()
+
+        val owner = Any()
+        guard.onTouchStarted(owner)
+        ready.complete(true)
+        runCurrent()
+        verify(service, never()).dispatchGesture(any(), any(), any())
+
+        guard.onTouchFinished(owner)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(150))
+        runCurrent()
+        verify(service).dispatchGesture(any(), callbacks.capture(), any())
+        callbacks.value.onCompleted(null)
+        assertEquals(GestureDispatchResult.COMPLETED, pending.await())
     }
 
     @Test fun skipsRetryIfCoordinatesBecomeInvalidDuringRecovery() = runTest {

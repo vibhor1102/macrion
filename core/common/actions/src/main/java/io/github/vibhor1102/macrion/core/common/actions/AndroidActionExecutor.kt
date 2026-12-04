@@ -63,8 +63,8 @@ interface AndroidActionExecutor: Dumpable {
      */
     suspend fun dispatchGesture(gestureDescription: GestureDescription)
 
-    /** Returns false if the coordinates became invalid before dispatch. */
-    suspend fun dispatchGesture(gestureDescription: GestureDescription, canDispatch: () -> Boolean): Boolean
+    /** Checks readiness after waiting for idle. Returns false if the gesture was skipped. */
+    suspend fun dispatchGesture(gestureDescription: GestureDescription, canDispatch: suspend () -> Boolean): Boolean
 
     /**
      * Performs a global action.

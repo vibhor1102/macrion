@@ -425,20 +425,21 @@ class ActionExecutorTests {
 
     @Test
     fun recentsRotationKeepsRunningThePauseAndFixedClick() = runTest {
+        val accessibilityIdle = CompletableDeferred<Unit>()
         var frameIsCurrent = true
         var rotationIsCurrent = true
-        val fixedGestureGuard = { rotationIsCurrent }
         val executor = ActionExecutor(
             mockAndroidExecutor, mockProcessingState, randomize = false,
             canDispatchGesture = { frameIsCurrent },
-            canDispatchFixedGesture = fixedGestureGuard,
+            canDispatchFixedGesture = { rotationIsCurrent },
         )
         val recents = SystemAction(Identifier(databaseId = 1), TEST_EVENT_ID, TEST_NAME, 0, SystemAction.Type.RECENT_APPS)
-        doAnswer {
-            frameIsCurrent = false
-            rotationIsCurrent = false
-        }.whenever(mockAndroidExecutor).performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-        whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), eq(fixedGestureGuard))).thenReturn(true)
+        doAnswer { frameIsCurrent = false }.whenever(mockAndroidExecutor)
+            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), any())).doSuspendableAnswer {
+            accessibilityIdle.await()
+            it.getArgument<suspend () -> Boolean>(1)()
+        }
 
         var completedActionCount = 0
         val pending = async {
@@ -448,12 +449,46 @@ class ActionExecutorTests {
         }
         advanceTimeBy(100)
         assertEquals(2, completedActionCount)
-        verify(mockAndroidExecutor, never()).dispatchGesture(anyNotNull(), eq(fixedGestureGuard))
+
+        // The rotation becomes visible to the display guard while accessibility waits for idle.
+        rotationIsCurrent = false
+        accessibilityIdle.complete(Unit)
+        runCurrent()
+        assertFalse(pending.isCompleted)
 
         rotationIsCurrent = true
         assertTrue(pending.await())
         assertEquals(3, completedActionCount)
-        verify(mockAndroidExecutor).dispatchGesture(anyNotNull(), eq(fixedGestureGuard))
+        verify(mockAndroidExecutor).dispatchGesture(anyNotNull(), any())
+    }
+
+    @Test
+    fun rotationGuardsCounterCoordinatesInClicksSwipesAndSplitActions() = runTest {
+        var frameIsCurrent = true
+        val executor = ActionExecutor(
+            mockAndroidExecutor, mockProcessingState, randomize = false,
+            canDispatchGesture = { frameIsCurrent },
+            canDispatchFixedGesture = { true },
+        )
+        val recents = SystemAction(Identifier(databaseId = 1), TEST_EVENT_ID, TEST_NAME, 0, SystemAction.Type.RECENT_APPS)
+        doAnswer { frameIsCurrent = false }.whenever(mockAndroidExecutor)
+            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        whenever(mockProcessingState.getCounterValue("x")).thenReturn(TEST_X1.toDouble())
+        whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), any())).doSuspendableAnswer {
+            it.getArgument<suspend () -> Boolean>(1)()
+        }
+        val click = getNewDefaultClickUserPos(2).copy(positionCounters = PositionCounters(x = "x"))
+        val swipe = getNewDefaultSwipe(3).copy(fromCounters = PositionCounters(x = "x"))
+        val split = SplitAction(
+            Identifier(databaseId = 4), TEST_EVENT_ID, TEST_NAME, 4,
+            listOf(swipe, getNewDefaultClickUserPos(5)),
+        )
+
+        for (gesture in listOf(click, swipe, split)) {
+            frameIsCurrent = true
+            assertFalse(executor.executeActions(getNewDefaultEvent(actions = listOf(recents, gesture))))
+        }
+        verify(mockAndroidExecutor, times(3)).dispatchGesture(anyNotNull(), any())
     }
 
     @Test
@@ -461,7 +496,7 @@ class ActionExecutorTests {
         val frameIsCurrent = { true }
         val executor = ActionExecutor(mockAndroidExecutor, mockProcessingState, randomize = false,
             canDispatchGesture = frameIsCurrent)
-        mockWhen(mockAndroidExecutor.dispatchGesture(anyNotNull(), eq(frameIsCurrent))).thenReturn(true, false)
+        mockWhen(mockAndroidExecutor.dispatchGesture(anyNotNull(), any())).thenReturn(true, false)
 
         val event = getNewDefaultEvent(actions = listOf(
             getNewDefaultClickUserPos(1),
@@ -470,7 +505,7 @@ class ActionExecutorTests {
         ))
 
         assertFalse(executor.executeActions(event))
-        verify(mockAndroidExecutor, times(2)).dispatchGesture(anyNotNull(), eq(frameIsCurrent))
+        verify(mockAndroidExecutor, times(2)).dispatchGesture(anyNotNull(), any())
     }
 
     @Test

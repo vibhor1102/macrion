@@ -35,6 +35,8 @@ import io.github.vibhor1102.macrion.core.processing.domain.EventOccurrenceTiming
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
 
 /**
@@ -129,7 +131,7 @@ internal class ScenarioProcessor(
 
     private suspend fun processTriggerEvents() {
         for (triggerEvent in processingState.getTriggerEvents()) {
-            if (canDispatchGesture?.invoke() == false) break
+            currentCoroutineContext().ensureActive()
 
             // Enabled state of the event might have changed during the loop
             if (!processingState.isEventEnabled(triggerEvent.id)) continue
@@ -147,8 +149,7 @@ internal class ScenarioProcessor(
             progressListener?.onEventProcessingCompleted(triggerEvent, results.fulfilled == true, conditionResults)
             if (results.fulfilled == true) {
                 val executed = executeEventActions(triggerEvent, results, conditionResults, detectedAtNs)
-                if (!executed) break
-                processingState.invalidateConditionResults(triggerEvent.conditions.map { it.id })
+                if (executed) processingState.invalidateConditionResults(triggerEvent.conditions.map { it.id })
             }
         }
     }

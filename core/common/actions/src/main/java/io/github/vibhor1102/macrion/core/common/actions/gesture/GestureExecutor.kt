@@ -79,7 +79,7 @@ internal class GestureExecutor @Inject constructor(
     suspend fun dispatchGesture(
         service: AccessibilityService,
         gesture: GestureDescription,
-        canDispatch: () -> Boolean = { true },
+        canDispatch: suspend () -> Boolean = { true },
     ): GestureDispatchResult = withContext(Dispatchers.Main.immediate) {
         val generation = connectionGeneration
         dispatchMutex.withLock {
@@ -91,28 +91,31 @@ internal class GestureExecutor @Inject constructor(
                     return@withLock terminal
                 }
             }
-            interactionGuard.awaitIdle()
-            if (generation != connectionGeneration) return@withLock GestureDispatchResult.ERROR
-            val first = dispatchOnce(service, gesture, canDispatch)
+            val first = dispatchOnce(service, gesture, canDispatch, generation)
             if (!first.canRetry) return@withLock first
 
             Log.i(TAG, "Gesture $first; waiting for recovery before one retry")
             delay(GESTURE_RECOVERY_DELAY_MS)
-            interactionGuard.awaitIdle(quietPeriodMs = GESTURE_RECOVERY_DELAY_MS)
-            currentCoroutineContext().ensureActive()
-            if (generation != connectionGeneration) return@withLock GestureDispatchResult.ERROR
-            dispatchOnce(service, gesture, canDispatch, isRetry = true)
+            dispatchOnce(service, gesture, canDispatch, generation, isRetry = true)
         }
     }
 
     private suspend fun dispatchOnce(
         service: AccessibilityService,
         gesture: GestureDescription,
-        canDispatch: () -> Boolean,
+        canDispatch: suspend () -> Boolean,
+        generation: Long,
         isRetry: Boolean = false,
     ): GestureDispatchResult {
-        currentCoroutineContext().ensureActive()
-        if (!canDispatch()) return GestureDispatchResult.SKIPPED
+        val quietPeriodMs = if (isRetry) GESTURE_RECOVERY_DELAY_MS else GestureInteractionGuard.DEFAULT_QUIET_PERIOD_MS
+        do {
+            interactionGuard.awaitIdle(quietPeriodMs)
+            if (generation != connectionGeneration) return GestureDispatchResult.ERROR
+            if (!canDispatch()) return GestureDispatchResult.SKIPPED
+            currentCoroutineContext().ensureActive()
+            if (generation != connectionGeneration) return GestureDispatchResult.ERROR
+            // A toolbar touch can start while the readiness check is suspended.
+        } while (!interactionGuard.isIdle(quietPeriodMs))
 
         if (isRetry) retriedGestures++
         val pending = InFlightGesture(gesture.timeoutDurationMs())

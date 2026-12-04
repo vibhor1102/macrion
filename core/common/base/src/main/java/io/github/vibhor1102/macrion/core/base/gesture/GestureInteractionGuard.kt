@@ -33,17 +33,27 @@ class GestureInteractionGuard internal constructor(private val uptimeMillis: () 
         touching.value = owners.isNotEmpty()
     }
 
-    suspend fun awaitIdle(quietPeriodMs: Long = 150L) {
+    fun isIdle(quietPeriodMs: Long = DEFAULT_QUIET_PERIOD_MS): Boolean =
+        !touching.value && remainingQuietPeriodMs(quietPeriodMs) <= 0L
+
+    suspend fun awaitIdle(quietPeriodMs: Long = DEFAULT_QUIET_PERIOD_MS) {
         while (true) {
             currentCoroutineContext().ensureActive()
             if (touching.value) {
                 touching.first { !it }
                 continue
             }
-            val remaining = lastReleaseUptimeMs?.let { it + quietPeriodMs - uptimeMillis() } ?: 0L
+            val remaining = remainingQuietPeriodMs(quietPeriodMs)
             if (remaining <= 0L) return
             // Only pending injections wait; there is no idle worker or periodic monitoring.
             delay(remaining)
         }
+    }
+
+    private fun remainingQuietPeriodMs(quietPeriodMs: Long): Long =
+        lastReleaseUptimeMs?.let { it + quietPeriodMs - uptimeMillis() } ?: 0L
+
+    companion object {
+        const val DEFAULT_QUIET_PERIOD_MS = 150L
     }
 }

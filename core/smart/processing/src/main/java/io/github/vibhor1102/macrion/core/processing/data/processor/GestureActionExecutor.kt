@@ -52,7 +52,7 @@ internal class GestureActionExecutor(
             random = random,
         )
 
-        if (!dispatchGesture(clickGesture, click.usesFramePosition())) return false
+        if (!dispatchGesture(clickGesture, click.requiresCurrentFrame())) return false
 
         click.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
         return true
@@ -107,7 +107,7 @@ internal class GestureActionExecutor(
             random = random,
         )
 
-        if (!dispatchGesture(swipeGesture, false)) return false
+        if (!dispatchGesture(swipeGesture, swipe.requiresCurrentFrame())) return false
 
         swipe.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
         return true
@@ -118,6 +118,7 @@ internal class GestureActionExecutor(
         if (!splitAction.isComplete()) return true
 
         val builder = CombinedGestureBuilder(random)
+        var requiresCurrentFrame = false
         for (subAction in splitAction.subActions) {
             when (subAction) {
                 is Swipe -> {
@@ -127,23 +128,27 @@ internal class GestureActionExecutor(
                         ?: return true
                     val path = swipePath(subAction, from, to)
                     builder.addStroke(path, subAction.swipeDuration!!, subAction.waitBeforeMs, subAction.waitAfterMs)
+                    requiresCurrentFrame = requiresCurrentFrame || subAction.requiresCurrentFrame()
                 }
                 is Click -> {
                     val path = clickPath(event, subAction, results) ?: return true
                     builder.addStroke(path, subAction.pressDuration!!, subAction.waitBeforeMs, subAction.waitAfterMs)
+                    requiresCurrentFrame = requiresCurrentFrame || subAction.requiresCurrentFrame()
                 }
                 else -> Unit
             }
         }
 
         val gesture = builder.build()
-        val usesFramePosition = splitAction.subActions.filterIsInstance<Click>().any { it.usesFramePosition() }
-        if (!dispatchGesture(gesture.description, usesFramePosition)) return false
+        if (!dispatchGesture(gesture.description, requiresCurrentFrame)) return false
         if (gesture.tailDelayMs > 0L) delay(gesture.tailDelayMs)
         return true
     }
 
-    private fun Click.usesFramePosition(): Boolean = positionType == Click.PositionType.ON_DETECTED_CONDITION
+    private fun Click.requiresCurrentFrame(): Boolean =
+        positionType == Click.PositionType.ON_DETECTED_CONDITION || positionCounters != null
+
+    private fun Swipe.requiresCurrentFrame(): Boolean = fromCounters != null || toCounters != null
 
     private fun swipePath(swipe: Swipe, from: Point, to: Point): Path =
         swipe.path?.toGesturePath(random) ?: Path().apply { line(from, to, random) }

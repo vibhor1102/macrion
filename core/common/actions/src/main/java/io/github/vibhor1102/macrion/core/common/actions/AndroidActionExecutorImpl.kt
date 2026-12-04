@@ -109,12 +109,14 @@ internal class AndroidActionExecutorImpl @Inject constructor(
 
     override suspend fun dispatchGesture(
         gestureDescription: GestureDescription,
-        canDispatch: () -> Boolean,
+        canDispatch: suspend () -> Boolean,
     ): Boolean = withContext(Dispatchers.Main.immediate) {
         val owner = connection
         val service = serviceFor(owner)
         val result = service?.let {
-            gestureExecutor.dispatchGesture(it, gestureDescription) { connection === owner && canDispatch() }
+            gestureExecutor.dispatchGesture(it, gestureDescription) {
+                connection === owner && canDispatch() && connection === owner
+            }
         }
         currentCoroutineContext().ensureActive()
         if (connection !== owner) throw CancellationException("Gesture belongs to a previous scenario or connection")

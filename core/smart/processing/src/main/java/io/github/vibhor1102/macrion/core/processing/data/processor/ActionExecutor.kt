@@ -43,6 +43,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.SetText
 import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
 import io.github.vibhor1102.macrion.core.domain.model.action.intent.putDomainExtra
 import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.processing.data.processor.state.ProcessingState
 import io.github.vibhor1102.macrion.core.domain.model.action.ExternalAction
 import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
@@ -86,32 +87,29 @@ internal class ActionExecutor(
         else null
 
 
-    private suspend fun dispatchGesture(gesture: GestureDescription, usesFramePosition: Boolean): Boolean {
-        val fixedPositionGuard = canDispatchFixedGesture.takeUnless { usesFramePosition }
-        val canDispatch = fixedPositionGuard ?: canDispatchGesture
-        if (fixedPositionGuard != null && !fixedPositionGuard()) {
-            // The display can rotate before Android delivers its updated configuration.
-            val ready = withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
-                while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
-                true
-            } ?: false
-            if (!ready) return false
-        }
-
-        return withContext(Dispatchers.Main) {
-            if (canDispatch == null) {
-                androidExecutor.dispatchGesture(gesture)
-                true
-            } else {
-                androidExecutor.dispatchGesture(gesture, canDispatch)
+    private suspend fun dispatchGesture(gesture: GestureDescription, requiresCurrentFrame: Boolean): Boolean =
+        withContext(Dispatchers.Main) {
+            val fixedPositionGuard = canDispatchFixedGesture.takeUnless { requiresCurrentFrame }
+            when {
+                fixedPositionGuard != null -> androidExecutor.dispatchGesture(gesture) {
+                    // Check at submission, after waiting for any toolbar interaction.
+                    fixedPositionGuard() || withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
+                        while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
+                        true
+                    } == true
+                }
+                canDispatchGesture != null -> androidExecutor.dispatchGesture(gesture) { canDispatchGesture() }
+                else -> {
+                    androidExecutor.dispatchGesture(gesture)
+                    true
+                }
             }
         }
-    }
 
     suspend fun onScenarioLoopFinished() {
         if (unblockGestureScheduler?.shouldTrigger() == true) {
             Log.i(TAG, "Injecting unblock gesture")
-            dispatchGesture(GestureDescription.Builder().buildUnblockGesture(), usesFramePosition = true)
+            dispatchGesture(GestureDescription.Builder().buildUnblockGesture(), requiresCurrentFrame = true)
         }
     }
 
@@ -120,7 +118,7 @@ internal class ActionExecutor(
         results: ConditionsResults? = null,
         onActionCompleted: () -> Unit = {},
     ): Boolean {
-        if (canDispatchGesture?.invoke() == false) return false
+        if (event is ScreenEvent && canDispatchGesture?.invoke() == false) return false
         for (action in event.actions) {
             currentCoroutineContext().ensureActive()
             CrashDiagnostics.record(when (action) {

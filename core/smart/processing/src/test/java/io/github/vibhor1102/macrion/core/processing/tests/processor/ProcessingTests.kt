@@ -56,6 +56,8 @@ import org.mockito.Mockito.`when`
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.whenever
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -581,8 +583,8 @@ class ProcessingTests {
         val guard = { frameIsCurrent }
         doAnswer { frameIsCurrent = false }.`when`(mockAndroidExecutor)
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-        `when`(mockAndroidExecutor.dispatchGesture(anyNotNull(), eq(guard))).thenAnswer {
-            it.getArgument<() -> Boolean>(1).invoke()
+        whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), any())).doSuspendableAnswer {
+            it.getArgument<suspend () -> Boolean>(1)()
         }
         scenarioProcessor = createScenarioProcessor(
             testsData.newTestScenario(scenarioId, screenEvents = listOf(event)),
@@ -593,6 +595,56 @@ class ProcessingTests {
 
         verify(mockProcessingListener).onEventActionsInterrupted(eq(event), any(), eq(null), eq(1))
         verify(mockProcessingListener, never()).onEventActionsExecuted(eq(event), any(), eq(null))
+    }
+
+    @Test
+    fun `A broadcast trigger still runs when an earlier trigger rotates the display`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scenarioId = testsData.newScenarioId()
+        val recentsEventId = testsData.newEventId()
+        val followUpEventId = testsData.newEventId()
+        val recentsBroadcast = "io.github.vibhor1102.macrion.test.RECENTS"
+        val followUpBroadcast = "io.github.vibhor1102.macrion.test.FOLLOW_UP"
+        val recentsEvent = testsData.newTestTriggerEvent(
+            recentsEventId, scenarioId,
+            conditions = listOf(TriggerCondition.OnBroadcastReceived(
+                Identifier(databaseId = 1), recentsEventId, "Recents", recentsBroadcast,
+            )),
+            actions = listOf(SystemAction(
+                Identifier(databaseId = 1), recentsEventId, null, 0, SystemAction.Type.RECENT_APPS,
+            )),
+        )
+        val followUpEvent = testsData.newTestTriggerEvent(
+            followUpEventId, scenarioId,
+            conditions = listOf(TriggerCondition.OnBroadcastReceived(
+                Identifier(databaseId = 2), followUpEventId, "Follow up", followUpBroadcast,
+            )),
+            actions = listOf(SystemAction(
+                Identifier(databaseId = 2), followUpEventId, null, 0, SystemAction.Type.BACK,
+            )),
+        )
+        var frameIsCurrent = true
+        doAnswer { frameIsCurrent = false }.`when`(mockAndroidExecutor)
+            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        scenarioProcessor = createScenarioProcessor(
+            testsData.newTestScenario(scenarioId, triggerEvents = listOf(recentsEvent, followUpEvent)),
+            canDispatchGesture = { frameIsCurrent },
+        )
+        scenarioProcessor.onScenarioStart(context)
+
+        try {
+            context.sendBroadcast(Intent(recentsBroadcast))
+            context.sendBroadcast(Intent(followUpBroadcast))
+            shadowOf(Looper.getMainLooper()).idle()
+            scenarioProcessor.process(testsData.newMockedScreenBitmap())
+
+            inOrder(mockAndroidExecutor).apply {
+                verify(mockAndroidExecutor).performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                verify(mockAndroidExecutor).performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            }
+        } finally {
+            scenarioProcessor.onScenarioEnd()
+        }
     }
 
     @Test
