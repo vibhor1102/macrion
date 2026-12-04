@@ -54,6 +54,7 @@ internal fun DebugReportEventOccurrence.toProtobuf(): ProtoDebugReportMessage =
         relativeTimestampMs = this@toProtobuf.relativeTimestampMs
         this@toProtobuf.detectedAtNs?.let { detectedAtNs = it }
         this@toProtobuf.actionsCompletedAtNs?.let { actionsCompletedAtNs = it }
+        this@toProtobuf.completedActionCountBeforeInterruption?.let { completedActionCountBeforeInterruption = it }
         when (this@toProtobuf) {
             is DebugReportEventOccurrence.ScreenEvent -> imageEventMessage = this@toProtobuf.toImageEventProtobuf()
             is DebugReportEventOccurrence.TriggerEvent -> triggerEventMessage = this@toProtobuf.toTriggerEventProtobuf()
@@ -101,12 +102,16 @@ internal fun ProtoDebugReportMessage.toDomain(): DebugReportEventOccurrence? =
                 relativeTimestamp = relativeTimestampMs,
                 detectedAtNs = detectedAtNs.takeIf { hasDetectedAtNs() },
                 actionsCompletedAtNs = actionsCompletedAtNs.takeIf { hasActionsCompletedAtNs() },
+                completedActionCountBeforeInterruption = completedActionCountBeforeInterruption
+                    .takeIf { hasCompletedActionCountBeforeInterruption() && it >= 0 },
             )
         ProtoDebugReportMessage.MessageTypeCase.TRIGGEREVENTMESSAGE ->
             triggerEventMessage.toDomain(
                 relativeTimestamp = relativeTimestampMs,
                 detectedAtNs = detectedAtNs.takeIf { hasDetectedAtNs() },
                 actionsCompletedAtNs = actionsCompletedAtNs.takeIf { hasActionsCompletedAtNs() },
+                completedActionCountBeforeInterruption = completedActionCountBeforeInterruption
+                    .takeIf { hasCompletedActionCountBeforeInterruption() && it >= 0 },
             )
         ProtoDebugReportMessage.MessageTypeCase.COUNTERSINITMESSAGE -> null
         ProtoDebugReportMessage.MessageTypeCase.CONDITIONPROFILEMESSAGE -> null
@@ -120,6 +125,7 @@ private fun ProtoImageEventMessage.toDomain(
     relativeTimestamp: Long,
     detectedAtNs: Long?,
     actionsCompletedAtNs: Long?,
+    completedActionCountBeforeInterruption: Int?,
 ): DebugReportEventOccurrence.ScreenEvent =
     DebugReportEventOccurrence.ScreenEvent(
         eventId = eventId,
@@ -127,6 +133,7 @@ private fun ProtoImageEventMessage.toDomain(
         relativeTimestampMs = relativeTimestamp,
         detectedAtNs = detectedAtNs,
         actionsCompletedAtNs = actionsCompletedAtNs,
+        completedActionCountBeforeInterruption = completedActionCountBeforeInterruption,
         counterChanges = counterStateChangesList.map { counterResult -> counterResult.toDomain() },
         eventStateChanges = eventStateChangesList.map { stateChange -> stateChange.toDomain() },
         conditionsResults = resultsList.map { conditionResult -> conditionResult.toDomain() },
@@ -136,12 +143,14 @@ private fun ProtoTriggerEventMessage.toDomain(
     relativeTimestamp: Long,
     detectedAtNs: Long?,
     actionsCompletedAtNs: Long?,
+    completedActionCountBeforeInterruption: Int?,
 ): DebugReportEventOccurrence.TriggerEvent =
     DebugReportEventOccurrence.TriggerEvent(
         eventId = eventId,
         relativeTimestampMs = relativeTimestamp,
         detectedAtNs = detectedAtNs,
         actionsCompletedAtNs = actionsCompletedAtNs,
+        completedActionCountBeforeInterruption = completedActionCountBeforeInterruption,
         counterChanges = counterStateChangesList.map { counterResult -> counterResult.toDomain() },
         eventStateChanges = eventStateChangesList.map { stateChange -> stateChange.toDomain() },
         conditionsResults = resultsList.map { conditionResult -> conditionResult.toDomain() },

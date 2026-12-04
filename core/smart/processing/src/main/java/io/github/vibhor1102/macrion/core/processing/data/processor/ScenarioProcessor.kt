@@ -25,13 +25,15 @@ import androidx.annotation.VisibleForTesting
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
+import io.github.vibhor1102.macrion.core.domain.model.event.Event
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.domain.model.event.TriggerEvent
 import io.github.vibhor1102.macrion.core.processing.data.processor.state.ProcessingState
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
-import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
-import io.github.vibhor1102.macrion.core.processing.domain.EventOccurrenceTiming
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
+import io.github.vibhor1102.macrion.core.processing.domain.EventOccurrenceTiming
+import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
+import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
 
 import kotlinx.coroutines.yield
 
@@ -64,6 +66,7 @@ internal class ScenarioProcessor(
     private val reportSessionStartNs: Long? = null,
     private val elapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
     private val canDispatchGesture: (() -> Boolean)? = null,
+    canDispatchFixedGesture: (() -> Boolean)? = null,
 ) {
 
     /** Handle the processing state of the scenario. */
@@ -90,6 +93,7 @@ internal class ScenarioProcessor(
         unblockWorkaroundEnabled = unblockWorkaroundEnabled,
         onScreenshotRateLimitExceeded = onScreenshotRateLimitExceeded,
         canDispatchGesture = canDispatchGesture,
+        canDispatchFixedGesture = canDispatchFixedGesture,
     )
 
     fun onScenarioStart(context: Context) {
@@ -125,6 +129,8 @@ internal class ScenarioProcessor(
 
     private suspend fun processTriggerEvents() {
         for (triggerEvent in processingState.getTriggerEvents()) {
+            if (canDispatchGesture?.invoke() == false) break
+
             // Enabled state of the event might have changed during the loop
             if (!processingState.isEventEnabled(triggerEvent.id)) continue
 
@@ -137,17 +143,12 @@ internal class ScenarioProcessor(
                 conditions = triggerEvent.conditions,
             )
             val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
-
-            progressListener?.onEventProcessingCompleted(triggerEvent, results.fulfilled == true, results.getAllTriggerConditionsResults())
-            if (results.fulfilled  == true) {
-                val executed = actionExecutor.executeActions(triggerEvent, results)
+            val conditionResults = progressListener?.let { results.getAllTriggerConditionsResults() }.orEmpty()
+            progressListener?.onEventProcessingCompleted(triggerEvent, results.fulfilled == true, conditionResults)
+            if (results.fulfilled == true) {
+                val executed = executeEventActions(triggerEvent, results, conditionResults, detectedAtNs)
                 if (!executed) break
                 processingState.invalidateConditionResults(triggerEvent.conditions.map { it.id })
-                progressListener?.onEventActionsExecuted(
-                    event = triggerEvent,
-                    results = results.getAllTriggerConditionsResults(),
-                    timing = detectedAtNs?.let(::completeOccurrenceTiming),
-                )
             }
         }
     }
@@ -159,6 +160,8 @@ internal class ScenarioProcessor(
         try {
             // Check all events
             for (screenEvent in processingState.getScreenEvents()) {
+                if (canDispatchGesture?.invoke() == false) break
+
                 // Enabled state of the event might have changed during the loop
                 if (!processingState.isEventEnabled(screenEvent.id)) continue
 
@@ -174,18 +177,13 @@ internal class ScenarioProcessor(
                     conditions = screenEvent.conditions,
                 )
                 val detectedAtNs = if (results.fulfilled == true) getReportSessionTimestampNs() else null
-
-                progressListener?.onEventProcessingCompleted(screenEvent, results.fulfilled == true, results.getAllScreenConditionsResults())
+                val conditionResults = progressListener?.let { results.getAllScreenConditionsResults() }.orEmpty()
+                progressListener?.onEventProcessingCompleted(screenEvent, results.fulfilled == true, conditionResults)
                 if (results.fulfilled == true) {
-                    val executed = actionExecutor.executeActions(screenEvent, results)
+                    val executed = executeEventActions(screenEvent, results, conditionResults, detectedAtNs)
                     if (!executed) break
                     processingState.startCooldownIfNeeded(screenEvent)
                     processingState.invalidateConditionResults(screenEvent.conditions.map { it.id })
-                    progressListener?.onEventActionsExecuted(
-                        event = screenEvent,
-                        results = results.getAllScreenConditionsResults(),
-                        timing = detectedAtNs?.let(::completeOccurrenceTiming),
-                    )
                     if (!screenEvent.keepDetecting) break
                 }
 
@@ -195,6 +193,28 @@ internal class ScenarioProcessor(
         } finally {
             // We are done processing this frame, release it
             imageDetector.releaseScreenBitmap(screenFrame)
+        }
+    }
+
+    private suspend fun executeEventActions(
+        event: Event,
+        results: ConditionsResults,
+        conditionResults: List<ProcessedConditionResult>,
+        detectedAtNs: Long?,
+    ): Boolean {
+        val listener = progressListener ?: return actionExecutor.executeActions(event, results)
+        var completedActionCount = 0
+        var completed = false
+        try {
+            completed = actionExecutor.executeActions(event, results) { completedActionCount++ }
+            return completed
+        } finally {
+            val timing = detectedAtNs?.let(::completeOccurrenceTiming)
+            if (completed) {
+                listener.onEventActionsExecuted(event, conditionResults, timing)
+            } else {
+                listener.onEventActionsInterrupted(event, conditionResults, timing, completedActionCount)
+            }
         }
     }
 

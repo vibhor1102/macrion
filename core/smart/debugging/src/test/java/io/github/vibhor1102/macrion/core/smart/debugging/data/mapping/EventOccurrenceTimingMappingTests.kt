@@ -36,6 +36,13 @@ class EventOccurrenceTimingMappingTests {
     }
 
     @Test
+    fun `interruption survives protobuf mapping even before the first action`() {
+        val interrupted = occurrence(100L, 200L).copy(completedActionCountBeforeInterruption = 0)
+
+        assertEquals(interrupted, interrupted.toProtobuf().toDomain())
+    }
+
+    @Test
     fun `legacy protobuf keeps modern timing absent`() {
         val legacy = debugReportMessage {
             relativeTimestampMs = 900L
@@ -45,6 +52,7 @@ class EventOccurrenceTimingMappingTests {
         assertEquals(900L, legacy.relativeTimestampMs)
         assertNull(legacy.detectedAtNs)
         assertNull(legacy.actionsCompletedAtNs)
+        assertNull(legacy.completedActionCountBeforeInterruption)
     }
 
     private fun occurrence(

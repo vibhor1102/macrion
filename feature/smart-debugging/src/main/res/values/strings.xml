@@ -89,6 +89,7 @@
     <string name="content_desc_timeline_fast_scroller">Timeline fast scroller</string>
     <string name="item_event_occurrence_frame_number">Frame #%1$d</string>
     <string name="item_event_occurrence_trigger">Trigger</string>
+    <string name="item_event_occurrence_interrupted">Interrupted · %1$d actions completed</string>
     <string name="item_event_occurrence_one_condition_fulfilled">Fulfilled: %1$s</string>
     <plurals name="item_event_occurrence_several_condition_processed">
         <item quantity="one">%1$d condition processed</item>

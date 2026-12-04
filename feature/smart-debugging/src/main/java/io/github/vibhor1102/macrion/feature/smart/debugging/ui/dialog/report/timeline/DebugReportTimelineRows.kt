@@ -103,7 +103,9 @@ private fun DebugReportActivity.toUiStateItems(
             is DebugReportEventOccurrence.ScreenEvent -> screenEventsById[occurrence.eventId]
             is DebugReportEventOccurrence.TriggerEvent -> triggerEventsById[occurrence.eventId]
         } ?: return@mapIndexedNotNull null
-        val actions = actionsByEvent.getOrPut(event.id) { event.actions.toUiStateItems() }
+        val configuredActions = actionsByEvent.getOrPut(event.id) { event.actions.toUiStateItems() }
+        val completedCount = occurrence.completedActionCountBeforeInterruption
+        val actions = completedCount?.let(configuredActions::take) ?: configuredActions
         val durations = occurrence.getDurationsNs(occurrences.getOrNull(index - 1)?.actionsCompletedAtNs)
 
         DebugReportTimelineEventOccurrenceItem(
@@ -119,9 +121,10 @@ private fun DebugReportActivity.toUiStateItems(
             else null,
             detectingDurationValue = durations?.detectingDurationNs?.formatDebugTimelinePhaseDurationValue(),
             actionsDurationValue = durations?.actionsDurationNs
-                ?.takeIf { actions.isNotEmpty() }
+                ?.takeIf { configuredActions.isNotEmpty() }
                 ?.formatDebugTimelinePhaseDurationValue(),
-            occurrenceText = occurrence.getOccurrenceText(context),
+            occurrenceText = if (completedCount == null) occurrence.getOccurrenceText(context)
+                else context.getString(R.string.item_event_occurrence_interrupted, completedCount),
             conditionsText = occurrence.conditionsResults.getConditionFulfilledText(context, event.conditions),
             actions = actions,
         )

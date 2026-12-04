@@ -16,6 +16,7 @@
  */
 package io.github.vibhor1102.macrion.core.processing.tests.processor
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -27,6 +28,8 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter.OperationType
+import io.github.vibhor1102.macrion.core.domain.model.action.Click
+import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation.EQUALS
@@ -54,6 +57,7 @@ import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.robolectric.Shadows.shadowOf
@@ -91,7 +95,10 @@ class ProcessingTests {
     /** The object under test. */
     private lateinit var scenarioProcessor: ScenarioProcessor
 
-    private fun createScenarioProcessor(testScenario: TestScenario) =
+    private fun createScenarioProcessor(
+        testScenario: TestScenario,
+        canDispatchGesture: (() -> Boolean)? = null,
+    ) =
         ScenarioProcessor(
             processingTag = "tests",
             scalingManager = mockScalingManager,
@@ -104,6 +111,7 @@ class ProcessingTests {
             bitmapSupplier = mockBitmapSupplier::getBitmap,
             onStopRequested = mockEndListener::onStopRequested,
             progressListener = mockProcessingListener,
+            canDispatchGesture = canDispatchGesture,
         )
 
     @Before
@@ -549,6 +557,42 @@ class ProcessingTests {
 
         // Then: condition is checked on both frames — the expired cooldown does not block the second frame
         mockProcessingListener.verifyImageConditionProcessed(testCondition, true, processedCount = 2)
+    }
+
+    @Test
+    fun `Rotation interrupts a click on an old match and reports the completed actions`() = runTest {
+        val scenarioId = testsData.newScenarioId()
+        val eventId = testsData.newEventId()
+        val condition = testsData.newTestImageCondition(eventId)
+        val event = testsData.newTestImageEvent(
+            eventId = eventId,
+            scenarioId = scenarioId,
+            conditions = listOf(condition),
+            actions = listOf(
+                SystemAction(Identifier(databaseId = 1), eventId, null, 0, SystemAction.Type.RECENT_APPS),
+                Click(Identifier(databaseId = 2), eventId, null, 1, 25L,
+                    Click.PositionType.ON_DETECTED_CONDITION, null, condition.imageCondition.id),
+            ),
+        )
+        mockBitmapSupplier.mockBitmapProviding(condition)
+        mockScalingManager.mockScaling(condition)
+        mockImageDetector.mockDetectionResult(condition, true)
+        var frameIsCurrent = true
+        val guard = { frameIsCurrent }
+        doAnswer { frameIsCurrent = false }.`when`(mockAndroidExecutor)
+            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        `when`(mockAndroidExecutor.dispatchGesture(anyNotNull(), eq(guard))).thenAnswer {
+            it.getArgument<() -> Boolean>(1).invoke()
+        }
+        scenarioProcessor = createScenarioProcessor(
+            testsData.newTestScenario(scenarioId, screenEvents = listOf(event)),
+            canDispatchGesture = guard,
+        )
+
+        scenarioProcessor.process(testsData.newMockedScreenBitmap())
+
+        verify(mockProcessingListener).onEventActionsInterrupted(eq(event), any(), eq(null), eq(1))
+        verify(mockProcessingListener, never()).onEventActionsExecuted(eq(event), any(), eq(null))
     }
 
     @Test

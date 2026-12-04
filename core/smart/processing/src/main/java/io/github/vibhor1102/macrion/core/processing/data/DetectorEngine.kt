@@ -341,6 +341,12 @@ class DetectorEngine @Inject constructor(
                     canDispatchGesture = {
                         isReadyToProcessFrame() && displayConfigManager.isDisplayRotationCurrent()
                     },
+                    canDispatchFixedGesture = {
+                        // Saved coordinates belong to the action, so they can target the new display before
+                        // the capture is resized. The old frame must still drain before capture is rebuilt.
+                        _state.value == DetectorState.DETECTING && !isRecordingStopPending &&
+                            displayConfigManager.isDisplayRotationCurrent() && !displayRecorder.isCaptureAreaIncompatible()
+                    },
                 )
                 currentCoroutineContext().ensureActive()
                 scenarioProcessor?.onScenarioStart(context)

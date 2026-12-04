@@ -26,8 +26,10 @@ sealed class DebugReportEventOccurrence {
     abstract val relativeTimestampMs: Long
     /** Precise detection boundary for reports using the occurrence timing model. */
     abstract val detectedAtNs: Long?
-    /** Precise action-completion boundary for reports using the occurrence timing model. */
+    /** Precise action-phase end boundary for reports using the occurrence timing model. */
     abstract val actionsCompletedAtNs: Long?
+    /** Number of actions that finished before interruption. Null for fully processed or legacy occurrences. */
+    abstract val completedActionCountBeforeInterruption: Int?
     /** The results for all conditions interpreted for this event occurrence.*/
     abstract val conditionsResults: List<DebugReportConditionResult>
     /** The list of value changes for the counters. Empty if none have changed. */
@@ -44,6 +46,7 @@ sealed class DebugReportEventOccurrence {
         override val conditionsResults: List<DebugReportConditionResult.TriggerCondition>,
         override val counterChanges: List<DebugReportActionResult.CounterChange>,
         override val eventStateChanges: List<DebugReportActionResult.EventStateChange>,
+        override val completedActionCountBeforeInterruption: Int? = null,
     ) : DebugReportEventOccurrence()
 
     /**
@@ -60,6 +63,7 @@ sealed class DebugReportEventOccurrence {
         override val counterChanges: List<DebugReportActionResult.CounterChange>,
         override val eventStateChanges: List<DebugReportActionResult.EventStateChange>,
         val frameNumber: Long,
+        override val completedActionCountBeforeInterruption: Int? = null,
     ) : DebugReportEventOccurrence()
 }
 

@@ -76,6 +76,14 @@ interface SmartProcessingListener {
         timing: EventOccurrenceTiming? = null,
     ) = Unit
 
+    /** A fulfilled event ended before its full action list finished. */
+    fun onEventActionsInterrupted(
+        event: Event,
+        results: List<ProcessedConditionResult>,
+        timing: EventOccurrenceTiming?,
+        completedActionCount: Int,
+    ) = Unit
+
     /** Processing has finished for the current frame. */
     fun onFrameProcessingCompleted() = Unit
 

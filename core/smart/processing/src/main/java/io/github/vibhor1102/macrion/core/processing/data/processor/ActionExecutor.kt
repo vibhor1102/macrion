@@ -50,8 +50,11 @@ import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
 import io.github.vibhor1102.macrion.core.domain.model.action.SplitAction
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 /**
@@ -68,6 +71,7 @@ internal class ActionExecutor(
     unblockWorkaroundEnabled: Boolean = false,
     private val onScreenshotRateLimitExceeded: (() -> Unit)? = null,
     private val canDispatchGesture: (() -> Boolean)? = null,
+    private val canDispatchFixedGesture: (() -> Boolean)? = null,
 ) {
 
     init { androidExecutor.resetState() }
@@ -82,26 +86,43 @@ internal class ActionExecutor(
         else null
 
 
-    private suspend fun dispatchGesture(gesture: GestureDescription): Boolean = withContext(Dispatchers.Main) {
-        val canDispatch = canDispatchGesture
-        if (canDispatch == null) {
-            androidExecutor.dispatchGesture(gesture)
-            true
-        } else {
-            androidExecutor.dispatchGesture(gesture, canDispatch)
+    private suspend fun dispatchGesture(gesture: GestureDescription, usesFramePosition: Boolean): Boolean {
+        val fixedPositionGuard = canDispatchFixedGesture.takeUnless { usesFramePosition }
+        val canDispatch = fixedPositionGuard ?: canDispatchGesture
+        if (fixedPositionGuard != null && !fixedPositionGuard()) {
+            // The display can rotate before Android delivers its updated configuration.
+            val ready = withTimeoutOrNull(DISPLAY_ROTATION_TIMEOUT_MS) {
+                while (!fixedPositionGuard()) delay(DISPLAY_ROTATION_POLL_MS)
+                true
+            } ?: false
+            if (!ready) return false
+        }
+
+        return withContext(Dispatchers.Main) {
+            if (canDispatch == null) {
+                androidExecutor.dispatchGesture(gesture)
+                true
+            } else {
+                androidExecutor.dispatchGesture(gesture, canDispatch)
+            }
         }
     }
 
     suspend fun onScenarioLoopFinished() {
         if (unblockGestureScheduler?.shouldTrigger() == true) {
             Log.i(TAG, "Injecting unblock gesture")
-            dispatchGesture(GestureDescription.Builder().buildUnblockGesture())
+            dispatchGesture(GestureDescription.Builder().buildUnblockGesture(), usesFramePosition = true)
         }
     }
 
-    suspend fun executeActions(event: Event, results: ConditionsResults? = null): Boolean {
+    suspend fun executeActions(
+        event: Event,
+        results: ConditionsResults? = null,
+        onActionCompleted: () -> Unit = {},
+    ): Boolean {
+        if (canDispatchGesture?.invoke() == false) return false
         for (action in event.actions) {
-            if (canDispatchGesture?.invoke() == false) return false
+            currentCoroutineContext().ensureActive()
             CrashDiagnostics.record(when (action) {
                 is Click -> CrashDiagnostics.Event.CLICK
                 is Swipe -> CrashDiagnostics.Event.SWIPE
@@ -124,7 +145,12 @@ internal class ActionExecutor(
                     is Pause -> executePause(action)
                     is Intent -> executeIntent(action)
                     is ToggleEvent -> executeToggleEvent(action)
-                    is ChangeCounter -> executeChangeCounter(action, results)
+                    is ChangeCounter -> {
+                        if (action.operationValue is CounterOperationValue.ConditionPosition &&
+                            canDispatchGesture?.invoke() == false
+                        ) return false
+                        executeChangeCounter(action, results)
+                    }
                     is ExternalAction -> executeExternalAction(action)
                     is Notification -> executeNotification(event, action)
                     is SystemAction -> executeSystemAction(action)
@@ -143,6 +169,7 @@ internal class ActionExecutor(
                 if (error !is kotlinx.coroutines.CancellationException) CrashDiagnostics.recordFailure(error)
                 throw error
             }
+            onActionCompleted()
         }
         return true
     }
@@ -302,3 +329,6 @@ private const val TAG = "ActionExecutor"
 private const val INTENT_START_ACTIVITY_DELAY = 1000L
 /** Waiting delay after a broadcast to avoid overflowing the system. */
 private const val INTENT_BROADCAST_DELAY = 100L
+
+private const val DISPLAY_ROTATION_TIMEOUT_MS = 1_000L
+private const val DISPLAY_ROTATION_POLL_MS = 20L

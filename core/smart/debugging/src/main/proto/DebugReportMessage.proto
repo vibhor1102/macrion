@@ -34,8 +34,11 @@ message DebugReportMessage {
     /** Monotonic time from session start to condition fulfillment. Absent in legacy reports. */
     optional int64 detectedAtNs = 6;
 
-    /** Monotonic time from session start to completion of this event's actions and finalization. */
+    /** Monotonic time from session start to the end of this event's action phase. */
     optional int64 actionsCompletedAtNs = 7;
+
+    /** Number of actions completed before an interruption. Absent for complete or legacy occurrences. */
+    optional int32 completedActionCountBeforeInterruption = 8;
 
     /** Declares all types of possible events. */
     oneof messageType {

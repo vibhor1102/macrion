@@ -254,18 +254,32 @@ internal class DebugEngine @Inject constructor(
         event: Event,
         results: List<ProcessedConditionResult>,
         timing: EventOccurrenceTiming?,
+    ) = recordEventOccurrence(event, results, timing, completedActionCountBeforeInterruption = null)
+
+    override fun onEventActionsInterrupted(
+        event: Event,
+        results: List<ProcessedConditionResult>,
+        timing: EventOccurrenceTiming?,
+        completedActionCount: Int,
+    ) = recordEventOccurrence(event, results, timing, completedActionCount)
+
+    private fun recordEventOccurrence(
+        event: Event,
+        results: List<ProcessedConditionResult>,
+        timing: EventOccurrenceTiming?,
+        completedActionCountBeforeInterruption: Int?,
     ) {
         if (!isReportEnabled) return
         val completedAtMs = SystemClock.elapsedRealtime()
         recordToOpenReport {
-            overviewRecorder.onActionsExecuted(event)
+            overviewRecorder.onEventFulfilled(event)
             val relativeTimestampMs = timing?.detectedAtNs?.div(NANOSECONDS_PER_MILLISECOND)
                 ?: overviewRecorder.sessionDurationMs(completedAtMs)
 
             @Suppress("UNCHECKED_CAST")
             hasOpenReport = when (event) {
                 is ScreenEvent -> {
-                    val written = writeImageEventToReport(event, timing, relativeTimestampMs)
+                    val written = writeImageEventToReport(event, timing, relativeTimestampMs, completedActionCountBeforeInterruption)
                     screenConditionOccurrenceRecorder.reset()
                     written
                 }
@@ -273,6 +287,7 @@ internal class DebugEngine @Inject constructor(
                 is TriggerEvent ->
                     writeTriggerEventToReport(
                         event, results as List<ProcessedConditionResult.Trigger>, timing, relativeTimestampMs,
+                        completedActionCountBeforeInterruption,
                     )
             }
         }
@@ -423,6 +438,7 @@ internal class DebugEngine @Inject constructor(
         event: ScreenEvent,
         timing: EventOccurrenceTiming?,
         relativeTimestampMs: Long,
+        completedActionCountBeforeInterruption: Int?,
     ): Boolean =
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.ScreenEvent(
@@ -431,6 +447,7 @@ internal class DebugEngine @Inject constructor(
                 relativeTimestampMs = relativeTimestampMs,
                 detectedAtNs = timing?.detectedAtNs,
                 actionsCompletedAtNs = timing?.actionsCompletedAtNs,
+                completedActionCountBeforeInterruption = completedActionCountBeforeInterruption,
                 conditionsResults = screenConditionOccurrenceRecorder.screenConditionResults.toList(),
                 counterChanges = counterValuesRecorder.eventCounterChanges.toList(),
                 eventStateChanges = eventStateRecorder.changes.toList(),
@@ -442,6 +459,7 @@ internal class DebugEngine @Inject constructor(
         results: List<ProcessedConditionResult.Trigger>,
         timing: EventOccurrenceTiming?,
         relativeTimestampMs: Long,
+        completedActionCountBeforeInterruption: Int?,
     ): Boolean =
         debugReportLocalDataSource.writeEventOccurrenceToReport(
             occurrence = DebugReportEventOccurrence.TriggerEvent(
@@ -449,6 +467,7 @@ internal class DebugEngine @Inject constructor(
                 relativeTimestampMs = relativeTimestampMs,
                 detectedAtNs = timing?.detectedAtNs,
                 actionsCompletedAtNs = timing?.actionsCompletedAtNs,
+                completedActionCountBeforeInterruption = completedActionCountBeforeInterruption,
                 counterChanges = counterValuesRecorder.eventCounterChanges.toList(),
                 eventStateChanges = eventStateRecorder.changes.toList(),
                 conditionsResults = results.map { result ->

@@ -39,7 +39,7 @@ import kotlin.random.Random
 internal class GestureActionExecutor(
     private val random: Random?,
     private val readCounter: (String) -> Double?,
-    private val dispatchGesture: suspend (GestureDescription) -> Boolean,
+    private val dispatchGesture: suspend (GestureDescription, Boolean) -> Boolean,
 ) {
     suspend fun executeClick(event: Event, click: Click, results: ConditionsResults?): Boolean {
         val path = clickPath(event, click, results) ?: return true
@@ -52,7 +52,7 @@ internal class GestureActionExecutor(
             random = random,
         )
 
-        if (!dispatchGesture(clickGesture)) return false
+        if (!dispatchGesture(clickGesture, click.usesFramePosition())) return false
 
         click.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
         return true
@@ -107,7 +107,7 @@ internal class GestureActionExecutor(
             random = random,
         )
 
-        if (!dispatchGesture(swipeGesture)) return false
+        if (!dispatchGesture(swipeGesture, false)) return false
 
         swipe.waitAfterMs?.takeIf { it > 0 }?.let { delay(it) }
         return true
@@ -137,10 +137,13 @@ internal class GestureActionExecutor(
         }
 
         val gesture = builder.build()
-        if (!dispatchGesture(gesture.description)) return false
+        val usesFramePosition = splitAction.subActions.filterIsInstance<Click>().any { it.usesFramePosition() }
+        if (!dispatchGesture(gesture.description, usesFramePosition)) return false
         if (gesture.tailDelayMs > 0L) delay(gesture.tailDelayMs)
         return true
     }
+
+    private fun Click.usesFramePosition(): Boolean = positionType == Click.PositionType.ON_DETECTED_CONDITION
 
     private fun swipePath(swipe: Swipe, from: Point, to: Point): Path =
         swipe.path?.toGesturePath(random) ?: Path().apply { line(from, to, random) }

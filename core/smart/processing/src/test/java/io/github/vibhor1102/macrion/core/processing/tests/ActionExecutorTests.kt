@@ -22,6 +22,7 @@ import io.github.vibhor1102.macrion.core.domain.model.counter.ConditionCoordinat
 import io.github.vibhor1102.macrion.core.domain.model.counter.CounterOperationValue
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter
 
+import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.NotificationManager
 import android.graphics.Point
@@ -43,6 +44,7 @@ import io.github.vibhor1102.macrion.core.domain.model.action.Notification
 import io.github.vibhor1102.macrion.core.domain.model.action.PlaySound
 import io.github.vibhor1102.macrion.core.domain.model.action.Pause
 import io.github.vibhor1102.macrion.core.domain.model.action.Swipe
+import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.event.ScreenEvent
 import io.github.vibhor1102.macrion.core.processing.data.processor.ActionExecutor
@@ -419,6 +421,39 @@ class ActionExecutorTests {
         assertFalse(result)
         assertTrue(rateLimitExceeded)
         verify(mockAndroidExecutor).captureScreenshot(null, null)
+    }
+
+    @Test
+    fun recentsRotationKeepsRunningThePauseAndFixedClick() = runTest {
+        var frameIsCurrent = true
+        var rotationIsCurrent = true
+        val fixedGestureGuard = { rotationIsCurrent }
+        val executor = ActionExecutor(
+            mockAndroidExecutor, mockProcessingState, randomize = false,
+            canDispatchGesture = { frameIsCurrent },
+            canDispatchFixedGesture = fixedGestureGuard,
+        )
+        val recents = SystemAction(Identifier(databaseId = 1), TEST_EVENT_ID, TEST_NAME, 0, SystemAction.Type.RECENT_APPS)
+        doAnswer {
+            frameIsCurrent = false
+            rotationIsCurrent = false
+        }.whenever(mockAndroidExecutor).performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), eq(fixedGestureGuard))).thenReturn(true)
+
+        var completedActionCount = 0
+        val pending = async {
+            executor.executeActions(getNewDefaultEvent(actions = listOf(
+                recents, getNewDefaultPause(2), getNewDefaultClickUserPos(3),
+            ))) { completedActionCount++ }
+        }
+        advanceTimeBy(100)
+        assertEquals(2, completedActionCount)
+        verify(mockAndroidExecutor, never()).dispatchGesture(anyNotNull(), eq(fixedGestureGuard))
+
+        rotationIsCurrent = true
+        assertTrue(pending.await())
+        assertEquals(3, completedActionCount)
+        verify(mockAndroidExecutor).dispatchGesture(anyNotNull(), eq(fixedGestureGuard))
     }
 
     @Test

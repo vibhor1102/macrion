@@ -59,7 +59,7 @@ internal class DebugReportOverviewRecorder @Inject constructor() {
         frameProcessingDurationRecorder.start(timestampMs)
     }
 
-    fun onActionsExecuted(event: Event) {
+    fun onEventFulfilled(event: Event) {
         when (event) {
             is ScreenEvent -> imageEventFulfilledCount += 1
             is TriggerEvent -> triggerEventFulfilledCount += 1
