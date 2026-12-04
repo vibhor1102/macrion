@@ -8,9 +8,14 @@ import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +28,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
 class SettingsDataSourceTests {
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun unrelatedChangesDoNotEmitToolbarAutoHideSettings() = runTest {
+        val settings = SettingsDataSource(ApplicationProvider.getApplicationContext(), StandardTestDispatcher(testScheduler))
+        val updates = Channel<ToolbarAutoHideSettings>(Channel.UNLIMITED)
+        backgroundScope.launch {
+            settings.toolbarAutoHideSettings().collect { updates.send(it) }
+        }
+
+        assertEquals(ToolbarAutoHideSettings(), updates.receive())
+        settings.setAdvancedSettingsEnabled(true)
+        runCurrent()
+        assertTrue(updates.tryReceive().isFailure)
+        settings.configureToolbarAutoHide(120)
+
+        assertEquals(ToolbarAutoHideSettings(enabled = true, delaySeconds = 120), updates.receive())
+    }
 
     @Test
     fun disablingAndRestoringDefaultsClearsSavedAdvancedOverrides() = runTest {

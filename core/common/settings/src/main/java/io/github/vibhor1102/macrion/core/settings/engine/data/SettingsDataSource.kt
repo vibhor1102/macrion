@@ -31,6 +31,7 @@ import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSe
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 import javax.inject.Inject
@@ -174,7 +175,7 @@ internal class SettingsDataSource @Inject constructor(
             enabled = preferences[TOOLBAR_AUTO_HIDE.key] ?: defaultToolbarAutoHideSettings.enabled,
             delaySeconds = preferences[KEY_TOOLBAR_AUTO_HIDE_DELAY_SECONDS] ?: defaultToolbarAutoHideSettings.delaySeconds,
         )
-    }
+    }.distinctUntilChanged()
 
     internal suspend fun configureToolbarAutoHide(delaySeconds: Int?) =
         dataStore.editOrThrow { preferences ->

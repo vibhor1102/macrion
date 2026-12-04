@@ -171,8 +171,10 @@ class MainMenu(
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.isStartButtonEnabled.collect(::updatePlayPauseButtonEnabledState) }
                 launch { viewModel.requestedDetectionRunning.collect { requested ->
-                    isDetecting = requested
-                    resetAutoHideTimer()
+                    if (isDetecting != requested) {
+                        isDetecting = requested
+                        resetAutoHideTimer()
+                    }
                 } }
                 launch { viewModel.isMediaProjectionStarted.collect(::updateProjectionErrorBadge) }
                 launch { viewModel.toolbarLayout.collect(::updateToolbarLayout) }
@@ -189,8 +191,10 @@ class MainMenu(
                 launch { debuggingViewModel.isDebugging.collect(::updateDebugOverlayViewVisibility) }
                 launch {
                     viewModel.toolbarAutoHideSettings.collect { settings ->
-                        toolbarAutoHideSettings = settings
-                        resetAutoHideTimer()
+                        if (toolbarAutoHideSettings != settings) {
+                            toolbarAutoHideSettings = settings
+                            resetAutoHideTimer()
+                        }
                     }
                 }
             }
