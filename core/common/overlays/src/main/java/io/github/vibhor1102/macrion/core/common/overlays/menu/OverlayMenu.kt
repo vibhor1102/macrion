@@ -20,7 +20,6 @@ import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.util.Log
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -29,7 +28,6 @@ import android.view.WindowManager
 import androidx.annotation.CallSuper
 import androidx.annotation.IdRes
 import androidx.annotation.StyleRes
-import androidx.compose.ui.platform.AbstractComposeView
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -39,9 +37,6 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.vibhor1102.macrion.core.base.addDumpTabulationLvl
 import io.github.vibhor1102.macrion.core.base.extensions.disableMoveAnimations
 import io.github.vibhor1102.macrion.core.base.extensions.enableMoveAnimations
-import io.github.vibhor1102.macrion.core.base.extensions.safeAddView
-import io.github.vibhor1102.macrion.core.base.extensions.safeRemoveView
-import io.github.vibhor1102.macrion.core.base.extensions.safeUpdateViewLayout
 import io.github.vibhor1102.macrion.core.common.overlays.R
 import io.github.vibhor1102.macrion.core.common.overlays.base.BaseOverlay
 import io.github.vibhor1102.macrion.core.common.overlays.di.OverlaysEntryPoint
@@ -134,6 +129,7 @@ abstract class OverlayMenu(
     private lateinit var menuLayout: ComposeOverlayMenuHost
     /** The view displaying the background of the overlay. */
     private lateinit var menuBackground: ViewGroup
+    private lateinit var windows: OverlayMenuWindows
     /** Handles the touch events on the move button. */
     private lateinit var moveTouchEventHandler: OverlayMenuMoveTouchEventHandler
     private lateinit var tuckedMenuTouchHandler: TuckedMenuTouchHandler
@@ -176,9 +172,8 @@ abstract class OverlayMenu(
      * It can be shown/hidden by pressing on the menu item with the id [R.id.btn_hide_overlay]. If null, pressing this
      * button will have no effect.
      */
-    protected var screenOverlayView: View? = null
-    /** The layout parameters of the overlay view. */
-    private lateinit var overlayLayoutParams: WindowManager.LayoutParams
+    protected val screenOverlayView: View?
+        get() = if (::windows.isInitialized) windows.preview else null
 
     private val onLockedPositionChangedListener: (Point?) -> Unit = ::onLockedPositionChanged
 
@@ -227,52 +222,31 @@ abstract class OverlayMenu(
         // First, call implementation methods to check what we should display
         menuLayout = onCreateMenu()
         menuLayoutParams.width = getMenuWindowWidth()
-        screenOverlayView = onCreateOverlayView()
-        overlayLayoutParams = onCreateOverlayViewLayoutParams()
+        val preview = onCreateOverlayView()
+        val previewParams = onCreateOverlayViewLayoutParams()
 
         // WindowManager overlay roots don't receive the Activity view-tree owners. Propagate this
         // overlay's lifecycle so ComposeView children can create and dispose their recomposer safely.
         menuLayout.installOverlayViewTreeOwners()
-        screenOverlayView?.installOverlayViewTreeOwners()
+        preview?.installOverlayViewTreeOwners()
 
         // Set the clicks listener on the menu items
         menuBackground = menuLayout.findOverlayView(R.id.menu_background)
+        windows = OverlayMenuWindows(windowManager, menuLayout, menuBackground, menuLayoutParams, preview, previewParams)
         setupButtons()
 
         // Setup the touch event handler for the move button
         moveTouchEventHandler = OverlayMenuMoveTouchEventHandler(::updateMenuPosition)
 
         // Restore the last menu position, if any.
-        menuLayoutParams.gravity = Gravity.TOP or Gravity.START
-        overlayLayoutParams.gravity = Gravity.TOP or Gravity.START
         positionDataSource.addOnLockedPositionChangedListener(onLockedPositionChangedListener)
         val display = displayConfigManager.displayConfig
         lastAppliedDisplay = display
         loadMenuPosition(display.menuPositionOrientation)
         moveButton?.isVisible = !positionDataSource.isPositionLocked()
 
-        // Add the overlay, if any. It needs to be below the menu or user won't be able to click on the menu.
-        screenOverlayView?.let {
-            if (animateOverlayView()) it.visibility = View.GONE
-            if (!windowManager.safeAddView(it, overlayLayoutParams)) {
-                finish()
-                return
-            }
-        }
-
         menuLayout.addOnLayoutChangeListener(onMenuLayoutChangeListener)
-
-        // Add the menu view to the window manager, but hidden
-        // Keep the background measurable while attaching. Compose content needs a window in order
-        // to obtain its recomposer during the maximum-size measurement below.
-        if (animateOverlayView()) menuBackground.visibility = View.INVISIBLE
-        if (!windowManager.safeAddView(menuLayout, menuLayoutParams)) {
-            finish()
-            return
-        }
-
-        // Compose measures and animates the content; WindowManager follows its wrap-content size.
-        if (animateOverlayView()) menuBackground.visibility = View.GONE
+        if (!windows.attachInitially(animateOverlayView())) finish()
     }
 
     private var awaitingDefaultPosition = false
@@ -406,9 +380,7 @@ abstract class OverlayMenu(
         Log.d(TAG, "Start show overlay ${hashCode()} animation...")
 
         val animatedOverlayView = if (animateOverlayView()) screenOverlayView else null
-        menuLayout.visibility = View.VISIBLE
-        menuBackground.visibility = View.VISIBLE
-        animatedOverlayView?.visibility = View.VISIBLE
+        windows.show()
         animations.startShowAnimation(menuBackground, animatedOverlayView) {
             Log.d(TAG, "Show overlay ${hashCode()} animation ended")
 
@@ -458,14 +430,8 @@ abstract class OverlayMenu(
         // Commit temporary stack hides synchronously so a restore cannot race a fade-out.
         tuckedMenuTouchHandler.reset()
         animations.cancel()
-        hideMenuViews()
+        windows.hide()
         super.stop()
-    }
-
-    private fun hideMenuViews() {
-        menuLayout.visibility = View.GONE
-        menuBackground.visibility = View.GONE
-        screenOverlayView?.visibility = View.GONE
     }
 
     final override fun stop() {
@@ -489,7 +455,7 @@ abstract class OverlayMenu(
         animations.startHideAnimation(menuBackground, animatedOverlayView) {
             Log.d(TAG, "Hide overlay ${hashCode()} animation ended")
 
-            hideMenuViews()
+            windows.hide()
 
             if (wasTucked) {
                 setTuckedState(false)
@@ -520,10 +486,7 @@ abstract class OverlayMenu(
         positionDataSource.removeOnLockedPositionChangedListener(onLockedPositionChangedListener)
         menuLayout.removeOnLayoutChangeListener(onMenuLayoutChangeListener)
 
-        // Cancel pending attachments before destroying the lifecycle Compose observes on attach.
-        windowManager.safeRemoveView(menuLayout, immediate = !menuLayout.isAttachedToWindow)
-        screenOverlayView?.let { windowManager.safeRemoveView(it, immediate = !it.isAttachedToWindow) }
-        screenOverlayView = null
+        windows.detach()
 
         animations.release()
         super@OverlayMenu.destroy()
@@ -569,68 +532,31 @@ abstract class OverlayMenu(
     }
 
     private fun applyOrientationChangeToViews(recreateForRotation: Boolean = true) {
-        windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
-
-        val overlayView = screenOverlayView ?: return
-        if (recreateForRotation && recreateOverlayViewOnRotation) {
-            recreateOverlayViewForRotation(overlayView)
-            return
+        windows.updateToolbarLayout()
+        if (screenOverlayView != null && recreateForRotation && recreateOverlayViewOnRotation) {
+            recreateOverlayViewForRotation()
+        } else {
+            windows.resizePreview(displayConfigManager.displayConfig.sizePx)
         }
-
-        displayConfigManager.displayConfig.sizePx.let { size ->
-            overlayLayoutParams.width = size.x
-            overlayLayoutParams.height = size.y
-        }
-        windowManager.safeUpdateViewLayout(overlayView, overlayLayoutParams)
     }
 
-    /**
-     * Recreates the overlay view after a screen rotation.
-     * As the Z order is dependant to the addition index in the WindowManager, we need to remove
-     * the menu and add it AFTER the new overlay view.
-     *
-     * @param oldOverlayView the overlay view before the rotation.
-     */
-    private fun recreateOverlayViewForRotation(oldOverlayView: View) {
+    private fun recreateOverlayViewForRotation() {
         val previousState = lifecycle.currentState
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
 
-        screenOverlayView = onCreateOverlayView()?.apply {
-            visibility = if (previousState.isAtLeast(Lifecycle.State.STARTED) && isUserOverlayVisible) View.VISIBLE else View.GONE
-        }
-        screenOverlayView?.installOverlayViewTreeOwners()
-        overlayLayoutParams = onCreateOverlayViewLayoutParams().apply {
-            gravity = Gravity.TOP or Gravity.START
-        }
-
-        windowManager.apply {
-            safeRemoveView(oldOverlayView)
-            if (oldOverlayView !== screenOverlayView) {
-                // The toolbar lifecycle survives this replacement, so it cannot dispose the old preview.
-                (oldOverlayView as? AbstractComposeView)?.disposeComposition()
-            }
-            safeRemoveView(menuLayout)
-            screenOverlayView?.let { overlayView ->
-                if (!safeAddView(overlayView, overlayLayoutParams)) {
-                    finish()
-                    return
-                }
-            }
-
-            if (!safeAddView(menuLayout, menuLayoutParams)) {
-                finish()
-                return
-            }
+        val preview = onCreateOverlayView()
+        preview?.installOverlayViewTreeOwners()
+        if (!windows.replacePreview(preview, onCreateOverlayViewLayoutParams())) {
+            finish()
+            return
         }
 
         lifecycleRegistry.currentState = previousState
 
         if (previousState.isAtLeast(Lifecycle.State.STARTED)) {
-            setOverlayViewVisibility(isUserOverlayVisible)
+            setOverlayViewVisibility(windows.previewRequestedVisible)
         } else {
-            menuLayout.visibility = View.GONE
-            menuBackground.visibility = View.GONE
-            screenOverlayView?.visibility = View.GONE
+            windows.hide()
         }
     }
 
@@ -734,7 +660,7 @@ abstract class OverlayMenu(
     protected fun setOverlayViewVisibility(isOverlayVisible: Boolean) {
         Log.d(TAG, "setOverlayViewVisibility for ${this@OverlayMenu.hashCode()} with visibility $isOverlayVisible")
 
-        screenOverlayView?.visibility = if (isOverlayVisible) View.VISIBLE else View.GONE
+        windows.previewRequestedVisible = isOverlayVisible
         hideOverlayButton?.setImageResource(
             if (isOverlayVisible) R.drawable.ic_visible_on else R.drawable.ic_visible_off
         )
@@ -826,7 +752,7 @@ abstract class OverlayMenu(
 
     private fun animateMenuMove() {
         menuLayoutParams.enableMoveAnimations()
-        windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
+        windows.updateToolbarLayout()
         menuLayoutParams.disableMoveAnimations()
     }
 
@@ -841,7 +767,7 @@ abstract class OverlayMenu(
 
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) {
                 Log.d(TAG, "Updating menu window position: ${menuLayoutParams.x}/${menuLayoutParams.y}")
-                windowManager.safeUpdateViewLayout(menuLayout, menuLayoutParams)
+                windows.updateToolbarLayout()
             }
         }
     }

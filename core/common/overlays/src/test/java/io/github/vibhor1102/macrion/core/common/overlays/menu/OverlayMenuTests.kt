@@ -91,9 +91,12 @@ class OverlayMenuTests {
     class OverlayMenuTestImpl(
         private val impl: OverlayMenuControllerImpl,
         recreateOverlayViewOnRotation: Boolean = false,
+        private val animatePreview: Boolean = true,
     ) : OverlayMenu(recreateOverlayViewOnRotation = recreateOverlayViewOnRotation) {
         override fun onCreateMenu(): ComposeOverlayMenuHost = impl.onCreateMenu()
         override fun onCreateOverlayView(): View? = impl.onCreateOverlayView()
+        override fun animateOverlayView(): Boolean = animatePreview
+        fun requestPreviewVisibility(visible: Boolean) = setOverlayViewVisibility(visible)
         override fun onMenuItemClicked(viewId: Int) {
             impl.onMenuItemClicked(viewId)
         }
@@ -715,20 +718,104 @@ class OverlayMenuTests {
     }
 
     @Test
+    fun restoringTheToolbarKeepsAPreviewHiddenByTheUser() {
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl)
+        val hideItem = createMockMenuItemView(R.id.btn_hide_overlay)
+        val preview = mock(View::class.java)
+        mockViewsFromImpl(createMockMenuView(sequenceOf(hideItem)), preview)
+        menu.create(mockContext)
+        menu.resume()
+        menu.finishShowAnimationForTest()
+
+        val listener = argumentCaptor<View.OnClickListener>()
+        verify(hideItem).setOnClickListener(listener.capture())
+        listener.firstValue.onClick(hideItem)
+
+        clearInvocations(preview)
+        menu.hide()
+        menu.resume()
+        menu.finishShowAnimationForTest()
+
+        verify(preview, never()).visibility = View.VISIBLE
+        listener.firstValue.onClick(hideItem)
+        verify(preview).visibility = View.VISIBLE
+    }
+
+    @Test
+    fun rotatingKeepsAPreviewHiddenByTheEditor() {
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl, recreateOverlayViewOnRotation = true)
+        val preview = mock(View::class.java)
+        val rotatedPreview = mock(View::class.java)
+        mockViewsFromImpl(mockOverlay = preview)
+        mockWhen(overlayMenuControllerImpl.onCreateOverlayView()).thenReturn(preview, rotatedPreview)
+        menu.create(mockContext)
+        menu.start()
+        menu.requestPreviewVisibility(false)
+
+        menu.changeOrientation()
+
+        verify(rotatedPreview, atLeastOnce()).visibility = View.GONE
+        verify(rotatedPreview, never()).visibility = View.VISIBLE
+    }
+
+    @Test
+    fun restoringTheToolbarShowsANonAnimatedPreviewAgain() {
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl, animatePreview = false)
+        val preview = mock(View::class.java)
+        mockViewsFromImpl(mockOverlay = preview)
+        menu.create(mockContext)
+        menu.start()
+        menu.hide()
+
+        clearInvocations(preview)
+        menu.start()
+
+        verify(preview).visibility = View.VISIBLE
+    }
+
+    @Test
     fun rotatingThePreviewDisposesThePreviousCompositionWithTheToolbarStillAlive() {
         val menu = OverlayMenuTestImpl(overlayMenuControllerImpl, recreateOverlayViewOnRotation = true)
+        val toolbar = mock(ComposeOverlayMenuHost::class.java)
         val previousPreview = mock(ComposeView::class.java)
         val rotatedPreview = mock(ComposeView::class.java)
-        mockViewsFromImpl(mockOverlay = previousPreview)
+        mockViewsFromImpl(toolbar, previousPreview)
         mockWhen(overlayMenuControllerImpl.onCreateOverlayView()).thenReturn(previousPreview, rotatedPreview)
         menu.create(mockContext)
         menu.start()
 
+        clearInvocations(mockWindowManager, previousPreview)
+        menu.changeOrientation()
+
+        inOrder(mockWindowManager, previousPreview).apply {
+            verify(mockWindowManager).removeView(previousPreview)
+            verify(previousPreview).disposeComposition()
+            verify(mockWindowManager).removeView(toolbar)
+            verify(mockWindowManager).addView(eq(rotatedPreview), any(WindowManager.LayoutParams::class.java))
+            verify(mockWindowManager).addView(eq(toolbar), any(WindowManager.LayoutParams::class.java))
+        }
+        verify(rotatedPreview, never()).disposeComposition()
+        assertEquals(Lifecycle.State.STARTED, menu.lifecycle.currentState)
+    }
+
+    @Test
+    fun toolbarRejectionAfterRotationClosesTheReplacementPreview() {
+        val menu = OverlayMenuTestImpl(overlayMenuControllerImpl, recreateOverlayViewOnRotation = true)
+        val toolbar = mock(ComposeOverlayMenuHost::class.java)
+        val previousPreview = mock(ComposeView::class.java)
+        val rotatedPreview = mock(ComposeView::class.java)
+        mockViewsFromImpl(toolbar, previousPreview)
+        mockWhen(overlayMenuControllerImpl.onCreateOverlayView()).thenReturn(previousPreview, rotatedPreview)
+        menu.create(mockContext)
+        menu.start()
+
+        doThrow(WindowManager.BadTokenException("expired overlay token"))
+            .`when`(mockWindowManager).addView(eq(toolbar), any(WindowManager.LayoutParams::class.java))
         menu.changeOrientation()
 
         verify(previousPreview).disposeComposition()
-        verify(rotatedPreview, never()).disposeComposition()
-        assertEquals(Lifecycle.State.STARTED, menu.lifecycle.currentState)
+        verify(mockWindowManager).removeViewImmediate(rotatedPreview)
+        assertEquals(Lifecycle.State.DESTROYED, menu.lifecycle.currentState)
     }
 
     @Test
