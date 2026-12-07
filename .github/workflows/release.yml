@@ -41,6 +41,18 @@ jobs:
       with:
         distribution: temurin
         java-version: '21'
+        cache: gradle
+        cache-dependency-path: |
+          **/*.gradle
+          **/*.gradle.kts
+          gradle/libs.versions.toml
+          gradle/wrapper/gradle-wrapper.properties
+
+    - name: Cache pinned Android NDK 28.2.13676358
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        key: ${{ runner.os }}-ndk-28.2.13676358
 
     - name: Set up pinned Android NDK 28.2.13676358
       shell: bash
@@ -87,7 +99,7 @@ jobs:
 
     - name: Build with Gradle
       run: |
-        ./gradlew --no-daemon --no-build-cache --max-workers=2 \
+        ./gradlew --no-daemon --no-build-cache --max-workers=4 \
           -PsigningStorePassword="${{ secrets.SIGNING_STORE_PASSWORD }}" \
           -PsigningKeyAlias="${{ secrets.SIGNING_KEY_ALIAS }}" \
           -PsigningKeyPassword="${{ secrets.SIGNING_KEY_PASSWORD }}" \

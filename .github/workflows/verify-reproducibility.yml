@@ -1,0 +1,88 @@
+name: Verify Reproducibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-repro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Compare cold vs cached fDroidRelease APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle
+            **/*.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+
+      - name: Cache pinned Android NDK 28.2.13676358
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          key: ${{ runner.os }}-ndk-28.2.13676358
+
+      - name: Set up pinned Android NDK 28.2.13676358
+        shell: bash
+        run: |
+          ndk_path="$ANDROID_HOME/ndk/28.2.13676358"
+          if [ ! -d "$ndk_path" ]; then
+            echo "Installing NDK 28.2.13676358 via sdkmanager..."
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+          fi
+          echo "ANDROID_NDK=$ndk_path" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk_path" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk_path" >> "$GITHUB_ENV"
+
+      - name: Cold clean-room build (--max-workers=2)
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/cold-gradle
+          JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+        run: |
+          ./gradlew --no-daemon --no-build-cache --max-workers=2 :smartautoclicker:assembleFDroidRelease
+          python3 - <<'PY' > "$RUNNER_TEMP/cold-hashes.txt"
+          import glob, hashlib, zipfile
+          for apk in sorted(glob.glob("smartautoclicker/build/outputs/apk/fDroid/release/*.apk")):
+              with open(apk, "rb") as f:
+                  print(f"APK {apk} {hashlib.sha256(f.read()).hexdigest()}")
+              with zipfile.ZipFile(apk) as zf:
+                  for info in sorted(zf.infolist(), key=lambda i: i.filename):
+                      print(f"ENTRY {apk} {info.filename} {hashlib.sha256(zf.read(info.filename)).hexdigest()}")
+          PY
+
+      - name: Clean build outputs before cached build
+        run: git clean -fdX
+
+      - name: Cached release build (--max-workers=4)
+        env:
+          JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+        run: |
+          ./gradlew --no-daemon --no-build-cache --max-workers=4 :smartautoclicker:assembleFDroidRelease
+          python3 - <<'PY' > "$RUNNER_TEMP/cached-hashes.txt"
+          import glob, hashlib, zipfile
+          for apk in sorted(glob.glob("smartautoclicker/build/outputs/apk/fDroid/release/*.apk")):
+              with open(apk, "rb") as f:
+                  print(f"APK {apk} {hashlib.sha256(f.read()).hexdigest()}")
+              with zipfile.ZipFile(apk) as zf:
+                  for info in sorted(zf.infolist(), key=lambda i: i.filename):
+                      print(f"ENTRY {apk} {info.filename} {hashlib.sha256(zf.read(info.filename)).hexdigest()}")
+          PY
+
+      - name: Verify byte-for-byte identical APKs
+        run: diff -u "$RUNNER_TEMP/cold-hashes.txt" "$RUNNER_TEMP/cached-hashes.txt"
