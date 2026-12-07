@@ -1,10 +1,10 @@
 # Candidates for macrion-assets
 
-## Optional OCR language packs
+## Optional OCR language packs (migrated)
 
-The release workflow builds downloadable recognition models from `scripts/ocr-models/`. These archives have their own version and are fetched on demand, so they fit a separate release repository. Move the generator and publication workflow with the archives if one repository will own that release process.
+Downloadable OCR recognition model generation and release publication now live in [vibhor1102/macrion-assets](https://github.com/vibhor1102/macrion-assets), starting with `recognition-models-1.1.0`.
 
-Installed Macrion versions use a fixed GitHub release URL. Keep those releases available at their current URLs and verify downloads and checksums in a new app build before changing the host. Keep the bundled models and recognition fixtures available to ordinary builds and tests offline.
+Keep `recognition-models-1.0.0` available on `vibhor1102/Macrion` so older installed Macrion versions continue downloading cleanly, while keeping the bundled Latin and detection models available offline inside Macrion.
 
 ## Prebuilt native libraries for debug builds
 

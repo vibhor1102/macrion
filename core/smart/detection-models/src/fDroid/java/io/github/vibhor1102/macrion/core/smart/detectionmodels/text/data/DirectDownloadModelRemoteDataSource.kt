@@ -109,7 +109,7 @@ internal class DirectDownloadModelRemoteDataSource @Inject constructor(
 private fun OCRAlphabet.getRecognitionModelUrl(): String =
     "${GITHUB_BASE_URL}${name.lowercase()}.zip"
 
-private const val GITHUB_BASE_URL = "https://github.com/vibhor1102/Macrion/releases/download/recognition-models-1.0.0/"
+private const val GITHUB_BASE_URL = "https://github.com/vibhor1102/macrion-assets/releases/download/recognition-models-1.1.0/"
 private const val CONNECTION_TIMEOUT_MS = 15_000
 private const val READ_TIMEOUT_MS = 30_000
 private const val TAG = "DirectDownloadModelRemoteDataSource"
