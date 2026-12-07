@@ -42,7 +42,7 @@
 
     <string name="item_scenario_filter_by_name">Имя</string>
     <string name="item_scenario_filter_by_recent">Недавний</string>
-    <string name="item_scenario_filter_by_most_used">Использования</string>
+    <string name="item_scenario_filter_by_most_used">Использование</string>
 
     <string name="item_scenario_last_used_never">Никогда не использовался</string>
     <plurals name="item_scenario_last_used_minutes">

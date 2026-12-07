@@ -98,7 +98,11 @@ internal class ScreenshotStorage @Inject constructor(
             throw error
         }
 
-        MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(JPEG_MIME_TYPE), null)
+        try {
+            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(JPEG_MIME_TYPE), null)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "The saved screenshot could not be indexed", error)
+        }
     }
 
     private fun writeJpeg(bitmap: Bitmap, uri: Uri) {

@@ -65,7 +65,7 @@ class DumbMainMenuModelTest {
                 on { canStartScenario } doReturn canStart
             }
             val tutorial = mock<TutorialRepository> { on { shouldShowTip(any()) } doReturn flowOf(false) }
-            val model = DumbMainMenuModel(DumbEditionRepository(mock()), engine, tutorial)
+            val model = DumbMainMenuModel(DumbEditionRepository(mock()), engine, tutorial, mock())
             store.put("test", model)
             val states = mutableListOf<SimpleToolbarPlayback>()
             backgroundScope.launch { model.toolbarPlayback.collect { states.add(it) } }
@@ -105,7 +105,7 @@ class DumbMainMenuModelTest {
                 on { canStartScenario } doReturn flowOf(false)
             }
             val tutorial = mock<TutorialRepository> { on { shouldShowTip(any()) } doReturn flowOf(false) }
-            val model = DumbMainMenuModel(edition, engine, tutorial)
+            val model = DumbMainMenuModel(edition, engine, tutorial, mock())
             store.put("test", model)
             var failures = 0
             var openings = 0
@@ -146,7 +146,7 @@ class DumbMainMenuModelTest {
                 on { canStartScenario } doReturn flowOf(false)
             }
             val tutorial = mock<TutorialRepository> { on { shouldShowTip(any()) } doReturn flowOf(false) }
-            val model = DumbMainMenuModel(edition, engine, tutorial)
+            val model = DumbMainMenuModel(edition, engine, tutorial, mock())
             store.put("test", model)
             var openings = 0
             model.startEdition(scenario.id) { openings++ }

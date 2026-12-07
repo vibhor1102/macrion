@@ -102,6 +102,7 @@
       -->
     <string name="content_desc_add_action">Add a new action to the scenario</string>
     <string name="content_desc_show_actions">Show or hide the actions created</string>
+    <string name="content_desc_toggle_overlay_preview">Show or hide the action preview</string>
     <string name="content_desc_open_action_list">Open the list of actions</string>
 
     <!--

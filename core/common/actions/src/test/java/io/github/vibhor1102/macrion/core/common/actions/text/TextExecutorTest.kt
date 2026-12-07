@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
@@ -28,9 +29,9 @@ class TextExecutorTest {
         whenever(service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)).thenReturn(node)
         whenever(node.isFocused).thenReturn(true)
         whenever(node.performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any()))
-            .thenThrow(IllegalStateException("Stale node"))
+            .thenThrow(IllegalArgumentException("Stale node"))
 
-        executor.writeText(service, "example", false)
+        assertFalse(executor.writeText(service, "example", false))
     }
 
     @Test
@@ -41,6 +42,6 @@ class TextExecutorTest {
         whenever(service.getSystemService(Context.CLIPBOARD_SERVICE)).thenReturn(clipboard)
         doThrow(SecurityException("Clipboard denied")).whenever(clipboard).setPrimaryClip(any())
 
-        executor.writeText(service, "example", false)
+        assertFalse(executor.writeText(service, "example", false))
     }
 }

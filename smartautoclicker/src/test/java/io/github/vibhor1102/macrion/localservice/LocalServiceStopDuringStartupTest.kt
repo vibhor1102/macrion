@@ -411,12 +411,12 @@ class LocalServiceStopDuringStartupTest {
             runCurrent()
             phase.value = DetectionPhase.RECORDING
             runCurrent()
-            coVerify(exactly = 0) { smart.startDetection(any(), any(), any()) }
+            coVerify(exactly = 0) { smart.startDetection(any(), any(), any(), any()) }
 
             playAction.send()
             shadowOf(Looper.getMainLooper()).idle()
             runCurrent()
-            coVerify(exactly = 1) { smart.startDetection(context, false, false) }
+            coVerify(exactly = 1) { smart.startDetection(context, false, false, any()) }
         } finally {
             service.shutdownForAccessibilityLoss()
             Dispatchers.resetMain()

@@ -153,8 +153,14 @@ internal class ActionExecutor(
                     }
                     is ExternalAction -> executeExternalAction(action)
                     is Notification -> executeNotification(event, action)
-                    is SystemAction -> executeSystemAction(action)
-                    is SetText -> executeSetText(action)
+                    is SystemAction -> if (!executeSystemAction(action)) {
+                        onActionFailed(index)
+                        continue
+                    }
+                    is SetText -> if (!executeSetText(action)) {
+                        onActionFailed(index)
+                        continue
+                    }
                     is PlaySound -> executePlaySound(action)
                     is SplitAction -> if (!gestures.executeSplitAction(event, action, results)) return false
                     is CaptureScreenshot -> {
@@ -292,19 +298,19 @@ internal class ActionExecutor(
         )
     }
 
-    private suspend fun executeSystemAction(action: SystemAction) {
+    private suspend fun executeSystemAction(action: SystemAction): Boolean {
         val globalAction = when (action.type) {
             SystemAction.Type.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
             SystemAction.Type.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
             SystemAction.Type.RECENT_APPS -> AccessibilityService.GLOBAL_ACTION_RECENTS
         }
 
-        withContext(Dispatchers.Main) {
+        return withContext(Dispatchers.Main) {
             androidExecutor.performGlobalAction(globalAction)
         }
     }
 
-    private suspend fun executeSetText(action: SetText) {
+    private suspend fun executeSetText(action: SetText): Boolean {
         val counters = buildMap {
             action.text.findCounterReferences().forEach { counterName ->
                 processingState.getCounterValue(counterName)?.let { counterValue ->
@@ -313,7 +319,7 @@ internal class ActionExecutor(
             }
         }
 
-        withContext(Dispatchers.Main) {
+        return withContext(Dispatchers.Main) {
             androidExecutor.writeTextOnFocusedItem(
                 text = action.text.replaceCounterReferences(counters),
                 validate = action.validateInput,

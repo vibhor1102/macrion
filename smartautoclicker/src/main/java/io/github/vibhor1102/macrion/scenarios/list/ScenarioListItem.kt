@@ -139,9 +139,9 @@ private fun DumbDetails(item: DumbScenarioItem, onCopy: () -> Unit, onDelete: ()
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Stat(R.drawable.ic_most_used, item.startCount.toString(), Modifier.width(72.dp))
+                Stat(R.drawable.ic_most_used, item.startCount.toString(), Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(8.dp))
-                Stat(R.drawable.ic_sort_recent, context.getTimeSinceString(item.lastStartTimestamp))
+                Stat(R.drawable.ic_sort_recent, context.getTimeSinceString(item.lastStartTimestamp), Modifier.weight(1f, fill = false))
             }
             Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Stat(R.drawable.ic_click_small, item.clickCount.toString())
@@ -165,9 +165,9 @@ private fun SmartDetails(
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Stat(R.drawable.ic_most_used, item.startCount.toString(), Modifier.width(72.dp))
+            Stat(R.drawable.ic_most_used, item.startCount.toString(), Modifier.weight(1f, fill = false))
             Spacer(Modifier.width(8.dp))
-            Stat(R.drawable.ic_sort_recent, context.getTimeSinceString(item.lastStartTimestamp))
+            Stat(R.drawable.ic_sort_recent, context.getTimeSinceString(item.lastStartTimestamp), Modifier.weight(1f, fill = false))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Stat(R.drawable.ic_detection_quality, item.detectionQuality.toString(), Modifier.width(72.dp))

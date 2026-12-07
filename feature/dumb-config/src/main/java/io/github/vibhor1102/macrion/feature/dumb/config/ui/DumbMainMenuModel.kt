@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.TutorialReposito
 import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.Tip
 import io.github.vibhor1102.macrion.core.dumb.engine.DumbEngine
 import io.github.vibhor1102.macrion.feature.dumb.config.domain.DumbEditionRepository
+import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,11 +47,13 @@ class DumbMainMenuModel @Inject constructor(
     private val dumbEditionRepository: DumbEditionRepository,
     private val dumbEngine: DumbEngine,
     tutorialRepository: TutorialRepository,
+    settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
     private var editionJob: Job? = null
 
     val isPlaying: StateFlow<Boolean> = dumbEngine.isRunning
+    val toolbarAutoHideSettings = settingsRepository.toolbarAutoHideSettings
 
     internal val toolbarPlayback: Flow<SimpleToolbarPlayback> = combine(
         isPlaying, dumbEditionRepository.isEditionSynchronized, dumbEngine.canStartScenario,

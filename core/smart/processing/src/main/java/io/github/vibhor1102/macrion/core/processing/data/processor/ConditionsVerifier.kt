@@ -202,7 +202,7 @@ internal class ConditionsVerifier(
             conditionText = condition.text,
             recognitionModelId = condition.alphabet.name,
             detectionArea = scaling.detectionArea,
-            threshold = condition.threshold,
+            threshold = 100 - condition.threshold.coerceIn(0, 100),
         ).toConditionResult(condition)
     }
 

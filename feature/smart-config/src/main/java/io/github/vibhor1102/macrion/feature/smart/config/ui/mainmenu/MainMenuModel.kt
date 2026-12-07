@@ -188,6 +188,7 @@ class MainMenuModel @Inject constructor(
     fun stopDetection(): Boolean = detectionIntent.requestStop()
 
     private fun requestStart() {
+        if (editionUpdateJob?.isActive == true) return
         startScenarioId = smartProcessingRepository.scenarioId.value
         detectionIntent.toggle()
     }
@@ -198,12 +199,14 @@ class MainMenuModel @Inject constructor(
         onEditionStarted: () -> Unit,
     ) {
         // The toolbar owns one draft transition at a time, including opening the editor.
-        if (editionUpdateJob?.isActive == true) return
+        if (editionUpdateJob?.isActive == true || requestedDetectionRunning.value ||
+            smartProcessingRepository.isDetectionActive()) return
 
         val scenarioId = smartProcessingRepository.scenarioId.value ?: return
         editionUpdateJob = viewModelScope.launch {
             val isRequestCurrent = {
-                smartProcessingRepository.scenarioId.value == scenarioId && isToolbarCurrent()
+                smartProcessingRepository.scenarioId.value == scenarioId && isToolbarCurrent() &&
+                    !requestedDetectionRunning.value && !smartProcessingRepository.isDetectionActive()
             }
             val started = editionRepository.startEdition(scenarioId.databaseId, isRequestCurrent)
             ensureActive()

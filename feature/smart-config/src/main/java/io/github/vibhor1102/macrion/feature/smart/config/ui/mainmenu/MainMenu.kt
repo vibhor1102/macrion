@@ -106,6 +106,8 @@ class MainMenu(
     private var isDetecting by mutableStateOf(false)
     private var toolbarAutoHideSettings = ToolbarAutoHideSettings()
     private var autoHideJob: Job? = null
+    private var stopRequest: Job? = null
+    private var stopConfirmationOpen = false
     /** The coroutine job for the observable used in debug mode. Null when not in debug mode. */
     private var debugObservableJob: Job? = null
 
@@ -259,10 +261,12 @@ class MainMenu(
         }
     }
 
-    override fun shouldDebounceMenuItemClick(viewId: Int): Boolean = viewId != R.id.btn_play
+    override fun shouldDebounceMenuItemClick(viewId: Int): Boolean =
+        viewId != R.id.btn_play && viewId != R.id.btn_stop
 
     private fun onStopButtonClicked() {
-        lifecycleScope.launch {
+        if (stopRequest?.isActive == true || stopConfirmationOpen) return
+        stopRequest = lifecycleScope.launch {
             val confirmStop = shouldConfirmStop()
             if (lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
             if (!confirmStop) {
@@ -270,13 +274,18 @@ class MainMenu(
                 return@launch
             }
 
+            stopConfirmationOpen = true
             context.createMacrionMessageDialog(
                 title = R.string.dialog_stop_confirmation_title,
                 message = R.string.dialog_stop_confirmation_message,
                 confirmLabel = R.string.dialog_stop_confirmation_stop,
                 cancelLabel = android.R.string.cancel,
                 onConfirm = { onStopClicked() },
-            ).showAsOwnedOverlay(lifecycle)
+            ).showAsOwnedOverlay(
+                lifecycle,
+                onShowFailed = { stopConfirmationOpen = false },
+                onDismissed = { stopConfirmationOpen = false },
+            )
         }
     }
 

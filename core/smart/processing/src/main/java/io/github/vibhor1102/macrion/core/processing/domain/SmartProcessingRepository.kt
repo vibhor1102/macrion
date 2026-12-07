@@ -112,7 +112,12 @@ interface SmartProcessingRepository : Dumpable {
      * @param generateReport true if the session should generate a debugging report.
      * @return true if detector setup was accepted; detection begins asynchronously.
      */
-    suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean): Boolean
+    suspend fun startDetection(
+        context: Context,
+        liveDebugging: Boolean,
+        generateReport: Boolean,
+        canStart: () -> Boolean = { true },
+    ): Boolean
 
     /**
      * Stop the processing for the current [Scenario].

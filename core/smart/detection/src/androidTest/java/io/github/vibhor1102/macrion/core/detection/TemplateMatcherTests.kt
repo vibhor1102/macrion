@@ -66,6 +66,112 @@ class TemplateMatcherTests {
     }
 
     @Test
+    fun legacyZeroToleranceCanMatchIdenticalFlatPixels() {
+        val screen = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val condition = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val area = Rect(0, 0, screen.width, screen.height)
+        testedDetector.setScreenBitmap(screen, "")
+        try {
+            assertTrue(testedDetector.detectImage(condition, 8, 8, area, 0).isDetected)
+            condition.eraseColor(Color.BLUE)
+            assertFalse(testedDetector.detectImage(condition, 8, 8, area, 0).isDetected)
+        } finally {
+            testedDetector.releaseScreenBitmap(screen)
+            screen.recycle()
+            condition.recycle()
+        }
+    }
+
+    @Test
+    fun flatColorMatchingRanksTheTrueColorAheadOfEquivalentGrayscalePixels() {
+        val screen = Bitmap.createBitmap(100, 2, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(0, 129, 0))
+            setPixel(99, 1, Color.RED)
+        }
+        val condition = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        testedDetector.setScreenBitmap(screen, "")
+        try {
+            val result = testedDetector.detectImage(condition, 1, 1, Rect(0, 0, 100, 2), 0)
+            assertTrue(result.isDetected)
+            assertEquals(Point(99, 1), result.position)
+        } finally {
+            testedDetector.releaseScreenBitmap(screen)
+            screen.recycle()
+            condition.recycle()
+        }
+    }
+
+    @Test
+    fun flatTemplateKeepsItsHsvToleranceEvenWhenPixelDistanceIsLarger() {
+        val screen = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(150, 150, 150)) }
+        val condition = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        testedDetector.setScreenBitmap(screen, "")
+        try {
+            assertTrue(testedDetector.detectImage(condition, 4, 4, Rect(0, 0, 8, 8), 20).isDetected)
+        } finally {
+            testedDetector.releaseScreenBitmap(screen)
+            screen.recycle()
+            condition.recycle()
+        }
+    }
+
+    @Test
+    fun patternSearchContinuesPastMoreThan64WrongColorCandidates() {
+        val width = 203
+        val screen = Bitmap.createBitmap(width, 4, Bitmap.Config.ARGB_8888)
+        val condition = Bitmap.createBitmap(3, 4, Bitmap.Config.ARGB_8888)
+        repeat(4) { y ->
+            repeat(width) { x ->
+                val color = when {
+                    x % 2 == 1 -> Color.WHITE
+                    x >= 200 -> Color.RED
+                    else -> Color.rgb(0, 129, 0)
+                }
+                screen.setPixel(x, y, color)
+            }
+            condition.setPixel(0, y, Color.RED)
+            condition.setPixel(1, y, Color.WHITE)
+            condition.setPixel(2, y, Color.RED)
+        }
+        testedDetector.setScreenBitmap(screen, "")
+        try {
+            val result = testedDetector.detectImage(condition, 3, 4, Rect(0, 0, width, 4), 1)
+            assertTrue(result.isDetected)
+            assertEquals(201, result.position.x)
+        } finally {
+            testedDetector.releaseScreenBitmap(screen)
+            screen.recycle()
+            condition.recycle()
+        }
+    }
+
+    @Test
+    fun aWrongColorMatchDoesNotHideAnOverlappingValidMatch() {
+        val screen = Bitmap.createBitmap(5, 4, Bitmap.Config.ARGB_8888)
+        val condition = Bitmap.createBitmap(3, 4, Bitmap.Config.ARGB_8888)
+        repeat(4) { y ->
+            screen.setPixel(0, y, Color.rgb(0, 129, 0))
+            screen.setPixel(1, y, Color.WHITE)
+            screen.setPixel(2, y, Color.RED)
+            screen.setPixel(3, y, Color.WHITE)
+            screen.setPixel(4, y, Color.RED)
+            condition.setPixel(0, y, Color.RED)
+            condition.setPixel(1, y, Color.WHITE)
+            condition.setPixel(2, y, Color.RED)
+        }
+        testedDetector.setScreenBitmap(screen, "")
+        try {
+            val result = testedDetector.detectImage(condition, 3, 4, Rect(0, 0, 5, 4), 1)
+            assertTrue(result.isDetected)
+            assertEquals(3, result.position.x)
+        } finally {
+            testedDetector.releaseScreenBitmap(screen)
+            screen.recycle()
+            condition.recycle()
+        }
+    }
+
+    @Test
     fun resizingAConditionDoesNotOverwriteThePreviousBitmap() {
         val screen = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         val first = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }

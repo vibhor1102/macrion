@@ -57,7 +57,8 @@ inline std::optional<double> parseOcrNumber(std::string_view observed, NumberFor
             return (c >= '0' && c <= '9') || c == '.' || c == ',' || c == ' ';
         })) return std::nullopt;
 
-    if (text.find(' ') != std::string::npos) {
+    const bool spaceGrouped = text.find(' ') != std::string::npos;
+    if (spaceGrouped) {
         const auto decimal = text.find_first_of(".,");
         if (!grouped(std::string_view(text).substr(0, decimal), ' ') ||
             (decimal != std::string::npos && !digits(std::string_view(text).substr(decimal + 1)))) {
@@ -73,7 +74,8 @@ inline std::optional<double> parseOcrNumber(std::string_view observed, NumberFor
         if (dot != std::string::npos && comma != std::string::npos) {
             decimal = dot > comma ? '.' : ',';
         } else if (comma != std::string::npos) {
-            const bool legacyGrouping = (comma > 0 || !sign.empty()) && text.size() - comma - 1 == 3;
+            const bool legacyGrouping = !spaceGrouped && (comma > 0 || !sign.empty()) &&
+                text.size() - comma - 1 == 3;
             if (legacyGrouping && comma == text.find(',')) {
                 // The legacy single-comma rule allowed any number of leading digits.
                 text.erase(comma, 1);
@@ -81,7 +83,7 @@ inline std::optional<double> parseOcrNumber(std::string_view observed, NumberFor
                 decimal = legacyGrouping ? '.' : ',';
             }
         } else if (dot != std::string::npos) {
-            decimal = '.';
+            decimal = dot == text.find('.') ? '.' : ',';
         }
     }
 

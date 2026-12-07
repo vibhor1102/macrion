@@ -240,12 +240,17 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         detectorEngine.startScreenRecord(resultCode, data)
     }
 
-    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean): Boolean {
+    override suspend fun startDetection(
+        context: Context,
+        liveDebugging: Boolean,
+        generateReport: Boolean,
+        canStart: () -> Boolean,
+    ): Boolean {
         val request = captureDetectionRequest() ?: return false
         val retained = retainDetectionContent(request.scenarioId) {
             scenarioRepository.getScenarioContent(request.scenarioId)
         } ?: return false
-        return startRetainedDetection(context, request, retained, liveDebugging, generateReport) != null
+        return startRetainedDetection(context, request, retained, liveDebugging, generateReport, canStart) != null
     }
 
     private suspend fun retainDetectionContent(
@@ -270,13 +275,14 @@ internal class SmartProcessingRepositoryImpl @Inject constructor(
         retained: ConditionImageWrites.Retained<ScenarioContent?>,
         liveDebugging: Boolean,
         generateReport: Boolean,
+        canStart: () -> Boolean = { true },
     ): Long? {
         var accepted = false
         try {
             val content = retained.value ?: return null
             currentCoroutineContext().ensureActive()
             return synchronized(detectionSessionLock) {
-                if (!isCurrentRequestLocked(request)) return@synchronized null
+                if (!isCurrentRequestLocked(request) || !canStart()) return@synchronized null
                 accepted = detectorEngine.startDetection(
                     context = context,
                     scenario = content.scenario,

@@ -41,6 +41,7 @@ import io.github.vibhor1102.macrion.core.common.tutorial.domain.model.monitoring
 import io.github.vibhor1102.macrion.core.domain.model.EXACT
 import io.github.vibhor1102.macrion.core.domain.model.IN_AREA
 import io.github.vibhor1102.macrion.core.domain.model.WHOLE_SCREEN
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTextField
 import io.github.vibhor1102.macrion.core.ui.compose.MacrionTheme
 import io.github.vibhor1102.macrion.feature.smart.config.R
@@ -230,16 +231,18 @@ class ImageConditionDialog(private val listener: OnConditionConfigCompleteListen
 
     @Composable private fun ThresholdCard(value: Int) {
         val maxThreshold by viewModel.maxThreshold.collectAsStateWithLifecycle()
+        val minThreshold = ScreenCondition.Image.MIN_TOLERANCE.toFloat()
+        val selected = value.toFloat().coerceIn(minThreshold, maxThreshold)
         ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(context.getString(R.string.generic_condition_threshold_title), style = MaterialTheme.typography.titleSmall)
-                Text("$value%", style = MaterialTheme.typography.bodyMedium)
+                Text("${selected.roundToInt()}%", style = MaterialTheme.typography.bodyMedium)
             }
             Slider(
-                value = value.toFloat().coerceIn(0f, maxThreshold),
+                value = selected,
                 onValueChange = { viewModel.setThreshold(it.roundToInt()) },
-                valueRange = 0f..maxThreshold,
-                steps = (maxThreshold.roundToInt() - 1).coerceAtLeast(0),
+                valueRange = minThreshold..maxThreshold,
+                steps = (maxThreshold - minThreshold - 1).roundToInt().coerceAtLeast(0),
             )
         } }
     }

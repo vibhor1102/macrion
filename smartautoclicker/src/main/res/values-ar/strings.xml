@@ -40,7 +40,7 @@
 
     <string name="item_scenario_filter_by_name">الاسم</string>
     <string name="item_scenario_filter_by_recent">الأحدث</string>
-    <string name="item_scenario_filter_by_most_used">استخدامات</string>
+    <string name="item_scenario_filter_by_most_used">الاستخدام</string>
 
     <string name="item_scenario_last_used_never">لم يُستخدم قط</string>
     <plurals name="item_scenario_last_used_minutes">

@@ -69,6 +69,7 @@ class TryImageConditionViewModel @Inject constructor(
         .distinctUntilChanged()
 
     private var lastReportedThreshold = 0
+    private var minThreshold = 0
     private val userThreshold: MutableStateFlow<Int> = MutableStateFlow(0)
     private val useUserThreshold: MutableStateFlow<Boolean> = MutableStateFlow(true)
 
@@ -92,13 +93,14 @@ class TryImageConditionViewModel @Inject constructor(
 
 
     fun setThreshold(newThreshold: Int) {
-        userThreshold.value = newThreshold
+        userThreshold.value = newThreshold.coerceAtLeast(minThreshold)
     }
 
     fun initializePreview(condition: ScreenCondition) {
         useUserThreshold.value = condition !is ScreenCondition.Number
-        lastReportedThreshold = condition.threshold
-        userThreshold.value = condition.threshold
+        minThreshold = if (condition is ScreenCondition.Image) ScreenCondition.Image.MIN_TOLERANCE else 0
+        lastReportedThreshold = condition.threshold.coerceAtLeast(minThreshold)
+        userThreshold.value = lastReportedThreshold
     }
 
     fun startTry(context: Context, scenario: Scenario, screenCondition: ScreenCondition) {

@@ -28,7 +28,7 @@
     <string name="menu_item_title_settings">Cài đặt</string>
     <string name="item_scenario_filter_by_name">Tên</string>
     <string name="item_scenario_filter_by_recent">Gần đây</string>
-    <string name="item_scenario_filter_by_most_used">Công dụng</string>
+    <string name="item_scenario_filter_by_most_used">Mức sử dụng</string>
     <string name="item_scenario_last_used_never">Chưa bao giờ sử dụng</string>
     <string name="item_desc_dumb_scenario">Trải nghiệm clicker tự động thông thường.\nChỉ cần nhấp chuột và vuốt trên màn hình.</string>
     <string name="item_desc_dumb_scenario_max_duration">Dừng sau %1$s</string>

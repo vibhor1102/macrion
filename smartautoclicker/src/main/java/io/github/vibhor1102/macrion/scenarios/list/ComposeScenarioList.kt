@@ -64,7 +64,9 @@ internal fun ComposeScenarioList(
 ) {
     val content = uiState?.listContent.orEmpty()
     val isSelection = uiState?.type == ScenarioListUiState.Type.SELECTION
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    val useGrid = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+        configuration.screenWidthDp / configuration.fontScale >= 600
     Scaffold(
         topBar = {
             TopAppBar(
@@ -117,7 +119,7 @@ internal fun ComposeScenarioList(
                 Text(stringResource(io.github.vibhor1102.macrion.core.ui.R.string.message_scenario_list_load_retrying))
             }
             content.isEmpty() && isSelection -> EmptyScenarioList(Modifier.fillMaxSize().padding(padding), onCreate)
-            isLandscape -> LazyVerticalGrid(
+            useGrid -> LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize().padding(padding),
             ) {

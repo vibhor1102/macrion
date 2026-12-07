@@ -18,6 +18,7 @@
 #include <opencv2/imgproc/imgproc.hpp>
 #include <opencv2/imgproc/imgproc_c.h>
 #include <cctype>
+#include <cmath>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -80,7 +81,8 @@ TextMatchingResult* TextMatcher::matchText(
 
     // Parse results and find matching candidate, if any
     for (const auto& recognizerResult: recognizerResults) {
-        float score = bestSubstringSimilarity(recognizerResult.text,conditionText) * 100;
+        if (recognizerResult.text.empty()) continue;
+        float score = bestSubstringSimilarity(recognizerResult.text, conditionText, threshold / 100.f) * 100;
         LOGD("TextMatcher", "Score=%f; recognized=%s", score, recognizerResult.text.c_str());
 
         if (score < currentMatchingResult.getResultConfidence()) continue;
@@ -184,7 +186,7 @@ float TextMatcher::bestSubstringSimilarity(const std::string& recognized, const 
     const int recognizedLen = static_cast<int>(recognized.size());
 
     // Fast path
-    if (recognizedLen <= targetLen + 2) return similarity(recognized, target, minSimilarity);
+    if (recognizedLen <= targetLen) return similarity(recognized, target, minSimilarity);
 
     // Allow small OCR insertions/deletions
     float bestScore = 0.f;
@@ -201,7 +203,7 @@ float TextMatcher::bestSubstringSimilarity(const std::string& recognized, const 
                 bestScore = score;
 
                 // Early success exit
-                if (bestScore >= 0.95f) return bestScore;
+                if (bestScore == 1.f) return bestScore;
             }
         }
     }
@@ -217,7 +219,7 @@ float TextMatcher::similarity(const std::string &recognized, const std::string &
     const int maxLen = std::max(n, m);
 
     // Early impossible length check
-    int maxAllowedDistance = static_cast<int>((1.f - minSimilarity) * maxLen);
+    int maxAllowedDistance = static_cast<int>(std::ceil((1.f - minSimilarity) * maxLen));
     if (std::abs(n - m) > maxAllowedDistance) return 0.f;
 
     comparisonPrevPrevRow.resize(m + 1);

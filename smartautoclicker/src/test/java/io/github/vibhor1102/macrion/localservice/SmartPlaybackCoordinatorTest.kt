@@ -50,12 +50,12 @@ class SmartPlaybackCoordinatorTest {
         playback.requestStart(StartMode.AFTER_CAPTURE_GRANT)
         playback.requestStart(StartMode.NOTIFICATION)
         runCurrent()
-        coVerify(exactly = 0) { processing.startDetection(any(), any(), any()) }
+        coVerify(exactly = 0) { processing.startDetection(any(), any(), any(), any()) }
 
         phase.value = DetectionPhase.RECORDING
         runCurrent()
 
-        coVerify(exactly = 1) { processing.startDetection(context, liveDebugging = true, generateReport = false) }
+        coVerify(exactly = 1) { processing.startDetection(context, liveDebugging = true, generateReport = false, canStart = any()) }
         assertFalse(playback.transitionMutex.isLocked)
     }
 
@@ -69,7 +69,7 @@ class SmartPlaybackCoordinatorTest {
         phase.value = DetectionPhase.RECORDING
         runCurrent()
 
-        coVerify(exactly = 0) { processing.startDetection(any(), any(), any()) }
+        coVerify(exactly = 0) { processing.startDetection(any(), any(), any(), any()) }
     }
 
     @Test
@@ -82,20 +82,20 @@ class SmartPlaybackCoordinatorTest {
         playback.transitionMutex.unlock()
         runCurrent()
 
-        coVerify(exactly = 0) { processing.startDetection(any(), any(), any()) }
+        coVerify(exactly = 0) { processing.startDetection(any(), any(), any(), any()) }
     }
 
     @Test
-    fun `an external play request rechecks whether the root is obstructed`() = runTest {
+    fun `notification play rechecks whether the root is obstructed`() = runTest {
         val playback = coordinator(this)
-        playback.requestStart(StartMode.VISIBLE_ROOT)
+        playback.requestStart(StartMode.NOTIFICATION)
         runCurrent()
 
         every { overlays.hasOverlayAboveRoot() } returns true
         phase.value = DetectionPhase.RECORDING
         runCurrent()
 
-        coVerify(exactly = 0) { processing.startDetection(any(), any(), any()) }
+        coVerify(exactly = 0) { processing.startDetection(any(), any(), any(), any()) }
     }
 
     @Test
@@ -121,7 +121,7 @@ class SmartPlaybackCoordinatorTest {
         assertEquals(1, openings)
         assertFalse(playback.transitionMutex.isLocked)
         verify(exactly = 1) { processing.stopDetection() }
-        coVerify(exactly = 0) { processing.startDetection(any(), any(), any()) }
+        coVerify(exactly = 0) { processing.startDetection(any(), any(), any(), any()) }
     }
 
     @Test

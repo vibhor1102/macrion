@@ -26,19 +26,13 @@ namespace smartautoclicker {
     class TemplateMatchingResult: public DetectionResult {
     private:
         bool detected;
-        double minVal;
         double maxVal;
-        cv::Point minLoc;
-        cv::Point maxLoc;
         int centerX;
         int centerY;
         cv::Rect area;
 
     public:
-        void updateResults(
-                const cv::Rect& detectionArea,
-                const cv::Mat& condition,
-                cv::Mat& matchingResults);
+        void updateResults(const cv::Rect& matchArea, double confidence);
         void markResultAsDetected();
         void reset();
 
@@ -50,7 +44,6 @@ namespace smartautoclicker {
         [[nodiscard]] int getResultAreaWidth() const override;
         [[nodiscard]] int getResultAreaHeight() const override;
 
-        void invalidateCurrentResult(const cv::Mat& condition, cv::Mat& results) const;
     };
 } // smartautoclicker
 

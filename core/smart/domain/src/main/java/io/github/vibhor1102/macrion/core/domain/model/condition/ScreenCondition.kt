@@ -97,6 +97,10 @@ sealed class ScreenCondition : Condition(), Prioritizable {
         /** Tells if this condition is complete and valid to be saved. */
         override fun isComplete(): Boolean =
             super.isComplete() && (detectionType == IN_AREA && detectionArea != null || detectionType != IN_AREA)
+
+        companion object {
+            const val MIN_TOLERANCE = 1
+        }
     }
 
     data class Number(

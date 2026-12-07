@@ -36,10 +36,10 @@ namespace smartautoclicker {
                 const ConditionImage& condition,
                 const cv::Rect& detectionArea,
                 int threshold,
-                cv::Mat& matchingResult);
+                bool flatTemplate,
+                const cv::Mat& matchingResult);
 
-        static bool isConfidenceValid(double confidence, int threshold);
-        static double getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& conditionHsvMean);
+        static double getColorDiff(const cv::Vec3d& imageHsvMean, const cv::Scalar& conditionHsvMean);
 
     public:
         void reset();

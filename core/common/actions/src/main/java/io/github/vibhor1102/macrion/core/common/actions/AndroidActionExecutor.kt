@@ -78,7 +78,7 @@ interface AndroidActionExecutor: Dumpable {
      * - @see AccessibilityService.GLOBAL_ACTION_HOME
      * - @see AccessibilityService.GLOBAL_ACTION_RECENTS
      */
-    fun performGlobalAction(globalAction: Int)
+    fun performGlobalAction(globalAction: Int): Boolean
 
     /**
      * Action that sets the text of the currently focused item on the screen.
@@ -86,7 +86,7 @@ interface AndroidActionExecutor: Dumpable {
      * Performing the action with an empty text will clear the text in the view. This action will also put the
      * cursor at the end of text.
      */
-    fun writeTextOnFocusedItem(text: String, validate: Boolean)
+    fun writeTextOnFocusedItem(text: String, validate: Boolean): Boolean
 
     /**
      * Launch a new activity.

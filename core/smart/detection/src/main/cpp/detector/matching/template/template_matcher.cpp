@@ -19,6 +19,9 @@
 #include <opencv2/imgproc/imgproc_c.h>
 
 #include "template_matcher.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include "../../../logs/log.h"
 #include "../../../utils/roi.h"
 
@@ -77,13 +80,20 @@ void TemplateMatcher::matchTemplate(
             std::max(screenCroppedGrayMat.cols - condition.getGrayMat().cols + 1, 0),
             CV_32F);
 
+    cv::Scalar mean, deviation;
+    cv::meanStdDev(condition.getGrayMat(), mean, deviation);
+    const bool flatTemplate = deviation[0] == 0.0;
     try {
-        // Run OpenCv template matching
         cv::matchTemplate(
-                screenCroppedGrayMat,
-                condition.getGrayMat(),
+                flatTemplate ? screenImage.cropColor(detectionArea) : screenCroppedGrayMat,
+                flatTemplate ? condition.getColorMat() : condition.getGrayMat(),
                 newResultsMat,
-                cv::TM_CCOEFF_NORMED);
+                flatTemplate ? cv::TM_SQDIFF : cv::TM_CCOEFF_NORMED);
+        if (flatTemplate) {
+            const auto& color = condition.getColorMat();
+            const double maxError = 255.0 * 255.0 * color.total() * color.channels();
+            newResultsMat.convertTo(newResultsMat, CV_32F, -1.0 / maxError, 1.0);
+        }
     } catch (const cv::Exception& e) {
         LOGE("TemplateMatcher", "OpenCV Exception caught: %s", e.what());
         throw;
@@ -96,7 +106,7 @@ void TemplateMatcher::matchTemplate(
     } // Rethrow the Exceptions to be caught by the JNI wrapper
 
     // Parse result Mat to check for matching
-    parseMatchingResult(screenImage, condition, detectionArea, threshold, newResultsMat);
+    parseMatchingResult(screenImage, condition, detectionArea, std::max(threshold, 1), flatTemplate, newResultsMat);
 }
 
 void TemplateMatcher::parseMatchingResult(
@@ -104,46 +114,62 @@ void TemplateMatcher::parseMatchingResult(
         const ConditionImage& condition,
         const cv::Rect& detectionArea,
         int threshold,
-        cv::Mat& matchingResult
+        bool flatTemplate,
+        const cv::Mat& matchingResult
 ) {
-
-    while (!currentMatchingResult.isDetected()) {
-
-        // Mark previous results as invalid, if any
-        if (!currentMatchingResult.getResultArea().empty()) {
-            currentMatchingResult.invalidateCurrentResult(
-                    condition.getGrayMat(),
-                    matchingResult);
-        }
-
-        // Look for new best match
+    const auto size = condition.getGrayMat().size();
+    const auto color = condition.getHsvMean();
+    const double minimumConfidence = (100.0 - threshold) / 100.0;
+    const auto eligible = [&](double rank) {
+        // Flat-template scores rank candidates. HSV tolerance determines acceptance.
+        return std::isfinite(rank) && (flatTemplate || rank > minimumConfidence);
+    };
+    const auto recordMatch = [&](cv::Point relativeLocation, double rank) {
         currentMatchingResult.updateResults(
-                detectionArea,
-                condition.getGrayMat(),
-                matchingResult);
+                cv::Rect(detectionArea.tl() + relativeLocation, size), flatTemplate ? 1.0 : rank);
+        currentMatchingResult.markResultAsDetected();
+    };
 
-        // Check if the highest result is above threshold. If not, we will never find.
-        if (!isConfidenceValid(currentMatchingResult.getResultConfidence(), threshold)) break;
-
-        // Check if result area is valid. If not, check next possible match
-        if (!isRoiBiggerOrEquals(screenImage.getRoi(), currentMatchingResult.getResultArea())) continue;
-
-        // Check if the colors are matching in the candidate area.
-        cv::Mat hsvCrop = screenImage.cropHsv(currentMatchingResult.getResultArea());
-        double colorDiff = getColorDiff(hsvCrop, condition.getHsvMean());
-
-        // If the colors are OK, the result is valid
-        if (colorDiff <= threshold) currentMatchingResult.markResultAsDetected();
+    double highestRank;
+    cv::Point highestLocation;
+    cv::minMaxLoc(matchingResult, nullptr, &highestRank, nullptr, &highestLocation);
+    const cv::Rect highestArea(detectionArea.tl() + highestLocation, size);
+    if (std::isfinite(highestRank)) {
+        if (!eligible(highestRank)) {
+            currentMatchingResult.updateResults(highestArea, highestRank);
+            return;
+        }
+        const auto mean = cv::mean(screenImage.cropHsv(highestArea));
+        if (getColorDiff({mean[0], mean[1], mean[2]}, color) <= threshold) {
+            recordMatch(highestLocation, highestRank);
+            return;
+        }
     }
+
+    // Use summed HSV areas after a wrong-color hit so overlapping candidates cost one lookup each.
+    cv::Mat colorSums;
+    cv::integral(screenImage.cropHsv(detectionArea), colorSums, CV_64F);
+    const double area = static_cast<double>(size.width) * size.height;
+    double bestRank = -std::numeric_limits<double>::infinity();
+    cv::Point bestLocation;
+    for (int y = 0; y < matchingResult.rows; ++y) {
+        const auto* ranks = matchingResult.ptr<float>(y);
+        const auto* top = colorSums.ptr<cv::Vec3d>(y);
+        const auto* bottom = colorSums.ptr<cv::Vec3d>(y + size.height);
+        for (int x = 0; x < matchingResult.cols; ++x) {
+            const double rank = ranks[x];
+            if (rank <= bestRank || !eligible(rank)) continue;
+            const int right = x + size.width;
+            const cv::Vec3d mean = (bottom[right] - top[right] - bottom[x] + top[x]) / area;
+            if (getColorDiff(mean, color) > threshold) continue;
+            bestRank = rank;
+            bestLocation = {x, y};
+        }
+    }
+    if (std::isfinite(bestRank)) recordMatch(bestLocation, bestRank);
 }
 
-bool TemplateMatcher::isConfidenceValid(double confidence, int threshold) {
-    return confidence > ((100.0 - threshold) / 100.0);
-}
-
-double TemplateMatcher::getColorDiff(const cv::Mat& hsvImage, const cv::Scalar& conditionHsvMean) {
-    cv::Scalar imageHsvMean = cv::mean(hsvImage);
-
+double TemplateMatcher::getColorDiff(const cv::Vec3d& imageHsvMean, const cv::Scalar& conditionHsvMean) {
     // Compute shortest arc distance (H channel is circular [0, 180] in OpenCV)
     double hDiff = std::abs(imageHsvMean.val[0] - conditionHsvMean.val[0]);
     if (hDiff > 90.0) hDiff = 180.0 - hDiff;

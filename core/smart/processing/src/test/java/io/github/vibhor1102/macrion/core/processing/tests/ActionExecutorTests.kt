@@ -457,7 +457,7 @@ class ActionExecutorTests {
             canDispatchFixedGesture = { rotationIsCurrent },
         )
         val recents = SystemAction(Identifier(databaseId = 1), TEST_EVENT_ID, TEST_NAME, 0, SystemAction.Type.RECENT_APPS)
-        doAnswer { frameIsCurrent = false }.whenever(mockAndroidExecutor)
+        doAnswer { frameIsCurrent = false; true }.whenever(mockAndroidExecutor)
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
         whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), any())).doSuspendableAnswer {
             accessibilityIdle.await()
@@ -497,7 +497,7 @@ class ActionExecutorTests {
         val screenshot = CaptureScreenshot(
             Identifier(databaseId = 3), TEST_EVENT_ID, TEST_NAME, 2, null, null,
         )
-        doAnswer { frameIsCurrent = false }.whenever(mockAndroidExecutor)
+        doAnswer { frameIsCurrent = false; true }.whenever(mockAndroidExecutor)
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
 
         val completed = executor.executeActions(getNewDefaultEvent(actions = listOf(
@@ -518,7 +518,7 @@ class ActionExecutorTests {
             canDispatchFixedGesture = { true },
         )
         val recents = SystemAction(Identifier(databaseId = 1), TEST_EVENT_ID, TEST_NAME, 0, SystemAction.Type.RECENT_APPS)
-        doAnswer { frameIsCurrent = false }.whenever(mockAndroidExecutor)
+        doAnswer { frameIsCurrent = false; true }.whenever(mockAndroidExecutor)
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
         whenever(mockProcessingState.getCounterValue("x")).thenReturn(TEST_X1.toDouble())
         whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), any())).doSuspendableAnswer {

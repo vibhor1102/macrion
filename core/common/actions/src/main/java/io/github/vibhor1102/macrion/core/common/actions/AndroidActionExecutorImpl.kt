@@ -131,20 +131,23 @@ internal class AndroidActionExecutorImpl @Inject constructor(
         result == GestureDispatchResult.COMPLETED
     }
 
-    override fun performGlobalAction(globalAction: Int) {
-        val service = accessibilityService ?: return
+    override fun performGlobalAction(globalAction: Int): Boolean {
+        val service = accessibilityService ?: return false
 
-        try {
+        return try {
             service.performGlobalAction(globalAction)
-        } catch (ex: Exception) {
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: RuntimeException) {
             Log.w(TAG, "Can't execute global action.", ex)
+            false
         }
     }
 
-    override fun writeTextOnFocusedItem(text: String, validate: Boolean) {
-        val service = accessibilityService ?: return
+    override fun writeTextOnFocusedItem(text: String, validate: Boolean): Boolean {
+        val service = accessibilityService ?: return false
 
-        textExecutor.writeText(service, text, validate)
+        return textExecutor.writeText(service, text, validate)
     }
 
     override fun startActivity(intent: Intent) {

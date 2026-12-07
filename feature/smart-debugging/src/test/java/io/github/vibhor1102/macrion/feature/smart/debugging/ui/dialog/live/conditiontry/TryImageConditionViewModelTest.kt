@@ -95,6 +95,12 @@ class TryImageConditionViewModelTest {
             verify(processing, times(2)).tryScreenCondition(context, scenario, condition)
             verify(preview).stop()
             verify(processing, never()).stopDetection()
+
+            val legacyCondition = mock<ScreenCondition.Image>()
+            whenever(legacyCondition.threshold).thenReturn(0)
+            model.initializePreview(legacyCondition)
+            assertEquals(1, model.getSelectedThreshold())
+            assertNull(model.takeThresholdChange())
         } finally {
             store.clear()
             Dispatchers.resetMain()

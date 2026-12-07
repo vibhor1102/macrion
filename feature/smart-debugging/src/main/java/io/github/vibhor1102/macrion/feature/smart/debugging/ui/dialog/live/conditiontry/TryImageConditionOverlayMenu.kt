@@ -125,12 +125,14 @@ class TryImageConditionOverlayMenu(
                 )
             }
             Box(Modifier.fillMaxWidth().height(52.dp).padding(top = 4.dp)) {
+                val minThreshold = if (imageCondition is ScreenCondition.Image)
+                    ScreenCondition.Image.MIN_TOLERANCE.toFloat() else MIN_THRESHOLD
                 Slider(
-                    value = viewModel.getSelectedThreshold().toFloat().coerceIn(MIN_THRESHOLD, maxThreshold),
+                    value = viewModel.getSelectedThreshold().toFloat().coerceIn(minThreshold, maxThreshold),
                     onValueChange = { viewModel.setThreshold(it.toInt()) },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    valueRange = MIN_THRESHOLD..maxThreshold,
-                    steps = (maxThreshold - MIN_THRESHOLD - 1).roundToInt().coerceAtLeast(0),
+                    valueRange = minThreshold..maxThreshold,
+                    steps = (maxThreshold - minThreshold - 1).roundToInt().coerceAtLeast(0),
                     colors = SliderDefaults.colors(
                         thumbColor = controlColor,
                         activeTrackColor = controlColor,

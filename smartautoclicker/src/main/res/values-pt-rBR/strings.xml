@@ -43,7 +43,7 @@
 
     <string name="item_scenario_filter_by_name">Nome</string>
     <string name="item_scenario_filter_by_recent">Recentes</string>
-    <string name="item_scenario_filter_by_most_used">Usos</string>
+    <string name="item_scenario_filter_by_most_used">Uso</string>
 
     <string name="item_scenario_last_used_never">Nunca usado</string>
     <plurals name="item_scenario_last_used_minutes">

@@ -209,7 +209,7 @@ private class TestProcessingRepository(
     override fun setScenarioId(identifier: Identifier, markAsUsed: Boolean) = Unit
     override suspend fun setScenarioIdAndMarkAsUsed(expectedScenario: Identifier, identifier: Identifier) = true
     override fun startScreenRecord(resultCode: Int, data: Intent) = Unit
-    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean) = true
+    override suspend fun startDetection(context: Context, liveDebugging: Boolean, generateReport: Boolean, canStart: () -> Boolean) = canStart()
     override fun stopDetection() = Unit
     override fun stopScreenRecord() = Unit
     override suspend fun tryEvent(context: Context, scenario: Scenario, event: ScreenEvent) = null

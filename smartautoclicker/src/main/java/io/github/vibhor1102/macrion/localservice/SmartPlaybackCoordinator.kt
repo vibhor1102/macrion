@@ -53,9 +53,11 @@ internal class SmartPlaybackCoordinator(
                     (scenarioId != null && processing.scenarioId.value != scenarioId) ||
                     processing.isDetectionActive()
                 ) return@launch
-                if (mode != StartMode.NOTIFICATION &&
-                    (overlays.isOverlayStackHidden() || overlays.hasOverlayAboveRoot())
-                ) return@launch
+                val rootAllowsStart = {
+                    !overlays.hasOverlayAboveRoot() &&
+                        (mode == StartMode.NOTIFICATION || !overlays.isOverlayStackHidden())
+                }
+                if (!rootAllowsStart()) return@launch
 
                 if (phase == DetectionPhase.INACTIVE && mode != StartMode.AFTER_CAPTURE_GRANT) {
                     if (overlays.isOverlayStackHidden()) overlays.restoreVisibility()
@@ -67,6 +69,7 @@ internal class SmartPlaybackCoordinator(
                     context = context,
                     liveDebugging = debugging.isDebugViewEnabled(),
                     generateReport = debugging.isDebugReportEnabled(),
+                    canStart = rootAllowsStart,
                 )
             } finally {
                 transitionMutex.unlock()

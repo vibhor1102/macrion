@@ -20,6 +20,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -28,16 +29,20 @@ import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter.OperationType
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
 import io.github.vibhor1102.macrion.core.domain.model.action.SystemAction
 import io.github.vibhor1102.macrion.core.domain.model.action.ToggleEvent
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.counter.ComparisonOperation.EQUALS
 import io.github.vibhor1102.macrion.core.domain.model.counter.Counter
 import io.github.vibhor1102.macrion.core.processing.data.processor.ScenarioProcessor
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
+import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.github.vibhor1102.macrion.core.processing.utils.anyNotNull
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import junit.framework.TestCase.assertFalse
@@ -583,7 +588,7 @@ class ProcessingTests {
         mockImageDetector.mockDetectionResult(condition, true)
         var frameIsCurrent = true
         val guard = { frameIsCurrent }
-        doAnswer { frameIsCurrent = false }.`when`(mockAndroidExecutor)
+        doAnswer { frameIsCurrent = false; true }.`when`(mockAndroidExecutor)
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
         whenever(mockAndroidExecutor.dispatchGesture(anyNotNull(), any())).doSuspendableAnswer {
             it.getArgument<suspend () -> Boolean>(1)()
@@ -626,7 +631,7 @@ class ProcessingTests {
             )),
         )
         var frameIsCurrent = true
-        doAnswer { frameIsCurrent = false }.`when`(mockAndroidExecutor)
+        doAnswer { frameIsCurrent = false; true }.`when`(mockAndroidExecutor)
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
         scenarioProcessor = createScenarioProcessor(
             testsData.newTestScenario(scenarioId, triggerEvents = listOf(recentsEvent, followUpEvent)),
@@ -720,6 +725,27 @@ class ProcessingTests {
      * event1 has keepDetecting = true so event2 is also evaluated on the same frame.
      * Expected behaviour: on frame 2, event1 is skipped due to cooldown but event2 is still processed normally.
      */
+    @Test
+    fun `Text condition translates saved tolerance into minimum similarity`() = runTest {
+        val scenarioId = testsData.newScenarioId()
+        val eventId = testsData.newEventId()
+        val area = Rect(0, 0, 32, 32)
+        val condition = ScreenCondition.Text(
+            Identifier(databaseId = 1), eventId, "Text", 40, true, 0, "Ready", area, OCRAlphabet.LATIN,
+        )
+        val event = testsData.newTestImageEvent(
+            eventId, scenarioId, conditions = emptyList(), actions = emptyList(),
+        ).copy(conditions = listOf(condition))
+        whenever(mockScalingManager.getScreenConditionScalingInfo(condition))
+            .thenReturn(ScreenConditionScalingInfo.Text(condition, area))
+        whenever(mockImageDetector.detectText("Ready", "LATIN", area, 60)).thenReturn(DetectionResult())
+        scenarioProcessor = createScenarioProcessor(testsData.newTestScenario(scenarioId, screenEvents = listOf(event)))
+
+        scenarioProcessor.process(testsData.newMockedScreenBitmap())
+
+        verify(mockImageDetector).detectText("Ready", "LATIN", area, 60)
+    }
+
     @Test
     fun `A failed screenshot preserves event cooldown and sibling processing`() = runTest {
         val scenarioId = testsData.newScenarioId()

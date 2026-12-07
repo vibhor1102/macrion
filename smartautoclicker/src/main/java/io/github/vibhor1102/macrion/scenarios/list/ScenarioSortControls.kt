@@ -26,6 +26,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.settings.domain.model.ScenarioSortType
@@ -42,7 +43,10 @@ internal fun ScenarioSortControls(
     onSortOrderClicked: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    val textWidthDp = configuration.screenWidthDp / configuration.fontScale
+    val wideLayout = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && textWidthDp >= 640
+    val showSortIcons = textWidthDp >= 400
     val ordering: @Composable (Modifier) -> Unit = { orderingModifier ->
         Box(orderingModifier, contentAlignment = Alignment.Center) {
             SingleChoiceSegmentedButtonRow {
@@ -58,8 +62,13 @@ internal fun ScenarioSortControls(
                         icon = {},
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(painterResource(icon), null, Modifier.size(18.dp))
-                            Text(stringResource(label), Modifier.padding(start = 8.dp), maxLines = 1)
+                            if (showSortIcons) Icon(painterResource(icon), null, Modifier.size(18.dp))
+                            Text(
+                                stringResource(label),
+                                Modifier.padding(start = if (showSortIcons) 8.dp else 0.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -93,13 +102,13 @@ internal fun ScenarioSortControls(
             ) {
                 Icon(
                     painterResource(R.drawable.ic_sort_order),
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.content_desc_reverse_scenario_sort),
                     tint = if (state.changeOrderChecked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
     }
-    if (landscape) {
+    if (wideLayout) {
         Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ordering(Modifier.weight(1f).padding(end = 8.dp))
             filters(Modifier)

@@ -57,7 +57,10 @@ import io.github.vibhor1102.macrion.feature.dumb.config.ui.brief.DumbScenarioBri
 import io.github.vibhor1102.macrion.feature.dumb.config.ui.scenario.DumbScenarioDialog
 
 import io.github.vibhor1102.macrion.core.ui.compose.createMacrionMessageDialog
+import io.github.vibhor1102.macrion.core.settings.domain.model.ToolbarAutoHideSettings
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class DumbMainMenu(
@@ -88,6 +91,10 @@ class DumbMainMenu(
     private val showActionsButton get() = menuView.findOverlayView<View>(R.id.btn_show_actions)
     private val actionListButton get() = menuView.findOverlayView<View>(R.id.btn_action_list)
     private var isPlaying by mutableStateOf(false)
+    private var autoHideSettings = ToolbarAutoHideSettings()
+    private var autoHideJob: Job? = null
+    private var stopRequest: Job? = null
+    private var stopConfirmationOpen = false
 
     /**
      * Tells if this service has handled onKeyEvent with ACTION_DOWN for a key in order to return
@@ -100,7 +107,15 @@ class DumbMainMenu(
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.toolbarPlayback.collect(::updateToolbarPlayback)
+                launch { viewModel.toolbarPlayback.collect(::updateToolbarPlayback) }
+                launch {
+                    viewModel.toolbarAutoHideSettings.collect { settings ->
+                        if (settings != autoHideSettings) {
+                            autoHideSettings = settings
+                            resetAutoHideTimer()
+                        }
+                    }
+                }
             }
         }
     }
@@ -137,6 +152,34 @@ class DumbMainMenu(
         super.onDestroy()
     }
 
+    override fun onStart() {
+        super.onStart()
+        resetAutoHideTimer()
+    }
+
+    override fun onStop() {
+        autoHideJob?.cancel()
+        super.onStop()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        resetAutoHideTimer()
+    }
+
+    override fun onMenuTuckedChanged(isTucked: Boolean) {
+        resetAutoHideTimer()
+    }
+
+    private fun resetAutoHideTimer() {
+        autoHideJob?.cancel()
+        if (isPlaying || isMenuTucked || !autoHideSettings.enabled) return
+        autoHideJob = lifecycleScope.launch {
+            delay(autoHideSettings.delaySeconds * 1000L)
+            if (!isPlaying && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) tuckMenu()
+        }
+    }
+
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean =
         stopPlaybackKeyHandler.handle(keyEvent) { viewModel.stopScenarioPlay() }
 
@@ -147,10 +190,16 @@ class DumbMainMenu(
     )
 
     private fun updateToolbarPlayback(state: SimpleToolbarPlayback) {
+        val playbackChanged = isPlaying != state.isPlaying
         isPlaying = state.isPlaying
+        if (playbackChanged && isPlaying && isMenuTucked) untuckMenu()
+        if (playbackChanged) resetAutoHideTimer()
         setMenuItemViewEnabled(playButton, state.playPauseEnabled)
         setMenuItemsVisibility(idleItemVisibility(state.isPlaying))
     }
+
+    override fun shouldDebounceMenuItemClick(viewId: Int): Boolean =
+        viewId != R.id.btn_play && viewId != R.id.btn_stop
 
     override fun onMenuItemClicked(viewId: Int) {
         when (viewId) {
@@ -162,7 +211,8 @@ class DumbMainMenu(
     }
 
     private fun onStopButtonClicked() {
-        lifecycleScope.launch {
+        if (stopRequest?.isActive == true || stopConfirmationOpen) return
+        stopRequest = lifecycleScope.launch {
             val confirmStop = shouldConfirmStop()
             if (lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
             if (!confirmStop) {
@@ -170,13 +220,18 @@ class DumbMainMenu(
                 return@launch
             }
 
+            stopConfirmationOpen = true
             context.createMacrionMessageDialog(
                 title = R.string.dialog_stop_confirmation_title,
                 message = R.string.dialog_stop_confirmation_message,
                 confirmLabel = R.string.dialog_stop_confirmation_stop,
                 cancelLabel = android.R.string.cancel,
                 onConfirm = { onStopClicked() },
-            ).showAsOwnedOverlay(lifecycle)
+            ).showAsOwnedOverlay(
+                lifecycle,
+                onShowFailed = { stopConfirmationOpen = false },
+                onDismissed = { stopConfirmationOpen = false },
+            )
         }
     }
 

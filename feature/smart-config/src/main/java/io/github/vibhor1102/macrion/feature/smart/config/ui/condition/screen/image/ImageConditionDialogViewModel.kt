@@ -165,7 +165,7 @@ class ImageConditionViewModel @Inject constructor(
      */
     fun setThreshold(value: Int) {
         updateEditedCondition { oldCondition ->
-            oldCondition.copy(threshold = value)
+            oldCondition.copy(threshold = value.coerceAtLeast(ScreenCondition.Image.MIN_TOLERANCE))
         }
     }
 
