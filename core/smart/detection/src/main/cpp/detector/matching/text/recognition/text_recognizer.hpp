@@ -23,6 +23,7 @@
 
 #include "../detection/text_detector_result.hpp"
 #include "alphabet_recognizer.hpp"
+#include "paddle_ctc_input.hpp"
 #include "text_recognizer_result.hpp"
 
 namespace smartautoclicker {
@@ -73,35 +74,25 @@ namespace smartautoclicker {
 
         std::map<std::string, AlphabetRecognizer> alphabetRecognizers;
 
-        /** Reusable buffers to avoid reallocations in the main loop. */
-        cv::Mat resizedBuffer;
+        /** Reusable buffer for aspect-preserving height-48 strip resizing. */
+        cv::Mat stripBuffer;
         /** Reusable buffer for padding, pre-allocated to max size in init. */
         cv::Mat paddedBuffer;
-        /** Reusable buffer for text tokens.*/
-        std::vector<std::string> tokens;
 
         /**
-         * Preprocesses a single image crop for the recognition model.
-         * Handles resizing and normalization.
-         * @param crop The RGB image crop containing text.
-         * @param isRtlAlphabet true if the text is right to left, false if not.
-         * @return An NCNN Mat ready for input.
+         * Preprocesses a single <=320x48 RGB window slice for the recognition model.
          */
-        ncnn::Mat preprocess(const cv::Mat& crop, bool isRtlAlphabet);
+        ncnn::Mat preprocessSlice(const cv::Mat& slice, bool isRtlAlphabet);
 
         /**
-         * Decodes the raw output tensor from the recognizer into a string.
-         * @param dictionary list of detectable characters.
-         * @param boundingBox The original bounding box for the result.
-         * @param isRtlAlphabet true if the text is right to left, false if not.
-         * @param output The raw output from the NCNN extractor.
-         * @return A packaged TextRecognizerResult.
+         * Decodes raw CTC probabilities from one window into strip-positioned tokens (in visual order).
          */
-        TextRecognizerResult decode(
+        std::vector<smartautoclicker::PaddleCtcToken> decodeTokens(
                 const std::vector<std::string>& dictionary,
-                const cv::Rect& boundingBox,
+                int windowStartX,
+                int windowWidth,
                 bool isRtlAlphabet,
-                const ncnn::Mat& output);
+                const ncnn::Mat& output) const;
     };
 
 } // smartautoclicker

@@ -83,11 +83,10 @@ namespace smartautoclicker {
         void detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const;
 
         /**
-         * Post-processes the network output into a binary map.
-         * @param detectionOutput The raw output from the detector.
-         * @return A thresholded binary cv::Mat.
+         * Post-processes the network output into grouped contours and retains the un-dilated
+         * thresholded binary mask for tight crop recovery.
          */
-        cv::Mat processDetectionOutput(const cv::Mat& detectionOutput) ;
+        cv::Mat processDetectionOutput(const cv::Mat& scoreMap, cv::Mat& rawBinary) ;
 
         /**
          * Finds external contours in the binary score map.
@@ -122,6 +121,7 @@ namespace smartautoclicker {
          */
         static std::vector<cv::Rect> getBoundingBoxes(
                 const std::vector<std::vector<cv::Point>>& contours,
+                const cv::Mat& rawBinary,
                 const cv::Mat& originalRoi,
                 const cv::Size& resizedSize,
                 float scaleX,

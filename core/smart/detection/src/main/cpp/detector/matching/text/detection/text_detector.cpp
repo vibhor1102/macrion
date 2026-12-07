@@ -100,7 +100,8 @@ std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScree
     // padding provides clean border context without shifting coordinates.
     cv::Mat fullScoreMap(detectionOutput.h, detectionOutput.w, CV_32FC1, (void*)detectionOutput.data);
     cv::Mat scoreMap = fullScoreMap(contentRect);
-    cv::Mat binaryResults = processDetectionOutput(scoreMap);
+    cv::Mat rawBinary;
+    cv::Mat binaryResults = processDetectionOutput(scoreMap, rawBinary);
     auto contours = findContours(binaryResults);
     LOGD("TextDetector", "Contours found: %zu", contours.size());
 
@@ -111,7 +112,7 @@ std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScree
     // Remove irrelevant results
     auto filteredContours = filterContours(contours, scoreMap, resizedSize);
     // Get bounding boxes in original coordinates
-    auto boundingBoxes = getBoundingBoxes(filteredContours, rgbScreenCrop, resizedSize, scaleX, scaleY);
+    auto boundingBoxes = getBoundingBoxes(filteredContours, rawBinary, rgbScreenCrop, resizedSize, scaleX, scaleY);
     // Format output results
     auto results = formatResults(rgbScreenCrop, boundingBoxes);
 
@@ -146,19 +147,18 @@ void TextDetector::detectText(const cv::Mat &paddedRgb, ncnn::Mat& output) const
     }
 }
 
-cv::Mat TextDetector::processDetectionOutput(const cv::Mat& scoreMap) {
-    // Convert to OpenCv format
+cv::Mat TextDetector::processDetectionOutput(const cv::Mat& scoreMap, cv::Mat& rawBinary) {
+    // Keep the un-dilated thresholded response so final crop unclipping measures
+    // real text kernel bounds rather than the line-grouping morphology apron.
+    cv::threshold(scoreMap, rawBinary, 0.3f, 255.0, cv::THRESH_BINARY);
+    rawBinary.convertTo(rawBinary, CV_8UC1);
+
     cv::Mat binary;
-
-    // Thresholding - lowered slightly to help join character fragments
-    cv::threshold(scoreMap, binary, 0.3f, 1.0f, cv::THRESH_BINARY);
-    binary.convertTo(binary, CV_8UC1, 255);
-
     // Morphology Close - joins disconnected parts of the same word/character
-    cv::morphologyEx(binary, binary, cv::MORPH_CLOSE, kernelClose);
+    cv::morphologyEx(rawBinary, binary, cv::MORPH_CLOSE, kernelClose);
 
     // Dilation - Smear horizontally to merge words into full sentences/lines
-    // We use a wider kernel horizontally (30) than vertically (3) to avoid merging separate lines.
+    // We use a wider kernel horizontally (40) than vertically (3) to avoid merging separate lines.
     cv::dilate(binary, binary, kernelVertical);
     cv::dilate(binary, binary, kernelDilate);
 
@@ -214,7 +214,7 @@ std::vector<std::vector<cv::Point>> TextDetector::filterContours(
         cv::fillPoly(maskROI, poly, cv::Scalar(255));
 
         double maxScore;
-        cv::minMaxLoc(scoreROI, nullptr, &maxScore);
+        cv::minMaxLoc(scoreROI, nullptr, &maxScore, nullptr, nullptr, maskROI);
         if (maxScore  < 0.5) continue;
 
         filtered.push_back(contour);
@@ -225,6 +225,7 @@ std::vector<std::vector<cv::Point>> TextDetector::filterContours(
 
 std::vector<cv::Rect> TextDetector::getBoundingBoxes(
         const std::vector<std::vector<cv::Point>>& contours,
+        const cv::Mat& rawBinary,
         const cv::Mat& originalRoi,
         const cv::Size& resizedSize,
         const float scaleX,
@@ -238,19 +239,43 @@ std::vector<cv::Rect> TextDetector::getBoundingBoxes(
     rawBoxes.reserve(contours.size());
     expandedBoxes.reserve(contours.size());
 
+    const cv::Rect contentBounds(0, 0, resizedSize.width, resizedSize.height);
     for (const auto& contour : contours) {
-        // Bounding box in detector space
-        cv::Rect boundingBox = cv::boundingRect(contour);
+        // Snap the grouped contour back to the un-dilated score pixels inside its
+        // polygon so morphological dilation does not bloat crop height or merge into adjacent rows.
+        cv::Rect contourBounds = cv::boundingRect(contour) & contentBounds;
+        if (contourBounds.empty()) continue;
 
-        // Clamp bounding box inside resized content
-        boundingBox &= cv::Rect(0, 0, resizedSize.width, resizedSize.height);
+        cv::Mat contourMask = cv::Mat::zeros(contourBounds.size(), CV_8UC1);
+        std::vector<cv::Point> shifted;
+        shifted.reserve(contour.size());
+        for (const auto& p : contour) shifted.emplace_back(p.x - contourBounds.x, p.y - contourBounds.y);
+        std::vector<std::vector<cv::Point>> poly = { shifted };
+        cv::fillPoly(contourMask, poly, cv::Scalar(255));
+
+        cv::Mat maskedRaw;
+        cv::bitwise_and(rawBinary(contourBounds), contourMask, maskedRaw);
+        std::vector<cv::Point> rawPoints;
+        cv::findNonZero(maskedRaw, rawPoints);
+
+        cv::Rect boundingBox = contourBounds;
+        cv::RotatedRect detectedBox;
+        if (!rawPoints.empty()) {
+            for (auto& pt : rawPoints) {
+                pt.x += contourBounds.x;
+                pt.y += contourBounds.y;
+            }
+            boundingBox = cv::boundingRect(rawPoints) & contentBounds;
+            detectedBox = cv::minAreaRect(rawPoints);
+        } else {
+            detectedBox = cv::minAreaRect(contour);
+        }
         if (boundingBox.empty()) continue;
         rawBoxes.push_back(boundingBox);
 
         // DB detects the interior of a text region. Fixed margins can clip large
         // glyphs (notably T crossbars). Use Paddle's size-dependent unclip distance
-        // from the contour's minimum-area rectangle, then clamp the crop to content.
-        const cv::RotatedRect detectedBox = cv::minAreaRect(contour);
+        // from the un-dilated kernel's minimum-area rectangle, then clamp to content.
         expandedBoxes.push_back(paddleDbExpandedCrop(boundingBox, resizedSize.width, resizedSize.height,
                                                      detectedBox.size.width, detectedBox.size.height));
     }
@@ -291,12 +316,6 @@ std::vector<TextDetectorResult> TextDetector::formatResults(
         // Rotate vertical crops to horizontal for better recognition compatibility.
         if (crop.rows > crop.cols) {
             cv::rotate(crop, crop, cv::ROTATE_90_CLOCKWISE);
-            float scaledWidth = static_cast<float>(crop.cols) * (48.f / static_cast<float>(crop.rows));
-            if (scaledWidth > 320.f) {
-                // Crop is too wide for the recognizer — skip or split
-                LOGW("TextDetector", "Skipping crop too wide for recognizer: %dx%d", crop.cols, crop.rows);
-                continue;
-            }
         }
 
         results.emplace_back(boundingBox, crop);

@@ -58,6 +58,11 @@ jobs:
           core/smart/detection/src/test/cpp/paddle_db_padding_tests.cpp \
           -o "$RUNNER_TEMP/paddle_db_padding_tests"
         "$RUNNER_TEMP/paddle_db_padding_tests"
+        c++ -std=c++17 -Wall -Wextra -Werror \
+          -I core/smart/detection/src/main/cpp/detector/matching/text/recognition \
+          core/smart/detection/src/test/cpp/paddle_ctc_input_tests.cpp \
+          -o "$RUNNER_TEMP/paddle_ctc_input_tests"
+        "$RUNNER_TEMP/paddle_ctc_input_tests"
 
     - name: Generate unit-test job summary
       if: ${{ !cancelled() }}

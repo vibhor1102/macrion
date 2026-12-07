@@ -156,19 +156,21 @@ class DetectionFixtureRegressionTests {
     @Test
     fun textMatchingCoversFontSizesLeadingGlyphsContrastOutlinesAndRowSeparation() {
         withFixtureBitmap("01_sizes_weights_fonts.png") { _ ->
+            assertTextMatch(Rect(36, 230, 320, 270), "Play Round 18px START", 75)
             assertTextMatch(Rect(36, 265, 370, 315), "Play Round 24px START", 80)
             assertTextMatch(Rect(36, 365, 600, 440), "Play Round 44px START", 85)
             assertTextMatch(Rect(36, 530, 1020, 650), "Play Round 84px START", 85)
+            assertTextMatch(Rect(36, 700, 520, 754), "Thin Condensed: Collect 250 Coins", 80)
 
             // Reproduces the reported tight ROI containing Serif Regular above Serif Bold.
             val tightSerifRoi = Rect(36, 875, 920, 1000)
             assertTextMatch(tightSerifRoi, "Serif Bold: Defeat the Boss", 90)
-            val serifRegularResult = assertTextMatch(tightSerifRoi, "Serif Regular: Chapter IV - Victory", 75)
-            // Keep candidate check tolerant of wide-line CTC spacing/char collapse while guaranteeing leading 'S'.
+            val serifRegularResult = assertTextMatch(tightSerifRoi, "Serif Regular: Chapter IV - Victory", 90)
             assertTrue(
-                "Expected leading 'S' of Serif Regular in candidates: ${serifRegularResult.ocrCandidates}",
+                "Expected clean trimmed Serif Regular candidate in: ${serifRegularResult.ocrCandidates}",
                 serifRegularResult.ocrCandidates.any {
-                    it.text.startsWith("Serif", ignoreCase = true) && it.text.contains("egular", ignoreCase = true)
+                    it.text.startsWith("Serif Regular", ignoreCase = true) &&
+                        it.text.contains("Chapter IV", ignoreCase = true)
                 },
             )
 
@@ -187,6 +189,8 @@ class DetectionFixtureRegressionTests {
             assertTextMatch(CLAIM_250_BUTTON_RECT, "CLAIM +250", 80)
             assertTextMatch(Rect(40, 605, 800, 705), "Hard Shadow: PLAY NOW", 75)
             assertTextMatch(Rect(40, 285, 850, 375), "Thick Outline (5px): VICTORY!", 75)
+            assertTextMatch(Rect(40, 375, 850, 465), "Heavy Outline (8px): LEVEL 99", 75)
+            assertTextMatch(Rect(96, 1130, 984, 1248), "ROUND OVER 00:15", 80)
         }
 
         withFixtureBitmap("05_spacing_rotation_layout.png") { _ ->

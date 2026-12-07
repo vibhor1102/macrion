@@ -42,7 +42,7 @@ bool TextRecognizer::init(const std::map<std::string, std::string>& models) {
 
     // Pre-allocate padded buffer to the maximum possible width to avoid runtime reallocations
     paddedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
-    resizedBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
+    stripBuffer = cv::Mat::zeros(PADDLE_CTC_INPUT_HEIGHT, PADDLE_CTC_INPUT_WIDTH, CV_8UC3);
 
     isInitialized = true;
     return true;
@@ -60,55 +60,84 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
         throw std::runtime_error("OCR recognition model is not loaded: " + recognitionModelId);
     }
     auto& recognizer = it->second;
+    const bool isRtl = recognizer.isRtlAlphabet();
 
     for (const auto& detectionResult : detectionResults) {
-        cv::Mat crop = detectionResult.crop;
+        const cv::Mat& crop = detectionResult.crop;
         if (crop.empty()) continue;
 
-        // 1. Preprocess using member buffers
-        // This is safe because we process one crop at a time (Sequential)
-        ncnn::Mat input = preprocess(crop, recognizer.isRtlAlphabet());
+        const int naturalWidth = paddleCtcNaturalWidth(crop.cols, crop.rows);
+        const int interpolation = (naturalWidth < crop.cols || PADDLE_CTC_INPUT_HEIGHT < crop.rows)
+                ? cv::INTER_AREA
+                : cv::INTER_LINEAR;
+        cv::resize(
+                crop,
+                stripBuffer,
+                cv::Size(naturalWidth, PADDLE_CTC_INPUT_HEIGHT),
+                0, 0,
+                interpolation);
 
-        // 2. Inference
-        ncnn::Extractor extractor = recognizer.create_extractor();
-        extractor.set_light_mode(true);
+        const auto windows = paddleCtcWindowPlan(naturalWidth);
+        std::vector<PaddleCtcWindowTokens> windowResults;
+        windowResults.reserve(windows.size());
 
-        ncnn::Mat output;
-        if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
-            throw std::runtime_error("OCR recognition inference failed");
+        for (const auto& window : windows) {
+            cv::Mat slice = stripBuffer(cv::Rect(window.startX, 0, window.width, PADDLE_CTC_INPUT_HEIGHT));
+            ncnn::Mat input = preprocessSlice(slice, isRtl);
+
+            ncnn::Extractor extractor = recognizer.create_extractor();
+            extractor.set_light_mode(true);
+
+            ncnn::Mat output;
+            if (extractor.input("in0", input) != 0 || extractor.extract("out0", output) != 0) {
+                throw std::runtime_error("OCR recognition inference failed");
+            }
+            if (output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
+                    (output.dims != 2 && output.dims != 3)) {
+                throw std::runtime_error("OCR recognition returned an invalid probability tensor");
+            }
+
+            windowResults.push_back(PaddleCtcWindowTokens{
+                    window.startX,
+                    window.width,
+                    decodeTokens(recognizer.getDictionary(), window.startX, window.width, isRtl, output),
+            });
         }
-        if (output.empty() || output.c != 1 || output.elempack != 1 || output.elemsize != sizeof(float) ||
-                (output.dims != 2 && output.dims != 3)) {
-            throw std::runtime_error("OCR recognition returned an invalid probability tensor");
+
+        const auto stitchedTokens = paddleCtcStitchWindows(windowResults, isRtl);
+        std::string recognizedText;
+        size_t totalLen = 0;
+        float totalConfidence = 0.f;
+        for (const auto& token : stitchedTokens) {
+            totalLen += token.text.size();
+            totalConfidence += token.confidence;
+        }
+        recognizedText.reserve(totalLen);
+        for (const auto& token : stitchedTokens) {
+            recognizedText += token.text;
         }
 
-        // 3. Decode
-        results.push_back(decode(
-                recognizer.getDictionary(),
-                detectionResult.boundingBox,
-                recognizer.isRtlAlphabet(),
-                output));
+        const float confidence = !stitchedTokens.empty()
+                ? totalConfidence / static_cast<float>(stitchedTokens.size())
+                : 0.f;
+        LOGD("TextRecognizer", "\"%s\" (conf=%.3f, windows=%zu)",
+             recognizedText.c_str(), confidence, windows.size());
+
+        results.push_back({detectionResult.boundingBox, recognizedText, confidence});
     }
 
     return results;
 }
 
-ncnn::Mat TextRecognizer::preprocess(const cv::Mat& crop, bool isRtlAlphabet) {
+ncnn::Mat TextRecognizer::preprocessSlice(const cv::Mat& slice, bool isRtlAlphabet) {
     constexpr int targetHeight = PADDLE_CTC_INPUT_HEIGHT;
     constexpr int maxWidth = PADDLE_CTC_INPUT_WIDTH;
-    const int resizedWidth = paddleCtcResizedWidth(crop.cols, crop.rows);
-
-    cv::resize(
-            crop,
-            resizedBuffer,
-            cv::Size(resizedWidth, targetHeight),
-            0, 0,
-            cv::INTER_LINEAR);
+    const int sliceWidth = slice.cols;
 
     // Always clear and use the full 320px buffer — SVTR requires fixed width
     paddedBuffer.setTo(cv::Scalar(0, 0, 0));
-    int xOffset = isRtlAlphabet ? (maxWidth - resizedWidth) : 0;
-    resizedBuffer.copyTo(paddedBuffer(cv::Rect(xOffset, 0, resizedWidth, targetHeight)));
+    int xOffset = isRtlAlphabet ? (maxWidth - sliceWidth) : 0;
+    slice.copyTo(paddedBuffer(cv::Rect(xOffset, 0, sliceWidth, targetHeight)));
 
     // Always pass maxWidth — SVTR attention is frozen at 320px
     ncnn::Mat input = ncnn::Mat::from_pixels(
@@ -121,30 +150,29 @@ ncnn::Mat TextRecognizer::preprocess(const cv::Mat& crop, bool isRtlAlphabet) {
     // The recognition model expects padding to be zero after normalization.
     for (int c = 0; c < input.c; ++c) {
         ncnn::Mat channel = input.channel(c);
-        clearPaddleCtcPadding(channel.row(0), resizedWidth, isRtlAlphabet);
+        clearPaddleCtcPadding(channel.row(0), sliceWidth, isRtlAlphabet);
     }
     return input;
 }
 
-TextRecognizerResult TextRecognizer::decode(
+std::vector<PaddleCtcToken> TextRecognizer::decodeTokens(
         const std::vector<std::string>& dictionary,
-        const cv::Rect& boundingBox,
+        int windowStartX,
+        int windowWidth,
         bool isRtlAlphabet,
-        const ncnn::Mat& output)
+        const ncnn::Mat& output) const
 {
-
     const int numClasses = output.w;
     const int sequenceLength = output.h;
     if (dictionary.size() != static_cast<size_t>(numClasses) || dictionary.empty() ||
-            !dictionary.front().empty()) {
+            !dictionary.front().empty() || sequenceLength <= 0) {
         throw std::runtime_error("OCR recognition returned an incompatible dictionary size");
     }
 
-    float totalConfidence = 0.f;
-    int confidenceCount = 0;
+    std::vector<PaddleCtcToken> decoded;
+    decoded.reserve(static_cast<size_t>(sequenceLength));
     int previousIndex = 0;
 
-    tokens.clear();
     for (int t = 0; t < sequenceLength; t++) {
         const float* scores = output.row(t);
         int bestIndex = 0;
@@ -169,24 +197,12 @@ TextRecognizerResult TextRecognizer::decode(
         if (bestIndex == previousIndex) continue;
         previousIndex = bestIndex;
 
-        tokens.push_back(dictionary[bestIndex]);
-        totalConfidence += bestScore;
-        confidenceCount++;
+        decoded.push_back(PaddleCtcToken{
+                dictionary[bestIndex],
+                bestScore,
+                paddleCtcTokenStripX(windowStartX, windowWidth, t, sequenceLength, isRtlAlphabet),
+        });
     }
 
-    // Reverse token order for RTL alphabets
-    if (isRtlAlphabet) std::reverse(tokens.begin(), tokens.end());
-
-    std::string recognizedText;
-    size_t totalLen = 0;
-    for (const auto& t : tokens) totalLen += t.size();
-    recognizedText.reserve(totalLen);
-    for (const auto& token : tokens) {
-        recognizedText += token;
-    }
-
-    float confidence = confidenceCount > 0 ? totalConfidence / static_cast<float>(confidenceCount) : 0.f;
-    LOGD("TextRecognizer", "\"%s\" (conf=%.3f)", recognizedText.c_str(), confidence);
-
-    return {boundingBox, recognizedText, confidence};
+    return decoded;
 }

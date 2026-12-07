@@ -29,10 +29,17 @@ Box paddleDbExpandedCrop(const Box& box, int contentWidth, int contentHeight,
     }
     if (box.width <= 0 || box.height <= 0) return Box{0, 0, 0, 0};
     const double limit = std::max(contentWidth, contentHeight);
-    const int64_t distance = static_cast<int64_t>(std::ceil(std::min(
-            paddleDbUnclipDistance(detectedWidth, detectedHeight), limit)));
-    const int64_t marginX = std::max<int64_t>(4, distance);
-    const int64_t marginY = std::max<int64_t>(8, distance);
+    const double unclip = paddleDbUnclipDistance(detectedWidth, detectedHeight);
+    const double strokeAxis = std::min(detectedWidth, detectedHeight);
+    const int64_t distance = static_cast<int64_t>(std::ceil(std::min(unclip, limit)));
+    // Give the reading axis (~1 character width) extra horizontal slack for thin
+    // leading/trailing punctuation like '-', '+', or serifs without bloating vertical row height.
+    const int64_t readingMargin = static_cast<int64_t>(std::ceil(std::min(strokeAxis * 1.5, limit)));
+    const bool isHorizontal = box.width >= box.height;
+    const int64_t marginX = isHorizontal ? std::max<int64_t>(12, std::max(distance, readingMargin))
+                                         : std::max<int64_t>(4, distance);
+    const int64_t marginY = isHorizontal ? std::max<int64_t>(8, distance)
+                                         : std::max<int64_t>(12, std::max(distance, readingMargin));
     const int64_t left = std::clamp<int64_t>(static_cast<int64_t>(box.x) - marginX, 0, contentWidth);
     const int64_t top = std::clamp<int64_t>(static_cast<int64_t>(box.y) - marginY, 0, contentHeight);
     const int64_t right = std::clamp<int64_t>(static_cast<int64_t>(box.x) + box.width + marginX, 0, contentWidth);
