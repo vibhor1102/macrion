@@ -1,0 +1,75 @@
+name: Android recognition
+
+on:
+  pull_request:
+    branches: [main]
+    paths: &recognition_paths
+      - 'core/smart/detection/**'
+      - 'core/smart/detection-models/**'
+      - 'core/smart/processing/**'
+      - 'core/common/base/**'
+      - 'build-logic/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - '.github/workflows/recognition.yml'
+  push:
+    branches: [main]
+    paths: *recognition_paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recognition-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recognition:
+    name: Run Android recognition tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up JDK 25 and restore Gradle cache
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      with:
+        distribution: zulu
+        java-version: '25'
+        cache: gradle
+        cache-dependency-path: |
+          **/*.gradle
+          **/*.gradle.kts
+          gradle/libs.versions.toml
+          gradle/wrapper/gradle-wrapper.properties
+
+    - name: Enable emulator hardware acceleration
+      run: sudo chmod a+rw /dev/kvm
+
+    - name: Run instrumented detector tests on Android 16
+      uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+      env:
+        JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true
+      with:
+        api-level: 36
+        target: google_apis
+        arch: x86_64
+        disable-linux-hw-accel: false
+        emulator-boot-timeout: 300
+        script: >-
+          ./gradlew --no-daemon --max-workers=4 --build-cache -PmacrionAbi=x86_64
+          -Pandroid.testInstrumentationRunnerArguments.notPackage=io.github.vibhor1102.macrion.core.detection.utils
+          :core:smart:detection:connectedFDroidDebugAndroidTest
+
+    - name: Upload Android test results
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: android-recognition-results
+        retention-days: 14
+        path: core/smart/detection/build/outputs/androidTest-results/connected/**/TEST-*.xml
+        if-no-files-found: warn
