@@ -60,6 +60,11 @@ jobs:
         "$RUNNER_TEMP/paddle_db_padding_tests"
         c++ -std=c++17 -Wall -Wextra -Werror \
           -I core/smart/detection/src/main/cpp/detector/matching/text/detection \
+          core/smart/detection/src/test/cpp/paddle_db_crop_tests.cpp \
+          -o "$RUNNER_TEMP/paddle_db_crop_tests"
+        "$RUNNER_TEMP/paddle_db_crop_tests"
+        c++ -std=c++17 -Wall -Wextra -Werror \
+          -I core/smart/detection/src/main/cpp/detector/matching/text/detection \
           core/smart/detection/src/test/cpp/paddle_db_lines_tests.cpp \
           -o "$RUNNER_TEMP/paddle_db_lines_tests"
         "$RUNNER_TEMP/paddle_db_lines_tests"

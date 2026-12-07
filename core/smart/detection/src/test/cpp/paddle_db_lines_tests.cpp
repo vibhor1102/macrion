@@ -2,7 +2,6 @@
 #include <cassert>
 #include <vector>
 
-#include "paddle_db_crop.hpp"
 #include "paddle_db_lines.hpp"
 
 using namespace smartautoclicker;
@@ -12,13 +11,6 @@ namespace {
 struct TestPoint {
     int x;
     int y;
-};
-
-struct TestBox {
-    int x;
-    int y;
-    int width;
-    int height;
 };
 
 void appendRect(std::vector<TestPoint>& pts, int x0, int y0, int x1, int y1) {
@@ -87,24 +79,6 @@ void testSlantedDisjointWordsDoNotSplitDiagonally() {
     assert(groups.size() == 1);
 }
 
-void testVerticalNeighborCropSeparationClampsOverlapAtMidpoint() {
-    const std::vector<TestBox> raw = {
-        {20, 20, 200, 20},  // top line bottom = 40
-        {20, 50, 180, 20},  // gapY = 10 -> boundaryY = 45
-        {300, 42, 80, 20},  // horizontally disjoint box should not clip top line vertically
-    };
-    const std::vector<TestBox> expanded = {
-        {8, 6, 224, 48},    // extends down to 54 (collides into line 2)
-        {8, 36, 204, 48},   // extends up to 36 (collides into line 1)
-        {288, 30, 104, 44},
-    };
-    const auto separated = paddleDbSeparateNeighborCrops(raw, expanded);
-    assert(separated.size() == 3);
-    assert(separated[0].y == 6 && separated[0].y + separated[0].height == 45);
-    assert(separated[1].y == 45 && separated[1].y + separated[1].height == 84);
-    assert(separated[2].y == 30 && separated[2].height == 44);
-}
-
 } // namespace
 
 int main() {
@@ -114,6 +88,5 @@ int main() {
     testVaryingLineHeightsSplitHeaderFromSubline();
     testAccentDotDoesNotSplitFromWord();
     testSlantedDisjointWordsDoNotSplitDiagonally();
-    testVerticalNeighborCropSeparationClampsOverlapAtMidpoint();
     return 0;
 }

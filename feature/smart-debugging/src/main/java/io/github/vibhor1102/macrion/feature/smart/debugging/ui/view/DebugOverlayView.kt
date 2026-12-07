@@ -44,32 +44,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
     }
 
     fun setResults(newResults: List<ScreenConditionResultUiState>) {
-        displayedResults = newResults.mapNotNull { result ->
-            val hasPrimaryBounds = result.coordinates.width() > 0 && result.coordinates.height() > 0
-            val hasOcrDetails = result.searchArea != null || result.ocrCandidates.isNotEmpty()
-            if (!hasPrimaryBounds && !hasOcrDetails && !result.positive) {
-                return@mapNotNull null
-            }
-            val margin = if (result.isOcrCondition) OCR_MATCH_MARGIN_PX else CONDITION_BORDERS_MARGIN_PX
-            DisplayedResult(
-                positive = result.positive,
-                isOcrCondition = result.isOcrCondition,
-                bounds = if (hasPrimaryBounds) {
-                    if (result.isOcrCondition) {
-                        expandAndSnapOcrBounds(result.coordinates, result.searchArea, margin)
-                    } else {
-                        Rect(
-                            result.coordinates.left - margin,
-                            result.coordinates.top - margin,
-                            result.coordinates.right + margin,
-                            result.coordinates.bottom + margin,
-                        )
-                    }
-                } else null,
-                searchArea = result.searchArea,
-                ocrCandidates = result.ocrCandidates,
-            )
-        }
+        displayedResults = mapResultsForDisplay(newResults)
     }
 
     fun clear() {
@@ -234,45 +209,6 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
         }
     }
 
-    private fun findOutsideLabelRegion(
-        canvasWidth: Float,
-        canvasHeight: Float,
-        searchArea: Rect,
-        outerPad: Float,
-        searchGap: Float,
-        minWidth: Float,
-        minHeight: Float,
-    ): LabelRegion? {
-        val below = LabelRegion(
-            left = outerPad,
-            top = searchArea.bottom + searchGap,
-            right = canvasWidth - outerPad,
-            bottom = canvasHeight - outerPad,
-        )
-        val above = LabelRegion(
-            left = outerPad,
-            top = outerPad,
-            right = canvasWidth - outerPad,
-            bottom = searchArea.top - searchGap,
-        )
-        val right = LabelRegion(
-            left = searchArea.right + searchGap,
-            top = outerPad,
-            right = canvasWidth - outerPad,
-            bottom = canvasHeight - outerPad,
-        )
-        val left = LabelRegion(
-            left = outerPad,
-            top = outerPad,
-            right = searchArea.left - searchGap,
-            bottom = canvasHeight - outerPad,
-        )
-
-        return listOf(below, above, right, left)
-            .filter { it.width >= minWidth && it.height >= minHeight }
-            .maxByOrNull { it.width * it.height }
-    }
-
     private fun DrawScope.drawCornerBrackets(
         color: ComposeColor,
         left: Float,
@@ -301,40 +237,12 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
         drawLine(color, Offset(right, bottom - armY), Offset(right, bottom), strokeWidth)
     }
 
-    /**
-     * Expand OCR inspection bounds away from text strokes and snap any edge near [searchArea]'s
-     * border outside the search crop so live MediaProjection capture cannot feed overlay pixels
-     * back into DBNet/SVTR on the next frame.
-     */
-    private fun expandAndSnapOcrBounds(bounds: Rect, searchArea: Rect?, marginPx: Int): Rect {
-        var left = bounds.left - marginPx
-        var top = bounds.top - marginPx
-        var right = bounds.right + marginPx
-        var bottom = bounds.bottom + marginPx
-
-        if (searchArea != null) {
-            if (bounds.left - searchArea.left <= OCR_EDGE_SNAP_DISTANCE_PX) {
-                left = minOf(left, searchArea.left - SEARCH_AREA_OUTER_PAD_PX - OCR_OUTSIDE_CLEARANCE_PX)
-            }
-            if (bounds.top - searchArea.top <= OCR_EDGE_SNAP_DISTANCE_PX) {
-                top = minOf(top, searchArea.top - SEARCH_AREA_OUTER_PAD_PX - OCR_OUTSIDE_CLEARANCE_PX)
-            }
-            if (searchArea.right - bounds.right <= OCR_EDGE_SNAP_DISTANCE_PX) {
-                right = maxOf(right, searchArea.right + SEARCH_AREA_OUTER_PAD_PX + OCR_OUTSIDE_CLEARANCE_PX)
-            }
-            if (searchArea.bottom - bounds.bottom <= OCR_EDGE_SNAP_DISTANCE_PX) {
-                bottom = maxOf(bottom, searchArea.bottom + SEARCH_AREA_OUTER_PAD_PX + OCR_OUTSIDE_CLEARANCE_PX)
-            }
-        }
-        return Rect(left, top, right, bottom)
-    }
-
     private fun buildCandidateLabel(candidate: OcrCandidateUiState): String {
         val confPct = (candidate.recognitionConfidence * 100.0).roundToInt().coerceIn(0, 100)
         return "\"${candidate.text}\" · $confPct%"
     }
 
-    private data class LabelRegion(
+    internal data class LabelRegion(
         val left: Float,
         val top: Float,
         val right: Float,
@@ -344,7 +252,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
         val height: Float get() = bottom - top
     }
 
-    private data class DisplayedResult(
+    internal data class DisplayedResult(
         val positive: Boolean,
         val isOcrCondition: Boolean,
         val bounds: Rect?,
@@ -352,13 +260,108 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
         val ocrCandidates: List<OcrCandidateUiState> = emptyList(),
     )
 
-    private companion object {
+    internal companion object {
         const val CONDITION_BORDERS_MARGIN_PX = 20
         const val OCR_MATCH_MARGIN_PX = 6
         const val OCR_CANDIDATE_MARGIN_PX = 6
         const val OCR_EDGE_SNAP_DISTANCE_PX = 24
         const val OCR_OUTSIDE_CLEARANCE_PX = 3
         const val SEARCH_AREA_OUTER_PAD_PX = 3
+
+        internal fun mapResultsForDisplay(newResults: List<ScreenConditionResultUiState>): List<DisplayedResult> =
+            newResults.mapNotNull { result ->
+                val hasPrimaryBounds = result.coordinates.width() > 0 && result.coordinates.height() > 0
+                val hasOcrDetails = result.searchArea != null || result.ocrCandidates.isNotEmpty()
+                if (!hasPrimaryBounds && !hasOcrDetails && !result.positive) {
+                    return@mapNotNull null
+                }
+                val margin = if (result.isOcrCondition) OCR_MATCH_MARGIN_PX else CONDITION_BORDERS_MARGIN_PX
+                DisplayedResult(
+                    positive = result.positive,
+                    isOcrCondition = result.isOcrCondition,
+                    bounds = if (hasPrimaryBounds) {
+                        if (result.isOcrCondition) {
+                            expandAndSnapOcrBounds(result.coordinates, result.searchArea, margin)
+                        } else {
+                            Rect(
+                                result.coordinates.left - margin,
+                                result.coordinates.top - margin,
+                                result.coordinates.right + margin,
+                                result.coordinates.bottom + margin,
+                            )
+                        }
+                    } else null,
+                    searchArea = result.searchArea,
+                    ocrCandidates = result.ocrCandidates,
+                )
+            }
+
+        /**
+         * Expand OCR inspection bounds away from text strokes and snap any edge near [searchArea]'s
+         * border outside the search crop so live MediaProjection capture cannot feed overlay pixels
+         * back into DBNet/SVTR on the next frame.
+         */
+        internal fun expandAndSnapOcrBounds(bounds: Rect, searchArea: Rect?, marginPx: Int): Rect {
+            var left = bounds.left - marginPx
+            var top = bounds.top - marginPx
+            var right = bounds.right + marginPx
+            var bottom = bounds.bottom + marginPx
+
+            if (searchArea != null) {
+                if (bounds.left - searchArea.left <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                    left = minOf(left, searchArea.left - SEARCH_AREA_OUTER_PAD_PX - OCR_OUTSIDE_CLEARANCE_PX)
+                }
+                if (bounds.top - searchArea.top <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                    top = minOf(top, searchArea.top - SEARCH_AREA_OUTER_PAD_PX - OCR_OUTSIDE_CLEARANCE_PX)
+                }
+                if (searchArea.right - bounds.right <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                    right = maxOf(right, searchArea.right + SEARCH_AREA_OUTER_PAD_PX + OCR_OUTSIDE_CLEARANCE_PX)
+                }
+                if (searchArea.bottom - bounds.bottom <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                    bottom = maxOf(bottom, searchArea.bottom + SEARCH_AREA_OUTER_PAD_PX + OCR_OUTSIDE_CLEARANCE_PX)
+                }
+            }
+            return Rect(left, top, right, bottom)
+        }
+
+        internal fun findOutsideLabelRegion(
+            canvasWidth: Float,
+            canvasHeight: Float,
+            searchArea: Rect,
+            outerPad: Float,
+            searchGap: Float,
+            minWidth: Float,
+            minHeight: Float,
+        ): LabelRegion? {
+            val below = LabelRegion(
+                left = outerPad,
+                top = searchArea.bottom + searchGap,
+                right = canvasWidth - outerPad,
+                bottom = canvasHeight - outerPad,
+            )
+            val above = LabelRegion(
+                left = outerPad,
+                top = outerPad,
+                right = canvasWidth - outerPad,
+                bottom = searchArea.top - searchGap,
+            )
+            val right = LabelRegion(
+                left = searchArea.right + searchGap,
+                top = outerPad,
+                right = canvasWidth - outerPad,
+                bottom = canvasHeight - outerPad,
+            )
+            val left = LabelRegion(
+                left = outerPad,
+                top = outerPad,
+                right = searchArea.left - searchGap,
+                bottom = canvasHeight - outerPad,
+            )
+
+            return listOf(below, above, right, left)
+                .filter { it.width >= minWidth && it.height >= minHeight }
+                .maxByOrNull { it.width * it.height }
+        }
         const val OUTLINE_WIDTH_PX = 10f
         const val OCR_MATCH_OUTLINE_WIDTH_PX = 2.5f
         const val CANDIDATE_OUTLINE_WIDTH_PX = 1.6f

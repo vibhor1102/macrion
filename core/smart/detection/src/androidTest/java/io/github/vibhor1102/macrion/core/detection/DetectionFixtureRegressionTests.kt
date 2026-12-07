@@ -425,6 +425,25 @@ class DetectionFixtureRegressionTests {
         }
     }
 
+    @Test
+    fun zeroScoreOcrSearchSuppressesFallbackBoundsWhileReportingCandidates() {
+        withFixtureBitmap("01_sizes_weights_fonts.png") { _ ->
+            val roi = Rect(36, 875, 920, 1000)
+            val result = detector.detectText("Unmatched Query ZZZ", latinModelId, roi, 80)
+
+            assertFalse("Zero-score query must not be detected", result.isDetected)
+            assertEquals(0.0, result.confidenceRate, 0.0001)
+            assertEquals("Zero-score query must not emit fallback bounding size", Point(0, 0), result.size)
+            assertFalse("Expected fallback recognized text for inspection", result.recognizedText.isNullOrEmpty())
+            assertTrue("Expected OCR candidates to be populated for inspection", result.ocrCandidates.isNotEmpty())
+            result.ocrCandidates.forEach { candidate ->
+                assertTrue("Candidate $candidate outside $roi", roi.contains(candidate.bounds))
+                assertTrue("Expected normalized recognition confidence, got ${candidate.recognitionConfidence}", candidate.recognitionConfidence in 0.0..1.0)
+                assertEquals(0.0, candidate.matchScore, 0.0001)
+            }
+        }
+    }
+
     private fun assertTextMatch(roi: Rect, expectedText: String, threshold: Int): DetectionResult {
         val result = detector.detectText(
             conditionText = expectedText,
@@ -437,6 +456,12 @@ class DetectionFixtureRegressionTests {
                 "got recognized='${result.recognizedText}' conf=${result.confidenceRate} candidates=${result.ocrCandidates}",
             result.isDetected,
         )
+        assertTrue("Expected normalized confidence 0..1, got ${result.confidenceRate}", result.confidenceRate in 0.0..1.0)
+        result.ocrCandidates.forEach { candidate ->
+            assertTrue("Candidate ${candidate.bounds} extends outside $roi", roi.contains(candidate.bounds))
+            assertTrue("Candidate confidence out of 0..1: ${candidate.recognitionConfidence}", candidate.recognitionConfidence in 0.0..1.0)
+            assertTrue("Candidate matchScore out of 0..100: ${candidate.matchScore}", candidate.matchScore in 0.0..100.0)
+        }
         return result
     }
 
