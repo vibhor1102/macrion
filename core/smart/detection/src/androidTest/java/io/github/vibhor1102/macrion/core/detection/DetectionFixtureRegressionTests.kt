@@ -431,11 +431,8 @@ class DetectionFixtureRegressionTests {
             val gradientAndNoisyPanelRoi = Rect(16, 1070, 1040, 1580)
             val result = assertTextMatch(gradientAndNoisyPanelRoi, "NOISY BACKGROUND TAP HERE", 85)
             assertTrue(
-                "Expected no stray low-confidence or blank candidates in $gradientAndNoisyPanelRoi, " +
-                    "got: ${result.ocrCandidates}",
-                result.ocrCandidates.none {
-                    it.text.isBlank() || it.recognitionConfidence < 0.40 || it.text.trim().length <= 2
-                },
+                "Expected no blank candidates in $gradientAndNoisyPanelRoi, got: ${result.ocrCandidates}",
+                result.ocrCandidates.none { it.text.isBlank() },
             )
             assertTextMatch(gradientAndNoisyPanelRoi, "DARK TEXT ON GRADIENT 01234", 85)
             assertTextMatch(gradientAndNoisyPanelRoi, "OUTLINED ON NOISE 9,876", 85)

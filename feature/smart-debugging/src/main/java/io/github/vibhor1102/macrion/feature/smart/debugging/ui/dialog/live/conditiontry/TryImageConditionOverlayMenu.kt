@@ -18,8 +18,10 @@ package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.cond
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Column
@@ -37,12 +39,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -88,6 +95,8 @@ class TryImageConditionOverlayMenu(
     private var result by mutableStateOf<ScreenConditionResultUiState?>(null)
     private var thresholdText by mutableStateOf("")
     private var maxThreshold by mutableFloatStateOf(MAX_THRESHOLD)
+    private var readoutBoundsInRoot by mutableStateOf<ComposeRect?>(null)
+    private var readoutScreenRect by mutableStateOf<Rect?>(null)
     private var menuHost: ComposeOverlayMenuHost? = null
 
     private val isOcrCondition: Boolean =
@@ -189,10 +198,37 @@ class TryImageConditionOverlayMenu(
                     thickness = 1.dp,
                     color = dividerColor,
                 )
+                val hostView = LocalView.current
+                DisposableEffect(hostView) {
+                    val listener = ViewTreeObserver.OnPreDrawListener {
+                        val next = computeOcrReadoutScreenRect(hostView, readoutBoundsInRoot)
+                        if (next != readoutScreenRect) {
+                            readoutScreenRect = next
+                        }
+                        true
+                    }
+                    hostView.viewTreeObserver.addOnPreDrawListener(listener)
+                    onDispose {
+                        hostView.viewTreeObserver.removeOnPreDrawListener(listener)
+                    }
+                }
+                val searchArea = result?.searchArea ?: when (imageCondition) {
+                    is ScreenCondition.Text -> imageCondition.detectionArea
+                    is ScreenCondition.Number -> imageCondition.detectionArea
+                    else -> null
+                }
+                val suppressReadout = isOcrReadoutOverlappingSearchArea(
+                    screenRect = readoutScreenRect,
+                    searchArea = searchArea,
+                )
                 OcrReadoutRow(
-                    readoutText = formatOcrReadout(result),
+                    readoutText = if (suppressReadout) "" else formatOcrReadout(result),
                     iconColor = controlColor,
                     textColor = textColor,
+                    onBoundsChanged = { bounds ->
+                        readoutBoundsInRoot = bounds
+                        readoutScreenRect = computeOcrReadoutScreenRect(hostView, bounds)
+                    },
                 )
             }
             Box(Modifier.fillMaxWidth().height(52.dp).padding(top = 4.dp)) {
@@ -237,6 +273,7 @@ class TryImageConditionOverlayMenu(
         readoutText: String,
         iconColor: androidx.compose.ui.graphics.Color,
         textColor: androidx.compose.ui.graphics.Color,
+        onBoundsChanged: (ComposeRect) -> Unit,
     ) {
         val iconRes = if (imageCondition is ScreenCondition.Number) {
             UiR.drawable.ic_numbers
@@ -247,7 +284,8 @@ class TryImageConditionOverlayMenu(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(36.dp)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 8.dp)
+                .onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -303,4 +341,27 @@ class TryImageConditionOverlayMenu(
             }
         }
     }
+}
+
+internal fun computeOcrReadoutScreenRect(
+    hostView: View,
+    boundsInRoot: ComposeRect?,
+): Rect? {
+    if (boundsInRoot == null) return null
+    val location = IntArray(2)
+    hostView.getLocationOnScreen(location)
+    return Rect(
+        (location[0] + boundsInRoot.left).toInt(),
+        (location[1] + boundsInRoot.top).toInt(),
+        (location[0] + boundsInRoot.right).toInt(),
+        (location[1] + boundsInRoot.bottom).toInt(),
+    )
+}
+
+internal fun isOcrReadoutOverlappingSearchArea(
+    screenRect: Rect?,
+    searchArea: Rect?,
+): Boolean {
+    if (screenRect == null || searchArea == null || searchArea.isEmpty) return false
+    return Rect.intersects(screenRect, searchArea)
 }

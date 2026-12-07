@@ -95,19 +95,30 @@ TextMatchingResult* TextMatcher::matchText(
             fallbackRecognizedText = recognizerResult.text;
         }
     }
+    const size_t originalCandidateCount = candidates.size();
     currentMatchingResult.setCandidates(std::move(candidates));
 
     // DB detection can split a phrase at a wide word gap. Match original blocks
     // first, then nearby words on the same line; never join across different rows.
     if (std::any_of(conditionText.begin(), conditionText.end(), [](unsigned char c) { return std::isspace(c); })) {
-        auto phrases = textLineCandidates(recognizerResults, recognitionModelId == "ARABIC");
+        std::vector<TextRecognizerResult> plausibleBlocks;
+        plausibleBlocks.reserve(originalCandidateCount);
+        for (size_t i = 0; i < originalCandidateCount; ++i) {
+            if (paddleCtcIsPlausibleRecognition(recognizerResults[i].text, recognizerResults[i].confidence)) {
+                plausibleBlocks.push_back(recognizerResults[i]);
+            }
+        }
+        auto phrases = textLineCandidates(plausibleBlocks, recognitionModelId == "ARABIC");
         recognizerResults.insert(recognizerResults.end(), phrases.begin(), phrases.end());
     }
 
     // Parse results and find matching candidate, if any
-    for (const auto& recognizerResult: recognizerResults) {
-        if (recognizerResult.text.empty()) continue;
-        float score = bestSubstringSimilarity(recognizerResult.text, conditionText, threshold / 100.f) * 100;
+    for (size_t i = 0; i < recognizerResults.size(); ++i) {
+        const auto& recognizerResult = recognizerResults[i];
+        if (!paddleCtcIsPlausibleRecognition(recognizerResult.text, recognizerResult.confidence)) continue;
+        float score = i < originalCandidateCount
+                ? currentMatchingResult.getCandidates()[i].matchScore
+                : bestSubstringSimilarity(recognizerResult.text, conditionText, threshold / 100.f) * 100;
         LOGD("TextMatcher", "Score=%f; recognized=%s", score, recognizerResult.text.c_str());
 
         if (score <= 0.0f || score < currentMatchingResult.getResultConfidence()) continue;
@@ -120,7 +131,7 @@ TextMatchingResult* TextMatcher::matchText(
                 recognizerResult.text);
         if ((int) score >= threshold) {
             currentMatchingResult.markResultAsDetected();
-            break;
+            if (score >= 100.0f) break;
         }
     }
 

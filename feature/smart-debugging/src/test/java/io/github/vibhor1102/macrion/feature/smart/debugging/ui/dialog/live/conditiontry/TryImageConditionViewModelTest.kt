@@ -176,6 +176,12 @@ class TryImageConditionViewModelTest {
             model.toggleShowOcrBoxes()
             assertTrue(model.showOcrBoxes.value)
 
+            val tryContext = mock<Context>()
+            val tryScenario = mock<Scenario>()
+            model.startTry(tryContext, tryScenario, condition)
+            advanceUntilIdle()
+            verify(processing).tryScreenCondition(tryContext, tryScenario, condition.copy(threshold = 20))
+
             val displayed = model.displayResults.first()!!
             assertTrue(displayed.positive)
             assertEquals("START", displayed.recognizedText)

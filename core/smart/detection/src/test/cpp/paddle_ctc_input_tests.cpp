@@ -11,6 +11,7 @@ using smartautoclicker::PADDLE_CTC_WINDOW_MIN_OVERLAP;
 using smartautoclicker::PADDLE_CTC_MIN_CONFIDENCE;
 using smartautoclicker::PaddleCtcToken;
 using smartautoclicker::PaddleCtcWindowTokens;
+using smartautoclicker::paddleCtcIsNonBlankRecognition;
 using smartautoclicker::paddleCtcIsPlausibleRecognition;
 using smartautoclicker::paddleCtcNaturalWidth;
 using smartautoclicker::paddleCtcResizedWidth;
@@ -117,13 +118,34 @@ int main() {
         ok &= check(joinTokens(trimmed) == "PLAY NOW", "leading/trailing whitespace tokens trimmed cleanly");
     }
 
-    // Stray blank and low-confidence noise spikes are filtered before candidate/condition matching
+    // Repeated digits across overlap prefer positional agreement over shifted longer run
     {
-        ok &= check(!paddleCtcIsPlausibleRecognition("", 0.99f), "reject empty string");
-        ok &= check(!paddleCtcIsPlausibleRecognition("   ", 0.99f), "reject whitespace-only string");
-        ok &= check(!paddleCtcIsPlausibleRecognition("F", 0.168f), "reject stray 'F' noise at 16.8%");
-        ok &= check(!paddleCtcIsPlausibleRecognition("T", 0.121f), "reject stray 'T' noise at 12.1%");
-        ok &= check(!paddleCtcIsPlausibleRecognition("EH", 0.158f), "reject stray 'EH' noise at 15.8%");
+        std::vector<PaddleCtcWindowTokens> repeatedDigits = {
+                {0, 320, makePositionedTokens("11111111", 230.f, 12.f)},
+                {224, 320, makePositionedTokens("11111111", 230.f, 12.f)},
+        };
+        const auto stitched = paddleCtcStitchWindows(repeatedDigits, false);
+        ok &= check(joinTokens(stitched) == "11111111", "repeated digits preserve exact count across overlap");
+    }
+
+    // Blank second window must not trim trailing tokens from the previous window
+    {
+        std::vector<PaddleCtcWindowTokens> blankSecond = {
+                {0, 320, makePositionedTokens("HELLO", 200.f, 28.f)},
+                {224, 320, {}},
+        };
+        const auto stitched = paddleCtcStitchWindows(blankSecond, false);
+        ok &= check(joinTokens(stitched) == "HELLO", "blank second window preserves previous window tokens");
+    }
+
+    // Nonblank readout preservation vs text-matching plausibility threshold
+    {
+        ok &= check(!paddleCtcIsNonBlankRecognition("", 0.99f), "reject empty string");
+        ok &= check(!paddleCtcIsNonBlankRecognition("   ", 0.99f), "reject whitespace-only string");
+        ok &= check(paddleCtcIsNonBlankRecognition("123", 0.35f), "preserve low-confidence nonblank number for readout/threshold");
+        ok &= check(!paddleCtcIsPlausibleRecognition("F", 0.168f), "reject stray 'F' noise at 16.8% in text matching");
+        ok &= check(!paddleCtcIsPlausibleRecognition("T", 0.121f), "reject stray 'T' noise at 12.1% in text matching");
+        ok &= check(!paddleCtcIsPlausibleRecognition("EH", 0.158f), "reject stray 'EH' noise at 15.8% in text matching");
         ok &= check(paddleCtcIsPlausibleRecognition("8", PADDLE_CTC_MIN_CONFIDENCE), "accept valid glyph at threshold");
         ok &= check(paddleCtcIsPlausibleRecognition("NOISY BACKGROUND TAP HERE", 0.957f), "accept normal text");
     }

@@ -49,6 +49,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 import javax.inject.Inject
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -124,7 +125,14 @@ class TryImageConditionViewModel @Inject constructor(
         tryStartJob?.cancel()
         tryStartJob = viewModelScope.launch {
             delay(500.milliseconds)
-            val preview = smartProcessingRepository.tryScreenCondition(context, scenario, screenCondition) ?: return@launch
+            val previewCondition = if (screenCondition is ScreenCondition.Text) {
+                screenCondition.copy(
+                    threshold = maxThreshold.value.roundToInt().coerceAtLeast(screenCondition.threshold),
+                )
+            } else {
+                screenCondition
+            }
+            val preview = smartProcessingRepository.tryScreenCondition(context, scenario, previewCondition) ?: return@launch
             if (isActive) activePreview = preview else preview.stop()
         }
     }

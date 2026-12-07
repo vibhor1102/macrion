@@ -46,10 +46,14 @@ inline std::optional<double> parseOcrNumber(std::string_view observed, NumberFor
         return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v' ||
                c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '|';
     };
+    bool strippedLeadingParen = false;
+    bool strippedTrailingParen = false;
     while (!observed.empty() && isOuterNoise(observed.front())) {
+        if (observed.front() == '(') strippedLeadingParen = true;
         observed.remove_prefix(1);
     }
     while (!observed.empty() && isOuterNoise(observed.back())) {
+        if (observed.back() == ')') strippedTrailingParen = true;
         observed.remove_suffix(1);
     }
     if (observed.empty()) return std::nullopt;
@@ -59,6 +63,9 @@ inline std::optional<double> parseOcrNumber(std::string_view observed, NumberFor
     if (text.front() == '+' || text.front() == '-') {
         sign = text.substr(0, 1);
         text.erase(0, 1);
+    }
+    if (sign.empty() && strippedLeadingParen && strippedTrailingParen) {
+        return std::nullopt;
     }
     if (text.empty() || !std::all_of(text.begin(), text.end(), [](char c) {
             return (c >= '0' && c <= '9') || c == '.' || c == ',' || c == ' ';

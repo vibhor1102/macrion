@@ -104,10 +104,6 @@ inline std::vector<PaddleCtcToken> paddleCtcStitchWindows(
         const float seamX = 0.5f * static_cast<float>(rightStart + leftEnd);
         const float edgeMargin = overlap >= 48 ? 16.0f : static_cast<float>(overlap) * 0.25f;
 
-        while (!merged.empty() && merged.back().centerX > static_cast<float>(leftEnd) - edgeMargin) {
-            merged.pop_back();
-        }
-
         std::vector<PaddleCtcToken> rightSafe;
         rightSafe.reserve(nextWindow.tokens.size());
         for (const auto& token : nextWindow.tokens) {
@@ -116,6 +112,10 @@ inline std::vector<PaddleCtcToken> paddleCtcStitchWindows(
             }
         }
         if (rightSafe.empty()) continue;
+
+        while (!merged.empty() && merged.back().centerX > static_cast<float>(leftEnd) - edgeMargin) {
+            merged.pop_back();
+        }
 
         size_t leftStartIdx = merged.size();
         while (leftStartIdx > 0 && merged[leftStartIdx - 1].centerX >= static_cast<float>(rightStart)) {
@@ -136,10 +136,12 @@ inline std::vector<PaddleCtcToken> paddleCtcStitchWindows(
             for (size_t j = 0; j < rightLimitIdx; ++j) {
                 size_t len = 0;
                 size_t nonSpaceCount = 0;
+                float totalDelta = 0.f;
                 while (i + len < merged.size() && j + len < rightSafe.size() &&
                        merged[i + len].text == rightSafe[j + len].text &&
                        std::abs(merged[i + len].centerX - rightSafe[j + len].centerX) <= 32.0f) {
                     if (merged[i + len].text != " ") ++nonSpaceCount;
+                    totalDelta += std::abs(merged[i + len].centerX - rightSafe[j + len].centerX);
                     ++len;
                 }
                 if (len == 0) continue;
@@ -147,8 +149,13 @@ inline std::vector<PaddleCtcToken> paddleCtcStitchWindows(
                                  std::abs(merged[i].centerX - rightSafe[j].centerX) > 16.0f)) {
                     continue;
                 }
+                const float avgDelta = totalDelta / static_cast<float>(len);
+                const float driftBucket = std::floor(avgDelta / 4.0f);
                 const float runMidX = 0.5f * (merged[i + len / 2].centerX + rightSafe[j + len / 2].centerX);
-                const float score = static_cast<float>(len) * 1000.0f - std::abs(runMidX - seamX);
+                const float score = -driftBucket * 100000.0f +
+                                    static_cast<float>(len) * 1000.0f -
+                                    avgDelta * 10.0f -
+                                    std::abs(runMidX - seamX);
                 if (!foundAnchor || score > bestScore) {
                     foundAnchor = true;
                     bestScore = score;
@@ -208,14 +215,19 @@ inline void clearPaddleCtcPadding(float* channel, int resizedWidth, bool rightTo
     }
 }
 
-/** Filter out blank crops and pure-noise CTC hallucinations before matching/reporting. */
-inline bool paddleCtcIsPlausibleRecognition(const std::string& text, float confidence) {
-    if (!std::isfinite(confidence) || confidence < PADDLE_CTC_MIN_CONFIDENCE) {
+/** Preserve non-blank recognitions so Try Condition and configurable thresholds see low-confidence reads. */
+inline bool paddleCtcIsNonBlankRecognition(const std::string& text, float confidence) {
+    if (!std::isfinite(confidence)) {
         return false;
     }
     return std::any_of(text.begin(), text.end(), [](unsigned char c) {
         return std::isspace(c) == 0;
     });
+}
+
+/** Filter out blank crops and pure-noise CTC hallucinations during text matching. */
+inline bool paddleCtcIsPlausibleRecognition(const std::string& text, float confidence) {
+    return confidence >= PADDLE_CTC_MIN_CONFIDENCE && paddleCtcIsNonBlankRecognition(text, confidence);
 }
 
 } // namespace smartautoclicker
