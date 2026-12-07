@@ -426,6 +426,28 @@ class DetectionFixtureRegressionTests {
     }
 
     @Test
+    fun noisyBackgroundSearchExcludesLowConfidenceStrayLetterCandidates() {
+        withFixtureBitmap("03_contrast_colors_backgrounds.png") { _ ->
+            val gradientAndNoisyPanelRoi = Rect(16, 1070, 1040, 1580)
+            val result = assertTextMatch(gradientAndNoisyPanelRoi, "NOISY BACKGROUND TAP HERE", 85)
+            assertTrue(
+                "Expected no stray low-confidence or blank candidates in $gradientAndNoisyPanelRoi, " +
+                    "got: ${result.ocrCandidates}",
+                result.ocrCandidates.none {
+                    it.text.isBlank() || it.recognitionConfidence < 0.40 || it.text.trim().length <= 2
+                },
+            )
+            assertTextMatch(gradientAndNoisyPanelRoi, "DARK TEXT ON GRADIENT 01234", 85)
+            assertTextMatch(gradientAndNoisyPanelRoi, "OUTLINED ON NOISE 9,876", 85)
+            assertTextMatch(gradientAndNoisyPanelRoi, "UNSTROKED SMALL Lv.42", 80)
+
+            // Noisy checkerboard must not hallucinate a single stray letter condition match.
+            val strayMatch = detector.detectText("F", latinModelId, Rect(24, 1300, 1020, 1580), 80)
+            assertFalse("Checkerboard noise must not trigger single-letter 'F' match: $strayMatch", strayMatch.isDetected)
+        }
+    }
+
+    @Test
     fun zeroScoreOcrSearchSuppressesFallbackBoundsWhileReportingCandidates() {
         withFixtureBitmap("01_sizes_weights_fonts.png") { _ ->
             val roi = Rect(36, 875, 920, 1000)

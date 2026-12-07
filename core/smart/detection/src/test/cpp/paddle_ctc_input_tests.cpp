@@ -8,8 +8,10 @@
 using smartautoclicker::PADDLE_CTC_INPUT_HEIGHT;
 using smartautoclicker::PADDLE_CTC_INPUT_WIDTH;
 using smartautoclicker::PADDLE_CTC_WINDOW_MIN_OVERLAP;
+using smartautoclicker::PADDLE_CTC_MIN_CONFIDENCE;
 using smartautoclicker::PaddleCtcToken;
 using smartautoclicker::PaddleCtcWindowTokens;
+using smartautoclicker::paddleCtcIsPlausibleRecognition;
 using smartautoclicker::paddleCtcNaturalWidth;
 using smartautoclicker::paddleCtcResizedWidth;
 using smartautoclicker::paddleCtcStitchWindows;
@@ -113,6 +115,17 @@ int main() {
         };
         const auto trimmed = paddleCtcStitchWindows(paddedSpaces, false);
         ok &= check(joinTokens(trimmed) == "PLAY NOW", "leading/trailing whitespace tokens trimmed cleanly");
+    }
+
+    // Stray blank and low-confidence noise spikes are filtered before candidate/condition matching
+    {
+        ok &= check(!paddleCtcIsPlausibleRecognition("", 0.99f), "reject empty string");
+        ok &= check(!paddleCtcIsPlausibleRecognition("   ", 0.99f), "reject whitespace-only string");
+        ok &= check(!paddleCtcIsPlausibleRecognition("F", 0.168f), "reject stray 'F' noise at 16.8%");
+        ok &= check(!paddleCtcIsPlausibleRecognition("T", 0.121f), "reject stray 'T' noise at 12.1%");
+        ok &= check(!paddleCtcIsPlausibleRecognition("EH", 0.158f), "reject stray 'EH' noise at 15.8%");
+        ok &= check(paddleCtcIsPlausibleRecognition("8", PADDLE_CTC_MIN_CONFIDENCE), "accept valid glyph at threshold");
+        ok &= check(paddleCtcIsPlausibleRecognition("NOISY BACKGROUND TAP HERE", 0.957f), "accept normal text");
     }
 
     return ok ? 0 : 1;

@@ -122,6 +122,7 @@ std::vector<TextRecognizerResult> TextRecognizer::recognizeText(
                 : 0.f;
         LOGD("TextRecognizer", "\"%s\" (conf=%.3f, windows=%zu)",
              recognizedText.c_str(), confidence, windows.size());
+        if (!paddleCtcIsPlausibleRecognition(recognizedText, confidence)) continue;
 
         results.push_back({detectionResult.boundingBox, recognizedText, confidence});
     }

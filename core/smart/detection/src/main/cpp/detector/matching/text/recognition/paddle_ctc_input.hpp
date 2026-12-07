@@ -15,6 +15,7 @@ namespace smartautoclicker {
 inline constexpr int PADDLE_CTC_INPUT_HEIGHT = 48;
 inline constexpr int PADDLE_CTC_INPUT_WIDTH = 320;
 inline constexpr int PADDLE_CTC_WINDOW_MIN_OVERLAP = 96;
+inline constexpr float PADDLE_CTC_MIN_CONFIDENCE = 0.40f;
 
 /** Compute ceil(height * crop aspect ratio) without clamping to the 320px window width. */
 inline int paddleCtcNaturalWidth(int sourceWidth, int sourceHeight) {
@@ -205,6 +206,16 @@ inline void clearPaddleCtcPadding(float* channel, int resizedWidth, bool rightTo
         float* row = channel + y * PADDLE_CTC_INPUT_WIDTH;
         std::fill(row + begin, row + end, 0.f);
     }
+}
+
+/** Filter out blank crops and pure-noise CTC hallucinations before matching/reporting. */
+inline bool paddleCtcIsPlausibleRecognition(const std::string& text, float confidence) {
+    if (!std::isfinite(confidence) || confidence < PADDLE_CTC_MIN_CONFIDENCE) {
+        return false;
+    }
+    return std::any_of(text.begin(), text.end(), [](unsigned char c) {
+        return std::isspace(c) == 0;
+    });
 }
 
 } // namespace smartautoclicker
