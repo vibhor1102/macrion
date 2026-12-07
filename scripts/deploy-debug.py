@@ -4,11 +4,13 @@
 import argparse
 import concurrent.futures
 import fcntl
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import struct
@@ -223,13 +225,13 @@ class Runner:
     def __init__(self, root, logs, verbose=False):
         self.root, self.logs, self.verbose = root, logs, verbose
 
-    def run(self, label, command, monitor=None, timeout=None, report=True):
+    def run(self, label, command, monitor=None, timeout=None, report=True, env=None):
         path = self.logs / f"{label}.log"
         started = time.monotonic()
         timed_out = False
         with path.open("w") as log:
             process = subprocess.Popen(command, cwd=self.root, stdout=log,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
+                                       stderr=subprocess.STDOUT, start_new_session=True, env=env)
             try:
                 with path.open() as reader:
                     while process.poll() is None:
@@ -307,6 +309,191 @@ def verify_mode(output, mode):
         raise Failure(f"Installed application's debuggable flag does not match {mode} mode")
 
 
+def android_test_apk_from_metadata(root, module_path, variant_suffix, abi):
+    module_dir = root / Path(*[part for part in module_path.split(":") if part])
+    android_test_dir = module_dir / "build/outputs/apk/androidTest"
+    expected_variant = f"{variant_suffix}AndroidTest"
+    metadata_files = sorted(android_test_dir.rglob("output-metadata.json"))
+    for metadata_file in metadata_files:
+        metadata = json.loads(metadata_file.read_text())
+        variant_name = metadata.get("variantName", "")
+        if variant_name.lower() != expected_variant.lower():
+            continue
+        elements = metadata.get("elements", [])
+        abi_matches = [entry for entry in elements if any(
+            item.get("filterType") == "ABI" and item.get("value") == abi
+            for item in entry.get("filters", [])
+        )]
+        if abi_matches:
+            matches = abi_matches
+        elif len(elements) == 1 and not elements[0].get("filters"):
+            matches = elements
+        else:
+            matches = []
+        if len(matches) != 1:
+            raise Failure(f"Expected exactly one {abi} androidTest APK in {metadata_file}")
+        apk = (metadata_file.parent / matches[0]["outputFile"]).resolve()
+        if apk.parent != metadata_file.parent.resolve() or not apk.is_file():
+            raise Failure(f"AndroidTest metadata points to a missing or unexpected APK: {apk}")
+        test_package = metadata.get("applicationId", "")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*\.test", test_package):
+            raise Failure(f"Unexpected androidTest package id: {test_package}")
+        return apk, test_package
+    raise Failure(f"Could not find androidTest output-metadata.json for {module_path} ({expected_variant})")
+
+
+def parse_android_test_task(task):
+    match = re.fullmatch(r"(:[A-Za-z0-9_:-]+):(?:connected|assemble)([A-Za-z0-9]*Debug)AndroidTest", task)
+    if not match:
+        return None
+    return match.group(1), match.group(2)
+
+
+def ensure_android_test_installed(device, runner, apk, test_package):
+    apk_sha256 = hashlib.sha256(apk.read_bytes()).hexdigest()
+    stamp_path = f"/data/local/tmp/macrion-androidtest-{test_package}.sha256"
+    check_output = device_step(
+        device, runner, "check-android-test",
+        ["shell", f"pm path {shlex.quote(test_package)} 2>/dev/null && cat {shlex.quote(stamp_path)} 2>/dev/null || true"],
+        15, lambda _output: True,
+    )
+    lines = [line.strip() for line in check_output.splitlines() if line.strip()]
+    is_installed = any(line.startswith("package:") for line in lines)
+    installed_sha256 = lines[-1] if is_installed and len(lines) >= 2 else None
+    if is_installed and installed_sha256 == apk_sha256:
+        print(f"Using installed {test_package} on {device.serial} (APK unchanged)", flush=True)
+        return
+    print(f"Installing {apk.name} on {device.serial}…", flush=True)
+    device_step(device, runner, "install-android-test", ["install", "-r", "-t", "-g", str(apk)],
+                180, lambda output: "Success" in output.splitlines())
+    device_step(device, runner, "stamp-android-test",
+                ["shell", f"printf '%s\\n' {shlex.quote(apk_sha256)} > {shlex.quote(stamp_path)}"],
+                15, lambda _output: True)
+
+
+def resolve_instrumentation_component(device, runner, test_package):
+    output = device_step(
+        device, runner, "resolve-runner",
+        ["shell", "pm", "list", "instrumentation", test_package],
+        15, lambda out: f"instrumentation:{test_package}/" in out,
+    )
+    for line in output.splitlines():
+        match = re.match(rf"instrumentation:({re.escape(test_package)}/\S+)", line.strip())
+        if match:
+            return match.group(1)
+    raise Failure(f"Could not find instrumentation runner for {test_package}")
+
+
+def parse_instrumentation_output(output):
+    passed = 0
+    skipped = 0
+    failures = []
+    current = {}
+    current_key = None
+    in_result_block = False
+    instrumentation_code = None
+
+    def flush_status(code):
+        nonlocal passed, skipped
+        cls = current.get("class", "").strip()
+        test = current.get("test", "").strip()
+        test_name = f"{cls}#{test}" if cls and test else (cls or test or "unknown")
+        if code == 0:
+            passed += 1
+        elif code in (-3, -4):
+            skipped += 1
+        elif code in (-1, -2):
+            failures.append((test_name, current.get("stack", "").strip()))
+
+    for line in output.splitlines():
+        if line.startswith("INSTRUMENTATION_STATUS: "):
+            in_result_block = False
+            key, _, val = line[len("INSTRUMENTATION_STATUS: "):].partition("=")
+            current_key = key.strip()
+            current[current_key] = val
+        elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+            in_result_block = False
+            current_key = None
+            raw_code = line[len("INSTRUMENTATION_STATUS_CODE: "):].strip()
+            try:
+                flush_status(int(raw_code))
+            except ValueError:
+                pass
+            current.clear()
+        elif line.startswith("INSTRUMENTATION_RESULT: "):
+            in_result_block = True
+            current_key = None
+        elif line.startswith("INSTRUMENTATION_CODE: "):
+            in_result_block = False
+            current_key = None
+            raw_code = line[len("INSTRUMENTATION_CODE: "):].strip()
+            try:
+                instrumentation_code = int(raw_code)
+            except ValueError:
+                instrumentation_code = None
+        elif line.startswith("INSTRUMENTATION_FAILED:"):
+            failures.append(("instrumentation", line))
+        elif current_key is not None and not in_result_block:
+            current[current_key] = f"{current.get(current_key, '')}\n{line}"
+
+    ok_match = re.search(r"^OK \((\d+) tests?\)$", output, re.MULTILINE)
+    return {
+        "passed": passed,
+        "skipped": skipped,
+        "failures": failures,
+        "instrumentation_code": instrumentation_code,
+        "ok_count": int(ok_match.group(1)) if ok_match else None,
+    }
+
+
+def run_instrumentation_tests(device, runner, test_package, module_path, patterns):
+    component = resolve_instrumentation_component(device, runner, test_package)
+    class_filters = []
+    package_filters = []
+    include_all = False
+    for pattern in patterns:
+        if pattern == "all":
+            include_all = True
+        elif pattern.endswith(".*"):
+            package_filters.append(pattern[:-2])
+        else:
+            class_filters.append(pattern)
+
+    instrument_args = []
+    if include_all or (not class_filters and not package_filters):
+        if module_path == ":core:smart:detection":
+            instrument_args.extend(["-e", "notPackage", "io.github.vibhor1102.macrion.core.detection.utils"])
+    elif class_filters and package_filters:
+        raise Failure("Do not mix class filters and package.* wildcards in one --android-test run")
+    elif class_filters:
+        instrument_args.extend(["-e", "class", ",".join(class_filters)])
+    else:
+        instrument_args.extend(["-e", "package", ",".join(package_filters)])
+
+    device.wait()
+    print(f"Running instrumentation tests on {device.serial}…", flush=True)
+    _, log_path = runner.run(
+        "android-test",
+        device.command("shell", "am", "instrument", "-r", "-w", *instrument_args, component),
+        timeout=600,
+    )
+    output = log_path.read_text(errors="replace")
+    summary = parse_instrumentation_output(output)
+    if summary["failures"]:
+        details = "\n\n".join(
+            f"FAILED: {name}\n{stack}" if stack else f"FAILED: {name}"
+            for name, stack in summary["failures"]
+        )
+        sys.stderr.write(f"{details}\n")
+        raise Failure(f"{len(summary['failures'])} instrumentation test(s) failed; full output: {log_path}")
+    if summary["instrumentation_code"] != -1 or summary["ok_count"] is None:
+        sys.stderr.write(output)
+        raise Failure(f"Instrumentation run did not complete cleanly; full output: {log_path}")
+    if summary["passed"] == 0 and summary["ok_count"] == 0:
+        raise Failure(f"No instrumentation tests matched filter on {device.serial}; full output: {log_path}")
+    return summary
+
+
 def apk_from_metadata(root, abi):
     directory = root / "smartautoclicker/build/outputs/apk/fDroid/debug"
     metadata = json.loads((directory / "output-metadata.json").read_text())
@@ -345,6 +532,9 @@ def options():
                         help="Build separate ARM64 and x86_64 APKs in one Gradle invocation")
     parser.add_argument("--test", nargs=2, action="append", default=[],
                         metavar=("TASK", "FILTER"), help="Focused unit-test task and class/method filter; repeatable")
+    parser.add_argument("--android-test", nargs=2, action="append", default=[],
+                        metavar=("TASK", "FILTER"),
+                        help="Instrumentation test task and 'all', 'package.*', or 'package.Class[#method]'; repeatable")
     parser.add_argument("--source-info", action="store_true", help="Include Compose source metadata for diagnostics")
     parser.add_argument("--skip-precompile", action="store_true", help="Skip device ART compilation for diagnostics")
     parser.add_argument("--verbose", action="store_true", help="Stream Gradle output (ADB recovery always stays quiet)")
@@ -360,10 +550,25 @@ def options():
     if len(set(args.device)) != len(args.device):
         parser.error("Specify each device only once")
     is_test_only = args.test_only or args.mode == "test-only"
-    if is_test_only and (args.build_only or args.install_only or args.both_abis):
-        parser.error("Test-only mode cannot be combined with --build-only, --install-only, or --both-abis")
-    if args.install_only and (args.test or args.both_abis or args.source_info):
+    if is_test_only and (args.build_only or args.install_only or args.both_abis or args.android_test):
+        parser.error("Test-only mode cannot be combined with --build-only, --install-only, --both-abis, or --android-test")
+    if args.install_only and (args.test or args.android_test or args.both_abis or args.source_info):
         parser.error("--install-only cannot be combined with build or test options")
+    if args.android_test:
+        if args.build_only or args.both_abis or args.test:
+            parser.error("--android-test cannot be combined with --build-only, --both-abis, or --test")
+        if len(args.device) > 1:
+            parser.error("--android-test targets one device at a time")
+        targets_seen = set()
+        for task, pattern in args.android_test:
+            parsed = parse_android_test_task(task)
+            if parsed is None:
+                parser.error("--android-test requires a fully qualified connected*DebugAndroidTest or assemble*DebugAndroidTest task")
+            targets_seen.add(parsed)
+            if pattern != "all" and ("." not in pattern or pattern.startswith("-") or pattern == "*"):
+                parser.error("--android-test FILTER must be 'all', 'package.*', or a fully qualified Class[#method]")
+        if len(targets_seen) > 1:
+            parser.error("--android-test filters in one run must target the same module and variant")
     if is_test_only and not args.test:
         parser.error("Test-only mode requires at least one --test TASK FILTER")
     for task, pattern in args.test:
@@ -398,7 +603,8 @@ def gradle_command(args, build_abi, is_test_only, runner):
     if shutil.which("ccache"):
         os.environ["USE_CCACHE"] = "true"
 
-    effective_mode = "debug" if is_test_only else args.mode
+    is_android_test = bool(args.android_test)
+    effective_mode = "debug" if (is_test_only or is_android_test) else args.mode
     command = [str(ROOT / "gradlew"), "--daemon", "--console=plain",
                f"-Dorg.gradle.java.home={java.resolve()}",
                f"--max-workers={args.workers}", "--parallel", "--build-cache",
@@ -416,6 +622,11 @@ def gradle_command(args, build_abi, is_test_only, runner):
     if any(gradle_daemon_uses_replaced_java(pid, java_executable) for pid in idle_daemons):
         raise Failure("An idle Gradle daemon is using a Java executable that was replaced. "
                       "Run ./gradlew --stop when Gradle builds are idle, then rerun this helper.")
+
+    if is_android_test:
+        module_path, variant_suffix = parse_android_test_task(args.android_test[0][0])
+        command.append(f"{module_path}:assemble{variant_suffix}AndroidTest")
+        return command
 
     tasks = {}
     for task, pattern in args.test:
@@ -482,6 +693,7 @@ def install(device, runner, apk, package, abi, args):
 
 def deploy(args):
     is_test_only = args.test_only or args.mode == "test-only"
+    is_android_test = bool(args.android_test)
     targets = {
         serial: EMULATOR_ABI if serial.startswith("emulator-") else PHONE_ABI
         for serial in args.device
@@ -492,8 +704,9 @@ def deploy(args):
     elif args.both_abis:
         abis = (PHONE_ABI, EMULATOR_ABI)
     build_abi = abis[0] if len(abis) == 1 else "both"
-    installs = not (is_test_only or args.build_only)
-    adb = sdk_tool("platform-tools/adb") if installs else None
+    uses_device = not (is_test_only or args.build_only)
+    installs = uses_device and not is_android_test
+    adb = sdk_tool("platform-tools/adb") if uses_device else None
 
     gradle_home = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")).resolve()
     gradle_home.mkdir(parents=True, exist_ok=True)
@@ -521,7 +734,25 @@ def deploy(args):
             if args.install_only:
                 artifacts = {abi: apk_from_metadata(ROOT, abi) for abi in abis}
                 print("Using existing APK outputs. Gradle will not run.", flush=True)
-            devices = prepare_devices(args, adb, targets, logs, stop) if installs else []
+            devices = prepare_devices(args, adb, targets, logs, stop) if uses_device else []
+
+            if is_android_test:
+                module_path, variant_suffix = parse_android_test_task(args.android_test[0][0])
+                patterns = [pattern for _, pattern in args.android_test]
+                device, abi = devices[0]
+                print(f"Building androidTest APK ({abi})…", flush=True)
+                runner.run("build-android-test", command)
+                apk, test_package = android_test_apk_from_metadata(ROOT, module_path, variant_suffix, abi)
+                device.wait()
+                ensure_android_test_installed(device, runner, apk, test_package)
+                summary = run_instrumentation_tests(device, runner, test_package, module_path, patterns)
+                skipped_note = f", {summary['skipped']} skipped" if summary["skipped"] else ""
+                print(
+                    f"Done in {time.monotonic() - started:.0f}s. "
+                    f"Instrumentation tests passed ({summary['passed']}/{summary['ok_count']}{skipped_note}) on {device.serial}.\nLogs: {logs}",
+                    flush=True,
+                )
+                return
 
             if command is not None:
                 def wait_for_devices():
