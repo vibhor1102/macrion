@@ -18,6 +18,17 @@ int main() {
         {"1.234.567", 1234567.0},
         {"12.3.4", std::nullopt},
         {"12x", std::nullopt},
+        // Outer icon-rim bracket / delimiter leeway while rejecting interior noise and letters
+        {"25 304 349 (", 25304349.0},
+        {"31 000 000(", 31000000.0},
+        {"481 675", 481675.0},
+        {"( -1,250.75 )", -1250.75},
+        {"[+450]", 450.0},
+        {"|", std::nullopt},
+        {"()", std::nullopt},
+        {"1(23)4", std::nullopt},
+        {"x4.25", std::nullopt},
+        {"12 45", std::nullopt},
     };
 
     bool passed = true;

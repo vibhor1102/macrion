@@ -18,7 +18,11 @@ package io.github.vibhor1102.macrion.core.detection
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Typeface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
@@ -129,6 +133,52 @@ class NumberMatcherTests {
     @Test
     fun malformedNumberCannotMatchByParsingJustItsPrefix() = withRecognizedNumberFixture("12.3.4") { area ->
         assertFalse(testedDetector.detectNumber(area, 0).isDetected)
+    }
+
+    @Test
+    fun outerIconRimBracketAndAdjacentIconLeewayParsesCleanlyWithoutAcceptingInteriorNoise() {
+        // Reproduces trailing '(' icon-rim bleed beside 3-digit space-grouped resource counters
+        val bitmap = Bitmap.createBitmap(640, 260, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.rgb(28, 34, 42))
+
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textSize = 42f
+            }
+            // Bar 1: "25 304 349 (" matching trailing curved icon bleed seen on resource HUDs
+            canvas.drawText("25 304 349 (", 40f, 88f, fillPaint)
+            // Bar 2: "31 000 000" beside a bright curved crescent icon rim mimicking an outlined coin edge
+            canvas.drawText("31 000 000", 40f, 184f, fillPaint)
+            val endX = 40f + fillPaint.measureText("31 000 000")
+            val crescentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(255, 224, 110)
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            }
+            canvas.drawArc(endX + 8f, 148f, endX + 36f, 190f, 115f, 130f, false, crescentPaint)
+
+            testedDetector.setScreenBitmap(bitmap, "ocr-number-icon-rim")
+            try {
+                val elixir = testedDetector.detectNumber(Rect(10, 20, 420, 120), 80, NumberFormatType.AUTO)
+                assertTrue("Expected 25304349 to parse cleanly despite trailing '(': $elixir", elixir.isDetected)
+                assertEquals(25304349.0, elixir.numberDetected!!, 0.01)
+
+                val gold = testedDetector.detectNumber(Rect(10, 125, 420, 230), 80, NumberFormatType.AUTO)
+                assertTrue("Expected 31000000 beside curved icon rim: $gold", gold.isDetected)
+                assertEquals(31000000.0, gold.numberDetected!!, 0.01)
+            } finally {
+                testedDetector.releaseScreenBitmap(bitmap)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+
+        withRecognizedNumberFixture("1(23)4") { area ->
+            assertFalse("Interior bracket must remain rejected", testedDetector.detectNumber(area, 0).isDetected)
+        }
     }
 
     private fun withRecognizedNumberFixture(label: String, check: (Rect) -> Unit) {

@@ -42,10 +42,17 @@ inline std::optional<double> parseOcrNumber(std::string_view observed, NumberFor
     if (format != NumberFormat::AUTO && format != NumberFormat::DOT_DECIMAL && format != NumberFormat::COMMA_DECIMAL) {
         return std::nullopt;
     }
-    const auto first = observed.find_first_not_of(" \t\r\n\f\v");
-    if (first == std::string_view::npos) return std::nullopt;
-    const auto last = observed.find_last_not_of(" \t\r\n\f\v");
-    observed = observed.substr(first, last - first + 1);
+    const auto isOuterNoise = [](char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v' ||
+               c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '|';
+    };
+    while (!observed.empty() && isOuterNoise(observed.front())) {
+        observed.remove_prefix(1);
+    }
+    while (!observed.empty() && isOuterNoise(observed.back())) {
+        observed.remove_suffix(1);
+    }
+    if (observed.empty()) return std::nullopt;
     if (observed.size() > 4096) return std::nullopt;
     std::string text(observed);
     std::string sign;
