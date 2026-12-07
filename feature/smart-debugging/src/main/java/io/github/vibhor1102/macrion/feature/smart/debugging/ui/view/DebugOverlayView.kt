@@ -55,12 +55,16 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
                 positive = result.positive,
                 isOcrCondition = result.isOcrCondition,
                 bounds = if (hasPrimaryBounds) {
-                    Rect(
-                        result.coordinates.left - margin,
-                        result.coordinates.top - margin,
-                        result.coordinates.right + margin,
-                        result.coordinates.bottom + margin,
-                    )
+                    if (result.isOcrCondition) {
+                        expandAndSnapOcrBounds(result.coordinates, result.searchArea, margin)
+                    } else {
+                        Rect(
+                            result.coordinates.left - margin,
+                            result.coordinates.top - margin,
+                            result.coordinates.right + margin,
+                            result.coordinates.bottom + margin,
+                        )
+                    }
                 } else null,
                 searchArea = result.searchArea,
                 ocrCandidates = result.ocrCandidates,
@@ -94,7 +98,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
                             right = bounds.right.toFloat(),
                             bottom = bounds.bottom.toFloat(),
                             strokeWidth = OCR_MATCH_OUTLINE_WIDTH_PX,
-                            maxArmPx = 14.dp.toPx(),
+                            maxArmPx = 10.dp.toPx(),
                         )
                     } else {
                         drawRect(
@@ -128,7 +132,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
         val visibleCandidates = result.ocrCandidates.filter { it.bounds.width() > 0 && it.bounds.height() > 0 }
         visibleCandidates.forEachIndexed { index, candidate ->
-            val box = candidate.bounds
+            val box = expandAndSnapOcrBounds(candidate.bounds, result.searchArea, OCR_CANDIDATE_MARGIN_PX)
             val color = CandidatePalette[index % CandidatePalette.size]
             drawCornerBrackets(
                 color = color,
@@ -137,7 +141,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
                 right = box.right.toFloat(),
                 bottom = box.bottom.toFloat(),
                 strokeWidth = CANDIDATE_OUTLINE_WIDTH_PX,
-                maxArmPx = 10.dp.toPx(),
+                maxArmPx = 6.dp.toPx(),
             )
         }
 
@@ -297,6 +301,34 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
         drawLine(color, Offset(right, bottom - armY), Offset(right, bottom), strokeWidth)
     }
 
+    /**
+     * Expand OCR inspection bounds away from text strokes and snap any edge near [searchArea]'s
+     * border outside the search crop so live MediaProjection capture cannot feed overlay pixels
+     * back into DBNet/SVTR on the next frame.
+     */
+    private fun expandAndSnapOcrBounds(bounds: Rect, searchArea: Rect?, marginPx: Int): Rect {
+        var left = bounds.left - marginPx
+        var top = bounds.top - marginPx
+        var right = bounds.right + marginPx
+        var bottom = bounds.bottom + marginPx
+
+        if (searchArea != null) {
+            if (bounds.left - searchArea.left <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                left = minOf(left, searchArea.left - SEARCH_AREA_OUTER_PAD_PX - OCR_OUTSIDE_CLEARANCE_PX)
+            }
+            if (bounds.top - searchArea.top <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                top = minOf(top, searchArea.top - SEARCH_AREA_OUTER_PAD_PX - OCR_OUTSIDE_CLEARANCE_PX)
+            }
+            if (searchArea.right - bounds.right <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                right = maxOf(right, searchArea.right + SEARCH_AREA_OUTER_PAD_PX + OCR_OUTSIDE_CLEARANCE_PX)
+            }
+            if (searchArea.bottom - bounds.bottom <= OCR_EDGE_SNAP_DISTANCE_PX) {
+                bottom = maxOf(bottom, searchArea.bottom + SEARCH_AREA_OUTER_PAD_PX + OCR_OUTSIDE_CLEARANCE_PX)
+            }
+        }
+        return Rect(left, top, right, bottom)
+    }
+
     private fun buildCandidateLabel(candidate: OcrCandidateUiState): String {
         val confPct = (candidate.recognitionConfidence * 100.0).roundToInt().coerceIn(0, 100)
         return "\"${candidate.text}\" · $confPct%"
@@ -322,25 +354,28 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
     private companion object {
         const val CONDITION_BORDERS_MARGIN_PX = 20
-        const val OCR_MATCH_MARGIN_PX = 4
+        const val OCR_MATCH_MARGIN_PX = 6
+        const val OCR_CANDIDATE_MARGIN_PX = 6
+        const val OCR_EDGE_SNAP_DISTANCE_PX = 24
+        const val OCR_OUTSIDE_CLEARANCE_PX = 3
         const val SEARCH_AREA_OUTER_PAD_PX = 3
         const val OUTLINE_WIDTH_PX = 10f
-        const val OCR_MATCH_OUTLINE_WIDTH_PX = 3.5f
-        const val CANDIDATE_OUTLINE_WIDTH_PX = 2.2f
+        const val OCR_MATCH_OUTLINE_WIDTH_PX = 2.5f
+        const val CANDIDATE_OUTLINE_WIDTH_PX = 1.6f
         const val SEARCH_AREA_WIDTH_PX = 2f
         const val MAX_OUTSIDE_LABELS = 10
 
-        val OcrMatchPositiveColor = ComposeColor(0x9900E676)
-        val OcrMatchNegativeColor = ComposeColor(0x8CFF5252)
+        val OcrMatchPositiveColor = ComposeColor(0x7500E676)
+        val OcrMatchNegativeColor = ComposeColor(0x70FF5252)
         val SearchAreaStrokeColor = ComposeColor(0x7590CAF9)
         val SearchAreaDashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
         val CandidatePalette = listOf(
-            ComposeColor(0x9940C4FF),
-            ComposeColor(0x99FFCA28),
-            ComposeColor(0x9969F0AE),
-            ComposeColor(0x99CE93D8),
-            ComposeColor(0x99FF8A65),
-            ComposeColor(0x9980DEEA),
+            ComposeColor(0x4D40C4FF),
+            ComposeColor(0x4DFFCA28),
+            ComposeColor(0x4D69F0AE),
+            ComposeColor(0x4DCE93D8),
+            ComposeColor(0x4DFF8A65),
+            ComposeColor(0x4D80DEEA),
         )
         val CandidateLabelBackground = ComposeColor(0xCC12161C)
         val CandidateLabelTextStyle = TextStyle(

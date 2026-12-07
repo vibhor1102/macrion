@@ -162,6 +162,10 @@ class DetectionFixtureRegressionTests {
             assertTextMatch(Rect(36, 530, 1020, 650), "Play Round 84px START", 85)
             assertTextMatch(Rect(36, 700, 520, 754), "Thin Condensed: Collect 250 Coins", 80)
 
+            // Reproduces the reported single-line tight ROI around Serif Regular.
+            val singleLineSerifRoi = Rect(27, 869, 918, 939)
+            assertTextMatch(singleLineSerifRoi, "Serif Regular: Chapter IV - Victory", 90)
+
             // Reproduces the reported tight ROI containing Serif Regular above Serif Bold.
             val tightSerifRoi = Rect(36, 875, 920, 1000)
             assertTextMatch(tightSerifRoi, "Serif Bold: Defeat the Boss", 90)
