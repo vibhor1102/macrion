@@ -85,4 +85,80 @@ class TextMatcherTests {
             bitmap.recycle()
         }
     }
+
+    @Test
+    fun detectsLeadingGlyphInTightTopLeftSearchArea() {
+        val searchArea = Rect(22, 843, 919, 1020)
+        val bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.rgb(245, 247, 250))
+
+            val regularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(25, 30, 40)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+                textSize = 34f
+            }
+            val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(25, 30, 40)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                textSize = 34f
+            }
+
+            canvas.drawText("Serif Regular: Chapter IV - Victory", 58f, 886f, regularPaint)
+            canvas.drawText("Serif Bold: Defeat the Boss", 57f, 946f, boldPaint)
+
+            detector.setScreenBitmap(bitmap, "ocr-tight-top-left")
+            try {
+                val match = detector.detectText("Serif Regular", TEST_OCR_LATIN_ID, searchArea, 95)
+                assertTrue(
+                    "Expected leading 'S' in 'Serif Regular', got recognized='${match.recognizedText}', " +
+                        "candidates=${match.ocrCandidates.map { it.text }}",
+                    match.isDetected,
+                )
+            } finally {
+                detector.releaseScreenBitmap(bitmap)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun detectsTextNearAllFourEdgesWithoutLeakingOutsideWords() {
+        val searchArea = Rect(200, 300, 880, 700)
+        val bitmap = Bitmap.createBitmap(1080, 1200, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.rgb(245, 247, 250))
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(20, 24, 30)
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                textSize = 32f
+            }
+            val fm = paint.fontMetrics
+
+            // Strictly outside words near all 4 edges
+            canvas.drawText("OUTSIDE", 210f, searchArea.top - 10f - fm.descent, paint)
+            canvas.drawText("OUTSIDE", 210f, searchArea.bottom + 10f - fm.ascent, paint)
+            canvas.drawText("OUTSIDE", 20f, 500f, paint)
+            canvas.drawText("OUTSIDE", searchArea.right + 12f, 500f, paint)
+
+            // Tightly inside words near top-left and bottom-right edges
+            canvas.drawText("TOPLEFT", searchArea.left + 6f, searchArea.top + 6f - fm.ascent, paint)
+            val brWidth = paint.measureText("BOTRIGHT")
+            canvas.drawText("BOTRIGHT", searchArea.right - 6f - brWidth, searchArea.bottom - 6f - fm.descent, paint)
+
+            detector.setScreenBitmap(bitmap, "ocr-four-edges")
+            try {
+                assertTrue(detector.detectText("TOPLEFT", TEST_OCR_LATIN_ID, searchArea, 90).isDetected)
+                assertTrue(detector.detectText("BOTRIGHT", TEST_OCR_LATIN_ID, searchArea, 90).isDetected)
+                assertFalse(detector.detectText("OUTSIDE", TEST_OCR_LATIN_ID, searchArea, 80).isDetected)
+            } finally {
+                detector.releaseScreenBitmap(bitmap)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
 }

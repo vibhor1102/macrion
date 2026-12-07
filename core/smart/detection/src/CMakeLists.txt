@@ -52,6 +52,9 @@ add_library( # Sets the name of the library.
         main/cpp/detector/matching/template/template_matcher.hpp
         main/cpp/detector/matching/template/template_matching_result.cpp
         main/cpp/detector/matching/template/template_matching_result.hpp
+        main/cpp/detector/matching/text/detection/paddle_db_crop.hpp
+        main/cpp/detector/matching/text/detection/paddle_db_input.hpp
+        main/cpp/detector/matching/text/detection/paddle_db_padding.hpp
         main/cpp/detector/matching/text/detection/text_detector.cpp
         main/cpp/detector/matching/text/detection/text_detector.hpp
         main/cpp/detector/matching/text/detection/text_detector_result.hpp

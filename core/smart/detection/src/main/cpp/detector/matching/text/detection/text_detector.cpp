@@ -20,7 +20,7 @@
 
 #include "text_detector.hpp"
 #include "paddle_db_crop.hpp"
-#include "paddle_db_input.hpp"
+#include "paddle_db_padding.hpp"
 #include "../text_matcher_debugger.hpp"
 #include "../../../../logs/log.h"
 
@@ -45,22 +45,61 @@ bool TextDetector::init(const std::string& modelPath) {
 }
 
 std::vector<TextDetectorResult> TextDetector::detectText(const cv::Mat& rgbScreenCrop) {
-    // Resize screen image for optimal detection
-    const auto inputSize = paddleDbInputSize(rgbScreenCrop.cols, rgbScreenCrop.rows);
-    const cv::Size resizedSize(inputSize.width, inputSize.height);
+    // Resize screen image for optimal detection, then center inside a
+    // stride-32 canvas surrounded by background-matched padding on all 4 sides.
+    const auto layout = paddleDbCenteredInputLayout(rgbScreenCrop.cols, rgbScreenCrop.rows);
+    const cv::Size resizedSize(layout.resizedWidth, layout.resizedHeight);
     cv::Mat resized;
     cv::resize(rgbScreenCrop, resized, resizedSize);
 
-    // Pad the resized image, multiple of 32 required by PaddleOCR detector
-    cv::Mat padded = cv::Mat::zeros(inputSize.paddedHeight, inputSize.paddedWidth, CV_8UC3);
-    resized.copyTo(padded(cv::Rect(0,0,resizedSize.width, resizedSize.height)));
+    const auto edgeColors = paddleDbEstimateEdgeBackgroundColors(
+            resized.cols,
+            resized.rows,
+            [&](int x, int y) -> RgbSample {
+                const cv::Vec3b& px = resized.at<cv::Vec3b>(y, x);
+                return {px[0], px[1], px[2]};
+            });
+
+    auto toScalar = [](const RgbSample& s) { return cv::Scalar(s.r, s.g, s.b); };
+    const cv::Scalar fallbackScalar = toScalar(edgeColors.fallback);
+    cv::Mat padded(layout.paddedHeight, layout.paddedWidth, CV_8UC3, fallbackScalar);
+
+    const int contentLeft = layout.contentX;
+    const int contentTop = layout.contentY;
+    const int contentRight = contentLeft + resizedSize.width;
+    const int contentBottom = contentTop + resizedSize.height;
+
+    if (contentTop > 0) {
+        padded(cv::Rect(contentLeft, 0, resizedSize.width, contentTop)).setTo(toScalar(edgeColors.top));
+    }
+    if (contentBottom < layout.paddedHeight) {
+        padded(cv::Rect(contentLeft, contentBottom, resizedSize.width, layout.paddedHeight - contentBottom))
+                .setTo(toScalar(edgeColors.bottom));
+    }
+    if (contentLeft > 0) {
+        padded(cv::Rect(0, contentTop, contentLeft, resizedSize.height)).setTo(toScalar(edgeColors.left));
+    }
+    if (contentRight < layout.paddedWidth) {
+        padded(cv::Rect(contentRight, contentTop, layout.paddedWidth - contentRight, resizedSize.height))
+                .setTo(toScalar(edgeColors.right));
+    }
+
+    const cv::Rect contentRect(contentLeft, contentTop, resizedSize.width, resizedSize.height);
+    resized.copyTo(padded(contentRect));
 
     // Run text detection
     ncnn::Mat detectionOutput;
     detectText(padded, detectionOutput);
 
-    // Process results and get the textboxes
-    cv::Mat scoreMap(detectionOutput.h, detectionOutput.w, CV_32FC1, (void*)detectionOutput.data);
+    if (detectionOutput.w < contentLeft + resizedSize.width ||
+            detectionOutput.h < contentTop + resizedSize.height) {
+        throw std::runtime_error("OCR text detection returned an invalid score map size");
+    }
+
+    // Slice back to the real search region before thresholding/contours so
+    // padding provides clean border context without shifting coordinates.
+    cv::Mat fullScoreMap(detectionOutput.h, detectionOutput.w, CV_32FC1, (void*)detectionOutput.data);
+    cv::Mat scoreMap = fullScoreMap(contentRect);
     cv::Mat binaryResults = processDetectionOutput(scoreMap);
     auto contours = findContours(binaryResults);
     LOGD("TextDetector", "Contours found: %zu", contours.size());
@@ -220,15 +259,14 @@ std::vector<cv::Rect> TextDetector::getBoundingBoxes(
     // next word. Use original detector gaps so reading order and font size do not
     // move the boundary between adjacent text regions.
     for (const auto& boundingBox : paddleDbSeparateNeighborCrops(rawBoxes, expandedBoxes)) {
-        // Convert to original ROI coordinates
-        cv::Rect originalBox;
-        originalBox.x = static_cast<int>(static_cast<float>(boundingBox.x) * scaleX);
-        originalBox.y = static_cast<int>(static_cast<float>(boundingBox.y) * scaleY);
-        originalBox.width = static_cast<int>(static_cast<float>(boundingBox.width) * scaleX);
-        originalBox.height = static_cast<int>(static_cast<float>(boundingBox.height) * scaleY);
-
-        // Clamp inside ROI
-        originalBox &= cv::Rect(0, 0, originalRoi.cols, originalRoi.rows);
+        // Convert outward (floor left/top, ceil right/bottom) and clamp strictly inside the ROI.
+        const PaddleDbRect mapped = paddleDbScaleBoxOutward(
+                {boundingBox.x, boundingBox.y, boundingBox.width, boundingBox.height},
+                scaleX,
+                scaleY,
+                originalRoi.cols,
+                originalRoi.rows);
+        cv::Rect originalBox(mapped.x, mapped.y, mapped.width, mapped.height);
 
         // Final validation
         if (originalBox.width <= 0 || originalBox.height <= 0) continue;
