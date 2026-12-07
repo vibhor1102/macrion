@@ -45,6 +45,7 @@ jobs:
 
   analyze-java-kotlin:
     name: Analyze (java-kotlin)
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

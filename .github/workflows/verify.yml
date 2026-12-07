@@ -115,6 +115,7 @@ jobs:
 
   obfuscation:
     name: Build randomized release APK
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 35
 
