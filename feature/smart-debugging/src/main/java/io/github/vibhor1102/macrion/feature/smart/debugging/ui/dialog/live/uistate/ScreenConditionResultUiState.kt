@@ -30,6 +30,7 @@ data class ScreenConditionResultUiState(
     val coordinates: Rect,
     val confidenceRate: Double,
     val resultText: String? = null,
+    val isOcrCondition: Boolean = false,
     val recognizedText: String? = null,
     val parsedNumber: Double? = null,
     val ocrCandidates: List<OcrCandidateUiState> = emptyList(),

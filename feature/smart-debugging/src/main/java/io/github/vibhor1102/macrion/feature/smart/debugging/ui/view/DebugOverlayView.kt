@@ -16,13 +16,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -42,19 +45,21 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
     fun setResults(newResults: List<ScreenConditionResultUiState>) {
         displayedResults = newResults.mapNotNull { result ->
-            val hasPrimaryBounds = result.positive || (result.coordinates.width() > 0 && result.coordinates.height() > 0)
+            val hasPrimaryBounds = result.coordinates.width() > 0 && result.coordinates.height() > 0
             val hasOcrDetails = result.searchArea != null || result.ocrCandidates.isNotEmpty()
-            if (!hasPrimaryBounds && !hasOcrDetails) {
+            if (!hasPrimaryBounds && !hasOcrDetails && !result.positive) {
                 return@mapNotNull null
             }
+            val margin = if (result.isOcrCondition) OCR_MATCH_MARGIN_PX else CONDITION_BORDERS_MARGIN_PX
             DisplayedResult(
                 positive = result.positive,
+                isOcrCondition = result.isOcrCondition,
                 bounds = if (hasPrimaryBounds) {
                     Rect(
-                        result.coordinates.left - CONDITION_BORDERS_MARGIN_PX,
-                        result.coordinates.top - CONDITION_BORDERS_MARGIN_PX,
-                        result.coordinates.right + CONDITION_BORDERS_MARGIN_PX,
-                        result.coordinates.bottom + CONDITION_BORDERS_MARGIN_PX,
+                        result.coordinates.left - margin,
+                        result.coordinates.top - margin,
+                        result.coordinates.right + margin,
+                        result.coordinates.bottom + margin,
                     )
                 } else null,
                 searchArea = result.searchArea,
@@ -75,89 +80,241 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
         Canvas(Modifier.fillMaxSize()) {
             results.forEach { result ->
-                if (inspectOcr) {
-                    result.searchArea?.let { area ->
-                        drawRect(
-                            color = SearchAreaStrokeColor,
-                            topLeft = Offset(area.left.toFloat(), area.top.toFloat()),
-                            size = Size(area.width().toFloat(), area.height().toFloat()),
-                            style = Stroke(
-                                width = SEARCH_AREA_WIDTH_PX,
-                                pathEffect = SearchAreaDashEffect,
-                            ),
-                        )
-                    }
-
-                    val pillPadX = 6.dp.toPx()
-                    val pillPadY = 2.dp.toPx()
-                    val pillGap = 4.dp.toPx()
-                    val pillRadius = 4.dp.toPx()
-
-                    result.ocrCandidates.forEach { candidate ->
-                        val box = candidate.bounds
-                        if (box.width() > 0 && box.height() > 0) {
-                            val strokeColor = if (candidate.matchScore > 0.0) {
-                                CandidateMatchedStrokeColor
-                            } else {
-                                CandidateStrokeColor
-                            }
-                            drawRect(
-                                color = strokeColor,
-                                topLeft = Offset(box.left.toFloat(), box.top.toFloat()),
-                                size = Size(box.width().toFloat(), box.height().toFloat()),
-                                style = Stroke(width = CANDIDATE_OUTLINE_WIDTH_PX),
-                            )
-
-                            val labelText = buildCandidateLabel(candidate)
-                            val measured = textMeasurer.measure(
-                                text = labelText,
-                                style = CandidateLabelTextStyle,
-                            )
-                            val pillWidth = measured.size.width + pillPadX * 2f
-                            val pillHeight = measured.size.height + pillPadY * 2f
-                            val maxX = (size.width - pillWidth).coerceAtLeast(0f)
-                            val labelX = box.left.toFloat().coerceIn(0f, maxX)
-                            val preferredTop = box.top - pillHeight - pillGap
-                            val labelY = if (preferredTop >= 0f) {
-                                preferredTop
-                            } else {
-                                (box.bottom + pillGap).coerceAtMost((size.height - pillHeight).coerceAtLeast(0f))
-                            }
-
-                            drawRoundRect(
-                                color = CandidateLabelBackground,
-                                topLeft = Offset(labelX, labelY),
-                                size = Size(pillWidth, pillHeight),
-                                cornerRadius = CornerRadius(pillRadius, pillRadius),
-                            )
-                            drawText(
-                                textLayoutResult = measured,
-                                topLeft = Offset(labelX + pillPadX, labelY + pillPadY),
-                            )
-                        }
-                    }
+                if (inspectOcr && result.isOcrCondition) {
+                    drawOcrInspection(result, textMeasurer)
                 }
 
                 result.bounds?.let { bounds ->
-                    drawRect(
-                        color = if (result.positive) ComposeColor(Color.GREEN) else ComposeColor(Color.RED),
-                        topLeft = Offset(bounds.left.toFloat(), bounds.top.toFloat()),
-                        size = Size(bounds.width().toFloat(), bounds.height().toFloat()),
-                        style = Stroke(width = OUTLINE_WIDTH_PX),
-                    )
+                    if (result.isOcrCondition) {
+                        val matchColor = if (result.positive) OcrMatchPositiveColor else OcrMatchNegativeColor
+                        drawCornerBrackets(
+                            color = matchColor,
+                            left = bounds.left.toFloat(),
+                            top = bounds.top.toFloat(),
+                            right = bounds.right.toFloat(),
+                            bottom = bounds.bottom.toFloat(),
+                            strokeWidth = OCR_MATCH_OUTLINE_WIDTH_PX,
+                            maxArmPx = 14.dp.toPx(),
+                        )
+                    } else {
+                        drawRect(
+                            color = if (result.positive) ComposeColor(Color.GREEN) else ComposeColor(Color.RED),
+                            topLeft = Offset(bounds.left.toFloat(), bounds.top.toFloat()),
+                            size = Size(bounds.width().toFloat(), bounds.height().toFloat()),
+                            style = Stroke(width = OUTLINE_WIDTH_PX),
+                        )
+                    }
                 }
             }
         }
     }
 
+    private fun DrawScope.drawOcrInspection(
+        result: DisplayedResult,
+        textMeasurer: TextMeasurer,
+    ) {
+        result.searchArea?.let { area ->
+            val pad = SEARCH_AREA_OUTER_PAD_PX
+            drawRect(
+                color = SearchAreaStrokeColor,
+                topLeft = Offset((area.left - pad).toFloat(), (area.top - pad).toFloat()),
+                size = Size((area.width() + pad * 2).toFloat(), (area.height() + pad * 2).toFloat()),
+                style = Stroke(
+                    width = SEARCH_AREA_WIDTH_PX,
+                    pathEffect = SearchAreaDashEffect,
+                ),
+            )
+        }
+
+        val visibleCandidates = result.ocrCandidates.filter { it.bounds.width() > 0 && it.bounds.height() > 0 }
+        visibleCandidates.forEachIndexed { index, candidate ->
+            val box = candidate.bounds
+            val color = CandidatePalette[index % CandidatePalette.size]
+            drawCornerBrackets(
+                color = color,
+                left = box.left.toFloat(),
+                top = box.top.toFloat(),
+                right = box.right.toFloat(),
+                bottom = box.bottom.toFloat(),
+                strokeWidth = CANDIDATE_OUTLINE_WIDTH_PX,
+                maxArmPx = 10.dp.toPx(),
+            )
+        }
+
+        val searchArea = result.searchArea ?: return
+        val labeledCandidates = visibleCandidates
+            .mapIndexedNotNull { index, candidate ->
+                if (candidate.text.isEmpty()) null
+                else IndexedValue(index, candidate)
+            }
+            .take(MAX_OUTSIDE_LABELS)
+        if (labeledCandidates.isEmpty()) return
+
+        val outsideRegion = findOutsideLabelRegion(
+            canvasWidth = size.width,
+            canvasHeight = size.height,
+            searchArea = searchArea,
+            outerPad = 12.dp.toPx(),
+            searchGap = 10.dp.toPx(),
+            minWidth = 120.dp.toPx(),
+            minHeight = 26.dp.toPx(),
+        ) ?: return
+
+        drawOutsideCandidateLabels(
+            region = outsideRegion,
+            candidates = labeledCandidates,
+            textMeasurer = textMeasurer,
+        )
+    }
+
+    private fun DrawScope.drawOutsideCandidateLabels(
+        region: LabelRegion,
+        candidates: List<IndexedValue<OcrCandidateUiState>>,
+        textMeasurer: TextMeasurer,
+    ) {
+        val pillPadStart = 8.dp.toPx()
+        val pillPadEnd = 8.dp.toPx()
+        val pillPadY = 4.dp.toPx()
+        val dotRadius = 3.dp.toPx()
+        val dotGap = 6.dp.toPx()
+        val itemGapX = 6.dp.toPx()
+        val itemGapY = 6.dp.toPx()
+        val pillRadius = 6.dp.toPx()
+
+        val maxRegionWidth = (region.right - region.left).coerceAtLeast(1f)
+        val maxTextWidth = (maxRegionWidth - pillPadStart - pillPadEnd - dotRadius * 2f - dotGap)
+            .roundToInt()
+            .coerceAtLeast(1)
+
+        var cursorX = region.left
+        var cursorY = region.top
+        var rowHeight = 0f
+
+        for ((index, candidate) in candidates) {
+            val measured = textMeasurer.measure(
+                text = buildCandidateLabel(candidate),
+                style = CandidateLabelTextStyle,
+                maxLines = 1,
+                constraints = Constraints(maxWidth = maxTextWidth),
+            )
+            val pillWidth = (measured.size.width + pillPadStart + pillPadEnd + dotRadius * 2f + dotGap)
+                .coerceAtMost(maxRegionWidth)
+            val pillHeight = measured.size.height + pillPadY * 2f
+
+            if (cursorX > region.left && cursorX + pillWidth > region.right) {
+                cursorX = region.left
+                cursorY += rowHeight + itemGapY
+                rowHeight = 0f
+            }
+            if (cursorY + pillHeight > region.bottom) break
+
+            val dotColor = CandidatePalette[index % CandidatePalette.size].copy(alpha = 0.95f)
+            drawRoundRect(
+                color = CandidateLabelBackground,
+                topLeft = Offset(cursorX, cursorY),
+                size = Size(pillWidth, pillHeight),
+                cornerRadius = CornerRadius(pillRadius, pillRadius),
+            )
+            drawCircle(
+                color = dotColor,
+                radius = dotRadius,
+                center = Offset(cursorX + pillPadStart + dotRadius, cursorY + pillHeight / 2f),
+            )
+            drawText(
+                textLayoutResult = measured,
+                topLeft = Offset(cursorX + pillPadStart + dotRadius * 2f + dotGap, cursorY + pillPadY),
+            )
+
+            cursorX += pillWidth + itemGapX
+            rowHeight = maxOf(rowHeight, pillHeight)
+        }
+    }
+
+    private fun findOutsideLabelRegion(
+        canvasWidth: Float,
+        canvasHeight: Float,
+        searchArea: Rect,
+        outerPad: Float,
+        searchGap: Float,
+        minWidth: Float,
+        minHeight: Float,
+    ): LabelRegion? {
+        val below = LabelRegion(
+            left = outerPad,
+            top = searchArea.bottom + searchGap,
+            right = canvasWidth - outerPad,
+            bottom = canvasHeight - outerPad,
+        )
+        val above = LabelRegion(
+            left = outerPad,
+            top = outerPad,
+            right = canvasWidth - outerPad,
+            bottom = searchArea.top - searchGap,
+        )
+        val right = LabelRegion(
+            left = searchArea.right + searchGap,
+            top = outerPad,
+            right = canvasWidth - outerPad,
+            bottom = canvasHeight - outerPad,
+        )
+        val left = LabelRegion(
+            left = outerPad,
+            top = outerPad,
+            right = searchArea.left - searchGap,
+            bottom = canvasHeight - outerPad,
+        )
+
+        return listOf(below, above, right, left)
+            .filter { it.width >= minWidth && it.height >= minHeight }
+            .maxByOrNull { it.width * it.height }
+    }
+
+    private fun DrawScope.drawCornerBrackets(
+        color: ComposeColor,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        strokeWidth: Float,
+        maxArmPx: Float,
+    ) {
+        val w = (right - left).coerceAtLeast(1f)
+        val h = (bottom - top).coerceAtLeast(1f)
+        val armX = minOf(maxArmPx, w * 0.28f).coerceAtLeast(4f)
+        val armY = minOf(maxArmPx, h * 0.35f).coerceAtLeast(4f)
+
+        // Top-left
+        drawLine(color, Offset(left, top), Offset(left + armX, top), strokeWidth)
+        drawLine(color, Offset(left, top), Offset(left, top + armY), strokeWidth)
+        // Top-right
+        drawLine(color, Offset(right - armX, top), Offset(right, top), strokeWidth)
+        drawLine(color, Offset(right, top), Offset(right, top + armY), strokeWidth)
+        // Bottom-left
+        drawLine(color, Offset(left, bottom), Offset(left + armX, bottom), strokeWidth)
+        drawLine(color, Offset(left, bottom - armY), Offset(left, bottom), strokeWidth)
+        // Bottom-right
+        drawLine(color, Offset(right - armX, bottom), Offset(right, bottom), strokeWidth)
+        drawLine(color, Offset(right, bottom - armY), Offset(right, bottom), strokeWidth)
+    }
+
     private fun buildCandidateLabel(candidate: OcrCandidateUiState): String {
-        val textPreview = if (candidate.text.isEmpty()) "(empty)" else "\"${candidate.text}\""
         val confPct = (candidate.recognitionConfidence * 100.0).roundToInt().coerceIn(0, 100)
-        return "$textPreview · $confPct%"
+        return "\"${candidate.text}\" · $confPct%"
+    }
+
+    private data class LabelRegion(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+    ) {
+        val width: Float get() = right - left
+        val height: Float get() = bottom - top
     }
 
     private data class DisplayedResult(
         val positive: Boolean,
+        val isOcrCondition: Boolean,
         val bounds: Rect?,
         val searchArea: Rect? = null,
         val ocrCandidates: List<OcrCandidateUiState> = emptyList(),
@@ -165,18 +322,31 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
     private companion object {
         const val CONDITION_BORDERS_MARGIN_PX = 20
+        const val OCR_MATCH_MARGIN_PX = 4
+        const val SEARCH_AREA_OUTER_PAD_PX = 3
         const val OUTLINE_WIDTH_PX = 10f
-        const val CANDIDATE_OUTLINE_WIDTH_PX = 3f
-        const val SEARCH_AREA_WIDTH_PX = 3f
-        val SearchAreaStrokeColor = ComposeColor(0xB390CAF9)
-        val SearchAreaDashEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-        val CandidateStrokeColor = ComposeColor(0xFFFFC107)
-        val CandidateMatchedStrokeColor = ComposeColor(0xFF40C4FF)
-        val CandidateLabelBackground = ComposeColor(0xCC121212)
+        const val OCR_MATCH_OUTLINE_WIDTH_PX = 3.5f
+        const val CANDIDATE_OUTLINE_WIDTH_PX = 2.2f
+        const val SEARCH_AREA_WIDTH_PX = 2f
+        const val MAX_OUTSIDE_LABELS = 10
+
+        val OcrMatchPositiveColor = ComposeColor(0x9900E676)
+        val OcrMatchNegativeColor = ComposeColor(0x8CFF5252)
+        val SearchAreaStrokeColor = ComposeColor(0x7590CAF9)
+        val SearchAreaDashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+        val CandidatePalette = listOf(
+            ComposeColor(0x9940C4FF),
+            ComposeColor(0x99FFCA28),
+            ComposeColor(0x9969F0AE),
+            ComposeColor(0x99CE93D8),
+            ComposeColor(0x99FF8A65),
+            ComposeColor(0x9980DEEA),
+        )
+        val CandidateLabelBackground = ComposeColor(0xCC12161C)
         val CandidateLabelTextStyle = TextStyle(
             color = ComposeColor.White,
             fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Medium,
         )
     }

@@ -22,8 +22,6 @@ import android.view.KeyEvent
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -33,7 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
@@ -45,13 +43,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextStyle
@@ -67,6 +62,9 @@ import io.github.vibhor1102.macrion.core.base.isStopScenarioKey
 import io.github.vibhor1102.macrion.core.common.overlays.base.viewModels
 import io.github.vibhor1102.macrion.core.common.overlays.menu.ComposeOverlayMenuHost
 import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenu
+import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButton
+import io.github.vibhor1102.macrion.core.common.overlays.menu.OverlayMenuButtonView
+import io.github.vibhor1102.macrion.core.common.overlays.menu.findOverlayView
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.ui.R as UiR
@@ -90,7 +88,7 @@ class TryImageConditionOverlayMenu(
     private var result by mutableStateOf<ScreenConditionResultUiState?>(null)
     private var thresholdText by mutableStateOf("")
     private var maxThreshold by mutableFloatStateOf(MAX_THRESHOLD)
-    private var showOcrBoxes by mutableStateOf(false)
+    private var menuHost: ComposeOverlayMenuHost? = null
 
     private val isOcrCondition: Boolean =
         imageCondition is ScreenCondition.Text || imageCondition is ScreenCondition.Number
@@ -99,8 +97,19 @@ class TryImageConditionOverlayMenu(
         createDebugOverlayMenu(
             context = context,
             contentWidthDp = 287,
-            contentHeightDp = if (isOcrCondition) 190 else 152,
-        ) { ResultPanel() }
+            contentHeightDp = if (isOcrCondition) 200 else 152,
+            extraButtons = if (isOcrCondition) {
+                listOf(
+                    OverlayMenuButton(
+                        id = R.id.btn_ocr_boxes,
+                        icon = UiR.drawable.ic_detect_in_area,
+                        contentDescription = R.string.content_desc_overlay_ocr_boxes,
+                    ),
+                )
+            } else {
+                emptyList()
+            },
+        ) { ResultPanel() }.also { menuHost = it }
 
     override fun onCreateOverlayView(): View = DebugOverlayView(context)
 
@@ -122,8 +131,12 @@ class TryImageConditionOverlayMenu(
                 launch { viewModel.maxThreshold.collect { maxThreshold = it } }
                 launch {
                     viewModel.showOcrBoxes.collect { show ->
-                        showOcrBoxes = show
-                        (screenOverlayView as? DebugOverlayView)?.setShowOcrBoxes(isOcrCondition && show)
+                        val active = isOcrCondition && show
+                        (screenOverlayView as? DebugOverlayView)?.setShowOcrBoxes(active)
+                        if (isOcrCondition) {
+                            menuHost?.findOverlayView<OverlayMenuButtonView>(R.id.btn_ocr_boxes)?.alpha =
+                                if (active) 1f else 0.45f
+                        }
                     }
                 }
             }
@@ -138,7 +151,10 @@ class TryImageConditionOverlayMenu(
     }
 
     override fun onMenuItemClicked(viewId: Int) {
-        if (viewId == R.id.btn_back) { viewModel.stopTry(); back() }
+        when (viewId) {
+            R.id.btn_back -> { viewModel.stopTry(); back() }
+            R.id.btn_ocr_boxes -> viewModel.toggleShowOcrBoxes()
+        }
     }
     override fun onKeyEvent(keyEvent: KeyEvent): Boolean {
         if (!keyEvent.isStopScenarioKey()) return false
@@ -150,7 +166,7 @@ class TryImageConditionOverlayMenu(
         val textColor = colorResource(R.color.textTitle)
         val controlColor = colorResource(R.color.overlayMenuButtons)
         val dividerColor = MaterialTheme.colorScheme.outlineVariant
-        val panelHeight = if (isOcrCondition) 190.dp else 152.dp
+        val panelHeight = if (isOcrCondition) 200.dp else 152.dp
         Column(Modifier.width(287.dp).height(panelHeight).padding(start = 8.dp, end = 4.dp, top = 12.dp, bottom = 4.dp)) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 Row(Modifier.fillMaxWidth().fillMaxHeight()) {
@@ -168,11 +184,14 @@ class TryImageConditionOverlayMenu(
                 )
             }
             if (isOcrCondition) {
-                OcrReadoutBar(
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    thickness = 1.dp,
+                    color = dividerColor,
+                )
+                OcrReadoutRow(
                     readoutText = formatOcrReadout(result),
-                    boxesVisible = showOcrBoxes,
-                    onToggleBoxes = viewModel::toggleShowOcrBoxes,
-                    controlColor = controlColor,
+                    iconColor = controlColor,
                     textColor = textColor,
                 )
             }
@@ -208,77 +227,48 @@ class TryImageConditionOverlayMenu(
                     else -> context.getString(R.string.overlay_ocr_none_detected)
                 }
             }
-            is ScreenCondition.Text -> {
-                if (rawText != null) context.getString(R.string.overlay_ocr_read_label, "\"$rawText\"")
-                else context.getString(R.string.overlay_ocr_none_detected)
-            }
+            is ScreenCondition.Text -> rawText ?: context.getString(R.string.overlay_ocr_none_detected)
             else -> ""
         }
     }
 
     @Composable
-    private fun OcrReadoutBar(
+    private fun OcrReadoutRow(
         readoutText: String,
-        boxesVisible: Boolean,
-        onToggleBoxes: () -> Unit,
-        controlColor: androidx.compose.ui.graphics.Color,
+        iconColor: androidx.compose.ui.graphics.Color,
         textColor: androidx.compose.ui.graphics.Color,
     ) {
-        val toggleDescription = context.getString(R.string.content_desc_overlay_ocr_boxes)
+        val iconRes = if (imageCondition is ScreenCondition.Number) {
+            UiR.drawable.ic_numbers
+        } else {
+            UiR.drawable.ic_text_condition
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .padding(horizontal = 4.dp, vertical = 2.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                .padding(start = 8.dp, end = 4.dp),
+                .height(36.dp)
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(18.dp),
+            )
             Text(
                 text = readoutText,
                 color = textColor,
                 maxLines = 1,
-                modifier = Modifier.weight(1f).basicMarquee(),
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.weight(1f).padding(start = 8.dp).basicMarquee(),
                 style = TextStyle(
                     fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = true),
                 ),
             )
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(
-                        if (boxesVisible) controlColor.copy(alpha = 0.24f)
-                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                    )
-                    .clickable(role = Role.Switch, onClick = onToggleBoxes)
-                    .semantics { contentDescription = toggleDescription }
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Icon(
-                    painter = painterResource(UiR.drawable.ic_detect_in_area),
-                    contentDescription = null,
-                    tint = if (boxesVisible) controlColor else textColor.copy(alpha = 0.78f),
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = context.getString(R.string.overlay_ocr_boxes_toggle),
-                    color = if (boxesVisible) controlColor else textColor.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
         }
     }
 

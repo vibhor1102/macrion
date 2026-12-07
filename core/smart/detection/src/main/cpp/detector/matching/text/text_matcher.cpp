@@ -110,8 +110,7 @@ TextMatchingResult* TextMatcher::matchText(
         float score = bestSubstringSimilarity(recognizerResult.text, conditionText, threshold / 100.f) * 100;
         LOGD("TextMatcher", "Score=%f; recognized=%s", score, recognizerResult.text.c_str());
 
-        if (score < currentMatchingResult.getResultConfidence()) continue;
-        if (score == 0.0f && !currentMatchingResult.getRecognizedText().empty()) continue;
+        if (score <= 0.0f || score < currentMatchingResult.getResultConfidence()) continue;
 
         currentMatchingResult.updateResults(
                 detectionArea,

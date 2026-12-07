@@ -34,6 +34,7 @@ internal fun DebugLiveEventConditionResult.Screen.toConditionUiState(): ScreenCo
         coordinates = detectionArea ?: Rect(),
         confidenceRate = confidenceRate,
         resultText = confidenceRate.formatDebugConfidenceRate(),
+        isOcrCondition = condition is ScreenCondition.Text || condition is ScreenCondition.Number,
         recognizedText = recognizedText,
         parsedNumber = detectedNumber,
         ocrCandidates = ocrCandidates.map { candidate ->
