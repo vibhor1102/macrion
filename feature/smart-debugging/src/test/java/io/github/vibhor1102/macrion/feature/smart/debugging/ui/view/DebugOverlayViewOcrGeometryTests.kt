@@ -117,4 +117,77 @@ class DebugOverlayViewOcrGeometryTests {
         assertEquals(searchArea, displayed.searchArea)
         assertEquals(1, displayed.ocrCandidates.size)
     }
+
+    @Test
+    fun aboveSearchAreaLabelsHugTopEdgeOfSearchAreaInsteadOfTopOfScreen() {
+        // Reproduces mid-screen searchArea where ABOVE has slightly more area than BELOW.
+        val searchArea = Rect(24, 1080, 900, 1440)
+        val region = DebugOverlayView.findOutsideLabelRegion(
+            canvasWidth = 1080f,
+            canvasHeight = 2400f,
+            searchArea = searchArea,
+            outerPad = 36f,
+            searchGap = 30f,
+            minWidth = 360f,
+            minHeight = 78f,
+        )!!
+        assertEquals(DebugOverlayView.LabelSide.ABOVE, region.side)
+
+        val pills = List(3) {
+            DebugOverlayView.LabelPillSize(width = 620f, height = 50f)
+        }
+        val gapY = 18f
+        val placements = DebugOverlayView.computeOutsideLabelPlacements(
+            region = region,
+            searchArea = searchArea,
+            pillSizes = pills,
+            itemGapX = 18f,
+            itemGapY = gapY,
+        )
+
+        assertEquals(3, placements.size)
+        val totalHeight = 3f * 50f + 2f * gapY
+        // Must sit right above searchArea.top - 30 (region.bottom = 1050), not near top edge (36).
+        assertEquals(region.bottom - totalHeight, placements.first().top, 0.01f)
+        assertEquals(region.bottom, placements.last().top + 50f, 0.01f)
+        assertTrue(placements.first().top > 800f)
+    }
+
+    @Test
+    fun horizontalLabelRowsAlignNearSearchAreaAndLeftSideHugsRightBoundary() {
+        val rightSearchArea = Rect(520, 1400, 980, 1700)
+        val belowRegion = DebugOverlayView.LabelRegion(
+            left = 36f,
+            top = 1730f,
+            right = 1044f,
+            bottom = 2364f,
+            side = DebugOverlayView.LabelSide.BELOW,
+        )
+        val belowPlacements = DebugOverlayView.computeOutsideLabelPlacements(
+            region = belowRegion,
+            searchArea = rightSearchArea,
+            pillSizes = listOf(DebugOverlayView.LabelPillSize(width = 240f, height = 44f)),
+            itemGapX = 16f,
+            itemGapY = 16f,
+        )
+        assertEquals(rightSearchArea.left.toFloat(), belowPlacements.single().left, 0.01f)
+        assertEquals(belowRegion.top, belowPlacements.single().top, 0.01f)
+
+        val leftRegion = DebugOverlayView.LabelRegion(
+            left = 36f,
+            top = 36f,
+            right = 490f,
+            bottom = 2364f,
+            side = DebugOverlayView.LabelSide.LEFT,
+        )
+        val leftPlacements = DebugOverlayView.computeOutsideLabelPlacements(
+            region = leftRegion,
+            searchArea = rightSearchArea,
+            pillSizes = listOf(DebugOverlayView.LabelPillSize(width = 200f, height = 40f)),
+            itemGapX = 16f,
+            itemGapY = 16f,
+        )
+        assertEquals(leftRegion.right - 200f, leftPlacements.single().left, 0.01f)
+        assertEquals(rightSearchArea.exactCenterY() - 20f, leftPlacements.single().top, 0.01f)
+    }
 }

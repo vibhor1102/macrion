@@ -141,6 +141,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
         drawOutsideCandidateLabels(
             region = outsideRegion,
+            searchArea = searchArea,
             candidates = labeledCandidates,
             textMeasurer = textMeasurer,
         )
@@ -148,6 +149,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
 
     private fun DrawScope.drawOutsideCandidateLabels(
         region: LabelRegion,
+        searchArea: Rect,
         candidates: List<IndexedValue<OcrCandidateUiState>>,
         textMeasurer: TextMeasurer,
     ) {
@@ -165,11 +167,7 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
             .roundToInt()
             .coerceAtLeast(1)
 
-        var cursorX = region.left
-        var cursorY = region.top
-        var rowHeight = 0f
-
-        for ((index, candidate) in candidates) {
+        val measuredPills = candidates.map { (index, candidate) ->
             val measured = textMeasurer.measure(
                 text = buildCandidateLabel(candidate),
                 style = CandidateLabelTextStyle,
@@ -179,33 +177,35 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
             val pillWidth = (measured.size.width + pillPadStart + pillPadEnd + dotRadius * 2f + dotGap)
                 .coerceAtMost(maxRegionWidth)
             val pillHeight = measured.size.height + pillPadY * 2f
+            MeasuredPill(index = index, measured = measured, width = pillWidth, height = pillHeight)
+        }
 
-            if (cursorX > region.left && cursorX + pillWidth > region.right) {
-                cursorX = region.left
-                cursorY += rowHeight + itemGapY
-                rowHeight = 0f
-            }
-            if (cursorY + pillHeight > region.bottom) break
+        val placements = computeOutsideLabelPlacements(
+            region = region,
+            searchArea = searchArea,
+            pillSizes = measuredPills.map { LabelPillSize(it.width, it.height) },
+            itemGapX = itemGapX,
+            itemGapY = itemGapY,
+        )
 
-            val dotColor = CandidatePalette[index % CandidatePalette.size].copy(alpha = 0.95f)
+        placements.forEachIndexed { placementIndex, placement ->
+            val pill = measuredPills[placementIndex]
+            val dotColor = CandidatePalette[pill.index % CandidatePalette.size].copy(alpha = 0.95f)
             drawRoundRect(
                 color = CandidateLabelBackground,
-                topLeft = Offset(cursorX, cursorY),
-                size = Size(pillWidth, pillHeight),
+                topLeft = Offset(placement.left, placement.top),
+                size = Size(pill.width, pill.height),
                 cornerRadius = CornerRadius(pillRadius, pillRadius),
             )
             drawCircle(
                 color = dotColor,
                 radius = dotRadius,
-                center = Offset(cursorX + pillPadStart + dotRadius, cursorY + pillHeight / 2f),
+                center = Offset(placement.left + pillPadStart + dotRadius, placement.top + pill.height / 2f),
             )
             drawText(
-                textLayoutResult = measured,
-                topLeft = Offset(cursorX + pillPadStart + dotRadius * 2f + dotGap, cursorY + pillPadY),
+                textLayoutResult = pill.measured,
+                topLeft = Offset(placement.left + pillPadStart + dotRadius * 2f + dotGap, placement.top + pillPadY),
             )
-
-            cursorX += pillWidth + itemGapX
-            rowHeight = maxOf(rowHeight, pillHeight)
         }
     }
 
@@ -242,15 +242,40 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
         return "\"${candidate.text}\" · $confPct%"
     }
 
+    private data class MeasuredPill(
+        val index: Int,
+        val measured: androidx.compose.ui.text.TextLayoutResult,
+        val width: Float,
+        val height: Float,
+    )
+
+    internal enum class LabelSide {
+        BELOW,
+        ABOVE,
+        RIGHT,
+        LEFT,
+    }
+
     internal data class LabelRegion(
         val left: Float,
         val top: Float,
         val right: Float,
         val bottom: Float,
+        val side: LabelSide,
     ) {
         val width: Float get() = right - left
         val height: Float get() = bottom - top
     }
+
+    internal data class LabelPillSize(
+        val width: Float,
+        val height: Float,
+    )
+
+    internal data class LabelPillPlacement(
+        val left: Float,
+        val top: Float,
+    )
 
     internal data class DisplayedResult(
         val positive: Boolean,
@@ -338,29 +363,110 @@ internal class DebugOverlayView(context: Context) : AbstractComposeView(context)
                 top = searchArea.bottom + searchGap,
                 right = canvasWidth - outerPad,
                 bottom = canvasHeight - outerPad,
+                side = LabelSide.BELOW,
             )
             val above = LabelRegion(
                 left = outerPad,
                 top = outerPad,
                 right = canvasWidth - outerPad,
                 bottom = searchArea.top - searchGap,
+                side = LabelSide.ABOVE,
             )
             val right = LabelRegion(
                 left = searchArea.right + searchGap,
                 top = outerPad,
                 right = canvasWidth - outerPad,
                 bottom = canvasHeight - outerPad,
+                side = LabelSide.RIGHT,
             )
             val left = LabelRegion(
                 left = outerPad,
                 top = outerPad,
                 right = searchArea.left - searchGap,
                 bottom = canvasHeight - outerPad,
+                side = LabelSide.LEFT,
             )
 
             return listOf(below, above, right, left)
                 .filter { it.width >= minWidth && it.height >= minHeight }
                 .maxByOrNull { it.width * it.height }
+        }
+
+        /**
+         * Position candidate label pills inside [region] so the stack hugs [searchArea]'s adjacent
+         * edge (e.g. bottom-aligned directly above [searchArea] for [LabelSide.ABOVE]) rather than
+         * floating at the top edge of the screen.
+         */
+        internal fun computeOutsideLabelPlacements(
+            region: LabelRegion,
+            searchArea: Rect?,
+            pillSizes: List<LabelPillSize>,
+            itemGapX: Float,
+            itemGapY: Float,
+        ): List<LabelPillPlacement> {
+            if (pillSizes.isEmpty() || region.width <= 0f || region.height <= 0f) return emptyList()
+
+            data class PackedPill(val xOffset: Float, val width: Float, val height: Float)
+            data class PackedRow(val pills: MutableList<PackedPill>, var totalWidth: Float, var height: Float)
+
+            val rows = mutableListOf<PackedRow>()
+            var currentRow = PackedRow(mutableListOf(), 0f, 0f)
+            var accumulatedHeight = 0f
+
+            for (pill in pillSizes) {
+                val cappedWidth = pill.width.coerceAtMost(region.width)
+                val needsWrap = currentRow.pills.isNotEmpty() &&
+                    currentRow.totalWidth + itemGapX + cappedWidth > region.width
+                if (needsWrap) {
+                    val nextTotalHeight = accumulatedHeight + currentRow.height + itemGapY + pill.height
+                    if (nextTotalHeight > region.height) break
+                    rows.add(currentRow)
+                    accumulatedHeight += currentRow.height + itemGapY
+                    currentRow = PackedRow(mutableListOf(), 0f, 0f)
+                } else if (currentRow.pills.isEmpty() && accumulatedHeight + pill.height > region.height) {
+                    break
+                }
+
+                val xOffset = if (currentRow.pills.isEmpty()) 0f else currentRow.totalWidth + itemGapX
+                currentRow.pills.add(PackedPill(xOffset, cappedWidth, pill.height))
+                currentRow.totalWidth = xOffset + cappedWidth
+                currentRow.height = maxOf(currentRow.height, pill.height)
+            }
+            if (currentRow.pills.isNotEmpty() && accumulatedHeight + currentRow.height <= region.height) {
+                rows.add(currentRow)
+            }
+            if (rows.isEmpty()) return emptyList()
+
+            val totalHeight = rows.sumOf { it.height.toDouble() }.toFloat() +
+                itemGapY * (rows.size - 1).coerceAtLeast(0)
+
+            var cursorY = when (region.side) {
+                LabelSide.BELOW -> region.top
+                LabelSide.ABOVE -> (region.bottom - totalHeight).coerceAtLeast(region.top)
+                LabelSide.LEFT, LabelSide.RIGHT -> {
+                    val anchorCenterY = searchArea?.exactCenterY() ?: ((region.top + region.bottom) / 2f)
+                    val maxTop = (region.bottom - totalHeight).coerceAtLeast(region.top)
+                    (anchorCenterY - totalHeight / 2f).coerceIn(region.top, maxTop)
+                }
+            }
+
+            val placements = ArrayList<LabelPillPlacement>(rows.sumOf { it.pills.size })
+            for (row in rows) {
+                val rowStartX = when (region.side) {
+                    LabelSide.LEFT -> (region.right - row.totalWidth).coerceAtLeast(region.left)
+                    LabelSide.RIGHT -> region.left
+                    LabelSide.ABOVE, LabelSide.BELOW -> {
+                        val anchorX = searchArea?.left?.toFloat() ?: region.left
+                        val maxLeft = (region.right - row.totalWidth).coerceAtLeast(region.left)
+                        anchorX.coerceIn(region.left, maxLeft)
+                    }
+                }
+                for (pill in row.pills) {
+                    placements.add(LabelPillPlacement(left = rowStartX + pill.xOffset, top = cursorY))
+                }
+                cursorY += row.height + itemGapY
+            }
+            return placements
         }
         const val OUTLINE_WIDTH_PX = 10f
         const val OCR_MATCH_OUTLINE_WIDTH_PX = 2.5f
