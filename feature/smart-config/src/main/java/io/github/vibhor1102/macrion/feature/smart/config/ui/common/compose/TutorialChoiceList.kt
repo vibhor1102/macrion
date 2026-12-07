@@ -1,4 +1,3 @@
-/* Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.common.compose
 
 import io.github.vibhor1102.macrion.core.ui.compose.OverlayDialogShape

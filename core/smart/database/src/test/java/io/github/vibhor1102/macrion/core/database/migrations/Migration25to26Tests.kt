@@ -1,4 +1,3 @@
-/* Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.core.database.migrations
 
 import android.content.ContentValues

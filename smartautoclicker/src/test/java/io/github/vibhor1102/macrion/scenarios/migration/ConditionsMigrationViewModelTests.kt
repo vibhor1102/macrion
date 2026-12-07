@@ -1,4 +1,3 @@
-/* Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.scenarios.migration
 
 import androidx.test.core.app.ApplicationProvider

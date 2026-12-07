@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Vibhor Goel — GPLv3 */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.feature.smart.config.ui.action.click
 
 import io.github.vibhor1102.macrion.core.domain.model.action.isPositionConfigured

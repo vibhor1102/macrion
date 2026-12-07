@@ -1,4 +1,3 @@
-/* Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.scenarios.list.copy
 
 import io.github.vibhor1102.macrion.core.domain.IRepository

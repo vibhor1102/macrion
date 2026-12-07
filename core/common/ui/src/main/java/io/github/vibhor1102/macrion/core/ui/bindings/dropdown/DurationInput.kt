@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Vibhor Goel; SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.core.ui.bindings.dropdown
 
 /** Keeps the user's text alongside its unit, including incomplete or out-of-range input. */

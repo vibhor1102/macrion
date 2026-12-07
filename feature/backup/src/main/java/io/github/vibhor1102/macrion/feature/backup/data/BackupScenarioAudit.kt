@@ -1,4 +1,3 @@
-/* Copyright (C) 2026 Vibhor Goel */
 package io.github.vibhor1102.macrion.feature.backup.data
 
 import kotlinx.serialization.ExperimentalSerializationApi

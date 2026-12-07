@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Vibhor Goel. SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef MACRION_OCR_NUMBER_PARSER_HPP
 #define MACRION_OCR_NUMBER_PARSER_HPP
 

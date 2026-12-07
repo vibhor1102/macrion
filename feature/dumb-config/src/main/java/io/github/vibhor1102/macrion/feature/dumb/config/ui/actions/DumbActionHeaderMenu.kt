@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Vibhor Goel — GPLv3 */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 package io.github.vibhor1102.macrion.feature.dumb.config.ui.actions
 
 import androidx.compose.runtime.Composable

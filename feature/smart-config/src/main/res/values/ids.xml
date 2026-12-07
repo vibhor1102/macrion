@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copyright (C) 2026 Vibhor Goel -->
 <resources>
     <item name="btn_confirm" type="id" />
     <item name="btn_cancel" type="id" />
