@@ -72,6 +72,31 @@ TextMatchingResult* TextMatcher::matchText(
     // Recognize the text in the regions detected
     auto recognizerResults = recognizeText(screenImage, detectionArea, recognitionModelId);
 
+    std::vector<TextCandidate> candidates;
+    candidates.reserve(recognizerResults.size());
+    std::string fallbackRecognizedText;
+    float fallbackRecognizedConfidence = -1.0f;
+    for (const auto& recognizerResult: recognizerResults) {
+        float candidateScore = recognizerResult.text.empty()
+                ? 0.0f
+                : bestSubstringSimilarity(recognizerResult.text, conditionText, threshold / 100.f) * 100;
+        candidates.push_back(TextCandidate{
+                cv::Rect(
+                        detectionArea.x + recognizerResult.boundingBox.x,
+                        detectionArea.y + recognizerResult.boundingBox.y,
+                        recognizerResult.boundingBox.width,
+                        recognizerResult.boundingBox.height),
+                recognizerResult.text,
+                recognizerResult.confidence,
+                candidateScore
+        });
+        if (!recognizerResult.text.empty() && recognizerResult.confidence > fallbackRecognizedConfidence) {
+            fallbackRecognizedConfidence = recognizerResult.confidence;
+            fallbackRecognizedText = recognizerResult.text;
+        }
+    }
+    currentMatchingResult.setCandidates(std::move(candidates));
+
     // DB detection can split a phrase at a wide word gap. Match original blocks
     // first, then nearby words on the same line; never join across different rows.
     if (std::any_of(conditionText.begin(), conditionText.end(), [](unsigned char c) { return std::isspace(c); })) {
@@ -86,12 +111,22 @@ TextMatchingResult* TextMatcher::matchText(
         LOGD("TextMatcher", "Score=%f; recognized=%s", score, recognizerResult.text.c_str());
 
         if (score < currentMatchingResult.getResultConfidence()) continue;
+        if (score == 0.0f && !currentMatchingResult.getRecognizedText().empty()) continue;
 
-        currentMatchingResult.updateResults(detectionArea, recognizerResult.boundingBox, score);
+        currentMatchingResult.updateResults(
+                detectionArea,
+                recognizerResult.boundingBox,
+                score,
+                std::numeric_limits<double>::lowest(),
+                recognizerResult.text);
         if ((int) score >= threshold) {
             currentMatchingResult.markResultAsDetected();
             break;
         }
+    }
+
+    if (currentMatchingResult.getRecognizedText().empty() && !fallbackRecognizedText.empty()) {
+        currentMatchingResult.setRecognizedText(fallbackRecognizedText);
     }
 
     return &currentMatchingResult;
@@ -120,9 +155,34 @@ TextMatchingResult* TextMatcher::matchNumber(
     // Recognize the text in the detectionArea
     auto recognizerResults = recognizeText(screenImage, detectionArea, defaultRecognitionModelId);
 
+    std::vector<TextCandidate> candidates;
+    candidates.reserve(recognizerResults.size());
+    std::string fallbackRecognizedText;
+    float fallbackRecognizedConfidence = -1.0f;
+
     // Parse results and find matching candidate, if any
     for (const auto& recognizerResult: recognizerResults) {
+        LOGD("TextMatcher", "Number candidate text=%s; conf=%f",
+             recognizerResult.text.c_str(), recognizerResult.confidence);
+
         const auto recognizedNumber = parseOcrNumber(recognizerResult.text, numberFormat);
+        float candidateScore = recognizedNumber ? recognizerResult.confidence * 100 : 0.0f;
+        candidates.push_back(TextCandidate{
+                cv::Rect(
+                        detectionArea.x + recognizerResult.boundingBox.x,
+                        detectionArea.y + recognizerResult.boundingBox.y,
+                        recognizerResult.boundingBox.width,
+                        recognizerResult.boundingBox.height),
+                recognizerResult.text,
+                recognizerResult.confidence,
+                candidateScore
+        });
+
+        if (!recognizerResult.text.empty() && recognizerResult.confidence > fallbackRecognizedConfidence) {
+            fallbackRecognizedConfidence = recognizerResult.confidence;
+            fallbackRecognizedText = recognizerResult.text;
+        }
+
         if (!recognizedNumber) continue;
         float score = recognizerResult.confidence * 100;
         LOGD("TextMatcher", "Score=%f; recognized=%f", score, *recognizedNumber);
@@ -134,12 +194,18 @@ TextMatchingResult* TextMatcher::matchNumber(
                 detectionArea,
                 recognizerResult.boundingBox,
                 score,
-                *recognizedNumber);
+                *recognizedNumber,
+                recognizerResult.text);
 
         if ((int) score >= threshold) {
             currentMatchingResult.markResultAsDetected();
         }
     }
+
+    if (currentMatchingResult.getRecognizedText().empty() && !fallbackRecognizedText.empty()) {
+        currentMatchingResult.setRecognizedText(fallbackRecognizedText);
+    }
+    currentMatchingResult.setCandidates(std::move(candidates));
 
     return &currentMatchingResult;
 }

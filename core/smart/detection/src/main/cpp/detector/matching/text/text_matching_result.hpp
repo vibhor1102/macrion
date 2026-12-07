@@ -19,27 +19,41 @@
 #define MACRION_TEXT_MATCHING_RESULT_HPP
 
 #include <opencv2/core/types.hpp>
+#include <string>
+#include <vector>
 #include "../../detection_result.hpp"
 
 namespace smartautoclicker {
+
+    struct TextCandidate {
+        cv::Rect boundingBox;
+        std::string text;
+        float recognitionConfidence = 0.0f;
+        float matchScore = 0.0f;
+    };
 
     class TextMatchingResult: public DetectionResult {
     private:
         static constexpr double invalidNumber = std::numeric_limits<double>::lowest();
 
-        bool detected;
-        int centerX;
-        int centerY;
+        bool detected = false;
+        int centerX = 0;
+        int centerY = 0;
         cv::Rect area;
-        float recognizerConfidence;
+        float recognizerConfidence = 0.0f;
         double recognizedNumber = invalidNumber;
+        std::string recognizedText;
+        std::vector<TextCandidate> candidates;
 
     public:
         void updateResults(
                 const cv::Rect& detectionArea,
                 const cv::Rect& boundingBox,
                 float confidence,
-                double numberRecognized = invalidNumber);
+                double numberRecognized = invalidNumber,
+                const std::string& textRecognized = "");
+        void setRecognizedText(const std::string& textRecognized);
+        void setCandidates(std::vector<TextCandidate>&& newCandidates);
         void markResultAsDetected();
         void reset();
 
@@ -51,6 +65,8 @@ namespace smartautoclicker {
         [[nodiscard]] int getResultAreaWidth() const override;
         [[nodiscard]] int getResultAreaHeight() const override;
         [[nodiscard]] double getRecognizedNumber() const;
+        [[nodiscard]] const std::string& getRecognizedText() const;
+        [[nodiscard]] const std::vector<TextCandidate>& getCandidates() const;
     };
 } // smartautoclicker
 

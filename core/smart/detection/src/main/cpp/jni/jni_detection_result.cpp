@@ -24,9 +24,12 @@ jdoubleArray toJniResult(JNIEnv *env, DetectionResult* result) {
     if (result == nullptr) return nullptr;
 
     jdouble detectedNumber = std::numeric_limits<double>::lowest();
+    jdouble confidence = result->getResultConfidence();
     auto* textResult = dynamic_cast<TextMatchingResult*>(result);
     if (textResult != nullptr) {
         detectedNumber = textResult->getRecognizedNumber();
+        // Text/Number matchers store scores in 0..100, while Image/Color report 0..1.
+        confidence /= 100.0;
     }
 
     jdoubleArray out = env->NewDoubleArray(7);
@@ -38,7 +41,7 @@ jdoubleArray toJniResult(JNIEnv *env, DetectionResult* result) {
             (double) result->getResultAreaCenterY(),
             (double) result->getResultAreaWidth(),
             (double) result->getResultAreaHeight(),
-            result->getResultConfidence(),
+            confidence,
             detectedNumber
     };
 

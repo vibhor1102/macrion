@@ -151,6 +151,12 @@
 
     <string name="overlay_title_results">Results</string>
     <string name="overlay_title_threshold">Threshold</string>
+    <string name="overlay_ocr_read_label">OCR: %1$s</string>
+    <string name="overlay_ocr_read_number_label">OCR: %1$s (\"%2$s\")</string>
+    <string name="overlay_ocr_raw_unparsed_label">OCR: \"%1$s\" (not a number)</string>
+    <string name="overlay_ocr_none_detected">OCR: No text</string>
+    <string name="overlay_ocr_boxes_toggle">Boxes</string>
+    <string name="content_desc_overlay_ocr_boxes">Toggle OCR candidate bounding boxes</string>
 
     <!-- Condition Preview -->
     <string name="content_desc_condition_preview">Preview condition</string>

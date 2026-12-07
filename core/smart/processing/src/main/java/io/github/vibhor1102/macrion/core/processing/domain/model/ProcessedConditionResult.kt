@@ -17,8 +17,17 @@
 package io.github.vibhor1102.macrion.core.processing.domain.model
 
 import android.graphics.Point
+import android.graphics.Rect
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
+
+/** One OCR candidate detected while evaluating a Text or Number condition. */
+data class ProcessedOcrCandidate(
+    val bounds: Rect,
+    val text: String,
+    val recognitionConfidence: Double,
+    val matchScore: Double,
+)
 
 /** Result of the processing of a condition, provided by the detection engine. */
 sealed class ProcessedConditionResult {
@@ -31,7 +40,7 @@ sealed class ProcessedConditionResult {
      *
      * @param haveBeenDetected true if the condition have been detected, false if not.
      * @param condition the condition that triggered this result.
-     * @param confidenceRate the confidence rate of the detection algorithm on this result. Between [0 - 100].
+     * @param confidenceRate the confidence rate of the detection algorithm on this result. Between [0 - 1].
      * @param position the position at which the condition have been detected. Null if not detected.
      */
     data class Screen(
@@ -41,6 +50,9 @@ sealed class ProcessedConditionResult {
         val confidenceRate: Double,
         val position: Point?,
         val size: Point?,
+        val recognizedText: String? = null,
+        val detectedNumber: Double? = null,
+        val ocrCandidates: List<ProcessedOcrCandidate> = emptyList(),
     ) : ProcessedConditionResult()
 
     /**

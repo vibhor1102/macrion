@@ -30,6 +30,7 @@ import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.model.ScreenshotCaptureResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
+import io.github.vibhor1102.macrion.core.detection.OcrCandidateBox
 import io.github.vibhor1102.macrion.core.domain.model.action.CaptureScreenshot
 import io.github.vibhor1102.macrion.core.domain.model.action.ChangeCounter.OperationType
 import io.github.vibhor1102.macrion.core.domain.model.action.Click
@@ -45,6 +46,7 @@ import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.github.vibhor1102.macrion.core.processing.utils.anyNotNull
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
+import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,7 @@ import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.`when`
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.whenever
@@ -129,6 +132,8 @@ class ProcessingTests {
         Dispatchers.setMain(StandardTestDispatcher())
 
         `when`(mockScalingManager.scaleUpDetectionResult(anyNotNull()))
+            .doAnswer { invocation -> invocation.getArgument(0) }
+        `when`(mockScalingManager.scaleUpDetectionArea(anyNotNull()))
             .doAnswer { invocation -> invocation.getArgument(0) }
     }
 
@@ -744,6 +749,40 @@ class ProcessingTests {
         scenarioProcessor.process(testsData.newMockedScreenBitmap())
 
         verify(mockImageDetector).detectText("Ready", "LATIN", area, 60)
+    }
+
+    @Test
+    fun `Text condition preserves recognized text and scaled OCR candidates`() = runTest {
+        val scenarioId = testsData.newScenarioId()
+        val eventId = testsData.newEventId()
+        val area = Rect(0, 0, 100, 100)
+        val condition = ScreenCondition.Text(
+            Identifier(databaseId = 1), eventId, "Text", 20, true, 0, "Ready", area, OCRAlphabet.LATIN,
+        )
+        val event = testsData.newTestImageEvent(
+            eventId, scenarioId, conditions = emptyList(), actions = emptyList(),
+        ).copy(conditions = listOf(condition))
+        val candidateBox = Rect(10, 20, 60, 45)
+        whenever(mockScalingManager.getScreenConditionScalingInfo(condition))
+            .thenReturn(ScreenConditionScalingInfo.Text(condition, area))
+        whenever(mockScalingManager.scaleUpDetectionArea(candidateBox)).thenReturn(Rect(20, 40, 120, 90))
+        whenever(mockImageDetector.detectText("Ready", "LATIN", area, 80)).thenReturn(
+            DetectionResult(
+                isDetected = false,
+                confidenceRate = 0.4,
+                recognizedText = "Start",
+                ocrCandidates = listOf(OcrCandidateBox(candidateBox, "Start", 0.92, 0.4)),
+            ),
+        )
+        scenarioProcessor = createScenarioProcessor(testsData.newTestScenario(scenarioId, screenEvents = listOf(event)))
+
+        scenarioProcessor.process(testsData.newMockedScreenBitmap())
+
+        val resultCaptor = argumentCaptor<io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult.Screen>()
+        verify(mockProcessingListener).onScreenConditionProcessingCompleted(resultCaptor.capture())
+        assertFalse(resultCaptor.lastValue.isFulfilled)
+        assertEquals("Start", resultCaptor.lastValue.recognizedText)
+        assertEquals(Rect(20, 40, 120, 90), resultCaptor.lastValue.ocrCandidates.single().bounds)
     }
 
     @Test

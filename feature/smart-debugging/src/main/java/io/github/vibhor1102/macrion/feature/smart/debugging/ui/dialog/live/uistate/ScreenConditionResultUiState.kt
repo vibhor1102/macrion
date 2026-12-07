@@ -18,9 +18,20 @@ package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.uist
 
 import android.graphics.Rect
 
+data class OcrCandidateUiState(
+    val bounds: Rect,
+    val text: String,
+    val recognitionConfidence: Double,
+    val matchScore: Double,
+)
+
 data class ScreenConditionResultUiState(
     val positive: Boolean,
     val coordinates: Rect,
     val confidenceRate: Double,
     val resultText: String? = null,
+    val recognizedText: String? = null,
+    val parsedNumber: Double? = null,
+    val ocrCandidates: List<OcrCandidateUiState> = emptyList(),
+    val searchArea: Rect? = null,
 )

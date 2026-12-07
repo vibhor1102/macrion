@@ -56,6 +56,9 @@ class ScalingManager @Inject constructor() {
     internal fun scaleUpDetectionResult(result: Point): Point =
         result.scaleUp()
 
+    internal fun scaleUpDetectionArea(result: Rect): Rect =
+        result.scale(scalingRatio.inverseScalingRatio())
+
 
     private fun refreshScaling(displaySize: Point, screenConditions: List<ScreenCondition>): Point {
         val biggestScreenSideSize = max(displaySize.x, displaySize.y)

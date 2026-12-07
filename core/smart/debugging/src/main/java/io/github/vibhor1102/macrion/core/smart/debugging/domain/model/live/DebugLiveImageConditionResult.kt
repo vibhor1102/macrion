@@ -21,6 +21,14 @@ import io.github.vibhor1102.macrion.core.domain.model.condition.Condition
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.domain.model.condition.TriggerCondition
 
+/** One OCR text block observed while evaluating a Text or Number condition. */
+data class DebugOcrCandidate(
+    val bounds: Rect,
+    val text: String,
+    val recognitionConfidence: Double,
+    val matchScore: Double,
+)
+
 /** Event Condition results during a live debugging session. */
 sealed interface DebugLiveEventConditionResult {
 
@@ -31,7 +39,7 @@ sealed interface DebugLiveEventConditionResult {
 
     /**
      * @param isDetected tells if the image of this condition have been detected or not.
-     * @param confidenceRate the confidence rate of the detection algorithm on this result. Between [0 - 100].
+     * @param confidenceRate the confidence rate of the detection algorithm on this result. Between [0 - 1].
      * @param detectionArea the area of the image that have been detected. Null if not detected.
      */
     data class Screen(
@@ -40,6 +48,9 @@ sealed interface DebugLiveEventConditionResult {
         val isDetected: Boolean,
         val confidenceRate: Double,
         val detectionArea: Rect?,
+        val recognizedText: String? = null,
+        val detectedNumber: Double? = null,
+        val ocrCandidates: List<DebugOcrCandidate> = emptyList(),
     ) : DebugLiveEventConditionResult
 
     data class Trigger(

@@ -35,6 +35,7 @@ import io.github.vibhor1102.macrion.core.processing.data.scaling.ScalingManager
 import io.github.vibhor1102.macrion.core.processing.data.scaling.ScreenConditionScalingInfo
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingListener
 import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedConditionResult
+import io.github.vibhor1102.macrion.core.processing.domain.model.ProcessedOcrCandidate
 import io.github.vibhor1102.macrion.core.processing.domain.DebugReportTimingListener
 
 import kotlinx.coroutines.yield
@@ -186,9 +187,9 @@ internal class ConditionsVerifier(
         )
 
         val number = detection.numberDetected
-        if (!detection.isDetected || number == null) return condition.toInvalidConditionResult()
+        if (!detection.isDetected || number == null) return detection.toUnmatchedOcrConditionResult(condition)
 
-        val operandValue = condition.counterValue.getComparisonValue() ?: return condition.toInvalidConditionResult()
+        val operandValue = condition.counterValue.getComparisonValue() ?: return detection.toUnmatchedOcrConditionResult(condition)
         return detection.toConditionResult(condition, condition.comparisonOperation.matches(number, operandValue))
     }
 
@@ -222,7 +223,33 @@ internal class ConditionsVerifier(
             confidenceRate = confidenceRate,
             position = scalingManager.scaleUpDetectionResult(position),
             size = scalingManager.scaleUpDetectionResult(size),
+            recognizedText = recognizedText,
+            detectedNumber = numberDetected,
+            ocrCandidates = toProcessedCandidates(),
         )
+
+    private fun DetectionResult.toUnmatchedOcrConditionResult(condition: ScreenCondition): ProcessedConditionResult.Screen =
+        ProcessedConditionResult.Screen(
+            isFulfilled = false,
+            haveBeenDetected = false,
+            condition = condition,
+            confidenceRate = confidenceRate,
+            position = null,
+            size = null,
+            recognizedText = recognizedText,
+            detectedNumber = numberDetected,
+            ocrCandidates = toProcessedCandidates(),
+        )
+
+    private fun DetectionResult.toProcessedCandidates(): List<ProcessedOcrCandidate> =
+        ocrCandidates.map { candidate ->
+            ProcessedOcrCandidate(
+                bounds = scalingManager.scaleUpDetectionArea(candidate.bounds),
+                text = candidate.text,
+                recognitionConfidence = candidate.recognitionConfidence,
+                matchScore = candidate.matchScore,
+            )
+        }
 
     private fun ScreenCondition.toInvalidConditionResult(): ProcessedConditionResult.Screen =
         ProcessedConditionResult.Screen(

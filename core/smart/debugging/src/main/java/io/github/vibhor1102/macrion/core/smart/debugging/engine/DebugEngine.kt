@@ -34,6 +34,7 @@ import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugConfiguration
 import io.github.vibhor1102.macrion.core.smart.debugging.data.DebugReportLocalDataSource
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventOccurrence
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugOcrCandidate
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.report.DebugReportOverview
@@ -411,6 +412,16 @@ internal class DebugEngine @Inject constructor(
                     isDetected = result.haveBeenDetected,
                     confidenceRate = result.confidenceRate,
                     detectionArea = result.getDetectionArea(),
+                    recognizedText = result.recognizedText,
+                    detectedNumber = result.detectedNumber,
+                    ocrCandidates = result.ocrCandidates.map { candidate ->
+                        DebugOcrCandidate(
+                            bounds = candidate.bounds,
+                            text = candidate.text,
+                            recognitionConfidence = candidate.recognitionConfidence,
+                            matchScore = candidate.matchScore,
+                        )
+                    },
                 )
             },
         )

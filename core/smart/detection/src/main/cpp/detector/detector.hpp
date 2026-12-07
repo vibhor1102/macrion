@@ -68,6 +68,8 @@ namespace smartautoclicker {
                 int threshold);
 
         TextMatchingResult* detectNumber(const cv::Rect& roi, int threshold, NumberFormat numberFormat);
+
+        [[nodiscard]] const TextMatchingResult* getLastTextMatchingResult() const;
     };
 }
 

@@ -17,9 +17,11 @@
 package io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.uistate.mapping
 
 import android.graphics.Rect
+import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventOccurrence
 import io.github.vibhor1102.macrion.core.smart.debugging.utils.formatDebugConfidenceRate
+import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.uistate.OcrCandidateUiState
 import io.github.vibhor1102.macrion.feature.smart.debugging.ui.dialog.live.uistate.ScreenConditionResultUiState
 
 
@@ -32,4 +34,19 @@ internal fun DebugLiveEventConditionResult.Screen.toConditionUiState(): ScreenCo
         coordinates = detectionArea ?: Rect(),
         confidenceRate = confidenceRate,
         resultText = confidenceRate.formatDebugConfidenceRate(),
+        recognizedText = recognizedText,
+        parsedNumber = detectedNumber,
+        ocrCandidates = ocrCandidates.map { candidate ->
+            OcrCandidateUiState(
+                bounds = candidate.bounds,
+                text = candidate.text,
+                recognitionConfidence = candidate.recognitionConfidence,
+                matchScore = candidate.matchScore,
+            )
+        },
+        searchArea = when (val cond = condition) {
+            is ScreenCondition.Text -> cond.detectionArea
+            is ScreenCondition.Number -> cond.detectionArea
+            else -> null
+        },
     )

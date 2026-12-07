@@ -264,6 +264,75 @@ extern "C" {
         return nullptr;
     }
 
+    JNIEXPORT jstring JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrRecognizedTextNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return nullptr;
+
+        const auto* lastResult = detector->getLastTextMatchingResult();
+        if (!lastResult || lastResult->getRecognizedText().empty()) return nullptr;
+
+        return env->NewStringUTF(lastResult->getRecognizedText().c_str());
+    }
+
+    JNIEXPORT jobjectArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateTextsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return nullptr;
+
+        const auto* lastResult = detector->getLastTextMatchingResult();
+        if (!lastResult || lastResult->getCandidates().empty()) return nullptr;
+
+        const auto& candidates = lastResult->getCandidates();
+        jclass stringClass = env->FindClass("java/lang/String");
+        if (!stringClass) return nullptr;
+
+        jobjectArray out = env->NewObjectArray(static_cast<jsize>(candidates.size()), stringClass, nullptr);
+        if (!out) return nullptr;
+
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            jstring text = env->NewStringUTF(candidates[i].text.c_str());
+            if (!text) return nullptr;
+            env->SetObjectArrayElement(out, static_cast<jsize>(i), text);
+            env->DeleteLocalRef(text);
+        }
+        return out;
+    }
+
+    JNIEXPORT jdoubleArray JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_getLastOcrCandidateMetricsNative(
+            JNIEnv *env,
+            jobject self
+    ) {
+        auto detector = getDetectorFromJavaRef(env, self);
+        if (!detector) return nullptr;
+
+        const auto* lastResult = detector->getLastTextMatchingResult();
+        if (!lastResult || lastResult->getCandidates().empty()) return nullptr;
+
+        const auto& candidates = lastResult->getCandidates();
+        const jsize stride = 6;
+        jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(candidates.size()) * stride);
+        if (!out) return nullptr;
+
+        std::vector<jdouble> buffer;
+        buffer.reserve(candidates.size() * stride);
+        for (const auto& candidate : candidates) {
+            buffer.push_back(static_cast<jdouble>(candidate.boundingBox.x));
+            buffer.push_back(static_cast<jdouble>(candidate.boundingBox.y));
+            buffer.push_back(static_cast<jdouble>(candidate.boundingBox.width));
+            buffer.push_back(static_cast<jdouble>(candidate.boundingBox.height));
+            buffer.push_back(static_cast<jdouble>(candidate.recognitionConfidence));
+            buffer.push_back(static_cast<jdouble>(candidate.matchScore / 100.0));
+        }
+
+        env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(buffer.size()), buffer.data());
+        return out;
+    }
+
     JNIEXPORT void JNICALL Java_io_github_vibhor1102_macrion_core_detection_NativeDetector_releaseScreenImage(
             JNIEnv *env,
             jobject self,

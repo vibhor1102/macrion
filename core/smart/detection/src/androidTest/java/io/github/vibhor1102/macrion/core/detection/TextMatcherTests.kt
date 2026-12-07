@@ -58,7 +58,7 @@ class TextMatcherTests {
                 detector.setScreenBitmap(bitmap, "ocr-crop-$size")
                 try {
                     val match = detector.detectText("START ROUND", TEST_OCR_LATIN_ID, searchArea, 90)
-                    assertTrue("Expected a match at ${size}px, got ${match.confidenceRate}%", match.isDetected)
+                    assertTrue("Expected a match at ${size}px, got ${match.confidenceRate * 100}%", match.isDetected)
                     assertTrue(searchArea.contains(match.position.x, match.position.y))
                     assertFalse(detector.detectText("ROUND OVER", TEST_OCR_LATIN_ID, searchArea, 90).isDetected)
                 } finally {

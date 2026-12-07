@@ -27,6 +27,7 @@ import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
 import io.github.vibhor1102.macrion.core.processing.domain.SmartProcessingRepository
 import io.github.vibhor1102.macrion.core.processing.domain.model.DetectionState
 import io.github.vibhor1102.macrion.core.settings.domain.SettingsRepository
+import io.github.vibhor1102.macrion.core.smart.debugging.domain.DebuggingRepository
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.model.live.DebugLiveEventConditionResult
 import io.github.vibhor1102.macrion.core.smart.debugging.domain.usecase.GetDebugLiveDetectionResultUseCase
 import io.github.vibhor1102.macrion.core.smart.debugging.utils.formatDebugConfidenceRate
@@ -55,6 +56,7 @@ class TryImageConditionViewModel @Inject constructor(
     detectionResultUseCase: GetDebugLiveDetectionResultUseCase,
     private val smartProcessingRepository: SmartProcessingRepository,
     settingsRepository: SettingsRepository,
+    debuggingRepository: DebuggingRepository,
 ) : ViewModel() {
 
     val maxThreshold: StateFlow<Float> = settingsRepository.maxToleratedDifferenceFlow
@@ -72,6 +74,9 @@ class TryImageConditionViewModel @Inject constructor(
     private var minThreshold = 0
     private val userThreshold: MutableStateFlow<Int> = MutableStateFlow(0)
     private val useUserThreshold: MutableStateFlow<Boolean> = MutableStateFlow(true)
+    private val isTextCondition: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    private val _showOcrBoxes: MutableStateFlow<Boolean> = MutableStateFlow(debuggingRepository.isDebugViewEnabled())
+    val showOcrBoxes: StateFlow<Boolean> = _showOcrBoxes
 
     private val detectionResult: Flow<ScreenConditionResultUiState?> = detectionResultUseCase(filterNotFulfilled = false)
         .combine(isPlaying) { results, playing -> if (playing) results else null }
@@ -80,11 +85,18 @@ class TryImageConditionViewModel @Inject constructor(
         }
 
     val displayResults: Flow<ScreenConditionResultUiState?> =
-        combine(userThreshold, useUserThreshold, detectionResult) { userThreshold, useUserThreshold, result ->
+        combine(userThreshold, useUserThreshold, isTextCondition, detectionResult) { userThreshold, useUserThreshold, isText, result ->
             result?.copy(
-                positive =
-                    if (useUserThreshold) (1.0 - (userThreshold / 100.0)) < result.confidenceRate
-                    else result.positive
+                positive = if (useUserThreshold) {
+                    val minConfidence = 1.0 - (userThreshold / 100.0)
+                    if (isText) {
+                        result.confidenceRate > 0.0 && result.confidenceRate >= minConfidence - 1e-6
+                    } else {
+                        minConfidence < result.confidenceRate
+                    }
+                } else {
+                    result.positive
+                }
             )
         }
 
@@ -96,8 +108,13 @@ class TryImageConditionViewModel @Inject constructor(
         userThreshold.value = newThreshold.coerceAtLeast(minThreshold)
     }
 
+    fun toggleShowOcrBoxes() {
+        _showOcrBoxes.value = !_showOcrBoxes.value
+    }
+
     fun initializePreview(condition: ScreenCondition) {
         useUserThreshold.value = condition !is ScreenCondition.Number
+        isTextCondition.value = condition is ScreenCondition.Text
         minThreshold = if (condition is ScreenCondition.Image) ScreenCondition.Image.MIN_TOLERANCE else 0
         lastReportedThreshold = condition.threshold.coerceAtLeast(minThreshold)
         userThreshold.value = lastReportedThreshold

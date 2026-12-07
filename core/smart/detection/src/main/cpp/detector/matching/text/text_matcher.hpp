@@ -100,6 +100,7 @@ namespace smartautoclicker {
     public:
         /** Resets the matcher state for a new search. */
         void clearResults();
+        [[nodiscard]] const TextMatchingResult* getMatchingResult() const { return &currentMatchingResult; }
 
         /**
          * Initializes the underlying detector and recognizer.

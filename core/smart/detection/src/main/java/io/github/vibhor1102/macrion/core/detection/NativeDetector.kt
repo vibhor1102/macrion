@@ -146,7 +146,7 @@ class NativeDetector private constructor() : ImageDetector {
                 width = detectionArea.width(),
                 height = detectionArea.height(),
                 threshold
-            ).toDetectionResult()
+            ).toOcrDetectionResult()
         } catch (ex: Exception) {
             ex.throwWithContext(crashContext(DetectionCrashContext.Operation.TEXT, detectionArea, threshold).copy(
                 textLength = conditionText.length, modelId = recognitionModelId,
@@ -165,10 +165,34 @@ class NativeDetector private constructor() : ImageDetector {
                 height = detectionArea.height(),
                 threshold = threshold,
                 numberFormat = numberFormatType.ordinal,
-            ).toDetectionResult()
+            ).toOcrDetectionResult()
         } catch (ex: Exception) {
             ex.throwWithContext(crashContext(DetectionCrashContext.Operation.NUMBER, detectionArea, threshold).copy(numberFormat = numberFormatType.ordinal))
         }
+    }
+
+    private fun DoubleArray?.toOcrDetectionResult(): DetectionResult {
+        val recognizedText = getLastOcrRecognizedTextNative()
+        val texts = getLastOcrCandidateTextsNative()
+        val metrics = getLastOcrCandidateMetricsNative()
+        val candidates = if (texts != null && metrics != null && metrics.size >= texts.size * 6) {
+            List(texts.size) { index ->
+                val base = index * 6
+                val x = metrics[base].toInt()
+                val y = metrics[base + 1].toInt()
+                val w = metrics[base + 2].toInt().coerceAtLeast(0)
+                val h = metrics[base + 3].toInt().coerceAtLeast(0)
+                OcrCandidateBox(
+                    bounds = Rect(x, y, x + w, y + h),
+                    text = texts[index],
+                    recognitionConfidence = metrics[base + 4],
+                    matchScore = metrics[base + 5],
+                )
+            }
+        } else {
+            emptyList()
+        }
+        return toDetectionResult(recognizedText = recognizedText, ocrCandidates = candidates)
     }
 
     private fun crashContext(operation: DetectionCrashContext.Operation, area: Rect, threshold: Int) =
@@ -290,6 +314,12 @@ class NativeDetector private constructor() : ImageDetector {
         threshold: Int,
         numberFormat: Int,
     ): DoubleArray?
+
+    private external fun getLastOcrRecognizedTextNative(): String?
+
+    private external fun getLastOcrCandidateTextsNative(): Array<String>?
+
+    private external fun getLastOcrCandidateMetricsNative(): DoubleArray?
 
     /** Native method for releasing the screen image resources set with [setScreenImage]. */
     private external fun releaseScreenImage(screenBitmap: Bitmap)

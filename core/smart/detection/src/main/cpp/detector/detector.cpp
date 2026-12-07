@@ -101,3 +101,7 @@ TextMatchingResult* Detector::detectText(const char* textCondition, const char* 
 TextMatchingResult* Detector::detectNumber(const cv::Rect& roi, int threshold, NumberFormat numberFormat) {
     return textMatcher->matchNumber(*screenImage, roi, threshold, numberFormat);
 }
+
+const TextMatchingResult* Detector::getLastTextMatchingResult() const {
+    return textMatcher ? textMatcher->getMatchingResult() : nullptr;
+}

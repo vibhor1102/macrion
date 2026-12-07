@@ -26,7 +26,8 @@ void TextMatchingResult::updateResults(
         const cv::Rect& detectionArea,
         const cv::Rect& boundingBox,
         float confidence,
-        double numberRecognized
+        double numberRecognized,
+        const std::string& textRecognized
 ) {
     area.x = detectionArea.x + boundingBox.x;
     area.y = detectionArea.y + boundingBox.y;
@@ -36,6 +37,15 @@ void TextMatchingResult::updateResults(
     centerY = area.y + ((int) (area.height / 2));
     recognizerConfidence = confidence;
     recognizedNumber = numberRecognized;
+    recognizedText = textRecognized;
+}
+
+void TextMatchingResult::setRecognizedText(const std::string& textRecognized) {
+    recognizedText = textRecognized;
+}
+
+void TextMatchingResult::setCandidates(std::vector<TextCandidate>&& newCandidates) {
+    candidates = std::move(newCandidates);
 }
 
 void TextMatchingResult::markResultAsDetected() {
@@ -52,6 +62,8 @@ void TextMatchingResult::reset() {
     area.height = 0;
     recognizerConfidence = 0.0;
     recognizedNumber = invalidNumber;
+    recognizedText.clear();
+    candidates.clear();
 }
 
 bool TextMatchingResult::isDetected() const {
@@ -84,5 +96,13 @@ int TextMatchingResult::getResultAreaHeight() const {
 
 double TextMatchingResult::getRecognizedNumber() const {
     return recognizedNumber;
+}
+
+const std::string& TextMatchingResult::getRecognizedText() const {
+    return recognizedText;
+}
+
+const std::vector<TextCandidate>& TextMatchingResult::getCandidates() const {
+    return candidates;
 }
 
