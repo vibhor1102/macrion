@@ -180,6 +180,19 @@ class DetectionFixtureRegressionTests {
 
             val absent = detector.detectText("Missing Button Label", latinModelId, tightSerifRoi, 60)
             assertFalse("Unrelated text should not match", absent.isDetected)
+
+            // Reproduces the 6-line full-panel ROI that previously merged Serif Regular + Serif Bold into "ssater".
+            val sixLinePanelRoi = Rect(28, 865, 890, 1245)
+            val sixLineSerifResult = assertTextMatch(sixLinePanelRoi, "Serif Regular: Chapter IV - Victory", 90)
+            assertTrue(
+                "Expected >= 6 separated line candidates in $sixLinePanelRoi, got: ${sixLineSerifResult.ocrCandidates}",
+                sixLineSerifResult.ocrCandidates.size >= 6,
+            )
+            assertTextMatch(sixLinePanelRoi, "Serif Bold: Defeat the Boss", 90)
+            assertTextMatch(sixLinePanelRoi, "Monospace: HP 1024 / MP 085", 85)
+            assertTextMatch(sixLinePanelRoi, "Bold Italic: Bonus Stage x3", 90)
+            assertTextMatch(sixLinePanelRoi, "Code Bold Italic: score_v2 = 98.5", 90)
+            assertTextMatch(sixLinePanelRoi, "Script Style: Continue? Yes /No", 80)
         }
 
         withFixtureBitmap("03_contrast_colors_backgrounds.png") { _ ->
@@ -333,6 +346,83 @@ class DetectionFixtureRegressionTests {
         assertTrue("Image latency ${imageMs}ms exceeded 1500ms budget", imageMs <= 1500L)
         assertTrue("Text latency ${textMs}ms exceeded 5000ms budget", textMs <= 5000L)
         assertTrue("Number latency ${numberMs}ms exceeded 5000ms budget", numberMs <= 5000L)
+    }
+
+    @Test
+    fun textAndConditionMatchingCoverMediumContrastParagraphsAndVaryingLineHeights() {
+        withFixtureBitmap("06_paragraphs_medium_contrast.png") { screen06 ->
+            // Panel 1: Tightly spaced 5-line serif/sans RPG paragraph on textured slate-teal card.
+            val panel1ParagraphRoi = Rect(48, 200, 700, 455)
+            val p1First = assertTextMatch(panel1ParagraphRoi, "Serif Quest: Chapter IV Begins", 85)
+            assertTrue(
+                "Expected >= 5 separated lines in Panel 1, got: ${p1First.ocrCandidates}",
+                p1First.ocrCandidates.size >= 5,
+            )
+            assertTextMatch(panel1ParagraphRoi, "Defeat the Shadow Warden at Dusk", 85)
+            assertTextMatch(panel1ParagraphRoi, "Collect 125 Silver Shards in Ruins", 85)
+            assertTextMatch(panel1ParagraphRoi, "Save your Progress before Boss", 85)
+            assertTextMatch(panel1ParagraphRoi, "Reward: 500 Gold + Mystic Key", 85)
+
+            // Panel 2: Mixed line heights (56px title -> 28px subline -> 24px body -> 40px XP -> 22px footer) in one ROI.
+            val panel2MixedRoi = Rect(48, 610, 620, 940)
+            val p2Header = assertTextMatch(panel2MixedRoi, "SEASON IV: TRIALS", 85)
+            assertTrue(
+                "Expected >= 6 separated lines in mixed-height Panel 2, got: ${p2Header.ocrCandidates}",
+                p2Header.ocrCandidates.size >= 6,
+            )
+            assertTextMatch(panel2MixedRoi, "Subtitle: Arena Qualifier Round 2", 85)
+            assertTextMatch(panel2MixedRoi, "Entry requires Stage 3 Clear and", 85)
+            assertTextMatch(panel2MixedRoi, "Active Guild Buffs stay Enabled.", 85)
+            assertTextMatch(panel2MixedRoi, "WIN BONUS: +750 XP", 85)
+            assertTextMatch(panel2MixedRoi, "Note: Bonus resets daily at 04:00 UTC", 80)
+
+            // Panel 3: Dark slate ink on muted sage-grey card.
+            val panel3SageRoi = Rect(48, 1155, 650, 1400)
+            val p3First = assertTextMatch(panel3SageRoi, "SYSTEM ALERT: Low Energy Warning", 85)
+            assertTrue(
+                "Expected >= 5 separated lines in Panel 3, got: ${p3First.ocrCandidates}",
+                p3First.ocrCandidates.size >= 5,
+            )
+            assertTextMatch(panel3SageRoi, "Shield Generator Output at 42%", 85)
+            assertTextMatch(panel3SageRoi, "Transfer Reserve Cells to Core?", 85)
+            assertTextMatch(panel3SageRoi, "Confirm Action within 15 Seconds", 85)
+            assertTextMatch(panel3SageRoi, "Press Cancel to Abort Sequence", 85)
+
+            // Panel 4: Medium-contrast numbers, buttons, and color swatches.
+            val hpResult = detector.detectNumber(Rect(105, 1645, 225, 1695), 80, NumberFormatType.AUTO)
+            assertTrue("Expected HP 1840 number match, got $hpResult", hpResult.isDetected && hpResult.numberDetected == 1840.0)
+            val critResult = detector.detectNumber(Rect(475, 1700, 585, 1740), 80, NumberFormatType.DOT_DECIMAL)
+            assertTrue("Expected CRIT 24.5 number match, got $critResult", critResult.isDetected && critResult.numberDetected != null && abs(critResult.numberDetected!! - 24.5) < 0.01)
+
+            val deployRect = Rect(64, 1835, 480, 1945)
+            val retreatRect = Rect(540, 1835, 980, 1945)
+            val deployCrop = cropBitmap(screen06, deployRect)
+            try {
+                assertTrue(
+                    detector.detectImage(
+                        conditionBitmap = deployCrop,
+                        conditionWidth = deployRect.width(),
+                        conditionHeight = deployRect.height(),
+                        detectionArea = Rect(40, 1820, 1040, 1970),
+                        threshold = 12,
+                    ).isDetected,
+                )
+                assertFalse(
+                    detector.detectImage(
+                        conditionBitmap = deployCrop,
+                        conditionWidth = deployRect.width(),
+                        conditionHeight = deployRect.height(),
+                        detectionArea = retreatRect,
+                        threshold = 12,
+                    ).isDetected,
+                )
+            } finally {
+                deployCrop.recycle()
+            }
+
+            assertTrue(detector.detectColor(Color.rgb(98, 118, 84), Rect(80, 1850, 120, 1920), 5).isDetected)
+            assertFalse(detector.detectColor(Color.rgb(98, 118, 84), Rect(560, 1850, 620, 1920), 5).isDetected)
+        }
     }
 
     private fun assertTextMatch(roi: Rect, expectedText: String, threshold: Int): DetectionResult {

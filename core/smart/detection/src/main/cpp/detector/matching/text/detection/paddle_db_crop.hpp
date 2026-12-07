@@ -92,6 +92,31 @@ std::vector<Box> paddleDbSeparateNeighborCrops(const std::vector<Box>& raw,
             rightCrop.x = static_cast<int>(start);
             rightCrop.width = static_cast<int>(rightRight - start);
         }
+        for (size_t second = first + 1; second < raw.size(); ++second) {
+            const size_t topIndex = raw[first].y <= raw[second].y ? first : second;
+            const size_t bottomIndex = topIndex == first ? second : first;
+            const auto& top = raw[topIndex];
+            const auto& bottom = raw[bottomIndex];
+            if (top.width <= 0 || top.height <= 0 || bottom.width <= 0 || bottom.height <= 0) continue;
+            const int64_t rawBottom = static_cast<int64_t>(top.y) + top.height;
+            const int64_t gapY = static_cast<int64_t>(bottom.y) - rawBottom;
+            if (gapY < 0 || gapY > std::max(expanded[topIndex].height, expanded[bottomIndex].height)) continue;
+            const int64_t overlapX = std::min(static_cast<int64_t>(top.x) + top.width,
+                                              static_cast<int64_t>(bottom.x) + bottom.width) -
+                                     std::max(top.x, bottom.x);
+            if (overlapX <= 0) continue;
+            const int64_t boundaryY = rawBottom + gapY / 2;
+            auto& topCrop = crops[topIndex];
+            auto& bottomCrop = crops[bottomIndex];
+            if (topCrop.height <= 0 || bottomCrop.height <= 0) continue;
+            const int64_t topBottom = static_cast<int64_t>(topCrop.y) + topCrop.height;
+            const int64_t botBottom = static_cast<int64_t>(bottomCrop.y) + bottomCrop.height;
+            const int64_t endY = std::clamp<int64_t>(boundaryY, topCrop.y, topBottom);
+            const int64_t startY = std::clamp<int64_t>(boundaryY, bottomCrop.y, botBottom);
+            topCrop.height = static_cast<int>(endY - topCrop.y);
+            bottomCrop.y = static_cast<int>(startY);
+            bottomCrop.height = static_cast<int>(botBottom - startY);
+        }
     }
     return crops;
 }

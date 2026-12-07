@@ -20,6 +20,7 @@
 
 #include "text_detector.hpp"
 #include "paddle_db_crop.hpp"
+#include "paddle_db_lines.hpp"
 #include "paddle_db_padding.hpp"
 #include "../text_matcher_debugger.hpp"
 #include "../../../../logs/log.h"
@@ -154,12 +155,10 @@ cv::Mat TextDetector::processDetectionOutput(const cv::Mat& scoreMap, cv::Mat& r
     rawBinary.convertTo(rawBinary, CV_8UC1);
 
     cv::Mat binary;
-    // Morphology Close - joins disconnected parts of the same word/character
+    // Morphology Close - joins horizontally close fragments without bridging adjacent text lines.
     cv::morphologyEx(rawBinary, binary, cv::MORPH_CLOSE, kernelClose);
 
-    // Dilation - Smear horizontally to merge words into full sentences/lines
-    // We use a wider kernel horizontally (40) than vertically (3) to avoid merging separate lines.
-    cv::dilate(binary, binary, kernelVertical);
+    // Dilation - Smear horizontally to merge words into single lines while avoiding vertical line merging.
     cv::dilate(binary, binary, kernelDilate);
 
     return binary;
@@ -259,25 +258,29 @@ std::vector<cv::Rect> TextDetector::getBoundingBoxes(
         cv::findNonZero(maskedRaw, rawPoints);
 
         cv::Rect boundingBox = contourBounds;
-        cv::RotatedRect detectedBox;
         if (!rawPoints.empty()) {
             for (auto& pt : rawPoints) {
                 pt.x += contourBounds.x;
                 pt.y += contourBounds.y;
             }
-            boundingBox = cv::boundingRect(rawPoints) & contentBounds;
-            detectedBox = cv::minAreaRect(rawPoints);
+            for (const auto& linePoints : paddleDbSplitStackedLinePoints(rawPoints)) {
+                cv::Rect lineBox = cv::boundingRect(linePoints) & contentBounds;
+                if (lineBox.empty()) continue;
+                cv::RotatedRect lineDetected = cv::minAreaRect(linePoints);
+                rawBoxes.push_back(lineBox);
+                // DB detects the interior of a text region. Fixed margins can clip large
+                // glyphs (notably T crossbars). Use Paddle's size-dependent unclip distance
+                // from the un-dilated kernel's minimum-area rectangle, then clamp to content.
+                expandedBoxes.push_back(paddleDbExpandedCrop(lineBox, resizedSize.width, resizedSize.height,
+                                                             lineDetected.size.width, lineDetected.size.height));
+            }
         } else {
-            detectedBox = cv::minAreaRect(contour);
+            cv::RotatedRect detectedBox = cv::minAreaRect(contour);
+            if (boundingBox.empty()) continue;
+            rawBoxes.push_back(boundingBox);
+            expandedBoxes.push_back(paddleDbExpandedCrop(boundingBox, resizedSize.width, resizedSize.height,
+                                                         detectedBox.size.width, detectedBox.size.height));
         }
-        if (boundingBox.empty()) continue;
-        rawBoxes.push_back(boundingBox);
-
-        // DB detects the interior of a text region. Fixed margins can clip large
-        // glyphs (notably T crossbars). Use Paddle's size-dependent unclip distance
-        // from the un-dilated kernel's minimum-area rectangle, then clamp to content.
-        expandedBoxes.push_back(paddleDbExpandedCrop(boundingBox, resizedSize.width, resizedSize.height,
-                                                     detectedBox.size.width, detectedBox.size.height));
     }
 
     // Preserve recovered glyph height while removing horizontal spill into the
