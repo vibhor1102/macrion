@@ -46,6 +46,14 @@ jobs:
       env:
         JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true
 
+    - name: Test native OCR number parsing
+      run: |
+        c++ -std=c++17 -Wall -Wextra -Werror \
+          -I core/smart/detection/src/main/cpp/detector/matching/text \
+          core/smart/detection/src/test/cpp/ocr_number_parser_tests.cpp \
+          -o "$RUNNER_TEMP/ocr_number_parser_tests"
+        "$RUNNER_TEMP/ocr_number_parser_tests"
+
     - name: Generate unit-test job summary
       if: ${{ !cancelled() }}
       shell: bash

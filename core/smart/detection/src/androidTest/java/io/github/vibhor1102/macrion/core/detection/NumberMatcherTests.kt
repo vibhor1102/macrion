@@ -127,24 +127,6 @@ class NumberMatcherTests {
     }
 
     @Test
-    fun autoPreservesLegacyCommaGrouping() {
-        for ((label, expected) in listOf("-,123" to -123.0, "1234,567" to 1234567.0)) {
-            withRecognizedNumberFixture(label) { area ->
-                assertNumberDetected(NumberTestCase(area, expected, NumberFormatType.AUTO))
-            }
-        }
-    }
-
-    @Test
-    fun autoUsesExplicitSpaceGroupingAndRecognizesRepeatedDots() {
-        for ((label, expected) in listOf("1 234,567" to 1234.567, "1.234.567" to 1234567.0)) {
-            withRecognizedNumberFixture(label) { area ->
-                assertNumberDetected(NumberTestCase(area, expected, NumberFormatType.AUTO))
-            }
-        }
-    }
-
-    @Test
     fun malformedNumberCannotMatchByParsingJustItsPrefix() = withRecognizedNumberFixture("12.3.4") { area ->
         assertFalse(testedDetector.detectNumber(area, 0).isDetected)
     }
