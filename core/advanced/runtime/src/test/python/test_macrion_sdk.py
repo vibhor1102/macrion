@@ -342,10 +342,10 @@ with macro.execution_group("g_stubborn"):
             bounded_source = """
 import _qa_sync_test
 def stubborn_child():
-    _qa_sync_test.entered.set()
     while not _qa_sync_test.release.is_set():
         try:
-            _qa_sync_test.release.wait(0.05)
+            _qa_sync_test.entered.set()
+            _qa_sync_test.release.wait(2.0)
         except BaseException:
             pass
     _qa_sync_test.done.set()
@@ -467,6 +467,106 @@ macro.log('run2_ok')
             self.assertEqual(holder["result"]["logs"], ["run2_ok"])
         finally:
             sys.modules.pop("_qa_isolation_test", None)
+
+    def test_multifile_project_namespace_package_and_successive_runs(self):
+        bridge = FakeBridge()
+        with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
+            p1 = Path(tmp1) / "proj1"
+            p1_pkg = p1 / "ns_pkg"
+            p1_pkg.mkdir(parents=True)
+            (p1 / "helpers.py").write_text("LABEL = 'one'\n")
+            (p1_pkg / "mod.py").write_text("VAL = 10\n")
+            data1 = Path(tmp1) / "data1"
+            log1 = Path(tmp1) / "logs1"
+
+            src1 = """
+import helpers
+from ns_pkg import mod
+count_path = macro.data_dir / "counter.txt"
+n = int(count_path.read_text()) + 1 if count_path.exists() else 1
+count_path.write_text(str(n))
+(macro.log_dir / "run.log").write_text(f"{helpers.LABEL}:{mod.VAL}:{n}")
+macro.log(f"{helpers.LABEL}:{mod.VAL}:{n}")
+"""
+            res1a = json.loads(macrion.run_source(
+                src1, bridge, run_id="p1-a", project_dir=str(p1), data_dir=str(data1), log_dir=str(log1),
+            ))
+            self.assertEqual(res1a["status"], "completed")
+            self.assertEqual(res1a["logs"], ["one:10:1"])
+            self.assertNotIn("helpers", sys.modules)
+            self.assertNotIn("ns_pkg", sys.modules)
+            self.assertNotIn("ns_pkg.mod", sys.modules)
+            self.assertNotIn(str(p1.resolve()), sys.path)
+
+            # Second successive run on the same project picks up updated helper & persisted data_dir.
+            (p1 / "helpers.py").write_text("LABEL = 'one-updated'\n")
+            res1b = json.loads(macrion.run_source(
+                src1, bridge, run_id="p1-b", project_dir=str(p1), data_dir=str(data1), log_dir=str(log1),
+            ))
+            self.assertEqual(res1b["status"], "completed")
+            self.assertEqual(res1b["logs"], ["one-updated:10:2"])
+            self.assertEqual((log1 / "run.log").read_text(), "one-updated:10:2")
+
+            # Distinct second project with the same module & namespace package names resolves cleanly.
+            p2 = Path(tmp2) / "proj2"
+            (p2 / "ns_pkg").mkdir(parents=True)
+            (p2 / "helpers.py").write_text("LABEL = 'two'\n")
+            (p2 / "ns_pkg" / "mod.py").write_text("VAL = 99\n")
+            res2 = json.loads(macrion.run_source(
+                "import helpers\nfrom ns_pkg import mod\nmacro.log(f'{helpers.LABEL}:{mod.VAL}')\n",
+                bridge,
+                run_id="p2-a",
+                project_dir=str(p2),
+            ))
+            self.assertEqual(res2["status"], "completed")
+            self.assertEqual(res2["logs"], ["two:99"])
+            self.assertNotIn("ns_pkg", sys.modules)
+
+    def test_shared_namespace_package_across_sys_path_does_not_leak_between_projects(self):
+        bridge = FakeBridge()
+        with tempfile.TemporaryDirectory() as shared_base, \
+                tempfile.TemporaryDirectory() as tmp1, \
+                tempfile.TemporaryDirectory() as tmp2:
+            shared_root = Path(shared_base)
+            (shared_root / "shared_ns").mkdir(parents=True)
+            sys.path.append(str(shared_root))
+            try:
+                p1 = Path(tmp1) / "proj1"
+                (p1 / "shared_ns").mkdir(parents=True)
+                (p1 / "shared_ns" / "helper.py").write_text("VALUE = 'from_p1'\n")
+
+                p2 = Path(tmp2) / "proj2"
+                (p2 / "shared_ns").mkdir(parents=True)
+                (p2 / "shared_ns" / "helper.py").write_text("VALUE = 'from_p2'\n")
+
+                res1 = json.loads(macrion.run_source(
+                    "from shared_ns import helper\nmacro.log(helper.VALUE)\n",
+                    bridge,
+                    run_id="ns-shared-1",
+                    project_dir=str(p1),
+                ))
+                self.assertEqual(res1["status"], "completed")
+                self.assertEqual(res1["logs"], ["from_p1"])
+                self.assertNotIn("shared_ns", sys.modules)
+                self.assertNotIn("shared_ns.helper", sys.modules)
+
+                res2 = json.loads(macrion.run_source(
+                    "from shared_ns import helper\nmacro.log(helper.VALUE)\n",
+                    bridge,
+                    run_id="ns-shared-2",
+                    project_dir=str(p2),
+                ))
+                self.assertEqual(res2["status"], "completed")
+                self.assertEqual(res2["logs"], ["from_p2"])
+                self.assertNotIn("shared_ns", sys.modules)
+                self.assertNotIn("shared_ns.helper", sys.modules)
+            finally:
+                try:
+                    sys.path.remove(str(shared_root))
+                except ValueError:
+                    pass
+                sys.modules.pop("shared_ns.helper", None)
+                sys.modules.pop("shared_ns", None)
 
 
 if __name__ == "__main__":

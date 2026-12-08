@@ -4,6 +4,7 @@
 
 import builtins
 from contextlib import redirect_stdout
+import importlib
 import io
 import json
 import linecache
@@ -142,6 +143,30 @@ def current() -> MacroSession:
     return session
 
 
+def _is_module_under_dir(module, project_root: Path) -> bool:
+    if module is None:
+        return False
+    mod_file = getattr(module, "__file__", None)
+    if mod_file:
+        try:
+            resolved = Path(mod_file).resolve()
+            if resolved == project_root or project_root in resolved.parents:
+                return True
+        except Exception:
+            pass
+    spec = getattr(module, "__spec__", None)
+    locations = getattr(spec, "submodule_search_locations", None) if spec is not None else None
+    if locations:
+        for loc in locations:
+            try:
+                resolved = Path(loc).resolve()
+                if resolved == project_root or project_root in resolved.parents:
+                    return True
+            except Exception:
+                pass
+    return False
+
+
 def has_active_workers() -> bool:
     """Return True while any prior script child routine thread is still winding down."""
     with _ACTIVE_RUNTIMES_LOCK:
@@ -273,23 +298,29 @@ def run_source(
                 return
             env_cleaned = True
         linecache.cache.pop(cache_key, None)
-        if added_sys_path is not None:
-            try:
-                sys.path.remove(added_sys_path)
-            except ValueError:
-                pass
+        # Evict project modules BEFORE removing project_dir from sys.path so shared
+        # _NamespacePath entries retain their search locations while inspected.
         if resolved_project_dir is not None:
             for loaded_name in list(sys.modules.keys()):
                 if loaded_name in preexisting_modules or loaded_name == module_name:
                     continue
                 loaded_mod = sys.modules.get(loaded_name)
-                mod_file = getattr(loaded_mod, "__file__", None)
-                if mod_file:
-                    try:
-                        if resolved_project_dir in Path(mod_file).resolve().parents or Path(mod_file).resolve() == resolved_project_dir:
-                            sys.modules.pop(loaded_name, None)
-                    except Exception:
-                        pass
+                if _is_module_under_dir(loaded_mod, resolved_project_dir):
+                    sys.modules.pop(loaded_name, None)
+                    parent_name, _, child_attr = loaded_name.rpartition(".")
+                    if parent_name:
+                        parent_mod = sys.modules.get(parent_name)
+                        if parent_mod is not None and getattr(parent_mod, child_attr, None) is loaded_mod:
+                            try:
+                                delattr(parent_mod, child_attr)
+                            except AttributeError:
+                                pass
+        if added_sys_path is not None:
+            try:
+                sys.path.remove(added_sys_path)
+            except ValueError:
+                pass
+            importlib.invalidate_caches()
         if previous_macro is missing:
             builtins.__dict__.pop("macro", None)
         else:
@@ -331,6 +362,7 @@ def run_source(
             if resolved_dir not in sys.path:
                 sys.path.insert(0, resolved_dir)
                 added_sys_path = resolved_dir
+            importlib.invalidate_caches()
 
         def execute():
             code = compile(source, cache_key, "exec")

@@ -17,9 +17,11 @@ package io.github.vibhor1102.macrion.localservice
 
 import io.github.vibhor1102.macrion.core.advanced.engine.AdvancedEngine
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectLoadResult
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository
 import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 
@@ -51,8 +53,10 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher.ScenarioSwitchDialog
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -61,6 +65,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -88,6 +93,8 @@ class LocalService(
     private val onStop: () -> Unit,
     private val onAccessibilityLoss: () -> Unit,
     private val advancedEngine: AdvancedEngine? = null,
+    private val advancedProjectRepository: AdvancedProjectRepository? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : LocalAccessibilityService {
 
     /** Scope for this LocalService. */
@@ -273,6 +280,42 @@ class LocalService(
     }
 
     /**
+     * Launch an explicit saved [AdvancedProject] by [projectId] under the shared service arbitration
+     * and foreground MediaProjection lifecycle. Only user-initiated runs execute project scripts.
+     */
+    internal suspend fun launchAdvancedProject(
+        resultCode: Int,
+        data: Intent,
+        projectId: String,
+        maxDurationMs: Long? = null,
+    ): Boolean {
+        val engine = advancedEngine ?: return false
+        val repository = advancedProjectRepository ?: return false
+        if (!serviceScope.isActive || isStopping || !engine.isQuiescent() || !isCleanForFreshLaunch()) return false
+
+        val loaded = withContext(ioDispatcher) { repository.loadForRun(projectId) }
+        if (!serviceScope.isActive) return false
+        val success = when (loaded) {
+            is AdvancedProjectLoadResult.Success -> loaded
+            is AdvancedProjectLoadResult.NotFound -> {
+                Log.w(TAG, "Advanced project '${loaded.projectId}' not found")
+                return false
+            }
+            is AdvancedProjectLoadResult.Invalid -> {
+                Log.w(TAG, "Advanced project '${loaded.projectId}' is invalid: ${loaded.message}")
+                return false
+            }
+        }
+        return launchAdvancedScript(
+            resultCode = resultCode,
+            data = data,
+            script = success.script,
+            templateProvider = success.templateProvider,
+            maxDurationMs = maxDurationMs,
+        )
+    }
+
+    /**
      * Launch an Advanced Python automation run under the shared service arbitration and foreground
      * MediaProjection lifecycle. Mutually exclusive with Smart and Simple scenarios.
      */
@@ -284,7 +327,7 @@ class LocalService(
         maxDurationMs: Long? = null,
     ): Boolean {
         val engine = advancedEngine ?: return false
-        if (!engine.isQuiescent()) return false
+        if (!serviceScope.isActive || !engine.isQuiescent()) return false
         return startScenarioSession(
             scenarioId = 0L,
             loadedScenario = LoadedScenario.Advanced(script.id),
@@ -315,7 +358,7 @@ class LocalService(
         notification: () -> Notification?,
         start: suspend (sessionId: Long) -> Unit,
     ): Boolean {
-        if (isStopping || !isCleanForFreshLaunch()) return false
+        if (!serviceScope.isActive || isStopping || !isCleanForFreshLaunch()) return false
 
         val sessionId = ++nextServiceSessionId
         // Publish the selection before either engine starts, including during delayed Simple setup.

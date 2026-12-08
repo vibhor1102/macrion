@@ -46,6 +46,7 @@ import io.github.vibhor1102.macrion.core.advanced.engine.AdvancedEngine
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.model.DumbAction
@@ -58,6 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.inject.Inject
 
@@ -71,10 +73,11 @@ class AdvancedModeQaActivity : ComponentActivity() {
 
     @Inject lateinit var localServiceConnection: LocalAccessibilityServiceConnection
     @Inject lateinit var advancedEngine: AdvancedEngine
+    @Inject lateinit var advancedProjectRepository: AdvancedProjectRepository
     @Inject lateinit var dumbEngine: DumbEngine
     @Inject lateinit var dumbRepository: IDumbRepository
 
-    private enum class ScriptMode { SINGLE_CAPTURE_TAP, LOOP_CAPTURE_TAP }
+    private enum class ScriptMode { SINGLE_CAPTURE_TAP, LOOP_CAPTURE_TAP, SAVED_PROJECT }
 
     private data class PendingProjection(
         val mode: ScriptMode,
@@ -150,6 +153,10 @@ class AdvancedModeQaActivity : ComponentActivity() {
         })
         row1.addView(makeButton("QA Loop+Tap") {
             requestedMode = ScriptMode.LOOP_CAPTURE_TAP
+            requestProjectionConsent()
+        })
+        row1.addView(makeButton("QA Project") {
+            requestedMode = ScriptMode.SAVED_PROJECT
             requestProjectionConsent()
         })
         row1.addView(makeButton("QA Stop") {
@@ -262,6 +269,22 @@ class AdvancedModeQaActivity : ComponentActivity() {
                 return@post
             }
 
+            if (pending.mode == ScriptMode.SAVED_PROJECT) {
+                lifecycleScope.launch {
+                    val settleDelayMs = SystemClock.uptimeMillis() - pending.receivedAtMs
+                    withContext(Dispatchers.IO) { ensureQaSavedProject() }
+                    val launched = localService.launchAdvancedProject(
+                        resultCode = pending.resultCode,
+                        data = pending.data,
+                        projectId = QA_PROJECT_ID,
+                        maxDurationMs = 20_000L,
+                    )
+                    Log.i(TAG, "LAUNCH_ADVANCED mode=${pending.mode} launched=$launched settleDelayMs=$settleDelayMs")
+                    refreshStatus()
+                }
+                return@post
+            }
+
             val script = when (pending.mode) {
                 ScriptMode.SINGLE_CAPTURE_TAP -> AdvancedScript(
                     id = "qa_capture_match_tap",
@@ -285,6 +308,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
                             macro.sleep(0.45)
                     """.trimIndent(),
                 )
+                ScriptMode.SAVED_PROJECT -> error("Handled above")
             }
 
             val settleDelayMs = SystemClock.uptimeMillis() - pending.receivedAtMs
@@ -367,22 +391,68 @@ class AdvancedModeQaActivity : ComponentActivity() {
         return inserted.id.databaseId
     }
 
+    private fun ensureQaSavedProject() {
+        val pngBytes = ByteArrayOutputStream().use { out ->
+            targetBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+        val helperSource = """
+            def log_step(session, message):
+                session.log(f"[helper] {message}")
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val entrySource = """
+            import helpers
+
+            count_file = macro.data_dir / "runs.txt"
+            run_num = int(count_file.read_text().strip()) + 1 if count_file.exists() else 1
+            count_file.write_text(str(run_num))
+            with (macro.log_dir / "qa_run.log").open("a", encoding="utf-8") as log_file:
+                log_file.write(f"run={run_num}\n")
+
+            sleep_s = macro.setting("sleep_s", 0.45)
+            helpers.log_step(macro, f"project_run={run_num}")
+            while not macro.is_stopping:
+                macro.checkpoint()
+                with macro.screen.capture() as frame:
+                    match = frame.find("templates/target.png", similarity=0.85)
+                    if match is not None:
+                        helpers.log_step(macro, f"project_match run={run_num} score={match.score:.2f}")
+                        match.tap()
+                macro.sleep(sleep_s)
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        advancedProjectRepository.saveProject(
+            id = QA_PROJECT_ID,
+            name = "QA Multi-File Project",
+            entryPoint = "bot/entry.py",
+            files = mapOf(
+                "helpers.py" to helperSource,
+                "bot/entry.py" to entrySource,
+                "templates/target.png" to pngBytes,
+            ),
+            settingsJson = """{"sleep_s": 0.45}""",
+            replaceExistingFiles = true,
+        )
+    }
+
     private fun cleanupQaScenario() {
         lifecycleScope.launch {
             localServiceConnection.getLocalService()?.stopScenario()
             delay(300L)
             val deleted = withContext(Dispatchers.IO) {
+                val projectDeleted = advancedProjectRepository.deleteProject(QA_PROJECT_ID)
                 val id = createdQaScenarioId
                     ?: dumbRepository.scenarioOverviews.first().firstOrNull { it.name == QA_NORMAL_NAME }?.id?.databaseId
-                if (id != null) {
+                val scenarioDeletedId = if (id != null) {
                     dumbRepository.deleteDumbScenario(Identifier(databaseId = id))
                     createdQaScenarioId = null
                     id
                 } else {
                     null
                 }
+                "scenarioId=$scenarioDeletedId,projectDeleted=$projectDeleted"
             }
-            Log.i(TAG, "CLEANUP_DONE deletedId=$deleted")
+            Log.i(TAG, "CLEANUP_DONE $deleted")
             refreshStatus()
         }
     }
@@ -444,5 +514,6 @@ class AdvancedModeQaActivity : ComponentActivity() {
         const val TAG = "AdvancedModeQa"
         const val TARGET_SIZE_PX = 180
         const val QA_NORMAL_NAME = "QA Normal Simple"
+        const val QA_PROJECT_ID = "qa_demo_project"
     }
 }

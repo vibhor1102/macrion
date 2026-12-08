@@ -10,6 +10,8 @@ import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository
+import java.io.File
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.common.overlays.manager.OverlayManager
 import io.github.vibhor1102.macrion.core.domain.model.scenario.Scenario
@@ -21,8 +23,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -186,6 +190,186 @@ class LocalServiceAdvancedArbitrationTest {
             assertTrue(accessibilityLossCalled)
             verify(exactly = 1) { advanced.stopNowForAccessibilityLoss() }
         } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `launchAdvancedProject validates saved project and rejects missing without foreground start`() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val overlays = mockk<OverlayManager>(relaxed = true) {
+            every { isEmpty() } returns true
+            every { isStackHidden } returns MutableStateFlow(false)
+            every { backStackTopFlow } returns flowOf(null)
+        }
+        val smart = mockk<SmartProcessingRepository>(relaxed = true) {
+            every { isFullyStopped() } returns true
+            every { scenarioId } returns MutableStateFlow<Identifier?>(null)
+            every { detectionState } returns flowOf(DetectionState.INACTIVE)
+        }
+        val dumb = mockk<DumbEngine>(relaxed = true) {
+            every { isInitialized() } returns false
+            every { isRunning } returns MutableStateFlow(false)
+        }
+        val advState = MutableStateFlow<AdvancedExecutionState>(AdvancedExecutionState.Idle)
+        val launchedScripts = mutableListOf<AdvancedScript>()
+        val advanced = mockk<AdvancedEngine>(relaxed = true) {
+            every { state } returns advState
+            every { isActive() } answers { advState.value.isActive }
+            every { isQuiescent() } answers { !advState.value.isActive }
+            every {
+                start(any(), any(), any(), any(), any(), any(), any())
+            } answers {
+                val script = arg<AdvancedScript>(2)
+                launchedScripts.add(script)
+                advState.value = AdvancedExecutionState.Running("r-proj", script.id, script.name, 100L)
+                true
+            }
+            coEvery { stopAndAwait(any(), any()) } answers {
+                advState.value = AdvancedExecutionState.Stopped("r-proj", "proj1", "My Project", AdvancedStopReason.HOST_TEARDOWN, 10L, emptyList())
+                true
+            }
+        }
+        val tempRoot = File(context.cacheDir, "adv_proj_test_${System.nanoTime()}").apply { mkdirs() }
+        val repo = AdvancedProjectRepository(File(tempRoot, "projects"), File(tempRoot, "logs"))
+        repo.saveProject(
+            id = "proj1",
+            name = "My Project",
+            entryPoint = "bot/main.py",
+            files = mapOf("bot/main.py" to "print('hi')".toByteArray()),
+            settingsJson = """{"mode": "fast"}""",
+        )
+
+        var foregroundStartCount = 0
+        val service = LocalService(
+            context = context,
+            overlayManager = overlays,
+            appComponentsProvider = mockk(relaxed = true),
+            settingsRepository = mockk(relaxed = true),
+            smartRepository = mockk(relaxed = true),
+            simpleRepository = mockk(relaxed = true),
+            smartProcessingRepository = smart,
+            dumbEngine = dumb,
+            tutorialRepository = mockk(relaxed = true),
+            debuggingRepository = mockk(relaxed = true),
+            onStart = { _, _, notification -> if (notification != null) foregroundStartCount++ },
+            onScenarioChanged = { _, _ -> },
+            onScenarioStateChanged = {},
+            onStop = {},
+            onAccessibilityLoss = {},
+            advancedEngine = advanced,
+            advancedProjectRepository = repo,
+            ioDispatcher = testDispatcher,
+        )
+
+        try {
+            runCurrent()
+            // Missing or malformed project ID must fail before starting foreground service.
+            assertFalse(service.launchAdvancedProject(Activity.RESULT_OK, Intent(), "does_not_exist"))
+            assertFalse(service.launchAdvancedProject(Activity.RESULT_OK, Intent(), "../escape"))
+            assertEqualsCompat(0, foregroundStartCount)
+
+            assertTrue(service.launchAdvancedProject(Activity.RESULT_OK, Intent(), "proj1"))
+            runCurrent()
+
+            assertEqualsCompat(1, foregroundStartCount)
+            assertEqualsCompat(1, launchedScripts.size)
+            assertEqualsCompat(0, launchedScripts.single().source.indexOf("print('hi')"))
+            assertTrue(service.isScenarioRunning())
+
+            service.stopScenario()
+            runCurrent()
+            assertFalse(service.isScenarioRunning())
+        } finally {
+            service.release()
+            tempRoot.deleteRecursively()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `launchAdvancedProject aborts without starting foreground if accessibility disconnects mid-load`() = runTest {
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        val ioQueue = ArrayDeque<Runnable>()
+        val ioDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                ioQueue.addLast(block)
+            }
+        }
+        Dispatchers.setMain(mainDispatcher)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+
+        val overlays = mockk<OverlayManager>(relaxed = true) {
+            every { isEmpty() } returns true
+            every { isStackHidden } returns MutableStateFlow(false)
+            every { backStackTopFlow } returns flowOf(null)
+        }
+        val smart = mockk<SmartProcessingRepository>(relaxed = true) {
+            every { isFullyStopped() } returns true
+            every { scenarioId } returns MutableStateFlow<Identifier?>(null)
+            every { detectionState } returns flowOf(DetectionState.INACTIVE)
+        }
+        val dumb = mockk<DumbEngine>(relaxed = true) {
+            every { isInitialized() } returns false
+            every { isRunning } returns MutableStateFlow(false)
+        }
+        val advState = MutableStateFlow<AdvancedExecutionState>(AdvancedExecutionState.Idle)
+        val advanced = mockk<AdvancedEngine>(relaxed = true) {
+            every { state } returns advState
+            every { isActive() } answers { advState.value.isActive }
+            every { isQuiescent() } answers { !advState.value.isActive }
+        }
+        val tempRoot = File(context.cacheDir, "adv_disconnect_test_${System.nanoTime()}").apply { mkdirs() }
+        val repo = AdvancedProjectRepository(File(tempRoot, "projects"), File(tempRoot, "logs"))
+        repo.saveProject(
+            id = "proj_disconnect",
+            name = "Disconnect Test",
+            entryPoint = "main.py",
+            files = mapOf("main.py" to "print('ok')".toByteArray()),
+        )
+
+        var foregroundStartCount = 0
+        val service = LocalService(
+            context = context,
+            overlayManager = overlays,
+            appComponentsProvider = mockk(relaxed = true),
+            settingsRepository = mockk(relaxed = true),
+            smartRepository = mockk(relaxed = true),
+            simpleRepository = mockk(relaxed = true),
+            smartProcessingRepository = smart,
+            dumbEngine = dumb,
+            tutorialRepository = mockk(relaxed = true),
+            debuggingRepository = mockk(relaxed = true),
+            onStart = { _, _, notification -> if (notification != null) foregroundStartCount++ },
+            onScenarioChanged = { _, _ -> },
+            onScenarioStateChanged = {},
+            onStop = {},
+            onAccessibilityLoss = {},
+            advancedEngine = advanced,
+            advancedProjectRepository = repo,
+            ioDispatcher = ioDispatcher,
+        )
+
+        try {
+            val pendingLaunch = async { service.launchAdvancedProject(Activity.RESULT_OK, Intent(), "proj_disconnect") }
+            runCurrent()
+
+            // Simulate accessibility service disconnection before I/O completes.
+            service.shutdownForAccessibilityLoss()
+
+            while (ioQueue.isNotEmpty()) {
+                ioQueue.removeFirst().run()
+            }
+            runCurrent()
+
+            assertFalse(pendingLaunch.await())
+            assertEqualsCompat(0, foregroundStartCount)
+            verify(exactly = 0) { advanced.start(any(), any(), any(), any(), any(), any(), any()) }
+        } finally {
+            service.release()
+            tempRoot.deleteRecursively()
             Dispatchers.resetMain()
         }
     }

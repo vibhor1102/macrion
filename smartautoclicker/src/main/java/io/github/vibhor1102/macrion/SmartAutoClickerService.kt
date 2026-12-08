@@ -25,6 +25,7 @@ import android.widget.Toast
 
 import io.github.vibhor1102.macrion.core.advanced.engine.AdvancedEngine
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
@@ -78,6 +79,7 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var simpleRepository: IDumbRepository
     @Inject lateinit var dumbEngine: DumbEngine
     @Inject lateinit var advancedEngine: AdvancedEngine
+    @Inject lateinit var advancedProjectRepository: AdvancedProjectRepository
     @Inject lateinit var bitmapManager: BitmapRepository
     @Inject lateinit var qualityRepository: QualityRepository
     @Inject lateinit var qualityMetricsMonitor: QualityMetricsMonitor
@@ -126,6 +128,7 @@ class SmartAutoClickerService : AccessibilityService() {
             simpleRepository = simpleRepository,
             dumbEngine = dumbEngine,
             advancedEngine = advancedEngine,
+            advancedProjectRepository = advancedProjectRepository,
             settingsRepository = settingsRepository,
             debuggingRepository = debuggingRepository,
             tutorialRepository = tutorialRepository,
