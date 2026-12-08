@@ -53,6 +53,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -982,6 +983,38 @@ internal class AdvancedCapabilityBridgeImpl(
         JSONObject().put("completed", completed)
     }
 
+    /**
+     * Writes text into the currently focused accessibility input without logging the entered text.
+     */
+    @Keep
+    override fun setTextJson(requestJson: String): String = envelope {
+        val req = try {
+            JSONObject(requestJson)
+        } catch (_: JSONException) {
+            throw InvalidArgumentException("Invalid set_text request JSON")
+        }
+        val text = req.opt("text") as? String
+            ?: throw InvalidArgumentException("set_text requires a string 'text' field")
+        if (text.length > MAX_SET_TEXT_LENGTH) {
+            throw InvalidArgumentException("set_text text length exceeds $MAX_SET_TEXT_LENGTH characters")
+        }
+        val rawSubmit = req.opt("submit")
+        val validateInput = when {
+            rawSubmit == null || rawSubmit === JSONObject.NULL -> false
+            rawSubmit is Boolean -> rawSubmit
+            else -> throw InvalidArgumentException("set_text 'submit' must be a boolean")
+        }
+        val completed = awaitCapability(SET_TEXT_TIMEOUT_MS) {
+            withContext(Dispatchers.Main.immediate) {
+                // Re-check stop state immediately before the Accessibility side effect on Main.
+                ensureSessionActiveInCoroutine()
+                actionExecutor.writeTextOnFocusedItem(text, validateInput)
+            }
+        }
+        onActivityRecorded()
+        JSONObject().put("completed", completed)
+    }
+
     @Keep
     override fun notifyRoutineStarted() {
         onRoutineStarted()
@@ -1086,6 +1119,8 @@ internal class AdvancedCapabilityBridgeImpl(
         const val OCR_CAPABILITY_TIMEOUT_MS = 10_000L
         const val MAX_OCR_QUERY_LENGTH = 256
         const val GLOBAL_ACTION_TIMEOUT_MS = 2_000L
+        const val SET_TEXT_TIMEOUT_MS = GLOBAL_ACTION_TIMEOUT_MS
+        const val MAX_SET_TEXT_LENGTH = 10_000
         const val MIN_GESTURE_BRIDGE_TIMEOUT_MS = 5_000L
         const val DEFAULT_TAP_DURATION_MS = 50L
         const val DEFAULT_SWIPE_DURATION_MS = 300L

@@ -184,6 +184,25 @@ class Touch:
     def recents(self) -> bool:
         return self._global_action("recents")
 
+    def set_text(self, text: str, *, submit: bool = False) -> bool:
+        """Set text on the currently focused UI input via Accessibility.
+
+        Falls back to paste if direct Accessibility text setting fails. Passing
+        ``""`` clears the focused input. When ``submit=True``, requests IME enter
+        afterward (Android 11+). Never logs the entered text. Returns ``False``
+        when no focusable input is active or IME validation fails.
+        """
+        if not isinstance(text, str):
+            raise ValueError("text must be a str")
+        if len(text) > 10_000:
+            raise ValueError("text length exceeds 10000 characters")
+        if not isinstance(submit, bool):
+            raise ValueError("submit must be a bool")
+
+        payload = json.dumps({"text": text, "submit": submit}, ensure_ascii=False)
+        data = _call_bridge(self._runtime, self._bridge.setTextJson, payload)
+        return isinstance(data, dict) and data.get("completed") is True
+
     def _global_action(self, action: str) -> bool:
         data = _call_bridge(self._runtime, self._bridge.globalActionJson, action)
         return isinstance(data, dict) and data.get("completed") is True

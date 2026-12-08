@@ -135,6 +135,7 @@ class AdvancedEngine internal constructor(
         val totalCaptures: Long,
         val peakRetainedFrames: Int,
         val totalDurationMs: Long,
+        val stopDurationMs: Long? = null,
     )
 
     private class ActiveRun(
@@ -146,6 +147,7 @@ class AdvancedEngine internal constructor(
         val stopped = AtomicBoolean(false)
         val geometryGeneration = AtomicLong(0)
         @Volatile var stopReason: AdvancedStopReason? = null
+        @Volatile var stopRequestedAtMs: Long? = null
         @Volatile var bridge: AdvancedCapabilityBridgeImpl? = null
         @Volatile var detector: ImageDetector? = null
         @Volatile var geometryListener: ((Context) -> Unit)? = null
@@ -255,6 +257,7 @@ class AdvancedEngine internal constructor(
 
     private fun signalStop(run: ActiveRun, reason: AdvancedStopReason) {
         if (!run.stopped.compareAndSet(false, true)) return
+        run.stopRequestedAtMs = System.currentTimeMillis()
         run.stopReason = reason
         synchronized(lifecycleLock) {
             if (activeRun === run) {
@@ -591,14 +594,8 @@ class AdvancedEngine internal constructor(
 
         val bridge = run.bridge
         val firstFrameTs = bridge?.firstFrameTimestampMs
-        lastMetrics = RunMetrics(
-            runId = run.runId,
-            startupDurationMs = startupDurationMs,
-            firstFrameDelayMs = firstFrameTs?.let { (it - run.startedAtMs).coerceAtLeast(0L) },
-            totalCaptures = bridge?.totalCaptures() ?: 0L,
-            peakRetainedFrames = bridge?.peakRetainedFrames ?: 0,
-            totalDurationMs = (System.currentTimeMillis() - run.startedAtMs).coerceAtLeast(0L),
-        )
+        val totalCaptures = bridge?.totalCaptures() ?: 0L
+        val peakRetainedFrames = bridge?.peakRetainedFrames ?: 0
 
         run.geometryListener?.let { listener ->
             runCleanup("remove display listener") { screenSource.removeDisplayGeometryListener(listener) }
@@ -668,6 +665,17 @@ class AdvancedEngine internal constructor(
             }
         }
 
+        val nowMs = System.currentTimeMillis()
+        lastMetrics = RunMetrics(
+            runId = run.runId,
+            startupDurationMs = startupDurationMs,
+            firstFrameDelayMs = firstFrameTs?.let { (it - run.startedAtMs).coerceAtLeast(0L) },
+            totalCaptures = totalCaptures,
+            peakRetainedFrames = peakRetainedFrames,
+            totalDurationMs = (nowMs - run.startedAtMs).coerceAtLeast(0L),
+            stopDurationMs = run.stopRequestedAtMs?.let { (nowMs - it).coerceAtLeast(0L) },
+        )
+
         synchronized(lifecycleLock) {
             if (activeRun === run) {
                 activeRun = null
@@ -703,7 +711,8 @@ class AdvancedEngine internal constructor(
             lastMetrics?.let { m ->
                 append(contentPrefix).append("LastRun=${m.runId} startupMs=${m.startupDurationMs} ")
                     .append("firstFrameMs=${m.firstFrameDelayMs} captures=${m.totalCaptures} ")
-                    .append("peakFrames=${m.peakRetainedFrames} totalMs=${m.totalDurationMs}")
+                    .append("peakFrames=${m.peakRetainedFrames} totalMs=${m.totalDurationMs} ")
+                    .append("stopMs=${m.stopDurationMs}")
                     .println()
             }
         }

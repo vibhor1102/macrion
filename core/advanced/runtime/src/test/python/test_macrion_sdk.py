@@ -26,12 +26,14 @@ class FakeBridge:
         self.taps = []
         self.swipes = []
         self.global_actions = []
+        self.set_texts = []
         self.find_handler = None
         self.color_handler = None
         self.text_handler = None
         self.number_handler = None
         self.capture_handler = None
         self.tap_handler = None
+        self.set_text_handler = None
         self._frame_seq = 0
 
     def getScreenInfoJson(self):
@@ -201,6 +203,14 @@ class FakeBridge:
     def globalActionJson(self, action):
         self.calls.append(("global_action", action))
         self.global_actions.append(action)
+        return json.dumps({"ok": True, "data": {"completed": True}})
+
+    def setTextJson(self, request_json):
+        req = json.loads(request_json)
+        self.calls.append(("set_text", req))
+        if self.set_text_handler is not None:
+            return self.set_text_handler(req)
+        self.set_texts.append(req)
         return json.dumps({"ok": True, "data": {"completed": True}})
 
 
@@ -852,6 +862,53 @@ except RuntimeError:
         ))
         self.assertEqual(stopped["status"], "stopped")
         self.assertEqual(bridge2.taps, [])
+
+    def test_set_text_unicode_empty_submit_validation_and_stop_safety(self):
+        bridge = FakeBridge()
+        source = """
+assert macro.touch.set_text("Café 日本語 🎉") is True
+assert macro.touch.set_text("", submit=True) is True
+for bad_text, bad_submit in ((123, False), ("x" * 10001, False), ("secret", "yes")):
+    try:
+        macro.touch.set_text(bad_text, submit=bad_submit)
+        raise AssertionError("Expected ValueError for invalid set_text args")
+    except ValueError as err:
+        assert "secret" not in str(err)
+"""
+        res = json.loads(macrion.run_source(source, bridge, run_id="set-text-1"))
+        self.assertEqual(res["status"], "completed", msg=res)
+        self.assertEqual(
+            bridge.set_texts,
+            [
+                {"text": "Café 日本語 🎉", "submit": False},
+                {"text": "", "submit": True},
+            ],
+        )
+
+        # Unfocused / unsupported IME submit returns False cleanly without throwing.
+        bridge_unfocused = FakeBridge()
+        bridge_unfocused.set_text_handler = lambda _req: json.dumps({"ok": True, "data": {"completed": False}})
+        res_unfocused = json.loads(
+            macrion.run_source(
+                "assert macro.touch.set_text('alpha', submit=True) is False",
+                bridge_unfocused,
+                run_id="set-text-false",
+            )
+        )
+        self.assertEqual(res_unfocused["status"], "completed", msg=res_unfocused)
+
+        # Stopped session raises MacroStopped without executing post-stop actions.
+        bridge_stopped = FakeBridge()
+        bridge_stopped.set_text_handler = lambda _req: json.dumps({"ok": False, "status": "stopped", "message": "user_stop"})
+        res_stopped = json.loads(
+            macrion.run_source(
+                "macro.touch.set_text('never')\nmacro.touch.tap(10, 10)",
+                bridge_stopped,
+                run_id="set-text-stop",
+            )
+        )
+        self.assertEqual(res_stopped["status"], "stopped")
+        self.assertEqual(bridge_stopped.taps, [])
 
 
 if __name__ == "__main__":

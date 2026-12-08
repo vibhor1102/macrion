@@ -33,7 +33,9 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -86,7 +88,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
     @Inject lateinit var dumbEngine: DumbEngine
     @Inject lateinit var dumbRepository: IDumbRepository
 
-    private enum class ScriptMode { SINGLE_CAPTURE_TAP, LOOP_CAPTURE_TAP, SAVED_PROJECT }
+    private enum class ScriptMode { SINGLE_CAPTURE_TAP, LOOP_CAPTURE_TAP, SAVED_PROJECT, FOCUS_TEXT_AND_STOP }
 
     private data class PendingProjection(
         val mode: ScriptMode,
@@ -100,6 +102,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
     private lateinit var targetView: ImageView
     private lateinit var colorSwatchView: View
     private lateinit var ocrBannerView: TextView
+    private lateinit var textInputView: EditText
 
     private var requestedMode: ScriptMode = ScriptMode.SINGLE_CAPTURE_TAP
     private var pendingProjection: PendingProjection? = null
@@ -172,7 +175,11 @@ class AdvancedModeQaActivity : ComponentActivity() {
             requestProjectionConsent()
         })
         row1.addView(makeButton("QA Stop") {
-            Log.i(TAG, "STOP_CLICKED tapCount=$tapCount engineState=${advancedEngine.state.value}")
+            Log.i(
+                TAG,
+                "STOP_CLICKED tapCount=$tapCount textMatches=${textInputView.text?.toString() == QA_TEXT_SAMPLE} " +
+                    "engineState=${advancedEngine.state.value}",
+            )
             localServiceConnection.getLocalService()?.stopScenario()
             refreshStatus()
         })
@@ -187,6 +194,12 @@ class AdvancedModeQaActivity : ComponentActivity() {
 
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row3.addView(makeButton("QA Import") { importQaZipProject() })
+        row3.addView(makeButton("QA Text") {
+            textInputView.setText("")
+            textInputView.requestFocus()
+            requestedMode = ScriptMode.FOCUS_TEXT_AND_STOP
+            requestProjectionConsent()
+        })
         root.addView(row3)
 
         statusText = TextView(this).apply {
@@ -205,6 +218,23 @@ class AdvancedModeQaActivity : ComponentActivity() {
                 0,
                 1f,
             )
+        }
+        textInputView = EditText(this).apply {
+            hint = "QA Input"
+            isSingleLine = true
+            showSoftInputOnFocus = false
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            textSize = 15f
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.DKGRAY)
+            setBackgroundColor(Color.WHITE)
+            setPadding(24, 14, 24, 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = 16
+            }
         }
         ocrBannerView = TextView(this).apply {
             text = "CLAIM 42.5"
@@ -240,6 +270,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
                 refreshStatus()
             }
         }
+        targetContainer.addView(textInputView)
         targetContainer.addView(ocrBannerView)
         targetContainer.addView(colorSwatchView)
         targetContainer.addView(targetView)
@@ -266,7 +297,9 @@ class AdvancedModeQaActivity : ComponentActivity() {
                         val metrics = advancedEngine.getLastMetrics()
                         Log.i(
                             TAG,
-                            "ENGINE_STATE state=$state tapCount=$tapCount metrics=$metrics",
+                            "ENGINE_STATE state=$state tapCount=$tapCount " +
+                                "textMatches=${textInputView.text?.toString() == QA_TEXT_SAMPLE} " +
+                                "textLen=${textInputView.text?.length ?: 0} stopMs=${metrics?.stopDurationMs} metrics=$metrics",
                         )
                         refreshStatus()
                     }
@@ -347,6 +380,25 @@ class AdvancedModeQaActivity : ComponentActivity() {
                     """.trimIndent(),
                 )
                 ScriptMode.SAVED_PROJECT -> error("Handled above")
+                ScriptMode.FOCUS_TEXT_AND_STOP -> {
+                    textInputView.requestFocus()
+                    AdvancedScript(
+                        id = "qa_focus_text_and_stop",
+                        name = "QA Focus Text And Stop",
+                        source = """
+                            wrote = macro.touch.set_text("Café 日本語 🎉", submit=False)
+                            macro.log(f"set_text ok={wrote}")
+                            if wrote:
+                                with macro.screen.capture() as frame:
+                                    hit = frame.find("target_button", similarity=0.85)
+                                    if hit is not None:
+                                        hit.tap()
+                            while not macro.is_stopping:
+                                macro.checkpoint()
+                                macro.sleep(0.3)
+                        """.trimIndent(),
+                    )
+                }
             }
 
             val settleDelayMs = SystemClock.uptimeMillis() - pending.receivedAtMs
@@ -673,5 +725,6 @@ class AdvancedModeQaActivity : ComponentActivity() {
         const val TARGET_SIZE_PX = 180
         const val QA_NORMAL_NAME = "QA Normal Simple"
         const val QA_PROJECT_ID = "qa_demo_project"
+        const val QA_TEXT_SAMPLE = "Café 日本語 🎉"
     }
 }

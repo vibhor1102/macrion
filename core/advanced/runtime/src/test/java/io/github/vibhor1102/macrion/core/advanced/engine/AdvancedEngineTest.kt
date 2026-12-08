@@ -1350,4 +1350,116 @@ class AdvancedEngineTest {
         verify(exactly = 1) { detector.detectText("", "LATIN", Rect(100, 200, 900, 1950), 85) }
         coVerify(exactly = 0) { actionExecutor.dispatchGesture(any(), any()) }
     }
+
+    @Test
+    fun `setTextJson dispatches on main thread, rejects invalid payloads cleanly, and records stopDurationMs`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val mainLooperThread = android.os.Looper.getMainLooper().thread
+        val executedThreads = mutableListOf<Thread>()
+        every { actionExecutor.writeTextOnFocusedItem(any(), any()) } answers {
+            executedThreads.add(Thread.currentThread())
+            secondArg<Boolean>() || firstArg<String>().isNotEmpty()
+        }
+
+        val detector = mockk<ImageDetector>(relaxed = true)
+
+        val stopLatch = CountDownLatch(1)
+        val stopTriggered = AtomicBoolean(false)
+        lateinit var capturedBridge: AdvancedCapabilityBridge
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                capturedBridge = bridge
+                val okRes = JSONObject(
+                    bridge.setTextJson(
+                        JSONObject().put("text", "Café 日本語 🎉").put("submit", true).toString(),
+                    ),
+                )
+                assertTrue(okRes.getBoolean("ok"))
+                assertTrue(okRes.getJSONObject("data").getBoolean("completed"))
+
+                val emptyClear = JSONObject(
+                    bridge.setTextJson(
+                        JSONObject().put("text", "").put("submit", false).toString(),
+                    ),
+                )
+                assertTrue(emptyClear.getBoolean("ok"))
+                assertFalse(emptyClear.getJSONObject("data").getBoolean("completed"))
+
+                val badSubmit = JSONObject(
+                    bridge.setTextJson("""{"text":"TopSecretValue","submit":"yes"}"""),
+                )
+                assertFalse(badSubmit.getBoolean("ok"))
+                assertEquals("invalid_argument", badSubmit.getString("code"))
+                assertFalse(badSubmit.toString().contains("TopSecretValue"))
+
+                val malformed = JSONObject(bridge.setTextJson("{not-json-TopSecretValue"))
+                assertFalse(malformed.getBoolean("ok"))
+                assertEquals("invalid_argument", malformed.getString("code"))
+                assertFalse(malformed.toString().contains("TopSecretValue"))
+
+                stopTriggered.set(true)
+                stopLatch.await(3, TimeUnit.SECONDS)
+                val postStop = JSONObject(
+                    bridge.setTextJson(JSONObject().put("text", "LateInput").toString()),
+                )
+                assertFalse(postStop.getBoolean("ok"))
+                assertEquals("stopped", postStop.getString("status"))
+                return PythonRunOutcome(status = "stopped", reason = "user_stop")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) {
+                stopLatch.countDown()
+            }
+
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s-text", name = "set_text", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        withTimeout(5_000L) {
+            while (!stopTriggered.get()) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                delay(10L)
+            }
+        }
+        assertTrue(engine.stopAndAwait(AdvancedStopReason.USER_STOP, timeoutMs = 5_000L))
+        val stopped = engine.state.value as AdvancedExecutionState.Stopped
+        val metrics = engine.getLastMetrics()
+        assertNotNull(metrics)
+        val stopMs = metrics?.stopDurationMs
+        assertNotNull(stopMs)
+        assertTrue(stopMs!! <= metrics.totalDurationMs)
+        assertTrue(stopMs <= stopped.durationMs)
+        assertEquals(listOf(mainLooperThread, mainLooperThread), executedThreads)
+        verify(exactly = 1) { actionExecutor.writeTextOnFocusedItem("Café 日本語 🎉", true) }
+        verify(exactly = 1) { actionExecutor.writeTextOnFocusedItem("", false) }
+        verify(exactly = 0) { actionExecutor.writeTextOnFocusedItem("LateInput", any()) }
+    }
 }
