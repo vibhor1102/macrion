@@ -197,6 +197,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.common.java8)
 
+    implementation(project(":core:advanced:runtime"))
     implementation(project(":core:scenario-session"))
     implementation(project(":core:common:actions"))
     implementation(project(":core:common:base"))
@@ -221,4 +222,6 @@ dependencies {
     implementation(project(":feature:smart-debugging"))
     implementation(project(":feature:dumb-config"))
     implementation(project(":feature:tutorial"))
+
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }

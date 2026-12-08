@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -133,10 +134,13 @@ class ScenarioListHost(
     fun Content() {
         val uiState by scenarioListViewModel.uiState.collectAsStateWithLifecycle()
         val searchQuery by scenarioListViewModel.searchQuery.collectAsStateWithLifecycle()
+        var selectedTab by rememberSaveable { mutableStateOf(ScenarioHomeTab.SCENARIOS) }
 
         MacrionTheme {
             ComposeScenarioList(
                 uiState = uiState,
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it },
                 searchQuery = searchQuery.orEmpty(),
                 bitmapProvider = scenarioListViewModel::loadConditionBitmap,
                 onSearchQueryChanged = scenarioListViewModel::updateSearchQuery,

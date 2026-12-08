@@ -1,0 +1,620 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package io.github.vibhor1102.macrion.core.advanced.engine
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Point
+import android.graphics.Rect
+import android.view.Surface
+import androidx.annotation.Keep
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.runtime.AdvancedCapabilityBridge
+import io.github.vibhor1102.macrion.core.base.extensions.safeLineTo
+import io.github.vibhor1102.macrion.core.base.extensions.safeMoveTo
+import io.github.vibhor1102.macrion.core.base.gesture.MAX_TOUCH_DURATION_MS
+import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.common.actions.gesture.CombinedGestureBuilder
+import io.github.vibhor1102.macrion.core.common.actions.gesture.buildClickGesture
+import io.github.vibhor1102.macrion.core.common.actions.gesture.buildSwipeGesture
+import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/**
+ * Kotlin-owned capability bridge for one Advanced script session.
+ * All screen acquisition and native detection run sequentially on [detectorDispatcher],
+ * while gesture dispatch delegates to [AndroidActionExecutor] with live session checks.
+ */
+@Keep
+internal class AdvancedCapabilityBridgeImpl(
+    private val sessionScope: CoroutineScope,
+    private val detectorDispatcher: CoroutineDispatcher,
+    private val screenSource: ScreenFrameSource,
+    private val actionExecutor: AndroidActionExecutor,
+    private val imageDetector: ImageDetector,
+    private val templateProvider: AdvancedTemplateProvider,
+    private val isStopped: AtomicBoolean,
+    private val stopReasonProvider: () -> AdvancedStopReason?,
+    private val geometryGeneration: AtomicLong = AtomicLong(0),
+    private val onActivityRecorded: () -> Unit = {},
+) : AdvancedCapabilityBridge {
+
+    private class RetainedFrame(
+        val bitmap: Bitmap,
+        val geometryGen: Long,
+        var useCount: Int = 0,
+        var pendingRecycle: Boolean = false,
+    )
+
+    private val frameLock = Any()
+    private val retainedFrames = LinkedHashMap<String, RetainedFrame>()
+    private val frameCounter = AtomicLong()
+    private val templateCacheLock = Any()
+    private val templateCache = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
+
+    @Volatile var peakRetainedFrames: Int = 0
+        private set
+    @Volatile var firstFrameTimestampMs: Long? = null
+        private set
+    private val captureCount = AtomicLong()
+
+    private class RunStoppedException(val reason: AdvancedStopReason) : RuntimeException(reason.wireName)
+    private class InvalidArgumentException(message: String) : IllegalArgumentException(message)
+
+    fun totalCaptures(): Long = captureCount.get()
+
+    private fun isSessionUsable(): Boolean = !isStopped.get() && sessionScope.isActive
+
+    private fun canDispatchTouch(): Boolean =
+        isSessionUsable() &&
+            screenSource.isDisplayRotationCurrent() &&
+            screenSource.isCaptureGeometryReady() &&
+            !screenSource.isCaptureAreaIncompatible()
+
+    private inline fun envelope(block: () -> Any?): String {
+        return try {
+            if (!isSessionUsable()) {
+                return stoppedEnvelope(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+            }
+            val data = block()
+            JSONObject().apply {
+                put("ok", true)
+                put("data", data)
+            }.toString()
+        } catch (stopped: RunStoppedException) {
+            stoppedEnvelope(stopped.reason)
+        } catch (invalid: InvalidArgumentException) {
+            errorEnvelope("invalid_argument", invalid.message ?: "Invalid argument")
+        } catch (error: Exception) {
+            if (!isSessionUsable()) {
+                stoppedEnvelope(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+            } else {
+                errorEnvelope("capability_error", error.message ?: error.javaClass.simpleName)
+            }
+        }
+    }
+
+    private fun stoppedEnvelope(reason: AdvancedStopReason): String =
+        JSONObject().apply {
+            put("ok", false)
+            put("status", "stopped")
+            put("message", reason.wireName)
+        }.toString()
+
+    private fun errorEnvelope(code: String, message: String): String =
+        JSONObject().apply {
+            put("ok", false)
+            put("status", "error")
+            put("code", code)
+            put("message", message)
+        }.toString()
+
+    private fun <T> awaitCapability(timeoutMs: Long, block: suspend () -> T): T {
+        if (!isSessionUsable()) {
+            throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+        }
+        val deferred = CompletableDeferred<T>()
+        val job = sessionScope.launch {
+            try {
+                deferred.complete(block())
+            } catch (cancelled: CancellationException) {
+                deferred.cancel(cancelled)
+                throw cancelled
+            } catch (error: Throwable) {
+                deferred.completeExceptionally(error)
+            }
+        }
+        return try {
+            runBlocking {
+                withTimeout(timeoutMs) {
+                    deferred.await()
+                }
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            job.cancel()
+            throw timeout
+        } catch (cancelled: CancellationException) {
+            job.cancel()
+            throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+        } catch (interrupted: InterruptedException) {
+            job.cancel()
+            Thread.currentThread().interrupt()
+            throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+        }
+    }
+
+    private fun acquireRetainedFrame(frameId: String): RetainedFrame? =
+        synchronized(frameLock) {
+            val entry = retainedFrames[frameId] ?: return@synchronized null
+            if (entry.pendingRecycle || entry.bitmap.isRecycled) return@synchronized null
+            entry.useCount++
+            entry
+        }
+
+    private fun releaseRetainedFrameUse(entry: RetainedFrame) {
+        val shouldRecycle = synchronized(frameLock) {
+            entry.useCount = (entry.useCount - 1).coerceAtLeast(0)
+            entry.pendingRecycle && entry.useCount == 0 && !entry.bitmap.isRecycled
+        }
+        if (shouldRecycle) entry.bitmap.recycle()
+    }
+
+    @Keep
+    override fun getScreenInfoJson(): String = envelope {
+        val config = screenSource.displayConfig
+        if (config.sizePx.x <= 0 || config.sizePx.y <= 0) {
+            throw IllegalStateException("Display dimensions are unavailable")
+        }
+        JSONObject().apply {
+            put("width", config.sizePx.x)
+            put("height", config.sizePx.y)
+            put("rotation", config.toRotationDegrees())
+            if (config.safeInsetTopPx > 0) {
+                put("cutoutInsets", JSONObject().apply {
+                    put("left", 0)
+                    put("top", config.safeInsetTopPx)
+                    put("right", 0)
+                    put("bottom", 0)
+                })
+            }
+        }
+    }
+
+    @Keep
+    override fun captureFrameJson(): String = envelope {
+        awaitCapability(CAPTURE_TIMEOUT_MS) {
+            withContext(detectorDispatcher) {
+                ensureSessionActiveInCoroutine()
+                val captureGeoGen = geometryGeneration.get()
+                val bitmap = screenSource.takeScreenshot()
+                    ?: throw IllegalStateException("Screen capture returned no frame")
+                try {
+                    ensureSessionActiveInCoroutine()
+                    recordCaptureTimestamp()
+                    val frameId = "frame-${frameCounter.incrementAndGet()}"
+                    val retained = synchronized(frameLock) {
+                        if (isStopped.get() || retainedFrames.size >= MAX_RETAINED_FRAMES) {
+                            false
+                        } else {
+                            retainedFrames[frameId] = RetainedFrame(bitmap, captureGeoGen)
+                            if (retainedFrames.size > peakRetainedFrames) {
+                                peakRetainedFrames = retainedFrames.size
+                            }
+                            true
+                        }
+                    }
+                    if (!retained) {
+                        bitmap.recycle()
+                        if (isStopped.get()) {
+                            throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+                        }
+                        throw IllegalStateException("Too many retained frames ($MAX_RETAINED_FRAMES max); close frames after use")
+                    }
+                    onActivityRecorded()
+                    JSONObject().apply {
+                        put("frameId", frameId)
+                        put("width", bitmap.width)
+                        put("height", bitmap.height)
+                    }
+                } catch (error: Throwable) {
+                    val ownsBitmap = synchronized(frameLock) {
+                        retainedFrames.values.none { it.bitmap === bitmap }
+                    }
+                    if (ownsBitmap && !bitmap.isRecycled) bitmap.recycle()
+                    throw error
+                }
+            }
+        }
+    }
+
+    @Keep
+    override fun releaseFrame(frameId: String): Boolean {
+        var shouldRecycle = false
+        val entry = synchronized(frameLock) {
+            val removed = retainedFrames.remove(frameId) ?: return false
+            removed.pendingRecycle = true
+            shouldRecycle = removed.useCount == 0 && !removed.bitmap.isRecycled
+            removed
+        }
+        if (shouldRecycle) entry.bitmap.recycle()
+        return true
+    }
+
+    @Keep
+    override fun findImageJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val templateName = request.optString("template")
+        if (templateName.isBlank()) throw InvalidArgumentException("Template name is required")
+        val similarity = request.optDouble("similarity", 0.85)
+        if (!similarity.isFinite() || similarity <= 0.0 || similarity > 1.0) {
+            throw InvalidArgumentException("Similarity must be in (0.0, 1.0]")
+        }
+        val scale = request.optDouble("scale", 1.0)
+        if (!scale.isFinite() || scale <= 0.0) {
+            throw InvalidArgumentException("Scale must be positive")
+        }
+        val offsetX = request.optInt("offsetX", 0)
+        val offsetY = request.optInt("offsetY", 0)
+        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
+        val regionObj = request.optJSONObject("region")
+
+        val templateBitmap = loadTemplateBitmap(templateName)
+            ?: throw InvalidArgumentException("Unknown template: $templateName")
+
+        awaitCapability(CAPTURE_TIMEOUT_MS) {
+            withContext(detectorDispatcher) {
+                ensureSessionActiveInCoroutine()
+                val retainedEntry = if (frameId != null) {
+                    acquireRetainedFrame(frameId)
+                        ?: throw InvalidArgumentException("Frame $frameId is closed or unknown")
+                } else {
+                    null
+                }
+                try {
+                    val matchGeoGen = retainedEntry?.geometryGen ?: geometryGeneration.get()
+                    val screenBitmap = retainedEntry?.bitmap ?: acquireLiveFrameOrThrow()
+                    val screenWidth = screenBitmap.width
+                    val screenHeight = screenBitmap.height
+                    val area = parseDetectionArea(regionObj, screenWidth, screenHeight)
+                    val scaledWidth = (templateBitmap.width * scale).roundToInt().coerceAtLeast(1)
+                    val scaledHeight = (templateBitmap.height * scale).roundToInt().coerceAtLeast(1)
+                    val threshold = ((1.0 - similarity) * 100.0).roundToInt().coerceIn(1, 99)
+
+                    ensureSessionActiveInCoroutine()
+                    imageDetector.setScreenBitmap(screenBitmap, METRICS_TAG)
+                    val detectionResult = try {
+                        ensureSessionActiveInCoroutine()
+                        imageDetector.detectImage(
+                            conditionBitmap = templateBitmap,
+                            conditionWidth = scaledWidth,
+                            conditionHeight = scaledHeight,
+                            detectionArea = area,
+                            threshold = threshold,
+                        )
+                    } finally {
+                        imageDetector.releaseScreenBitmap(screenBitmap)
+                    }
+                    onActivityRecorded()
+
+                    if (!detectionResult.isDetected) {
+                        JSONObject().put("found", false)
+                    } else {
+                        val width = detectionResult.size.x.coerceAtLeast(1)
+                        val height = detectionResult.size.y.coerceAtLeast(1)
+                        val left = (detectionResult.position.x - width / 2).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
+                        val top = (detectionResult.position.y - height / 2).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
+                        val right = (left + width).coerceAtMost(screenWidth)
+                        val bottom = (top + height).coerceAtMost(screenHeight)
+                        val clickX = (detectionResult.position.x + offsetX).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
+                        val clickY = (detectionResult.position.y + offsetY).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
+                        JSONObject().apply {
+                            put("found", true)
+                            put("score", detectionResult.confidenceRate)
+                            put("left", left)
+                            put("top", top)
+                            put("right", right)
+                            put("bottom", bottom)
+                            put("clickX", clickX)
+                            put("clickY", clickY)
+                            put("geometryGen", matchGeoGen)
+                        }
+                    }
+                } finally {
+                    if (retainedEntry != null) releaseRetainedFrameUse(retainedEntry)
+                }
+            }
+        }
+    }
+
+    @Keep
+    override fun readPixelJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val x = request.getInt("x")
+        val y = request.getInt("y")
+        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
+
+        awaitCapability(CAPTURE_TIMEOUT_MS) {
+            withContext(detectorDispatcher) {
+                ensureSessionActiveInCoroutine()
+                val retainedEntry = if (frameId != null) {
+                    acquireRetainedFrame(frameId)
+                        ?: throw InvalidArgumentException("Frame $frameId is closed or unknown")
+                } else {
+                    null
+                }
+                try {
+                    val bitmap = retainedEntry?.bitmap ?: acquireLiveFrameOrThrow()
+                    if (x < 0 || x >= bitmap.width || y < 0 || y >= bitmap.height) {
+                        throw InvalidArgumentException("Pixel ($x, $y) is outside frame ${bitmap.width}x${bitmap.height}")
+                    }
+                    val pixel = bitmap.getPixel(x, y)
+                    JSONObject().apply {
+                        put("r", (pixel ushr 16) and 0xFF)
+                        put("g", (pixel ushr 8) and 0xFF)
+                        put("b", pixel and 0xFF)
+                    }
+                } finally {
+                    if (retainedEntry != null) releaseRetainedFrameUse(retainedEntry)
+                }
+            }
+        }
+    }
+
+    @Keep
+    override fun tapJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val x = request.getInt("x")
+        val y = request.getInt("y")
+        val durationMs = request.optLong("durationMs", DEFAULT_TAP_DURATION_MS).coerceIn(1L, MAX_TOUCH_DURATION_MS)
+        val expectedGeoGen = if (request.has("geometryGen") && !request.isNull("geometryGen")) {
+            request.getLong("geometryGen")
+        } else {
+            null
+        }
+        if (expectedGeoGen != null && expectedGeoGen != geometryGeneration.get()) {
+            throw IllegalStateException("Screen geometry changed after match; recapture before tapping")
+        }
+        validateScreenPoint(x, y)
+
+        val gesture = buildClickGesture(Point(x, y), durationMs = durationMs, random = null)
+        val completed = awaitCapability(gestureTimeoutMs(durationMs)) {
+            actionExecutor.dispatchGesture(gesture) {
+                canDispatchTouch() && (expectedGeoGen == null || expectedGeoGen == geometryGeneration.get())
+            }
+        }
+        onActivityRecorded()
+        JSONObject().put("completed", completed)
+    }
+
+    @Keep
+    override fun swipeJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val startX = request.getInt("startX")
+        val startY = request.getInt("startY")
+        val endX = request.getInt("endX")
+        val endY = request.getInt("endY")
+        val durationMs = request.optLong("durationMs", DEFAULT_SWIPE_DURATION_MS).coerceIn(1L, MAX_TOUCH_DURATION_MS)
+        validateScreenPoint(startX, startY)
+        validateScreenPoint(endX, endY)
+
+        val gesture = buildSwipeGesture(
+            from = Point(startX, startY),
+            to = Point(endX, endY),
+            swipePath = null,
+            durationMs = durationMs,
+            random = null,
+        )
+        val completed = awaitCapability(gestureTimeoutMs(durationMs)) {
+            actionExecutor.dispatchGesture(gesture, ::canDispatchTouch)
+        }
+        onActivityRecorded()
+        JSONObject().put("completed", completed)
+    }
+
+    @Keep
+    override fun multiSwipeJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val pathsArray = request.getJSONArray("paths")
+        if (pathsArray.length() !in 1..10) {
+            throw InvalidArgumentException("Multi-swipe requires 1 to 10 finger paths")
+        }
+        val builder = CombinedGestureBuilder(random = null)
+        var maxDurationMs = 1L
+        for (i in 0 until pathsArray.length()) {
+            val waypoints = pathsArray.getJSONArray(i)
+            if (waypoints.length() < 2) {
+                throw InvalidArgumentException("Each finger path requires at least 2 waypoints")
+            }
+            val path = Path()
+            var totalDurationMs = 0L
+            var prevX = 0f
+            var prevY = 0f
+            for (j in 0 until waypoints.length()) {
+                val wp = waypoints.getJSONObject(j)
+                val x = wp.getDouble("x").roundToInt()
+                val y = wp.getDouble("y").roundToInt()
+                validateScreenPoint(x, y)
+                val holdMs = wp.optLong("holdMs", 0L).coerceIn(0L, MAX_TOUCH_DURATION_MS)
+                val speedPxPerMs = wp.optDouble("speed", 20.0).coerceAtLeast(0.01)
+                if (j == 0) {
+                    path.safeMoveTo(x, y)
+                } else {
+                    val dist = hypot((x - prevX).toDouble(), (y - prevY).toDouble())
+                    totalDurationMs += (dist / speedPxPerMs).roundToInt().coerceAtLeast(1)
+                    path.safeLineTo(x, y)
+                }
+                totalDurationMs += holdMs
+                prevX = x.toFloat()
+                prevY = y.toFloat()
+            }
+            val clampedDuration = totalDurationMs.coerceIn(1L, MAX_TOUCH_DURATION_MS)
+            maxDurationMs = maxOf(maxDurationMs, clampedDuration)
+            builder.addStroke(path, clampedDuration, waitBeforeMs = 0L, waitAfterMs = 0L)
+        }
+        val combined = builder.build()
+        val completed = awaitCapability(gestureTimeoutMs(maxDurationMs)) {
+            val ok = actionExecutor.dispatchGesture(combined.description, ::canDispatchTouch)
+            if (ok && combined.tailDelayMs > 0L) delay(combined.tailDelayMs)
+            ok
+        }
+        onActivityRecorded()
+        JSONObject().put("completed", completed)
+    }
+
+    @Keep
+    override fun globalActionJson(action: String): String = envelope {
+        val actionId = when (action) {
+            "back" -> AccessibilityService.GLOBAL_ACTION_BACK
+            "home" -> AccessibilityService.GLOBAL_ACTION_HOME
+            "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
+            else -> throw InvalidArgumentException("Unsupported global action: $action")
+        }
+        val completed = awaitCapability(GLOBAL_ACTION_TIMEOUT_MS) {
+            withContext(Dispatchers.Main.immediate) {
+                ensureSessionActiveInCoroutine()
+                actionExecutor.performGlobalAction(actionId)
+            }
+        }
+        onActivityRecorded()
+        JSONObject().put("completed", completed)
+    }
+
+    internal fun releaseAllResources() {
+        val toRecycle = synchronized(frameLock) {
+            val entries = retainedFrames.values.toList()
+            retainedFrames.clear()
+            entries.mapNotNull { entry ->
+                entry.pendingRecycle = true
+                if (entry.useCount == 0 && !entry.bitmap.isRecycled) entry.bitmap else null
+            }
+        }
+        toRecycle.forEach { it.recycle() }
+        synchronized(templateCacheLock) {
+            templateCache.clear()
+        }
+    }
+
+    private suspend fun acquireLiveFrameOrThrow(): Bitmap {
+        var attempts = 0
+        while (attempts < LIVE_FRAME_RETRY_COUNT) {
+            ensureSessionActiveInCoroutine()
+            if (screenSource.isCaptureGeometryReady()) {
+                screenSource.acquireLatestBitmap()?.let { bitmap ->
+                    recordCaptureTimestamp()
+                    return bitmap
+                }
+            }
+            attempts++
+            delay(LIVE_FRAME_RETRY_DELAY_MS)
+        }
+        throw IllegalStateException("Screen capture frame is unavailable")
+    }
+
+    private fun recordCaptureTimestamp() {
+        captureCount.incrementAndGet()
+        if (firstFrameTimestampMs == null) {
+            firstFrameTimestampMs = System.currentTimeMillis()
+        }
+    }
+
+    private fun ensureSessionActiveInCoroutine() {
+        if (!isSessionUsable()) {
+            throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+        }
+    }
+
+    private fun loadTemplateBitmap(name: String): Bitmap? {
+        synchronized(templateCacheLock) {
+            templateCache[name]?.let { cached ->
+                if (!cached.isRecycled) return cached
+                templateCache.remove(name)
+            }
+        }
+        val loaded = templateProvider.loadTemplate(name) ?: return null
+        synchronized(templateCacheLock) {
+            if (templateCache.size >= MAX_CACHED_TEMPLATES) {
+                val oldestKey = templateCache.keys.firstOrNull()
+                if (oldestKey != null) templateCache.remove(oldestKey)
+            }
+            templateCache[name] = loaded
+        }
+        return loaded
+    }
+
+    private fun parseDetectionArea(regionObj: JSONObject?, screenWidth: Int, screenHeight: Int): Rect {
+        if (regionObj == null) return Rect(0, 0, screenWidth, screenHeight)
+        val left = regionObj.getInt("left")
+        val top = regionObj.getInt("top")
+        val right = regionObj.getInt("right")
+        val bottom = regionObj.getInt("bottom")
+        if (left < 0 || top < 0 || right > screenWidth || bottom > screenHeight || right <= left || bottom <= top) {
+            throw InvalidArgumentException(
+                "Detection region [$left,$top,$right,$bottom] is outside screen ${screenWidth}x$screenHeight",
+            )
+        }
+        return Rect(left, top, right, bottom)
+    }
+
+    private fun validateScreenPoint(x: Int, y: Int) {
+        val size = screenSource.displayConfig.sizePx
+        if (size.x > 0 && size.y > 0 && (x < 0 || y < 0 || x >= size.x || y >= size.y)) {
+            throw InvalidArgumentException("Point ($x, $y) is outside display ${size.x}x${size.y}")
+        }
+    }
+
+    private fun gestureTimeoutMs(durationMs: Long): Long =
+        maxOf(durationMs * 2L + 1_500L, MIN_GESTURE_BRIDGE_TIMEOUT_MS)
+
+    private companion object {
+        const val MAX_RETAINED_FRAMES = 4
+        const val MAX_CACHED_TEMPLATES = 32
+        const val CAPTURE_TIMEOUT_MS = 5_000L
+        const val GLOBAL_ACTION_TIMEOUT_MS = 2_000L
+        const val MIN_GESTURE_BRIDGE_TIMEOUT_MS = 5_000L
+        const val DEFAULT_TAP_DURATION_MS = 50L
+        const val DEFAULT_SWIPE_DURATION_MS = 300L
+        const val LIVE_FRAME_RETRY_COUNT = 25
+        const val LIVE_FRAME_RETRY_DELAY_MS = 20L
+        const val METRICS_TAG = "AdvancedPython"
+    }
+}
+
+private fun DisplayConfig.toRotationDegrees(): Int = when (rotation) {
+    Surface.ROTATION_90 -> 90
+    Surface.ROTATION_180 -> 180
+    Surface.ROTATION_270 -> 270
+    else -> 0
+}

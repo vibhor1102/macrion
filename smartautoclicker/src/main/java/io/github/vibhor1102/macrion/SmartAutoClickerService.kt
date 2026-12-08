@@ -23,6 +23,8 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 
+import io.github.vibhor1102.macrion.core.advanced.engine.AdvancedEngine
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import io.github.vibhor1102.macrion.core.base.Dumpable
 import io.github.vibhor1102.macrion.core.base.data.AppComponentsProvider
 import io.github.vibhor1102.macrion.core.base.notifications.NotificationIds
@@ -75,6 +77,7 @@ class SmartAutoClickerService : AccessibilityService() {
     @Inject lateinit var smartRepository: IRepository
     @Inject lateinit var simpleRepository: IDumbRepository
     @Inject lateinit var dumbEngine: DumbEngine
+    @Inject lateinit var advancedEngine: AdvancedEngine
     @Inject lateinit var bitmapManager: BitmapRepository
     @Inject lateinit var qualityRepository: QualityRepository
     @Inject lateinit var qualityMetricsMonitor: QualityMetricsMonitor
@@ -96,10 +99,12 @@ class SmartAutoClickerService : AccessibilityService() {
         if (previousSession != null) {
             releaseConnection(previousSession)
         } else if (!overlayManager.isEmpty() || smartProcessingRepository.scenarioId.value != null ||
-            !smartProcessingRepository.isFullyStopped() || dumbEngine.isInitialized()
+            !smartProcessingRepository.isFullyStopped() || dumbEngine.isInitialized() ||
+            advancedEngine.isActive()
         ) {
             // A service can disappear while the process and its singleton engines survive.
             Log.w(TAG, "Resetting stale scenario state after accessibility service reconnect")
+            cleanup("release Advanced processing", advancedEngine::stopNowForAccessibilityLoss)
             cleanup("release Simple processing", dumbEngine::release)
             cleanup("close scenario overlays") { overlayManager.closeAll(this) }
             cleanup("stop screen capture", smartProcessingRepository::stopScreenRecord)
@@ -120,6 +125,7 @@ class SmartAutoClickerService : AccessibilityService() {
             smartRepository = smartRepository,
             simpleRepository = simpleRepository,
             dumbEngine = dumbEngine,
+            advancedEngine = advancedEngine,
             settingsRepository = settingsRepository,
             debuggingRepository = debuggingRepository,
             tutorialRepository = tutorialRepository,
@@ -136,6 +142,7 @@ class SmartAutoClickerService : AccessibilityService() {
     private fun onGestureExecutionFailed() {
         if (smartProcessingRepository.isDetectionActive()) smartProcessingRepository.stopDetection()
         if (dumbEngine.isRunning.value) dumbEngine.stopDumbScenario()
+        if (advancedEngine.isActive()) advancedEngine.stop(AdvancedStopReason.GESTURE_FAILED)
         Toast.makeText(
             this,
             io.github.vibhor1102.macrion.core.ui.R.string.message_gesture_execution_paused,
@@ -241,6 +248,7 @@ class SmartAutoClickerService : AccessibilityService() {
         overlayManager.dump(writer)
         smartProcessingRepository.dump(writer)
         dumbEngine.dump(writer)
+        advancedEngine.dump(writer)
         actionExecutor.dump(writer)
         qualityRepository.dump(writer)
     }

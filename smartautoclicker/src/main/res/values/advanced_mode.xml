@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_mode_tab_title" translatable="false">Advanced</string>
+    <string name="advanced_mode_screen_title" translatable="false">Advanced mode</string>
+    <string name="advanced_mode_wip_badge" translatable="false">Work in progress</string>
+    <string name="advanced_mode_wip_message" translatable="false">Python-powered Advanced mode is currently under active development. Your Simple and Smart scenarios remain available in the Scenarios tab.</string>
+</resources>

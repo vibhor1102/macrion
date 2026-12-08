@@ -1,0 +1,639 @@
+/*
+ * Copyright (C) 2026 Vibhor Goel
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package io.github.vibhor1102.macrion.core.advanced.engine
+
+import android.accessibilityservice.GestureDescription
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Point
+import android.graphics.Rect
+import android.os.Build
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedRunError
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.runtime.AdvancedCapabilityBridge
+import io.github.vibhor1102.macrion.core.advanced.runtime.PythonRunOutcome
+import io.github.vibhor1102.macrion.core.advanced.runtime.PythonRuntime
+import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
+import io.github.vibhor1102.macrion.core.detection.DetectionResult
+import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
+import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
+import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class AdvancedEngineTest {
+
+    private fun createDisplayConfigManager(width: Int = 1080, height: Int = 2400): DisplayConfigManager =
+        mockk(relaxed = true) {
+            every { displayConfig } returns DisplayConfig(
+                sizePx = Point(width, height),
+                orientation = 1,
+                safeInsetTopPx = 0,
+                roundedCorners = emptyMap(),
+            )
+            every { isDisplayRotationCurrent() } returns true
+        }
+
+    private fun createDisplayRecorder(
+        screenBitmap: Bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888),
+        stoppedCallbackSlot: ((() -> Unit) -> Unit)? = null,
+        startRecordSuccess: Boolean = true,
+        validateSuccess: Boolean = true,
+    ): DisplayRecorder {
+        val recorder = mockk<DisplayRecorder>(relaxed = true)
+        val listenerSlot = slot<() -> Unit>()
+        coEvery {
+            recorder.startProjection(
+                resultCode = any(),
+                data = any(),
+                stoppedListener = capture(listenerSlot),
+                onContentResize = any(),
+                onContentVisibleAgain = any(),
+            )
+        } answers {
+            stoppedCallbackSlot?.invoke(listenerSlot.captured)
+        }
+        coEvery { recorder.startScreenRecord(any()) } returns startRecordSuccess
+        coEvery { recorder.validateScreenCapture() } returns validateSuccess
+        every { recorder.isCaptureGeometryReady() } returns true
+        every { recorder.isCaptureAreaIncompatible() } returns false
+        coEvery { recorder.takeScreenshot() } answers {
+            Bitmap.createBitmap(screenBitmap.width, screenBitmap.height, Bitmap.Config.ARGB_8888)
+        }
+        coEvery { recorder.acquireLatestBitmap() } returns screenBitmap
+        return recorder
+    }
+
+    private fun createImageDetector(
+        found: Boolean = true,
+        centerX: Int = 500,
+        centerY: Int = 1050,
+    ): ImageDetector = mockk(relaxed = true) {
+        every {
+            detectImage(any(), any(), any(), any(), any())
+        } returns if (found) {
+            DetectionResult(
+                isDetected = true,
+                confidenceRate = 0.95,
+                position = Point(centerX, centerY),
+                size = Point(120, 60),
+            )
+        } else {
+            DetectionResult(isDetected = false)
+        }
+    }
+
+    @Test
+    fun `intentional start runs capture match tap and releases resources on completion`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val detector = createImageDetector(found = true, centerX = 500, centerY = 1050)
+        val dispatchedGestures = mutableListOf<GestureDescription>()
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        coEvery { actionExecutor.dispatchGesture(any(), any()) } coAnswers {
+            val gesture = firstArg<GestureDescription>()
+            val canDispatch = secondArg<suspend () -> Boolean>()
+            assertTrue(canDispatch())
+            dispatchedGestures.add(gesture)
+            true
+        }
+
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val frameEnvelope = JSONObject(bridge.captureFrameJson())
+                assertTrue(frameEnvelope.getBoolean("ok"))
+                val frameId = frameEnvelope.getJSONObject("data").getString("frameId")
+
+                val matchEnvelope = JSONObject(
+                    bridge.findImageJson(
+                        JSONObject().put("template", "target_button").put("frameId", frameId).toString(),
+                    ),
+                )
+                val match = matchEnvelope.getJSONObject("data")
+                assertTrue(match.getBoolean("found"))
+                assertEquals(500, match.getInt("clickX"))
+                assertEquals(1050, match.getInt("clickY"))
+
+                val tapEnvelope = JSONObject(
+                    bridge.tapJson(
+                        JSONObject()
+                            .put("x", match.getInt("clickX"))
+                            .put("y", match.getInt("clickY"))
+                            .put("durationMs", 50)
+                            .toString(),
+                    ),
+                )
+                assertTrue(tapEnvelope.getJSONObject("data").getBoolean("completed"))
+                assertTrue(bridge.releaseFrame(frameId))
+                onLog("Tapped target")
+                return PythonRunOutcome(status = "completed", logs = listOf("Tapped target"))
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+        val templateBitmap = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        val endedLatch = CountDownLatch(1)
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s1", name = "capture_match_tap", source = "print('ok')"),
+                templateProvider = AdvancedTemplateProvider { name ->
+                    if (name == "target_button") templateBitmap else null
+                },
+                imageDetectorFactory = { detector },
+                onSessionEnded = { endedLatch.countDown() },
+            ),
+        )
+
+        val terminal = withTimeout(5_000L) {
+            engine.state.first { it is AdvancedExecutionState.Completed }
+        } as AdvancedExecutionState.Completed
+        assertTrue(endedLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf("Tapped target"), terminal.logs)
+        assertEquals(1, dispatchedGestures.size)
+        assertEquals(1, engine.getLastMetrics()?.peakRetainedFrames)
+        assertEquals(1L, engine.getLastMetrics()?.totalCaptures)
+        verify(exactly = 1) { detector.init() }
+        verify(exactly = 1) { detector.close() }
+        coVerify(exactly = 1) { displayRecorder.stopProjection() }
+        assertTrue(engine.isIdle())
+    }
+
+    @Test
+    fun `explicit stop prevents gesture dispatch and transitions cleanly`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val detector = createImageDetector()
+        val gestureDispatched = AtomicBoolean(false)
+        val gestureEntered = CountDownLatch(1)
+        val releaseGesture = CountDownLatch(1)
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        coEvery { actionExecutor.dispatchGesture(any(), any()) } coAnswers {
+            val canDispatch = secondArg<suspend () -> Boolean>()
+            gestureEntered.countDown()
+            releaseGesture.await(2, TimeUnit.SECONDS)
+            val allowed = canDispatch()
+            if (allowed) gestureDispatched.set(true)
+            allowed
+        }
+
+        val stoppedSignal = AtomicBoolean(false)
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val tapRes = JSONObject(bridge.tapJson(JSONObject().put("x", 100).put("y", 200).toString()))
+                assertFalse(tapRes.getBoolean("ok"))
+                assertEquals("stopped", tapRes.getString("status"))
+                // Attempting another action after Stop must still be rejected.
+                val secondCapture = JSONObject(bridge.captureFrameJson())
+                assertFalse(secondCapture.getBoolean("ok"))
+                assertEquals("stopped", secondCapture.getString("status"))
+                return PythonRunOutcome(status = "stopped", reason = "user_stop")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) {
+                stoppedSignal.set(true)
+            }
+
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s2", name = "stop_test", source = "macro.touch.tap(100, 200)"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+
+        assertTrue(gestureEntered.await(2, TimeUnit.SECONDS))
+        engine.stop(AdvancedStopReason.USER_STOP)
+        releaseGesture.countDown()
+        assertTrue(engine.stopAndAwait(AdvancedStopReason.USER_STOP, timeoutMs = 3_000L))
+
+        val state = engine.state.value as AdvancedExecutionState.Stopped
+        assertEquals(AdvancedStopReason.USER_STOP, state.reason)
+        assertTrue(stoppedSignal.get())
+        assertFalse(gestureDispatched.get())
+        verify(exactly = 1) { detector.close() }
+        coVerify(exactly = 1) { displayRecorder.stopProjection() }
+        assertTrue(engine.isIdle())
+    }
+
+    @Test
+    fun `projection revocation stops run immediately and blocks further actions`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        lateinit var triggerRevocation: () -> Unit
+        val displayRecorder = createDisplayRecorder(stoppedCallbackSlot = { triggerRevocation = it })
+        val detector = createImageDetector()
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val runningLatch = CountDownLatch(1)
+        val revocationTriggered = CountDownLatch(1)
+
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                runningLatch.countDown()
+                revocationTriggered.await(2, TimeUnit.SECONDS)
+                val tapRes = JSONObject(bridge.tapJson(JSONObject().put("x", 100).put("y", 200).toString()))
+                assertFalse(tapRes.getBoolean("ok"))
+                assertEquals("stopped", tapRes.getString("status"))
+                return PythonRunOutcome(status = "stopped", reason = "projection_revoked")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s3", name = "revoke_test", source = "macro.touch.tap(100, 200)"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+
+        assertTrue(runningLatch.await(2, TimeUnit.SECONDS))
+        triggerRevocation()
+        revocationTriggered.countDown()
+
+        val state = withTimeout(3_000L) {
+            engine.state.first { it is AdvancedExecutionState.Stopped }
+        } as AdvancedExecutionState.Stopped
+        assertEquals(AdvancedStopReason.PROJECTION_REVOKED, state.reason)
+        coVerify(exactly = 0) { actionExecutor.dispatchGesture(any(), any()) }
+        verify(exactly = 1) { detector.close() }
+        coVerify(exactly = 1) { displayRecorder.stopProjection() }
+    }
+
+    @Test
+    fun `missing native detector and projection failure both clean up and allow retry`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder(startRecordSuccess = false)
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome = PythonRunOutcome(status = "completed")
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = false
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s4", name = "no_native", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { null },
+            ),
+        )
+        val failed1 = withTimeout(3_000L) {
+            engine.state.first { it is AdvancedExecutionState.Failed }
+        } as AdvancedExecutionState.Failed
+        assertTrue(failed1.error is AdvancedRunError.NativeDetectorUnavailable)
+        assertTrue(engine.isIdle())
+
+        val detector = createImageDetector()
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s5", name = "proj_fail", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        val failed2 = withTimeout(3_000L) {
+            engine.state.first { it is AdvancedExecutionState.Failed && it.scriptId == "s5" }
+        } as AdvancedExecutionState.Failed
+        assertTrue(failed2.error is AdvancedRunError.ProjectionFailed)
+        verify(exactly = 1) { detector.close() }
+        coVerify(atLeast = 2) { displayRecorder.stopProjection() }
+        assertTrue(engine.isIdle())
+    }
+
+    @Test
+    fun `repeated capture enforces retained frame limit and cleans unclosed frames on failure`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val detector = createImageDetector()
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val createdBitmaps = mutableListOf<Bitmap>()
+        coEvery { displayRecorder.takeScreenshot() } answers {
+            Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).also { createdBitmaps.add(it) }
+        }
+
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                repeat(4) {
+                    val res = JSONObject(bridge.captureFrameJson())
+                    assertTrue(res.getBoolean("ok"))
+                }
+                val fifth = JSONObject(bridge.captureFrameJson())
+                assertFalse(fifth.getBoolean("ok"))
+                assertEquals("error", fifth.getString("status"))
+                return PythonRunOutcome(
+                    status = "error",
+                    errorType = "CapabilityError",
+                    errorMessage = fifth.getString("message"),
+                )
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s6", name = "frame_cap", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        val failed = withTimeout(3_000L) {
+            engine.state.first { it is AdvancedExecutionState.Failed }
+        } as AdvancedExecutionState.Failed
+        assertTrue(failed.error is AdvancedRunError.PythonRuntimeError)
+        assertEquals(4, engine.getLastMetrics()?.peakRetainedFrames)
+        assertTrue(createdBitmaps.all { it.isRecycled })
+    }
+
+    @Test
+    fun `blocked python worker still times out grace window cleans up and becomes idle`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val detector = createImageDetector()
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val entered = CountDownLatch(1)
+        val releaseBlockedWorker = CountDownLatch(1)
+
+        val blockingRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                entered.countDown()
+                releaseBlockedWorker.await(10, TimeUnit.SECONDS)
+                return PythonRunOutcome(status = "completed")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = blockingRuntime,
+        )
+
+        try {
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s7", name = "blocked_c_call", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(engine.stopAndAwait(AdvancedStopReason.USER_STOP, timeoutMs = 2_000L))
+            val state = engine.state.value as AdvancedExecutionState.Stopped
+            assertEquals(AdvancedStopReason.USER_STOP, state.reason)
+            assertTrue(engine.isIdle())
+            verify(exactly = 1) { detector.close() }
+            coVerify(exactly = 1) { displayRecorder.stopProjection() }
+        } finally {
+            releaseBlockedWorker.countDown()
+        }
+    }
+
+    @Test
+    fun `image detector calls share one pinned thread and stale geometry match tap is rejected`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val listenerSlot = slot<(android.content.Context) -> Unit>()
+        every { displayConfigManager.addDisplayGeometryListener(capture(listenerSlot)) } returns Unit
+        val displayRecorder = createDisplayRecorder()
+        val detectorThreads = mutableSetOf<Long>()
+        val detector = mockk<ImageDetector>(relaxed = true) {
+            every { init() } answers { detectorThreads.add(Thread.currentThread().id); Unit }
+            every { setScreenBitmap(any(), any()) } answers { detectorThreads.add(Thread.currentThread().id); Unit }
+            every { detectImage(any(), any(), any(), any(), any()) } answers {
+                detectorThreads.add(Thread.currentThread().id)
+                DetectionResult(isDetected = true, confidenceRate = 0.95, position = Point(500, 1050), size = Point(80, 40))
+            }
+            every { close() } answers { detectorThreads.add(Thread.currentThread().id); Unit }
+        }
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val templateBitmap = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val matchRes = JSONObject(bridge.findImageJson(JSONObject().put("template", "btn").toString()))
+                val match = matchRes.getJSONObject("data")
+                val geoGen = match.getLong("geometryGen")
+                // Simulate rotation/geometry change before tapping the stale match.
+                listenerSlot.captured.invoke(mockk(relaxed = true))
+                val tapRes = JSONObject(
+                    bridge.tapJson(
+                        JSONObject()
+                            .put("x", match.getInt("clickX"))
+                            .put("y", match.getInt("clickY"))
+                            .put("geometryGen", geoGen)
+                            .toString(),
+                    ),
+                )
+                assertFalse(tapRes.getBoolean("ok"))
+                assertEquals("error", tapRes.getString("status"))
+                return PythonRunOutcome(status = "completed")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s8", name = "pin_and_geo", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { templateBitmap },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        withTimeout(5_000L) {
+            engine.state.first { it is AdvancedExecutionState.Completed }
+        }
+        assertEquals(1, detectorThreads.size)
+        coVerify(exactly = 0) { actionExecutor.dispatchGesture(any(), any()) }
+    }
+}
