@@ -66,4 +66,5 @@
     <string name="split_discard_message">このジェスチャーとタッチ操作への変更は保存されていません。</string>
     <string name="split_discard_confirm">破棄</string>
     <string name="split_keep_editing">編集を続ける</string>
+    <string name="content_desc_toggle_overlay_preview">操作プレビューの表示／非表示を切り替えます</string>
 </resources>

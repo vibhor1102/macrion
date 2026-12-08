@@ -182,4 +182,10 @@
     <string name="label_trigger_intent_action">إجراء Intent</string>
     <string name="label_trigger_timer_repeating">يتكرر عند الوصول</string>
     <string name="label_trigger_timer_once">يعمل مرة واحدة</string>
+    <string name="item_event_occurrence_interrupted">تمت المقاطعة · الإجراءات المكتملة: %1$d</string>
+    <string name="item_event_occurrence_failed_actions">الإجراءات الفاشلة: %1$d</string>
+    <string name="overlay_ocr_read_number_label">%1$s (\"%2$s\")</string>
+    <string name="overlay_ocr_raw_unparsed_label">\"%1$s\" (ليس رقمًا)</string>
+    <string name="overlay_ocr_none_detected">لا يوجد نص</string>
+    <string name="content_desc_overlay_ocr_boxes">تبديل مربعات مرشحات OCR</string>
 </resources>

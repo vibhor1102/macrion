@@ -87,4 +87,5 @@
     <string name="split_discard_message">Các thay đổi đối với cử chỉ này và những lần chạm của nó chưa được lưu.</string>
     <string name="split_discard_confirm">Bỏ thay đổi</string>
     <string name="split_keep_editing">Tiếp tục chỉnh sửa</string>
+    <string name="content_desc_toggle_overlay_preview">Hiển thị hoặc ẩn bản xem trước hành động</string>
 </resources>

@@ -137,4 +137,5 @@
     <string name="split_discard_message">Les modifications apportées à ce geste et à ses contacts n’ont pas été enregistrées.</string>
     <string name="split_discard_confirm">Ignorer</string>
     <string name="split_keep_editing">Continuer la modification</string>
+    <string name="content_desc_toggle_overlay_preview">Afficher ou masquer l’aperçu de l’action</string>
 </resources>

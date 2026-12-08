@@ -136,4 +136,5 @@
     <string name="split_discard_message">As alterações neste gesto e nos toques não foram salvas.</string>
     <string name="split_discard_confirm">Descartar</string>
     <string name="split_keep_editing">Continuar editando</string>
+    <string name="content_desc_toggle_overlay_preview">Mostrar ou ocultar a pré-visualização da ação</string>
 </resources>

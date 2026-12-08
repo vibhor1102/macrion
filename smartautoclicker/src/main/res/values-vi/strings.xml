@@ -183,4 +183,5 @@
     <string name="settings_lock_screen_overlays_desc">Giữ menu nổi hiển thị khi thiết bị bị khóa.</string>
     <string name="scenario_creation_error">Không thể tạo kịch bản. Hãy thử lại.</string>
     <string name="scenario_copy_error">Không thể sao chép kịch bản. Hãy thử lại.</string>
+    <string name="content_desc_reverse_scenario_sort">Đảo ngược thứ tự sắp xếp kịch bản</string>
 </resources>

@@ -278,4 +278,5 @@
     <string name="settings_lock_screen_overlays_desc">Оставлять плавающее меню видимым, когда устройство заблокировано.</string>
     <string name="scenario_creation_error">Не удалось создать сценарий. Попробуйте ещё раз.</string>
     <string name="scenario_copy_error">Не удалось скопировать сценарий. Попробуйте ещё раз.</string>
+    <string name="content_desc_reverse_scenario_sort">Обратить порядок сортировки сценариев</string>
 </resources>

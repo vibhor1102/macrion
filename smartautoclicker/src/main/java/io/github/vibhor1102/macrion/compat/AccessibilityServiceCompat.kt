@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-package io.github.vibhor1102.macrion
+package io.github.vibhor1102.macrion.compat
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -25,6 +25,7 @@ import android.os.Build
 
 import androidx.core.app.ServiceCompat
 
+// Kept outside the root package so randomized builds relocating SmartAutoClickerService keep explicit imports.
 internal fun Service.startForegroundMediaProjectionServiceCompat(notificationId: Int, notification: Notification) {
     when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->

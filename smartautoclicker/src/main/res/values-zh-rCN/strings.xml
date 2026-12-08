@@ -200,4 +200,5 @@
     <string name="settings_lock_screen_overlays_desc">设备锁定时保持悬浮菜单可见。</string>
     <string name="scenario_creation_error">无法创建场景。请重试。</string>
     <string name="scenario_copy_error">无法复制场景。请重试。</string>
+    <string name="content_desc_reverse_scenario_sort">反转场景排序顺序</string>
 </resources>
