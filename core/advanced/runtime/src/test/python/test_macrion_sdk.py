@@ -27,6 +27,8 @@ class FakeBridge:
         self.swipes = []
         self.global_actions = []
         self.set_texts = []
+        self.saved_frames = []
+        self.launched_apps = []
         self.find_handler = None
         self.color_handler = None
         self.text_handler = None
@@ -34,6 +36,8 @@ class FakeBridge:
         self.capture_handler = None
         self.tap_handler = None
         self.set_text_handler = None
+        self.save_frame_handler = None
+        self.launch_app_handler = None
         self._frame_seq = 0
 
     def getScreenInfoJson(self):
@@ -211,6 +215,31 @@ class FakeBridge:
         if self.set_text_handler is not None:
             return self.set_text_handler(req)
         self.set_texts.append(req)
+        return json.dumps({"ok": True, "data": {"completed": True}})
+
+    def saveFrameJson(self, request_json):
+        req = json.loads(request_json)
+        self.calls.append(("save_frame", req))
+        if self.save_frame_handler is not None:
+            return self.save_frame_handler(req)
+        self.saved_frames.append(req)
+        rel = req.get("path") or f"frame-{len(self.saved_frames)}.{'jpg' if req.get('format') == 'jpeg' else 'png'}"
+        return json.dumps({
+            "ok": True,
+            "data": {
+                "path": f"/data/user/0/io.github.vibhor1102.macrion/{req['location']}/frames/{rel}",
+                "relativePath": f"frames/{rel}",
+                "bytes": 1024,
+                "width": 1080,
+                "height": 2400,
+            },
+        })
+
+    def launchAppJson(self, package_name):
+        self.calls.append(("launch_app", package_name))
+        if self.launch_app_handler is not None:
+            return self.launch_app_handler(package_name)
+        self.launched_apps.append(package_name)
         return json.dumps({"ok": True, "data": {"completed": True}})
 
 
@@ -909,6 +938,84 @@ for bad_text, bad_submit in ((123, False), ("x" * 10001, False), ("secret", "yes
         )
         self.assertEqual(res_stopped["status"], "stopped")
         self.assertEqual(bridge_stopped.taps, [])
+
+    def test_save_frame_retained_and_capture_validation_and_stop(self):
+        bridge = FakeBridge()
+        source = """
+from pathlib import Path
+with macro.screen.capture() as frame:
+    saved_retained = frame.save("debug/step_1.png", location="log", format="png")
+    assert isinstance(saved_retained, Path)
+    assert str(saved_retained).endswith("/log/frames/debug/step_1.png")
+
+saved_live = macro.screen.save_frame(location="data", format="jpeg", quality=75)
+assert str(saved_live).endswith("/data/frames/frame-2.jpg")
+
+for bad_kwargs in (
+    {"location": "external"},
+    {"format": "bmp"},
+    {"quality": 0},
+    {"quality": True},
+    {"path": ""},
+    {"path": 123},
+):
+    try:
+        macro.screen.save_frame(**bad_kwargs)
+        raise AssertionError(f"Expected ValueError for {bad_kwargs!r}")
+    except ValueError:
+        pass
+"""
+        res = json.loads(macrion.run_source(source, bridge, run_id="save-frame-1"))
+        self.assertEqual(res["status"], "completed", msg=res)
+        # Retained frame.save reuses frame-1 without an extra capture; screen.save_frame has no frameId.
+        self.assertEqual(
+            bridge.saved_frames,
+            [
+                {"location": "log", "format": "png", "quality": 85, "path": "debug/step_1.png", "frameId": "frame-1"},
+                {"location": "data", "format": "jpeg", "quality": 75},
+            ],
+        )
+        self.assertEqual(bridge.released_frames, ["frame-1"])
+
+        # Stopped host stops immediately before follow-up actions.
+        bridge_stop = FakeBridge()
+        bridge_stop.save_frame_handler = lambda _req: json.dumps({"ok": False, "status": "stopped", "message": "user_stop"})
+        res_stop = json.loads(
+            macrion.run_source(
+                "macro.screen.save_frame()\nmacro.touch.tap(10, 10)",
+                bridge_stop,
+                run_id="save-frame-stop",
+            )
+        )
+        self.assertEqual(res_stop["status"], "stopped")
+        self.assertEqual(bridge_stop.taps, [])
+
+    def test_launch_app_package_validation_and_stop_safety(self):
+        bridge = FakeBridge()
+        source = """
+assert macro.touch.launch_app("com.example.target") is True
+for bad_pkg in ("", "not_a_package", "com.example/Main", "http://example.com", 42):
+    try:
+        macro.touch.launch_app(bad_pkg)
+        raise AssertionError(f"Expected ValueError for {bad_pkg!r}")
+    except ValueError:
+        pass
+"""
+        res = json.loads(macrion.run_source(source, bridge, run_id="launch-app-1"))
+        self.assertEqual(res["status"], "completed", msg=res)
+        self.assertEqual(bridge.launched_apps, ["com.example.target"])
+
+        bridge_stop = FakeBridge()
+        bridge_stop.launch_app_handler = lambda _pkg: json.dumps({"ok": False, "status": "stopped", "message": "user_stop"})
+        res_stop = json.loads(
+            macrion.run_source(
+                "macro.touch.launch_app('com.example.target')\nmacro.touch.tap(10, 10)",
+                bridge_stop,
+                run_id="launch-app-stop",
+            )
+        )
+        self.assertEqual(res_stop["status"], "stopped")
+        self.assertEqual(bridge_stop.taps, [])
 
 
 if __name__ == "__main__":

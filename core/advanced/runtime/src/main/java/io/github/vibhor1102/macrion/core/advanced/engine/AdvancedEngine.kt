@@ -18,7 +18,9 @@ package io.github.vibhor1102.macrion.core.advanced.engine
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.util.Log
+import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedRunError
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
@@ -78,6 +80,7 @@ class AdvancedEngine internal constructor(
     private val actionExecutor: AndroidActionExecutor,
     private val pythonRuntime: PythonRuntime,
     private val ocrModelsRepository: OCRModelsRepository? = null,
+    private val packageManager: PackageManager? = null,
 ) : Dumpable {
 
     @Inject
@@ -88,12 +91,14 @@ class AdvancedEngine internal constructor(
         actionExecutor: AndroidActionExecutor,
         pythonRuntime: PythonRuntime,
         ocrModelsRepository: OCRModelsRepository,
+        @ApplicationContext context: Context,
     ) : this(
         ioDispatcher = ioDispatcher,
         screenSource = DisplayRecorderFrameSource(displayConfigManager, displayRecorder),
         actionExecutor = actionExecutor,
         pythonRuntime = pythonRuntime,
         ocrModelsRepository = ocrModelsRepository,
+        packageManager = context.packageManager,
     )
 
     internal constructor(
@@ -102,12 +107,15 @@ class AdvancedEngine internal constructor(
         displayRecorder: DisplayRecorder,
         actionExecutor: AndroidActionExecutor,
         pythonRuntime: PythonRuntime,
+        ocrModelsRepository: OCRModelsRepository? = null,
+        packageManager: PackageManager? = null,
     ) : this(
         ioDispatcher = ioDispatcher,
         screenSource = DisplayRecorderFrameSource(displayConfigManager, displayRecorder),
         actionExecutor = actionExecutor,
         pythonRuntime = pythonRuntime,
-        ocrModelsRepository = null,
+        ocrModelsRepository = ocrModelsRepository,
+        packageManager = packageManager,
     )
 
     // ImageDetector requires all calls (init, setScreenBitmap, detectImage, close) on one pinned OS thread.
@@ -356,16 +364,22 @@ class AdvancedEngine internal constructor(
             val bridge = AdvancedCapabilityBridgeImpl(
                 sessionScope = run.scope,
                 detectorDispatcher = detectorDispatcher,
+                ioDispatcher = ioDispatcher,
                 screenSource = screenSource,
                 actionExecutor = actionExecutor,
                 imageDetector = setupOutcome.detector,
                 templateProvider = templateProvider,
                 ocrModelsRepository = ocrModelsRepository,
+                packageManager = packageManager,
+                dataDir = run.script.dataDir,
+                logDir = run.script.logDir,
                 isStopped = run.stopped,
                 stopReasonProvider = { run.stopReason },
                 geometryGeneration = run.geometryGeneration,
                 onRoutineStarted = { unquiescedRoutines.incrementAndGet() },
                 onRoutineFinished = { unquiescedRoutines.decrementAndGet() },
+                onCleanupStarted = { unquiescedCleanups.incrementAndGet() },
+                onCleanupFinished = { unquiescedCleanups.decrementAndGet() },
             )
             run.bridge = bridge
             startupDurationMs = (System.currentTimeMillis() - run.startedAtMs).coerceAtLeast(0L)

@@ -5,6 +5,7 @@
 from dataclasses import dataclass
 import json
 import math
+from pathlib import Path
 import time
 
 from .errors import CapabilityError, MacroStopped
@@ -584,6 +585,24 @@ class Frame:
             frame_id=self._frame_id,
         )
 
+    def save(
+        self,
+        path: str | None = None,
+        *,
+        location: str = "log",
+        format: str = "png",
+        quality: int = 85,
+    ) -> Path:
+        """Save this retained frame into app-private diagnostic storage without another capture."""
+        self._require_open()
+        return self._screen._save_frame(
+            path=path,
+            location=location,
+            format=format,
+            quality=quality,
+            frame_id=self._frame_id,
+        )
+
     def close(self):
         if self._closed:
             return
@@ -652,6 +671,55 @@ class Screen:
         if not isinstance(data, dict) or "frameId" not in data:
             raise CapabilityError("Host capture did not return a frameId")
         return Frame(self, str(data["frameId"]), int(data["width"]), int(data["height"]))
+
+    def save_frame(
+        self,
+        path: str | None = None,
+        *,
+        location: str = "log",
+        format: str = "png",
+        quality: int = 85,
+    ) -> Path:
+        """Capture one frame and save it into app-private diagnostic storage."""
+        return self._save_frame(
+            path=path,
+            location=location,
+            format=format,
+            quality=quality,
+            frame_id=None,
+        )
+
+    def _save_frame(
+        self,
+        *,
+        path: str | None,
+        location: str,
+        format: str,
+        quality: int,
+        frame_id: str | None,
+    ) -> Path:
+        if path is not None and (not isinstance(path, str) or not path.strip()):
+            raise ValueError("path must be None or a non-empty relative string")
+        if location not in ("log", "data"):
+            raise ValueError("location must be 'log' or 'data'")
+        if format not in ("png", "jpeg"):
+            raise ValueError("format must be 'png' or 'jpeg'")
+        if isinstance(quality, bool) or not isinstance(quality, int) or not 1 <= quality <= 100:
+            raise ValueError("quality must be an int between 1 and 100")
+
+        payload: dict = {
+            "location": location,
+            "format": format,
+            "quality": quality,
+        }
+        if path is not None:
+            payload["path"] = path
+        if frame_id is not None:
+            payload["frameId"] = frame_id
+        data = _call_bridge(self._runtime, self._bridge.saveFrameJson, json.dumps(payload))
+        if not isinstance(data, dict) or not isinstance(data.get("path"), str):
+            raise CapabilityError("Host save_frame returned invalid payload")
+        return Path(data["path"])
 
     def _find_with_template(self, resolved: Template, *, frame_id: str | None) -> Match | None:
         payload = _template_request(resolved, frame_id=frame_id)

@@ -5,10 +5,13 @@
 import json
 import math
 import random
+import re
 
 from .errors import CapabilityError
 from .geometry import Bounds, Point, SwipePoint, finite_number
 from .screen import Match, NumberMatch, OcrCandidate, TextMatch, _call_bridge
+
+_PACKAGE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 
 _TAPPABLE_MATCH_TYPES = (Match, TextMatch, OcrCandidate, NumberMatch)
 
@@ -201,6 +204,17 @@ class Touch:
 
         payload = json.dumps({"text": text, "submit": submit}, ensure_ascii=False)
         data = _call_bridge(self._runtime, self._bridge.setTextJson, payload)
+        return isinstance(data, dict) and data.get("completed") is True
+
+    def launch_app(self, package_name: str) -> bool:
+        """Launch an ordinary installed application's main launcher activity by package name."""
+        if not isinstance(package_name, str):
+            raise ValueError("package_name must be a str")
+        clean = package_name.strip()
+        if not clean or len(clean) > 255 or not _PACKAGE_NAME_RE.match(clean):
+            raise ValueError("package_name must be a valid Android application package name")
+
+        data = _call_bridge(self._runtime, self._bridge.launchAppJson, clean)
         return isinstance(data, dict) and data.get("completed") is True
 
     def _global_action(self, action: str) -> bool:

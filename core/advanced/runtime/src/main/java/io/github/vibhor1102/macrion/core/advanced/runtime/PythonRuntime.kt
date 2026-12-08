@@ -39,6 +39,8 @@ interface AdvancedCapabilityBridge {
     @Keep fun multiSwipeJson(requestJson: String): String
     @Keep fun globalActionJson(action: String): String
     @Keep fun setTextJson(requestJson: String): String
+    @Keep fun saveFrameJson(requestJson: String): String
+    @Keep fun launchAppJson(packageName: String): String
     @Keep fun notifyRoutineStarted() {}
     @Keep fun notifyRoutineFinished() {}
 }

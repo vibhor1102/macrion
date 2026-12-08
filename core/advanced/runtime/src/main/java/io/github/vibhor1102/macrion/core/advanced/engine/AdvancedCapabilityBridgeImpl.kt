@@ -17,14 +17,19 @@
 package io.github.vibhor1102.macrion.core.advanced.engine
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
+import android.os.Build
 import android.view.Surface
 import androidx.annotation.Keep
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectPaths
 import io.github.vibhor1102.macrion.core.advanced.runtime.AdvancedCapabilityBridge
 import io.github.vibhor1102.macrion.core.base.extensions.safeLineTo
 import io.github.vibhor1102.macrion.core.base.extensions.safeMoveTo
@@ -55,6 +60,14 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.FilterOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.hypot
@@ -80,6 +93,12 @@ internal class AdvancedCapabilityBridgeImpl(
     private val onActivityRecorded: () -> Unit = {},
     private val onRoutineStarted: () -> Unit = {},
     private val onRoutineFinished: () -> Unit = {},
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val dataDir: File? = null,
+    private val logDir: File? = null,
+    private val packageManager: PackageManager? = null,
+    private val onCleanupStarted: () -> Unit = {},
+    private val onCleanupFinished: () -> Unit = {},
 ) : AdvancedCapabilityBridge {
 
     private class RetainedFrame(
@@ -92,6 +111,8 @@ internal class AdvancedCapabilityBridgeImpl(
     private val frameLock = Any()
     private val retainedFrames = LinkedHashMap<String, RetainedFrame>()
     private val frameCounter = AtomicLong()
+    private val savedFrameCounter = AtomicLong()
+    private val saveLock = Any()
     private val templateCacheLock = Any()
     private val templateCache = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
     private val pendingCapabilitiesLock = Any()
@@ -1015,6 +1036,128 @@ internal class AdvancedCapabilityBridgeImpl(
         JSONObject().put("completed", completed)
     }
 
+    /**
+     * Saves a retained or freshly captured frame into the script's app-private diagnostic folder
+     * without logging image contents or requiring external storage permissions.
+     */
+    @Keep
+    override fun saveFrameJson(requestJson: String): String = envelope {
+        val req = try {
+            JSONObject(requestJson)
+        } catch (_: JSONException) {
+            throw InvalidArgumentException("Invalid save_frame request JSON")
+        }
+        val frameId = when (val rawFrameId = req.opt("frameId")) {
+            null, JSONObject.NULL -> null
+            is String -> rawFrameId.takeIf { it.isNotEmpty() }
+                ?: throw InvalidArgumentException("save_frame 'frameId' must not be empty")
+            else -> throw InvalidArgumentException("save_frame 'frameId' must be a string")
+        }
+        val location = when (val rawLocation = req.opt("location")) {
+            null, JSONObject.NULL -> "log"
+            "log", "data" -> rawLocation as String
+            else -> throw InvalidArgumentException("save_frame 'location' must be 'log' or 'data'")
+        }
+        val format = when (val rawFormat = req.opt("format")) {
+            null, JSONObject.NULL -> "png"
+            "png", "jpeg" -> rawFormat as String
+            else -> throw InvalidArgumentException("save_frame 'format' must be 'png' or 'jpeg'")
+        }
+        val rawQuality = req.opt("quality")
+        val quality = when {
+            rawQuality == null || rawQuality === JSONObject.NULL -> DEFAULT_SAVE_QUALITY
+            rawQuality is Int && rawQuality in 1..100 -> rawQuality
+            else -> throw InvalidArgumentException("save_frame 'quality' must be an integer between 1 and 100")
+        }
+        val relPathInput = when (val rawPath = req.opt("path")) {
+            null, JSONObject.NULL -> null
+            is String -> {
+                val validated = try {
+                    AdvancedProjectPaths.validateRelativePath(rawPath)
+                } catch (error: IllegalArgumentException) {
+                    throw InvalidArgumentException(error.message ?: "Invalid diagnostic frame path")
+                }
+                if (validated.length > MAX_SAVED_FRAME_PATH_LENGTH) {
+                    throw InvalidArgumentException("Diagnostic frame path exceeds $MAX_SAVED_FRAME_PATH_LENGTH characters")
+                }
+                if (validated.split('/').any { it.startsWith(".tmp-") }) {
+                    throw InvalidArgumentException("Diagnostic frame path cannot use reserved '.tmp-' prefix")
+                }
+                validated
+            }
+            else -> throw InvalidArgumentException("save_frame 'path' must be a relative string")
+        }
+
+        val locationRoot = when (location) {
+            "log" -> logDir
+            "data" -> dataDir
+            else -> null
+        } ?: throw IllegalStateException("Script ${location}_dir is unavailable")
+
+        val ext = if (format == "jpeg") "jpg" else "png"
+        val compressFormat = if (format == "jpeg") Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+        val relativePath = relPathInput ?: "frame-${savedFrameCounter.incrementAndGet()}.$ext"
+
+        val result = awaitCapability(SAVE_FRAME_TIMEOUT_MS) {
+            var retainedEntry: RetainedFrame? = null
+            var liveBitmap: Bitmap? = null
+            onCleanupStarted()
+            try {
+                val bitmap = if (frameId != null) {
+                    retainedEntry = acquireRetainedFrame(frameId)
+                        ?: throw InvalidArgumentException("Frame $frameId is invalid or already closed")
+                    retainedEntry.bitmap
+                } else {
+                    withContext(detectorDispatcher) {
+                        acquireLiveFrameOrThrow()
+                    }.also { liveBitmap = it }
+                }
+
+                withContext(ioDispatcher) {
+                    ensureSessionActiveInCoroutine()
+                    writeDiagnosticFrameFile(
+                        locationRoot = locationRoot,
+                        relativePath = relativePath,
+                        bitmap = bitmap,
+                        compressFormat = compressFormat,
+                        quality = quality,
+                    )
+                }
+            } finally {
+                retainedEntry?.let { releaseRetainedFrameUse(it) }
+                liveBitmap?.let { if (!it.isRecycled) it.recycle() }
+                onCleanupFinished()
+            }
+        }
+        onActivityRecorded()
+        result
+    }
+
+    /**
+     * Launches an ordinary app's exported launcher activity by package name via AndroidActionExecutor.
+     */
+    @Keep
+    override fun launchAppJson(packageName: String): String = envelope {
+        val clean = packageName.trim()
+        if (clean.length > MAX_PACKAGE_NAME_LENGTH || !PACKAGE_NAME_REGEX.matches(clean)) {
+            throw InvalidArgumentException("Invalid package name")
+        }
+        val pm = packageManager
+            ?: return@envelope JSONObject().put("completed", false)
+        val launchIntent = resolveLauncherIntent(pm, clean)
+            ?: return@envelope JSONObject().put("completed", false)
+
+        val completed = awaitCapability(GLOBAL_ACTION_TIMEOUT_MS) {
+            withContext(Dispatchers.Main.immediate) {
+                ensureSessionActiveInCoroutine()
+                actionExecutor.startActivity(launchIntent)
+                true
+            }
+        }
+        onActivityRecorded()
+        JSONObject().put("completed", completed)
+    }
+
     @Keep
     override fun notifyRoutineStarted() {
         onRoutineStarted()
@@ -1108,6 +1251,210 @@ internal class AdvancedCapabilityBridgeImpl(
         }
     }
 
+    private fun writeDiagnosticFrameFile(
+        locationRoot: File,
+        relativePath: String,
+        bitmap: Bitmap,
+        compressFormat: Bitmap.CompressFormat,
+        quality: Int,
+    ): JSONObject {
+        val framesRoot = prepareFramesRoot(locationRoot)
+        val targetFile = resolveContainedTargetFile(framesRoot, relativePath)
+
+        var tmpFile: File? = null
+        var committed = false
+        try {
+            tmpFile = File(framesRoot, ".tmp-${UUID.randomUUID()}.part")
+            val writtenBytes = writeBoundedBitmap(tmpFile, bitmap, compressFormat, quality)
+            ensureSessionActiveInCoroutine()
+            synchronized(saveLock) {
+                ensureSessionActiveInCoroutine()
+                val recheckedTarget = resolveContainedTargetFile(framesRoot, relativePath)
+                recheckedTarget.parentFile?.let { parent ->
+                    if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+                        throw IOException("Failed to create diagnostic frame subdirectory")
+                    }
+                    ensureNoSymlinkChain(framesRoot, parent)
+                }
+                if (recheckedTarget.isDirectory) {
+                    throw InvalidArgumentException("Target diagnostic frame path points to a directory")
+                }
+                purgeStaleTempFiles(framesRoot, keep = tmpFile)
+                moveReplacing(tmpFile, recheckedTarget)
+                committed = true
+                enforceSavedFrameRetention(framesRoot, keep = recheckedTarget)
+                return JSONObject().apply {
+                    put("path", recheckedTarget.absolutePath)
+                    put("relativePath", "$DIAGNOSTIC_FRAMES_DIR/$relativePath")
+                    put("bytes", writtenBytes)
+                    put("width", bitmap.width)
+                    put("height", bitmap.height)
+                }
+            }
+        } finally {
+            if (!committed) {
+                tmpFile?.delete()
+            }
+        }
+    }
+
+    private fun prepareFramesRoot(locationRoot: File): File {
+        if (Files.isSymbolicLink(locationRoot.toPath())) {
+            throw IOException("Diagnostic root directory must not be a symlink")
+        }
+        if (!locationRoot.exists() && !locationRoot.mkdirs() && !locationRoot.isDirectory) {
+            throw IOException("Could not create script diagnostic directory")
+        }
+        val framesRoot = File(locationRoot, DIAGNOSTIC_FRAMES_DIR)
+        if (Files.isSymbolicLink(framesRoot.toPath())) {
+            throw IOException("Diagnostic frames directory must not be a symlink")
+        }
+        if (!framesRoot.exists() && !framesRoot.mkdirs() && !framesRoot.isDirectory) {
+            throw IOException("Could not create diagnostic frames directory")
+        }
+        val canonical = framesRoot.canonicalFile
+        if (!canonical.isDirectory) {
+            throw IOException("Diagnostic frames root is not a directory")
+        }
+        return canonical
+    }
+
+    private fun resolveContainedTargetFile(canonicalFramesRoot: File, relativePath: String): File {
+        val candidate = File(canonicalFramesRoot, relativePath)
+        ensureNoSymlinkChain(canonicalFramesRoot, candidate)
+        val canonicalTarget = candidate.canonicalFile
+        val rootPath = canonicalFramesRoot.path
+        val rootPrefix = if (rootPath.endsWith(File.separator)) rootPath else rootPath + File.separator
+        if (canonicalTarget == canonicalFramesRoot || !canonicalTarget.path.startsWith(rootPrefix)) {
+            throw InvalidArgumentException("Diagnostic frame path escapes host frames directory")
+        }
+        if (canonicalTarget.isDirectory) {
+            throw InvalidArgumentException("Target diagnostic frame path points to a directory")
+        }
+        return canonicalTarget
+    }
+
+    private fun ensureNoSymlinkChain(canonicalRoot: File, descendent: File) {
+        var current: File? = descendent
+        while (current != null && current != canonicalRoot) {
+            if (Files.isSymbolicLink(current.toPath())) {
+                throw InvalidArgumentException("Symlinks are not permitted inside diagnostic frames storage")
+            }
+            current = current.parentFile
+        }
+    }
+
+    private fun writeBoundedBitmap(
+        tmpFile: File,
+        bitmap: Bitmap,
+        compressFormat: Bitmap.CompressFormat,
+        quality: Int,
+    ): Long {
+        var bytesWritten = 0L
+        BufferedOutputStream(FileOutputStream(tmpFile)).use { buffered ->
+            val bounded = object : FilterOutputStream(buffered) {
+                override fun write(b: Int) {
+                    checkWriteBudget(bytesWritten + 1L)
+                    out.write(b)
+                    bytesWritten++
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    checkWriteBudget(bytesWritten + len.toLong())
+                    out.write(b, off, len)
+                    bytesWritten += len.toLong()
+                }
+
+                private fun checkWriteBudget(nextTotal: Long) {
+                    ensureSessionActiveInCoroutine()
+                    if (nextTotal > MAX_SAVED_FRAME_BYTES) {
+                        throw IOException("Saved frame exceeds ${MAX_SAVED_FRAME_BYTES} byte limit")
+                    }
+                }
+            }
+            if (!bitmap.compress(compressFormat, quality, bounded)) {
+                throw IOException("Could not encode diagnostic frame")
+            }
+            bounded.flush()
+        }
+        return bytesWritten
+    }
+
+    private fun purgeStaleTempFiles(canonicalFramesRoot: File, keep: File) {
+        canonicalFramesRoot.listFiles()?.forEach { entry ->
+            if (entry != keep && entry.isFile && entry.name.startsWith(".tmp-")) {
+                entry.delete()
+            }
+        }
+    }
+
+    private fun moveReplacing(source: File, target: File) {
+        try {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: IOException) {
+            if (target.exists() && !target.delete()) {
+                throw IOException("Could not replace existing diagnostic frame")
+            }
+            if (!source.renameTo(target)) {
+                throw IOException("Could not move diagnostic frame into place")
+            }
+        }
+    }
+
+    private fun enforceSavedFrameRetention(canonicalFramesRoot: File, keep: File) {
+        val allFiles = canonicalFramesRoot.walkTopDown()
+            .filter { it.isFile && !it.name.startsWith(".tmp-") }
+            .toMutableList()
+        var totalBytes = allFiles.sumOf { it.length() }
+        if (allFiles.size <= MAX_SAVED_FRAMES_COUNT && totalBytes <= MAX_SAVED_FRAMES_TOTAL_BYTES) {
+            return
+        }
+        val candidates = allFiles
+            .filter { it != keep }
+            .sortedWith(compareBy<File>({ it.lastModified() }, { it.name }))
+        var remainingCount = allFiles.size
+        for (oldFile in candidates) {
+            if (remainingCount <= MAX_SAVED_FRAMES_COUNT && totalBytes <= MAX_SAVED_FRAMES_TOTAL_BYTES) {
+                break
+            }
+            val size = oldFile.length()
+            if (oldFile.delete()) {
+                remainingCount--
+                totalBytes = (totalBytes - size).coerceAtLeast(0L)
+                pruneEmptyAncestors(oldFile.parentFile, canonicalFramesRoot)
+            }
+        }
+    }
+
+    private fun pruneEmptyAncestors(startDir: File?, stopAt: File) {
+        var dir = startDir
+        while (dir != null && dir != stopAt) {
+            val contents = dir.listFiles()
+            if (contents == null || contents.isNotEmpty()) break
+            if (!dir.delete()) break
+            dir = dir.parentFile
+        }
+    }
+
+    private fun resolveLauncherIntent(pm: PackageManager, packageName: String): Intent? {
+        val query = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(packageName)
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.resolveActivity(query, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.resolveActivity(query, 0)
+        }
+        val info = resolved?.activityInfo ?: return null
+        if (!info.exported || info.packageName != packageName) return null
+        return Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            component = ComponentName(info.packageName, info.name)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
+    }
+
     private fun gestureTimeoutMs(durationMs: Long): Long =
         maxOf(durationMs * 2L + 1_500L, MIN_GESTURE_BRIDGE_TIMEOUT_MS)
 
@@ -1116,11 +1463,20 @@ internal class AdvancedCapabilityBridgeImpl(
         const val MAX_CACHED_TEMPLATES = 32
         const val MAX_BATCH_QUERIES = 32
         const val CAPTURE_TIMEOUT_MS = 5_000L
+        const val SAVE_FRAME_TIMEOUT_MS = 5_000L
+        const val MAX_SAVED_FRAME_BYTES = 8L * 1024L * 1024L
+        const val MAX_SAVED_FRAMES_COUNT = 20
+        const val MAX_SAVED_FRAMES_TOTAL_BYTES = 20L * 1024L * 1024L
+        const val MAX_SAVED_FRAME_PATH_LENGTH = 180
+        const val DEFAULT_SAVE_QUALITY = 85
+        const val DIAGNOSTIC_FRAMES_DIR = "frames"
         const val OCR_CAPABILITY_TIMEOUT_MS = 10_000L
         const val MAX_OCR_QUERY_LENGTH = 256
         const val GLOBAL_ACTION_TIMEOUT_MS = 2_000L
         const val SET_TEXT_TIMEOUT_MS = GLOBAL_ACTION_TIMEOUT_MS
         const val MAX_SET_TEXT_LENGTH = 10_000
+        const val MAX_PACKAGE_NAME_LENGTH = 255
+        val PACKAGE_NAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
         const val MIN_GESTURE_BRIDGE_TIMEOUT_MS = 5_000L
         const val DEFAULT_TAP_DURATION_MS = 50L
         const val DEFAULT_SWIPE_DURATION_MS = 300L

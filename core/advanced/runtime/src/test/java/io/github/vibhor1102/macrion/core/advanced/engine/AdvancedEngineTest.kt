@@ -1462,4 +1462,289 @@ class AdvancedEngineTest {
         verify(exactly = 1) { actionExecutor.writeTextOnFocusedItem("", false) }
         verify(exactly = 0) { actionExecutor.writeTextOnFocusedItem("LateInput", any()) }
     }
+
+    @Test
+    fun `saveFrameJson reuses retained frame, enforces containment symlinks and retention, and cleans up on stop`() = runBlocking {
+        val tempRoot = java.nio.file.Files.createTempDirectory("adv-save-frame-test").toFile()
+        val dataDir = java.io.File(tempRoot, "data").apply { mkdirs() }
+        val logDir = java.io.File(tempRoot, "log").apply { mkdirs() }
+        val externalDir = java.io.File(tempRoot, "outside").apply { mkdirs() }
+        try {
+            val displayConfigManager = createDisplayConfigManager(width = 160, height = 120)
+            val captureCount = AtomicInteger(0)
+            val screenBitmap = Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.rgb(12, 34, 56))
+            }
+            val displayRecorder = createDisplayRecorder(screenBitmap = screenBitmap)
+            coEvery { displayRecorder.takeScreenshot() } answers {
+                captureCount.incrementAndGet()
+                Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(android.graphics.Color.rgb(12, 34, 56))
+                }
+            }
+            val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+            val detector = mockk<ImageDetector>(relaxed = true)
+
+            val fakeRuntime = object : PythonRuntime {
+                override fun runScript(
+                    runId: String,
+                    scriptName: String,
+                    source: String,
+                    bridge: AdvancedCapabilityBridge,
+                    settingsJson: String?,
+                    dataDirPath: String?,
+                    logDirPath: String?,
+                    projectDirPath: String?,
+                    onLog: (String) -> Unit,
+                ): PythonRunOutcome {
+                    val frameEnv = JSONObject(bridge.captureFrameJson())
+                    val frameId = frameEnv.getJSONObject("data").getString("frameId")
+
+                    // Save retained frame as PNG inside log/frames without an extra capture.
+                    val savedRetained = JSONObject(
+                        bridge.saveFrameJson(
+                            JSONObject()
+                                .put("frameId", frameId)
+                                .put("location", "log")
+                                .put("path", "diag/step1.png")
+                                .toString(),
+                        ),
+                    )
+                    assertTrue(savedRetained.getBoolean("ok"))
+                    val retainedData = savedRetained.getJSONObject("data")
+                    assertEquals("frames/diag/step1.png", retainedData.getString("relativePath"))
+                    val savedFile = java.io.File(retainedData.getString("path"))
+                    assertTrue(savedFile.isFile)
+                    assertTrue(savedFile.length() > 0L)
+
+                    // Save 21 additional retained frames into data/frames to exercise 20-file retention cap without extra captures.
+                    val preDataFrames = java.io.File(dataDir, "frames").apply { mkdirs() }
+                    java.io.File(preDataFrames, ".tmp-stale.part").writeText("stale")
+                    val escapeLink = java.io.File(preDataFrames, "sym_escape")
+                    java.nio.file.Files.createSymbolicLink(escapeLink.toPath(), externalDir.toPath())
+
+                    val escapedRes = JSONObject(
+                        bridge.saveFrameJson(
+                            JSONObject()
+                                .put("frameId", frameId)
+                                .put("location", "data")
+                                .put("path", "../escape.png")
+                                .toString(),
+                        ),
+                    )
+                    assertFalse(escapedRes.getBoolean("ok"))
+                    assertEquals("invalid_argument", escapedRes.getString("code"))
+
+                    val symlinkRes = JSONObject(
+                        bridge.saveFrameJson(
+                            JSONObject()
+                                .put("frameId", frameId)
+                                .put("location", "data")
+                                .put("path", "sym_escape/leak.png")
+                                .toString(),
+                        ),
+                    )
+                    assertFalse(symlinkRes.getBoolean("ok"))
+                    assertFalse(java.io.File(externalDir, "leak.png").exists())
+
+                    val tmpPrefixRes = JSONObject(
+                        bridge.saveFrameJson(
+                            JSONObject()
+                                .put("frameId", frameId)
+                                .put("location", "data")
+                                .put("path", ".tmp-forbidden.png")
+                                .toString(),
+                        ),
+                    )
+                    assertFalse(tmpPrefixRes.getBoolean("ok"))
+                    assertEquals("invalid_argument", tmpPrefixRes.getString("code"))
+
+                    for (i in 1..22) {
+                        val iterSave = JSONObject(
+                            bridge.saveFrameJson(
+                                JSONObject()
+                                    .put("frameId", frameId)
+                                    .put("location", "data")
+                                    .put("format", "jpeg")
+                                    .put("quality", 80)
+                                    .put("path", "batch/shot_${"%02d".format(i)}.jpg")
+                                    .toString(),
+                            ),
+                        )
+                        assertTrue(iterSave.getBoolean("ok"))
+                        java.io.File(iterSave.getJSONObject("data").getString("path"))
+                            .setLastModified(1_000_000L + i * 1_000L)
+                    }
+
+                    assertTrue(bridge.releaseFrame(frameId))
+                    val afterClose = JSONObject(
+                        bridge.saveFrameJson(JSONObject().put("frameId", frameId).toString()),
+                    )
+                    assertFalse(afterClose.getBoolean("ok"))
+                    return PythonRunOutcome(status = "completed")
+                }
+
+                override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+                override fun isInitialized(): Boolean = true
+            }
+
+            val engine = AdvancedEngine(
+                ioDispatcher = Dispatchers.IO,
+                displayConfigManager = displayConfigManager,
+                displayRecorder = displayRecorder,
+                actionExecutor = actionExecutor,
+                pythonRuntime = fakeRuntime,
+            )
+
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(
+                        id = "s-save",
+                        name = "save_frame",
+                        source = "pass",
+                        dataDir = dataDir,
+                        logDir = logDir,
+                    ),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            withTimeout(5_000L) {
+                engine.state.first { it is AdvancedExecutionState.Completed }
+            }
+
+            // Only 1 screen capture across all retained saves; stale temp purged; max 20 retained files in data/frames.
+            assertEquals(1, captureCount.get())
+            assertEquals(1L, engine.getLastMetrics()?.totalCaptures)
+            val dataFramesDir = java.io.File(dataDir, "frames")
+            assertFalse(java.io.File(dataFramesDir, ".tmp-stale.part").exists())
+            val storedJpgs = java.io.File(dataFramesDir, "batch").listFiles().orEmpty().filter { it.isFile }
+            assertEquals(20, storedJpgs.size)
+            assertFalse(storedJpgs.any { it.name == "shot_01.jpg" })
+            assertTrue(storedJpgs.any { it.name == "shot_22.jpg" })
+            assertTrue(engine.isQuiescent())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `launchAppJson launches exported launcher activity on main and blocks late launch after stop`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val launchedIntents = mutableListOf<Pair<Thread, Intent>>()
+        val mainLooperThread = android.os.Looper.getMainLooper().thread
+        every { actionExecutor.startActivity(any()) } answers {
+            launchedIntents.add(Thread.currentThread() to firstArg())
+        }
+
+        val pm = mockk<android.content.pm.PackageManager>()
+        every {
+            pm.resolveActivity(any<Intent>(), any<android.content.pm.PackageManager.ResolveInfoFlags>())
+        } answers {
+            val query = firstArg<Intent>()
+            when (query.`package`) {
+                "com.example.allowed" -> android.content.pm.ResolveInfo().apply {
+                    activityInfo = android.content.pm.ActivityInfo().apply {
+                        packageName = "com.example.allowed"
+                        name = "com.example.allowed.MainActivity"
+                        exported = true
+                    }
+                }
+                "com.example.privateapp" -> android.content.pm.ResolveInfo().apply {
+                    activityInfo = android.content.pm.ActivityInfo().apply {
+                        packageName = "com.example.privateapp"
+                        name = "com.example.privateapp.HiddenActivity"
+                        exported = false
+                    }
+                }
+                else -> null
+            }
+        }
+
+        val detector = mockk<ImageDetector>(relaxed = true)
+        val stopLatch = CountDownLatch(1)
+        val stopReady = AtomicBoolean(false)
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val allowedRes = JSONObject(bridge.launchAppJson("com.example.allowed"))
+                assertTrue(allowedRes.getBoolean("ok"))
+                assertTrue(allowedRes.getJSONObject("data").getBoolean("completed"))
+
+                val privateRes = JSONObject(bridge.launchAppJson("com.example.privateapp"))
+                assertTrue(privateRes.getBoolean("ok"))
+                assertFalse(privateRes.getJSONObject("data").getBoolean("completed"))
+
+                val missingRes = JSONObject(bridge.launchAppJson("com.example.missing"))
+                assertTrue(missingRes.getBoolean("ok"))
+                assertFalse(missingRes.getJSONObject("data").getBoolean("completed"))
+
+                val invalidRes = JSONObject(bridge.launchAppJson("not a valid package!"))
+                assertFalse(invalidRes.getBoolean("ok"))
+                assertEquals("invalid_argument", invalidRes.getString("code"))
+
+                stopReady.set(true)
+                stopLatch.await(3, TimeUnit.SECONDS)
+                val lateLaunch = JSONObject(bridge.launchAppJson("com.example.allowed"))
+                assertFalse(lateLaunch.getBoolean("ok"))
+                assertEquals("stopped", lateLaunch.getString("status"))
+                return PythonRunOutcome(status = "stopped", reason = "user_stop")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) {
+                stopLatch.countDown()
+            }
+
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            screenSource = DisplayRecorderFrameSource(displayConfigManager, displayRecorder),
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+            ocrModelsRepository = null,
+            packageManager = pm,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s-launch", name = "launch_app", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        withTimeout(5_000L) {
+            while (!stopReady.get()) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                delay(10L)
+            }
+        }
+        assertTrue(engine.stopAndAwait(AdvancedStopReason.USER_STOP, timeoutMs = 5_000L))
+
+        assertEquals(1, launchedIntents.size)
+        val (dispatchThread, intent) = launchedIntents.single()
+        assertEquals(mainLooperThread, dispatchThread)
+        assertEquals(Intent.ACTION_MAIN, intent.action)
+        assertTrue(intent.hasCategory(Intent.CATEGORY_LAUNCHER))
+        assertEquals("com.example.allowed", intent.component?.packageName)
+        assertEquals("com.example.allowed.MainActivity", intent.component?.className)
+        assertTrue((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        verify(exactly = 1) { actionExecutor.startActivity(any()) }
+    }
 }
