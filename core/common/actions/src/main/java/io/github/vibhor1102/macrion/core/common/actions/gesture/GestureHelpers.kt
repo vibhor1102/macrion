@@ -104,6 +104,21 @@ class CombinedGestureBuilder(private val random: Random?) {
         timings.add(StrokeTiming(stroke.startTime + stroke.duration, waitAfterMs ?: 0L))
     }
 
+    fun addClickStroke(position: Point, durationMs: Long, waitBeforeMs: Long?, waitAfterMs: Long?) {
+        addStroke(clickGesturePath(position, random), durationMs, waitBeforeMs, waitAfterMs)
+    }
+
+    fun addSwipeStroke(
+        from: Point,
+        to: Point,
+        swipePath: SwipePath?,
+        durationMs: Long,
+        waitBeforeMs: Long?,
+        waitAfterMs: Long?,
+    ) {
+        addStroke(swipeGesturePath(from, to, swipePath, random), durationMs, waitBeforeMs, waitAfterMs)
+    }
+
     fun build(): CombinedGesture {
         val description = builder.build()
         val gestureEnd = timings.maxOf { it.endTimeMs }
@@ -112,6 +127,32 @@ class CombinedGestureBuilder(private val random: Random?) {
         return CombinedGesture(description, tailDelay)
     }
 }
+
+fun buildClickGesture(position: Point, durationMs: Long, random: Random? = null): GestureDescription =
+    GestureDescription.Builder().buildSingleStroke(
+        path = clickGesturePath(position, random),
+        durationMs = durationMs,
+        random = random,
+    )
+
+fun buildSwipeGesture(
+    from: Point,
+    to: Point,
+    swipePath: SwipePath? = null,
+    durationMs: Long,
+    random: Random? = null,
+): GestureDescription =
+    GestureDescription.Builder().buildSingleStroke(
+        path = swipeGesturePath(from, to, swipePath, random),
+        durationMs = durationMs,
+        random = random,
+    )
+
+private fun clickGesturePath(position: Point, random: Random?): Path =
+    Path().apply { moveTo(position, random) }
+
+private fun swipeGesturePath(from: Point, to: Point, swipePath: SwipePath?, random: Random?): Path =
+    swipePath?.toGesturePath(random) ?: Path().apply { line(from, to, random) }
 
 fun GestureDescription.Builder.buildSingleStroke(
     path: Path,
