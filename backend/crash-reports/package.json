@@ -17,11 +17,11 @@
     "stress": "node test/stress.mjs"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261119.1",
+    "@cloudflare/workers-types": "5.20261207.1",
     "esbuild": "0.28.2",
-    "miniflare": "5.20261119.0-beta",
+    "miniflare": "5.20261203.0-beta",
     "typescript": "7.0.2",
-    "wrangler": "4.166.0"
+    "wrangler": "4.171.1"
   },
   "overrides": {
     "sharp": "0.35.5"
