@@ -44,8 +44,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.vibhor1102.macrion.core.advanced.engine.AdvancedEngine
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectImportResult
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectImporter
 import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
@@ -61,6 +63,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 
 /**
@@ -74,6 +79,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
     @Inject lateinit var localServiceConnection: LocalAccessibilityServiceConnection
     @Inject lateinit var advancedEngine: AdvancedEngine
     @Inject lateinit var advancedProjectRepository: AdvancedProjectRepository
+    @Inject lateinit var advancedProjectImporter: AdvancedProjectImporter
     @Inject lateinit var dumbEngine: DumbEngine
     @Inject lateinit var dumbRepository: IDumbRepository
 
@@ -95,6 +101,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
     private var tapCount: Int = 0
     private var lastTapUptimeMs: Long = 0L
     private var lastNormalLaunchOk: Boolean? = null
+    private var lastImportSummary: String = "none"
     private var createdQaScenarioId: Long? = null
 
     private val projectionLauncher = registerForActivityResult(
@@ -172,6 +179,10 @@ class AdvancedModeQaActivity : ComponentActivity() {
         row2.addView(makeButton("QA A11y") { openAccessibilityConsentSettings() })
         row2.addView(makeButton("QA Clean") { cleanupQaScenario() })
         root.addView(row2)
+
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row3.addView(makeButton("QA Import") { importQaZipProject() })
+        root.addView(row3)
 
         statusText = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -272,7 +283,6 @@ class AdvancedModeQaActivity : ComponentActivity() {
             if (pending.mode == ScriptMode.SAVED_PROJECT) {
                 lifecycleScope.launch {
                     val settleDelayMs = SystemClock.uptimeMillis() - pending.receivedAtMs
-                    withContext(Dispatchers.IO) { ensureQaSavedProject() }
                     val launched = localService.launchAdvancedProject(
                         resultCode = pending.resultCode,
                         data = pending.data,
@@ -391,7 +401,34 @@ class AdvancedModeQaActivity : ComponentActivity() {
         return inserted.id.databaseId
     }
 
-    private fun ensureQaSavedProject() {
+    private fun importQaZipProject() {
+        lifecycleScope.launch {
+            val zipFile = withContext(Dispatchers.IO) { createQaProjectZipArchive() }
+            val result = try {
+                advancedProjectImporter.importZipFromUri(
+                    projectId = QA_PROJECT_ID,
+                    uri = zipFile.toUri(),
+                    replaceExistingFiles = true,
+                )
+            } finally {
+                withContext(Dispatchers.IO) { zipFile.delete() }
+            }
+            lastImportSummary = when (result) {
+                is AdvancedProjectImportResult.Success ->
+                    "ok:${result.project.name}:${result.importedFileCount}f:${result.totalBytes}b"
+                is AdvancedProjectImportResult.InvalidArchive -> "invalid:${result.message}"
+                is AdvancedProjectImportResult.PermissionDenied -> "denied:${result.message}"
+                is AdvancedProjectImportResult.Failed -> "failed:${result.message}"
+            }
+            Log.i(
+                TAG,
+                "IMPORT_RESULT result=$lastImportSummary engineActive=${advancedEngine.isActive()} tapCount=$tapCount",
+            )
+            refreshStatus()
+        }
+    }
+
+    private fun createQaProjectZipArchive(): File {
         val pngBytes = ByteArrayOutputStream().use { out ->
             targetBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
@@ -420,19 +457,27 @@ class AdvancedModeQaActivity : ComponentActivity() {
                         match.tap()
                 macro.sleep(sleep_s)
         """.trimIndent().toByteArray(Charsets.UTF_8)
+        val manifestJson = """
+            {"name":"QA Imported Zip Project","entryPoint":"bot/entry.py"}
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val settingsJson = """{"sleep_s": 0.45}""".toByteArray(Charsets.UTF_8)
 
-        advancedProjectRepository.saveProject(
-            id = QA_PROJECT_ID,
-            name = "QA Multi-File Project",
-            entryPoint = "bot/entry.py",
-            files = mapOf(
+        val zipFile = File(cacheDir, "qa_demo_project_import.zip")
+        ZipOutputStream(FileOutputStream(zipFile)).use { zip ->
+            val entries = mapOf(
+                "project.json" to manifestJson,
+                "settings.json" to settingsJson,
                 "helpers.py" to helperSource,
                 "bot/entry.py" to entrySource,
                 "templates/target.png" to pngBytes,
-            ),
-            settingsJson = """{"sleep_s": 0.45}""",
-            replaceExistingFiles = true,
-        )
+            )
+            for ((path, content) in entries) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(content)
+                zip.closeEntry()
+            }
+        }
+        return zipFile
     }
 
     private fun cleanupQaScenario() {
@@ -484,7 +529,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
         }
         statusText.text = buildString {
             appendLine("a11y=${localServiceConnection.isServiceStarted()} overlay=${Settings.canDrawOverlays(this@AdvancedModeQaActivity)}")
-            appendLine("adv=$stateLabel taps=$tapCount")
+            appendLine("adv=$stateLabel taps=$tapCount imp=$lastImportSummary")
             append("dumbId=${service?.getDumbScenarioId()} dumbInit=${dumbEngine.isInitialized()} normalOk=$lastNormalLaunchOk")
         }
     }

@@ -55,3 +55,27 @@ sealed interface AdvancedProjectLoadResult {
 
     data class Invalid(val projectId: String, val message: String) : AdvancedProjectLoadResult
 }
+
+data class AdvancedProjectImportLimits(
+    val maxArchiveBytes: Long = 5L * 1024L * 1024L,
+    val maxFiles: Int = 64,
+    val maxEntries: Int = 256,
+    val maxEntryBytes: Long = 1024L * 1024L,
+    val maxTotalBytes: Long = 4L * 1024L * 1024L,
+    val maxManifestBytes: Long = 64L * 1024L,
+    val maxPathLength: Int = 240,
+)
+
+sealed interface AdvancedProjectImportResult {
+    data class Success(
+        val project: AdvancedProject,
+        val importedFileCount: Int,
+        val totalBytes: Long,
+    ) : AdvancedProjectImportResult
+
+    data class InvalidArchive(val projectId: String, val message: String) : AdvancedProjectImportResult
+
+    data class PermissionDenied(val projectId: String, val message: String) : AdvancedProjectImportResult
+
+    data class Failed(val projectId: String, val message: String) : AdvancedProjectImportResult
+}
