@@ -21,6 +21,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -29,6 +31,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
@@ -95,6 +98,8 @@ class AdvancedModeQaActivity : ComponentActivity() {
     private lateinit var statusText: TextView
     private lateinit var targetBitmap: Bitmap
     private lateinit var targetView: ImageView
+    private lateinit var colorSwatchView: View
+    private lateinit var ocrBannerView: TextView
 
     private var requestedMode: ScriptMode = ScriptMode.SINGLE_CAPTURE_TAP
     private var pendingProjection: PendingProjection? = null
@@ -193,12 +198,33 @@ class AdvancedModeQaActivity : ComponentActivity() {
         root.addView(statusText)
 
         val targetContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f,
             )
+        }
+        ocrBannerView = TextView(this).apply {
+            text = "CLAIM 42.5"
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.WHITE)
+            setPadding(36, 24, 36, 24)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = 28
+            }
+        }
+        colorSwatchView = View(this).apply {
+            setBackgroundColor(Color.rgb(46, 175, 80))
+            layoutParams = LinearLayout.LayoutParams(180, 96).apply {
+                bottomMargin = 28
+            }
         }
         targetView = ImageView(this).apply {
             setImageBitmap(targetBitmap)
@@ -214,6 +240,8 @@ class AdvancedModeQaActivity : ComponentActivity() {
                 refreshStatus()
             }
         }
+        targetContainer.addView(ocrBannerView)
+        targetContainer.addView(colorSwatchView)
         targetContainer.addView(targetView)
         root.addView(targetContainer)
 
@@ -401,9 +429,21 @@ class AdvancedModeQaActivity : ComponentActivity() {
         return inserted.id.databaseId
     }
 
+    private fun screenRectOf(view: View, insetPx: Int = 0): Rect {
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val left = loc[0] + insetPx
+        val top = loc[1] + insetPx
+        val right = (loc[0] + view.width - insetPx).coerceAtLeast(left + 1)
+        val bottom = (loc[1] + view.height - insetPx).coerceAtLeast(top + 1)
+        return Rect(left, top, right, bottom)
+    }
+
     private fun importQaZipProject() {
+        val colorRect = screenRectOf(colorSwatchView, insetPx = 4)
+        val ocrRect = screenRectOf(ocrBannerView)
         lifecycleScope.launch {
-            val zipFile = withContext(Dispatchers.IO) { createQaProjectZipArchive() }
+            val zipFile = withContext(Dispatchers.IO) { createQaProjectZipArchive(colorRect, ocrRect) }
             val result = try {
                 advancedProjectImporter.importZipFromUri(
                     projectId = QA_PROJECT_ID,
@@ -428,39 +468,111 @@ class AdvancedModeQaActivity : ComponentActivity() {
         }
     }
 
-    private fun createQaProjectZipArchive(): File {
+    private fun createQaProjectZipArchive(colorRect: Rect, ocrRect: Rect): File {
         val pngBytes = ByteArrayOutputStream().use { out ->
             targetBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
         }
+        val missingBitmap = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.MAGENTA)
+        }
+        val missingBytes = ByteArrayOutputStream().use { out ->
+            missingBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }.also { missingBitmap.recycle() }
         val helperSource = """
             def log_step(session, message):
                 session.log(f"[helper] {message}")
         """.trimIndent().toByteArray(Charsets.UTF_8)
         val entrySource = """
+            import time
+            import macrion
             import helpers
 
             count_file = macro.data_dir / "runs.txt"
             run_num = int(count_file.read_text().strip()) + 1 if count_file.exists() else 1
             count_file.write_text(str(run_num))
-            with (macro.log_dir / "qa_run.log").open("a", encoding="utf-8") as log_file:
-                log_file.write(f"run={run_num}\n")
 
             sleep_s = macro.setting("sleep_s", 0.45)
+            cr = macro.setting("color_roi")
+            oroi = macro.setting("ocr_roi")
+            color_roi = macrion.Bounds(cr[0], cr[1], cr[2], cr[3])
+            ocr_roi = macrion.Bounds(oroi[0], oroi[1], oroi[2], oroi[3])
             helpers.log_step(macro, f"project_run={run_num}")
+
+            probed = False
             while not macro.is_stopping:
                 macro.checkpoint()
                 with macro.screen.capture() as frame:
-                    match = frame.find("templates/target.png", similarity=0.85)
-                    if match is not None:
-                        helpers.log_step(macro, f"project_match run={run_num} score={match.score:.2f}")
-                        match.tap()
+                    t0 = time.monotonic()
+                    missing_hit, target_hit = frame.find_all(
+                        ["templates/missing.png", "templates/target.png"],
+                        similarity=0.85,
+                    )
+                    batch_ms = (time.monotonic() - t0) * 1000.0
+                    assert missing_hit is None, "unexpected match for missing template"
+
+                    t1 = time.monotonic()
+                    color_hit = frame.find_color("#2EAF50", region=color_roi, tolerance=8)
+                    mismatch_color = frame.find_color("#FF00FF", region=color_roi, tolerance=5)
+                    color_ms = (time.monotonic() - t1) * 1000.0
+                    assert color_hit is not None, "expected swatch color match"
+                    assert mismatch_color is None, "unexpected mismatch color hit"
+
+                    if not probed:
+                        t2 = time.monotonic()
+                        text_hit = frame.find_text("CLAIM", region=ocr_roi, similarity=0.80)
+                        ocr_text_ms = (time.monotonic() - t2) * 1000.0
+
+                        t2b = time.monotonic()
+                        warm_text_hit = frame.find_text("42.5", region=ocr_roi, similarity=0.80)
+                        warm_text_ms = (time.monotonic() - t2b) * 1000.0
+
+                        t3 = time.monotonic()
+                        read_res = frame.read_text(region=ocr_roi)
+                        ocr_read_ms = (time.monotonic() - t3) * 1000.0
+
+                        t4 = time.monotonic()
+                        num_hit = frame.find_number(region=ocr_roi, min_confidence=0.70, format="dot")
+                        ocr_num_ms = (time.monotonic() - t4) * 1000.0
+
+                        uninstalled_err = None
+                        try:
+                            frame.find_text("開始", region=ocr_roi, alphabet="JAPANESE")
+                        except macro.CapabilityError as exc:
+                            uninstalled_err = str(exc)
+                        assert uninstalled_err is not None, "expected uninstalled alphabet error"
+
+                        text_val = text_hit.text if text_hit is not None else "MISS"
+                        warm_val = warm_text_hit.text if warm_text_hit is not None else "MISS"
+                        num_val = num_hit.value if num_hit is not None else None
+                        cands = [c.text for c in read_res.candidates]
+                        summary = (
+                            f"parity run={run_num} batch_ms={batch_ms:.1f} color_ms={color_ms:.1f} "
+                            f"color_score={color_hit.score:.2f} ocr_text={text_val} ocr_num_txt={warm_val} ocr_num={num_val} "
+                            f"cands={cands} cold_text_ms={ocr_text_ms:.1f} warm_text_ms={warm_text_ms:.1f} read_ms={ocr_read_ms:.1f} num_ms={ocr_num_ms:.1f} "
+                            f"uninstalled='{uninstalled_err}'"
+                        )
+                        helpers.log_step(macro, summary)
+                        with (macro.log_dir / "qa_run.log").open("a", encoding="utf-8") as log_file:
+                            log_file.write(summary + "\n")
+                        probed = True
+
+                    if target_hit is not None:
+                        helpers.log_step(macro, f"project_match run={run_num} score={target_hit.score:.2f}")
+                        target_hit.tap()
                 macro.sleep(sleep_s)
         """.trimIndent().toByteArray(Charsets.UTF_8)
         val manifestJson = """
             {"name":"QA Imported Zip Project","entryPoint":"bot/entry.py"}
         """.trimIndent().toByteArray(Charsets.UTF_8)
-        val settingsJson = """{"sleep_s": 0.45}""".toByteArray(Charsets.UTF_8)
+        val settingsJson = """
+            {
+              "sleep_s": 0.45,
+              "color_roi": [${colorRect.left}, ${colorRect.top}, ${colorRect.right}, ${colorRect.bottom}],
+              "ocr_roi": [${ocrRect.left}, ${ocrRect.top}, ${ocrRect.right}, ${ocrRect.bottom}]
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
 
         val zipFile = File(cacheDir, "qa_demo_project_import.zip")
         ZipOutputStream(FileOutputStream(zipFile)).use { zip ->
@@ -470,6 +582,7 @@ class AdvancedModeQaActivity : ComponentActivity() {
                 "helpers.py" to helperSource,
                 "bot/entry.py" to entrySource,
                 "templates/target.png" to pngBytes,
+                "templates/missing.png" to missingBytes,
             )
             for ((path, content) in entries) {
                 zip.putNextEntry(ZipEntry(path))
