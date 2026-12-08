@@ -153,4 +153,5 @@
         <item quantity="many">%1$d дій дотику</item>
         <item quantity="other">%1$d дії дотику</item>
     </plurals>
+    <string name="content_desc_toggle_overlay_preview">Показати або приховати попередній перегляд дії</string>
 </resources>

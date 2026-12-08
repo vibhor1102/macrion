@@ -200,4 +200,5 @@
     <string name="settings_lock_screen_overlays_desc">裝置鎖定時保持懸浮選單可見。</string>
     <string name="scenario_creation_error">無法建立情境。請再試一次。</string>
     <string name="scenario_copy_error">無法複製情境。請再試一次。</string>
+    <string name="content_desc_reverse_scenario_sort">反轉情境排序順序</string>
 </resources>

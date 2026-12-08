@@ -135,4 +135,5 @@
         <item quantity="many">%1$d acciones táctiles</item>
         <item quantity="other">%1$d acciones táctiles</item>
     </plurals>
+    <string name="content_desc_toggle_overlay_preview">Mostrar u ocultar la vista previa de la acción</string>
 </resources>

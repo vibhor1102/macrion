@@ -66,4 +66,5 @@
     <string name="split_discard_message">此手勢及其觸控的變更尚未儲存。</string>
     <string name="split_discard_confirm">捨棄</string>
     <string name="split_keep_editing">繼續編輯</string>
+    <string name="content_desc_toggle_overlay_preview">顯示或隱藏動作預覽</string>
 </resources>

@@ -124,4 +124,10 @@
     <string name="label_trigger_timer_once">Chạy một lần</string>
 
     <!-- Added Vietnamese translations -->
+    <string name="item_event_occurrence_interrupted">Đã bị gián đoạn · Đã hoàn thành %1$d hành động</string>
+    <string name="item_event_occurrence_failed_actions">Hành động thất bại: %1$d</string>
+    <string name="overlay_ocr_read_number_label">%1$s (\"%2$s\")</string>
+    <string name="overlay_ocr_raw_unparsed_label">\"%1$s\" (không phải số)</string>
+    <string name="overlay_ocr_none_detected">Không có văn bản</string>
+    <string name="content_desc_overlay_ocr_boxes">Bật/tắt khung vùng chọn OCR</string>
 </resources>

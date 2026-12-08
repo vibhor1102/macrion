@@ -142,4 +142,5 @@
     <string name="split_discard_message">لم تُحفظ التغييرات على هذه الإيماءة ولمساتها.</string>
     <string name="split_discard_confirm">تجاهل</string>
     <string name="split_keep_editing">متابعة التعديل</string>
+    <string name="content_desc_toggle_overlay_preview">إظهار أو إخفاء معاينة الإجراء</string>
 </resources>
