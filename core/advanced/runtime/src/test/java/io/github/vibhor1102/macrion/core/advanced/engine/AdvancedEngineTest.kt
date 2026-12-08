@@ -507,6 +507,7 @@ class AdvancedEngineTest {
         val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
         val entered = CountDownLatch(1)
         val releaseBlockedWorker = CountDownLatch(1)
+        val stopCalls = AtomicInteger(0)
 
         val blockingRuntime = object : PythonRuntime {
             override fun runScript(
@@ -525,7 +526,9 @@ class AdvancedEngineTest {
                 return PythonRunOutcome(status = "completed")
             }
 
-            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) {
+                stopCalls.incrementAndGet()
+            }
             override fun isInitialized(): Boolean = true
         }
 
@@ -552,10 +555,319 @@ class AdvancedEngineTest {
             val state = engine.state.value as AdvancedExecutionState.Stopped
             assertEquals(AdvancedStopReason.USER_STOP, state.reason)
             assertTrue(engine.isIdle())
+            // Worker is still blocked in C/host code, so quiescence blocks overlapping Advanced runs.
+            assertFalse(engine.isQuiescent())
+            assertTrue(stopCalls.get() > 1)
+            assertFalse(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s7-overlap", name = "blocked_overlap", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
             verify(exactly = 1) { detector.close() }
             coVerify(exactly = 1) { displayRecorder.stopProjection() }
+
+            releaseBlockedWorker.countDown()
+            withTimeout(2_000L) {
+                while (!engine.isQuiescent()) delay(10L)
+            }
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s7-after", name = "after_quiesce", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
         } finally {
             releaseBlockedWorker.countDown()
+        }
+    }
+
+    @Test
+    fun `stuck native image detector stops projection wakes bridge and defers close until quiescence`(): Unit = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val detectEntered = CountDownLatch(1)
+        val releaseNativeDetect = CountDownLatch(1)
+        val detectorClosedThread = java.util.concurrent.atomic.AtomicReference<Long?>(null)
+        val detectThread = java.util.concurrent.atomic.AtomicReference<Long?>(null)
+        val detector = mockk<ImageDetector>(relaxed = true) {
+            every { detectImage(any(), any(), any(), any(), any()) } answers {
+                detectThread.set(Thread.currentThread().id)
+                detectEntered.countDown()
+                releaseNativeDetect.await(10, TimeUnit.SECONDS)
+                DetectionResult(isDetected = false)
+            }
+            every { close() } answers {
+                detectorClosedThread.set(Thread.currentThread().id)
+                Unit
+            }
+        }
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val templateBitmap = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        val bridgeReturnedAfterStop = AtomicBoolean(false)
+        val retryRun = AtomicBoolean(false)
+
+        val runtime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val res = JSONObject(bridge.findImageJson(JSONObject().put("template", "btn").toString()))
+                return if (!retryRun.get()) {
+                    assertFalse(res.getBoolean("ok"))
+                    assertEquals("stopped", res.getString("status"))
+                    bridgeReturnedAfterStop.set(true)
+                    PythonRunOutcome(status = "stopped", reason = "user_stop")
+                } else {
+                    assertTrue(res.getBoolean("ok"))
+                    PythonRunOutcome(status = "completed")
+                }
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = runtime,
+        )
+
+        try {
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s9", name = "stuck_native", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { templateBitmap },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            assertTrue(detectEntered.await(2, TimeUnit.SECONDS))
+            // Must finish teardown cleanly within timeout even while native detectImage() blocks MacrionAdvDetector.
+            assertTrue(engine.stopAndAwait(AdvancedStopReason.USER_STOP, timeoutMs = 2_000L))
+            assertTrue(bridgeReturnedAfterStop.get())
+            coVerify(exactly = 1) { displayRecorder.stopProjection() }
+            // Native detector must NOT be closed prematurely while detectImage() is still running.
+            verify(exactly = 0) { detector.close() }
+            assertFalse(engine.isQuiescent())
+
+            val secondDetector = createImageDetector()
+            assertFalse(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s9-overlap", name = "overlap", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { templateBitmap },
+                    imageDetectorFactory = { secondDetector },
+                ),
+            )
+
+            releaseNativeDetect.countDown()
+            withTimeout(2_000L) {
+                while (!engine.isQuiescent()) delay(10L)
+            }
+            verify(exactly = 1) { detector.close() }
+            assertEquals(detectThread.get(), detectorClosedThread.get())
+            retryRun.set(true)
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s9-retry", name = "after_native_quiesce", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { templateBitmap },
+                    imageDetectorFactory = { secondDetector },
+                ),
+            )
+            withTimeout(3_000L) {
+                engine.state.first { it is AdvancedExecutionState.Completed && it.scriptId == "s9-retry" }
+            }
+        } finally {
+            releaseNativeDetect.countDown()
+        }
+    }
+
+    @Test
+    fun `long gesture capability wakes immediately on stop with zero late dispatch`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val detector = createImageDetector()
+        val gestureEntered = CountDownLatch(1)
+        val gestureDispatchedAfterStop = AtomicBoolean(false)
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        coEvery { actionExecutor.dispatchGesture(any(), any()) } coAnswers {
+            val canDispatch = secondArg<suspend () -> Boolean>()
+            gestureEntered.countDown()
+            delay(10_000L)
+            if (canDispatch()) gestureDispatchedAfterStop.set(true)
+            false
+        }
+
+        val runtime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val res = JSONObject(
+                    bridge.swipeJson(
+                        JSONObject()
+                            .put("startX", 100)
+                            .put("startY", 200)
+                            .put("endX", 500)
+                            .put("endY", 200)
+                            .put("durationMs", 60_000L)
+                            .toString(),
+                    ),
+                )
+                assertFalse(res.getBoolean("ok"))
+                assertEquals("stopped", res.getString("status"))
+                return PythonRunOutcome(status = "stopped", reason = "user_stop")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = runtime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s10", name = "long_swipe_stop", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        assertTrue(gestureEntered.await(2, TimeUnit.SECONDS))
+        // 60s swipe has a 121.5s bridge timeout, yet stopAndAwait must return in well under 1s.
+        assertTrue(engine.stopAndAwait(AdvancedStopReason.USER_STOP, timeoutMs = 1_500L))
+        assertTrue(engine.isQuiescent())
+        assertFalse(gestureDispatchedAfterStop.get())
+    }
+
+    @Test
+    fun `stalled projection stop still reaches terminal stopped state without deadlock and blocks overlap until quiescent`(): Unit = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val releaseStopProjection = CountDownLatch(1)
+        val stopProjectionEntered = CountDownLatch(1)
+        val displayRecorder = createDisplayRecorder()
+        coEvery { displayRecorder.stopProjection() } coAnswers {
+            stopProjectionEntered.countDown()
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                releaseStopProjection.await(10, TimeUnit.SECONDS)
+            }
+        }
+        val detector = createImageDetector()
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val started = CountDownLatch(1)
+        val releaseRun = CountDownLatch(1)
+
+        val runtime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                started.countDown()
+                releaseRun.await(2, TimeUnit.SECONDS)
+                return PythonRunOutcome(status = "stopped", reason = "user_stop")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) {
+                releaseRun.countDown()
+            }
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = runtime,
+        )
+
+        try {
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s11", name = "stalled_proj_stop", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            assertTrue(engine.stopAndAwait(AdvancedStopReason.USER_STOP, timeoutMs = 2_000L))
+            assertTrue(stopProjectionEntered.await(1, TimeUnit.SECONDS))
+            assertTrue(engine.state.value is AdvancedExecutionState.Stopped)
+            assertTrue(engine.isIdle())
+            assertFalse(engine.isQuiescent())
+            assertFalse(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s11-overlap", name = "overlap", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+
+            releaseStopProjection.countDown()
+            withTimeout(2_000L) {
+                while (!engine.isQuiescent()) delay(10L)
+            }
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(id = "s11-retry", name = "after_proj_stop", source = "pass"),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            withTimeout(3_000L) {
+                engine.state.first { it is AdvancedExecutionState.Stopped && it.scriptId == "s11-retry" }
+            }
+        } finally {
+            releaseRun.countDown()
+            releaseStopProjection.countDown()
         }
     }
 

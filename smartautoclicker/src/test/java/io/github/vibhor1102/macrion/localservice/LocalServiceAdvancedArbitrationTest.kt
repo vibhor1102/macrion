@@ -64,6 +64,7 @@ class LocalServiceAdvancedArbitrationTest {
         val advanced = mockk<AdvancedEngine>(relaxed = true) {
             every { state } returns advState
             every { isActive() } answers { advState.value.isActive }
+            every { isQuiescent() } answers { !advState.value.isActive }
             every {
                 start(any(), any(), any(), any(), any(), any(), any())
             } answers {
@@ -120,6 +121,13 @@ class LocalServiceAdvancedArbitrationTest {
 
             // Once stopped, Simple or Smart can launch normally.
             assertTrue(service.launchDumbScenario(7L))
+            service.stopScenario()
+            runCurrent()
+
+            // Even after active=false, LocalService must reject an overlapping Advanced start until quiescent.
+            every { advanced.isQuiescent() } returns false
+            assertFalse(service.launchAdvancedScript(Activity.RESULT_OK, Intent(), script, AdvancedTemplateProvider { null }))
+            every { advanced.isQuiescent() } answers { !advState.value.isActive }
         } finally {
             service.release()
             Dispatchers.resetMain()
@@ -150,6 +158,7 @@ class LocalServiceAdvancedArbitrationTest {
         val advanced = mockk<AdvancedEngine>(relaxed = true) {
             every { state } returns advState
             every { isActive() } answers { advState.value.isActive }
+            every { isQuiescent() } answers { !advState.value.isActive }
         }
         var accessibilityLossCalled = false
 

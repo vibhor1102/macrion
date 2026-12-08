@@ -70,6 +70,8 @@ internal class AdvancedCapabilityBridgeImpl(
     private val stopReasonProvider: () -> AdvancedStopReason?,
     private val geometryGeneration: AtomicLong = AtomicLong(0),
     private val onActivityRecorded: () -> Unit = {},
+    private val onRoutineStarted: () -> Unit = {},
+    private val onRoutineFinished: () -> Unit = {},
 ) : AdvancedCapabilityBridge {
 
     private class RetainedFrame(
@@ -84,6 +86,8 @@ internal class AdvancedCapabilityBridgeImpl(
     private val frameCounter = AtomicLong()
     private val templateCacheLock = Any()
     private val templateCache = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
+    private val pendingCapabilitiesLock = Any()
+    private val pendingCapabilities = HashSet<CompletableDeferred<*>>()
 
     @Volatile var peakRetainedFrames: Int = 0
         private set
@@ -142,19 +146,42 @@ internal class AdvancedCapabilityBridgeImpl(
             put("message", message)
         }.toString()
 
+    internal fun cancelPendingCapabilities(reason: AdvancedStopReason) {
+        val stopError = CancellationException("Stopped: ${reason.wireName}")
+        val pending = synchronized(pendingCapabilitiesLock) {
+            pendingCapabilities.toList().also { pendingCapabilities.clear() }
+        }
+        pending.forEach { it.cancel(stopError) }
+    }
+
     private fun <T> awaitCapability(timeoutMs: Long, block: suspend () -> T): T {
         if (!isSessionUsable()) {
             throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
         }
         val deferred = CompletableDeferred<T>()
+        synchronized(pendingCapabilitiesLock) {
+            pendingCapabilities.add(deferred)
+        }
+        if (!isSessionUsable()) {
+            synchronized(pendingCapabilitiesLock) {
+                pendingCapabilities.remove(deferred)
+            }
+            throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+        }
         val job = sessionScope.launch {
             try {
+                ensureSessionActiveInCoroutine()
                 deferred.complete(block())
             } catch (cancelled: CancellationException) {
                 deferred.cancel(cancelled)
                 throw cancelled
             } catch (error: Throwable) {
                 deferred.completeExceptionally(error)
+            }
+        }
+        job.invokeOnCompletion { cause ->
+            if (!deferred.isCompleted) {
+                deferred.cancel(cause as? CancellationException)
             }
         }
         return try {
@@ -173,6 +200,10 @@ internal class AdvancedCapabilityBridgeImpl(
             job.cancel()
             Thread.currentThread().interrupt()
             throw RunStoppedException(stopReasonProvider() ?: AdvancedStopReason.USER_STOP)
+        } finally {
+            synchronized(pendingCapabilitiesLock) {
+                pendingCapabilities.remove(deferred)
+            }
         }
     }
 
@@ -510,6 +541,16 @@ internal class AdvancedCapabilityBridgeImpl(
         }
         onActivityRecorded()
         JSONObject().put("completed", completed)
+    }
+
+    @Keep
+    override fun notifyRoutineStarted() {
+        onRoutineStarted()
+    }
+
+    @Keep
+    override fun notifyRoutineFinished() {
+        onRoutineFinished()
     }
 
     internal fun releaseAllResources() {

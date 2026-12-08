@@ -284,6 +284,7 @@ class LocalService(
         maxDurationMs: Long? = null,
     ): Boolean {
         val engine = advancedEngine ?: return false
+        if (!engine.isQuiescent()) return false
         return startScenarioSession(
             scenarioId = 0L,
             loadedScenario = LoadedScenario.Advanced(script.id),

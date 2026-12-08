@@ -40,9 +40,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +58,7 @@ import java.io.PrintWriter
 import java.util.Collections
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -94,6 +98,11 @@ class AdvancedEngine internal constructor(
     }.asCoroutineDispatcher()
     private val lifecycleLock = Any()
     private val runCounter = AtomicLong()
+    private val unquiescedWorkers = AtomicInteger(0)
+    private val unquiescedRoutines = AtomicInteger(0)
+    private val unquiescedDetectors = AtomicInteger(0)
+    private val unquiescedCleanups = AtomicInteger(0)
+    private val quiescenceScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private val _state = MutableStateFlow<AdvancedExecutionState>(AdvancedExecutionState.Idle)
     val state: StateFlow<AdvancedExecutionState> = _state.asStateFlow()
@@ -123,6 +132,7 @@ class AdvancedEngine internal constructor(
         @Volatile var detector: ImageDetector? = null
         @Volatile var geometryListener: ((Context) -> Unit)? = null
         @Volatile var workerThread: Thread? = null
+        @Volatile var initialStopSignalJob: Job? = null
         val logs: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val cleanedUp = CompletableDeferred<Unit>()
     }
@@ -130,6 +140,14 @@ class AdvancedEngine internal constructor(
     fun isActive(): Boolean = activeRun != null || _state.value.isActive
 
     fun isIdle(): Boolean = activeRun == null && !_state.value.isActive
+
+    /** True when no session is active and no prior Python worker, child routine, or native cleanup is still unwinding. */
+    fun isQuiescent(): Boolean =
+        isIdle() &&
+            unquiescedWorkers.get() == 0 &&
+            unquiescedRoutines.get() == 0 &&
+            unquiescedDetectors.get() == 0 &&
+            unquiescedCleanups.get() == 0
 
     fun getLastMetrics(): RunMetrics? = lastMetrics
 
@@ -143,7 +161,21 @@ class AdvancedEngine internal constructor(
         onSessionEnded: () -> Unit = {},
     ): Boolean {
         val run = synchronized(lifecycleLock) {
-            if (!isIdle()) return false
+            if (!isIdle() ||
+                unquiescedWorkers.get() > 0 ||
+                unquiescedRoutines.get() > 0 ||
+                unquiescedDetectors.get() > 0 ||
+                unquiescedCleanups.get() > 0
+            ) {
+                Log.w(
+                    TAG,
+                    "Refusing Advanced start while prior session has not reached quiescence " +
+                        "(active=${activeRun != null}, workers=${unquiescedWorkers.get()}, " +
+                        "routines=${unquiescedRoutines.get()}, detectors=${unquiescedDetectors.get()}, " +
+                        "cleanups=${unquiescedCleanups.get()})",
+                )
+                return false
+            }
             val displaySize = screenSource.displayConfig.sizePx
             if (displaySize.x <= 0 || displaySize.y <= 0) {
                 _state.value = AdvancedExecutionState.Failed(
@@ -217,10 +249,14 @@ class AdvancedEngine internal constructor(
             }
         }
         run.scope.cancel(CancellationException("Stopped: ${reason.wireName}"))
-        try {
-            pythonRuntime.stopScript(run.runId, reason.wireName, interrupt = true)
-        } catch (error: Exception) {
-            Log.w(TAG, "Failed to signal Python runtime stop for ${run.runId}", error)
+        run.bridge?.cancelPendingCapabilities(reason)
+        // Never invoke Chaquopy JNI synchronously on caller threads (e.g. Android Main) where the GIL could stall UI.
+        run.initialStopSignalJob = quiescenceScope.launch {
+            try {
+                pythonRuntime.stopScript(run.runId, reason.wireName, interrupt = true)
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed to signal Python runtime stop for ${run.runId}", error)
+            }
         }
     }
 
@@ -236,19 +272,22 @@ class AdvancedEngine internal constructor(
         var startupDurationMs = 0L
         var terminalState: AdvancedExecutionState? = null
         try {
-            val setupOutcome = withContext(detectorDispatcher) {
-                if (run.stopped.get()) return@withContext SetupOutcome.Stopped
-                val detector = imageDetectorFactory() ?: return@withContext SetupOutcome.Error(
-                    AdvancedRunError.NativeDetectorUnavailable("Native image detector library could not be loaded"),
-                )
-                run.detector = detector
-                detector.init()
+            val setupDeferred: Deferred<SetupOutcome> = quiescenceScope.async(detectorDispatcher) {
+                unquiescedCleanups.incrementAndGet()
+                try {
+                    if (run.stopped.get()) return@async SetupOutcome.Stopped
+                    val detector = imageDetectorFactory() ?: return@async SetupOutcome.Error(
+                        AdvancedRunError.NativeDetectorUnavailable("Native image detector library could not be loaded"),
+                    )
+                    unquiescedDetectors.incrementAndGet()
+                    run.detector = detector
+                    detector.init()
+                    if (run.stopped.get()) return@async SetupOutcome.Stopped
 
-                val listener: (Context) -> Unit = { onDisplayGeometryChanged(run) }
-                run.geometryListener = listener
-                screenSource.addDisplayGeometryListener(listener)
+                    val listener: (Context) -> Unit = { onDisplayGeometryChanged(run) }
+                    run.geometryListener = listener
+                    screenSource.addDisplayGeometryListener(listener)
 
-                val ready = withTimeoutOrNull(STARTUP_TIMEOUT_MS) {
                     screenSource.startProjection(
                         resultCode = resultCode,
                         data = data,
@@ -260,15 +299,25 @@ class AdvancedEngine internal constructor(
                         onContentVisibleAgain = { onDisplayGeometryChanged(run) },
                     )
                     if (!screenSource.startScreenRecord(screenSource.displayConfig)) {
-                        return@withTimeoutOrNull false
+                        return@async SetupOutcome.Error(
+                            AdvancedRunError.ProjectionFailed("Screen capture failed to start"),
+                        )
                     }
-                    screenSource.validateScreenCapture()
+                    if (!screenSource.validateScreenCapture()) {
+                        return@async SetupOutcome.Error(
+                            AdvancedRunError.ProjectionFailed("Screen capture failed to start"),
+                        )
+                    }
+                    SetupOutcome.Ready(detector)
+                } finally {
+                    unquiescedCleanups.decrementAndGet()
                 }
-                when (ready) {
-                    null -> SetupOutcome.Error(AdvancedRunError.StartupTimeout("Timed out waiting for screen capture"))
-                    false -> SetupOutcome.Error(AdvancedRunError.ProjectionFailed("Screen capture failed to start"))
-                    true -> SetupOutcome.Ready(detector)
-                }
+            }
+            val setupOutcome = withTimeoutOrNull(STARTUP_TIMEOUT_MS) {
+                setupDeferred.await()
+            } ?: run {
+                setupDeferred.cancel(CancellationException("Startup timed out"))
+                SetupOutcome.Error(AdvancedRunError.StartupTimeout("Timed out waiting for screen capture"))
             }
 
             if (run.stopped.get() || setupOutcome !is SetupOutcome.Ready) {
@@ -293,6 +342,8 @@ class AdvancedEngine internal constructor(
                 isStopped = run.stopped,
                 stopReasonProvider = { run.stopReason },
                 geometryGeneration = run.geometryGeneration,
+                onRoutineStarted = { unquiescedRoutines.incrementAndGet() },
+                onRoutineFinished = { unquiescedRoutines.decrementAndGet() },
             )
             run.bridge = bridge
             startupDurationMs = (System.currentTimeMillis() - run.startedAtMs).coerceAtLeast(0L)
@@ -315,47 +366,61 @@ class AdvancedEngine internal constructor(
             }
 
             val pythonDeferred = CompletableDeferred<PythonRunOutcome>()
-            run.workerThread = thread(
-                start = true,
-                isDaemon = true,
-                name = "MacrionAdvanced-${run.runId}",
-            ) {
-                try {
-                    val result = pythonRuntime.runScript(
-                        runId = run.runId,
-                        scriptName = "${run.script.name}.py",
-                        source = run.script.source,
-                        bridge = bridge,
-                        settingsJson = run.script.settingsJson,
-                        dataDirPath = run.script.dataDir?.absolutePath,
-                        logDirPath = run.script.logDir?.absolutePath,
-                        projectDirPath = run.script.projectDir?.absolutePath,
-                        onLog = { line ->
-                            synchronized(run.logs) {
-                                run.logs.add(line)
-                                if (run.logs.size > MAX_LOG_LINES) run.logs.removeAt(0)
-                            }
-                            synchronized(lifecycleLock) {
-                                val current = _state.value
-                                if (activeRun === run && current is AdvancedExecutionState.Running && !run.stopped.get()) {
-                                    _state.value = current.copy(lastLog = line)
+            unquiescedWorkers.incrementAndGet()
+            try {
+                run.workerThread = thread(
+                    start = true,
+                    isDaemon = true,
+                    name = "MacrionAdvanced-${run.runId}",
+                ) {
+                    var outcome: PythonRunOutcome? = null
+                    var failure: Throwable? = null
+                    try {
+                        outcome = pythonRuntime.runScript(
+                            runId = run.runId,
+                            scriptName = "${run.script.name}.py",
+                            source = run.script.source,
+                            bridge = bridge,
+                            settingsJson = run.script.settingsJson,
+                            dataDirPath = run.script.dataDir?.absolutePath,
+                            logDirPath = run.script.logDir?.absolutePath,
+                            projectDirPath = run.script.projectDir?.absolutePath,
+                            onLog = { line ->
+                                synchronized(run.logs) {
+                                    run.logs.add(line)
+                                    if (run.logs.size > MAX_LOG_LINES) run.logs.removeAt(0)
                                 }
-                            }
-                        },
-                    )
-                    pythonDeferred.complete(result)
-                } catch (error: Throwable) {
-                    pythonDeferred.completeExceptionally(error)
+                                synchronized(lifecycleLock) {
+                                    val current = _state.value
+                                    if (activeRun === run && current is AdvancedExecutionState.Running && !run.stopped.get()) {
+                                        _state.value = current.copy(lastLog = line)
+                                    }
+                                }
+                            },
+                        )
+                    } catch (error: Throwable) {
+                        failure = error
+                    } finally {
+                        unquiescedWorkers.decrementAndGet()
+                        if (failure != null) {
+                            pythonDeferred.completeExceptionally(failure)
+                        } else if (outcome != null) {
+                            pythonDeferred.complete(outcome)
+                        } else {
+                            pythonDeferred.cancel()
+                        }
+                    }
                 }
+            } catch (error: Throwable) {
+                unquiescedWorkers.decrementAndGet()
+                throw error
             }
 
             val outcome = try {
                 pythonDeferred.await()
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
-                    withTimeoutOrNull(PYTHON_CANCEL_GRACE_MS) {
-                        pythonDeferred.await()
-                    }
+                    awaitPythonShutdownWithInterrupts(run, pythonDeferred)
                 }
             } catch (error: Exception) {
                 PythonRunOutcome(
@@ -465,12 +530,44 @@ class AdvancedEngine internal constructor(
         }
     }
 
+    private suspend fun awaitPythonShutdownWithInterrupts(
+        run: ActiveRun,
+        pythonDeferred: CompletableDeferred<PythonRunOutcome>,
+    ): PythonRunOutcome? {
+        run.initialStopSignalJob?.let { job ->
+            withTimeoutOrNull(PYTHON_FIRST_GRACE_MS) { job.join() }
+        }
+        val initial = withTimeoutOrNull(PYTHON_FIRST_GRACE_MS) {
+            pythonDeferred.await()
+        }
+        if (initial != null) return initial
+
+        val reasonWire = (run.stopReason ?: AdvancedStopReason.USER_STOP).wireName
+        var elapsedMs = PYTHON_FIRST_GRACE_MS
+        while (elapsedMs < PYTHON_CANCEL_GRACE_MS) {
+            try {
+                pythonRuntime.stopScript(run.runId, reasonWire, interrupt = true)
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed to re-signal Python stop for ${run.runId}", error)
+            }
+            val stepMs = minOf(PYTHON_REINTERRUPT_INTERVAL_MS, PYTHON_CANCEL_GRACE_MS - elapsedMs)
+            val outcome = withTimeoutOrNull(stepMs) {
+                pythonDeferred.await()
+            }
+            if (outcome != null) return outcome
+            elapsedMs += stepMs
+        }
+        return null
+    }
+
     private suspend fun cleanupRun(
         run: ActiveRun,
         startupDurationMs: Long,
         terminalState: AdvancedExecutionState,
     ) {
+        val reason = run.stopReason ?: AdvancedStopReason.USER_STOP
         run.stopped.set(true)
+        run.bridge?.cancelPendingCapabilities(reason)
         run.scope.cancel()
 
         val bridge = run.bridge
@@ -488,17 +585,69 @@ class AdvancedEngine internal constructor(
             runCleanup("remove display listener") { screenSource.removeDisplayGeometryListener(listener) }
         }
 
-        withContext(detectorDispatcher) {
-            runCleanup("close native image detector") { run.detector?.close() }
-            runCleanup("release bridge frames & templates") { bridge?.releaseAllResources() }
+        // Bound MediaProjection teardown wait so a stalled capture mutex cannot hold Advanced in Stopping forever.
+        unquiescedCleanups.incrementAndGet()
+        val projectionStopJob = quiescenceScope.launch {
             try {
                 screenSource.stopProjection()
             } catch (error: Exception) {
                 Log.e(TAG, "Could not stop screen projection", error)
+            } finally {
+                unquiescedCleanups.decrementAndGet()
             }
         }
+        val projectionStoppedInTime = withTimeoutOrNull(PROJECTION_STOP_GRACE_MS) {
+            projectionStopJob.join()
+            true
+        } == true
+        if (!projectionStoppedInTime) {
+            Log.w(
+                TAG,
+                "MediaProjection teardown exceeded ${PROJECTION_STOP_GRACE_MS}ms during ${run.runId}; " +
+                    "completing projection release asynchronously before allowing next Advanced run",
+            )
+        }
+        runCleanup("release idle bridge frames & templates") { bridge?.releaseAllResources() }
+
+        val detectorToClose = run.detector
         run.detector = null
         run.bridge = null
+
+        if (detectorToClose != null) {
+            val detectorCleanupJob = quiescenceScope.launch(detectorDispatcher) {
+                try {
+                    runCleanup("close native image detector") { detectorToClose.close() }
+                    runCleanup("release remaining bridge frames & templates") { bridge?.releaseAllResources() }
+                } finally {
+                    unquiescedDetectors.decrementAndGet()
+                }
+            }
+            val detectorClosedInTime = withTimeoutOrNull(DETECTOR_CLEANUP_GRACE_MS) {
+                detectorCleanupJob.join()
+                true
+            } == true
+            if (!detectorClosedInTime) {
+                Log.w(
+                    TAG,
+                    "Native image detector did not finish within ${DETECTOR_CLEANUP_GRACE_MS}ms during " +
+                        "${run.runId} teardown; deferring close until native call returns",
+                )
+            }
+        }
+
+        if (unquiescedRoutines.get() > 0) {
+            quiescenceScope.launch {
+                repeat(ORPHAN_REINTERRUPT_ATTEMPTS) {
+                    if (unquiescedRoutines.get() <= 0) return@launch
+                    try {
+                        pythonRuntime.stopScript(run.runId, reason.wireName, interrupt = true)
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Failed to interrupt lingering Python routine for ${run.runId}", error)
+                    }
+                    delay(PYTHON_REINTERRUPT_INTERVAL_MS)
+                }
+            }
+        }
 
         synchronized(lifecycleLock) {
             if (activeRun === run) {
@@ -525,6 +674,12 @@ class AdvancedEngine internal constructor(
         writer.apply {
             append(prefix).println("* AdvancedEngine:")
             append(contentPrefix).append("State=").append(_state.value.toString()).println()
+            append(contentPrefix).append("Quiescent=").append(isQuiescent().toString())
+                .append(" unquiescedWorkers=").append(unquiescedWorkers.get().toString())
+                .append(" unquiescedRoutines=").append(unquiescedRoutines.get().toString())
+                .append(" unquiescedDetectors=").append(unquiescedDetectors.get().toString())
+                .append(" unquiescedCleanups=").append(unquiescedCleanups.get().toString())
+                .println()
             append(contentPrefix).append("PythonInitialized=").append(pythonRuntime.isInitialized().toString()).println()
             lastMetrics?.let { m ->
                 append(contentPrefix).append("LastRun=${m.runId} startupMs=${m.startupDurationMs} ")
@@ -545,7 +700,12 @@ class AdvancedEngine internal constructor(
         const val TAG = "AdvancedEngine"
         const val STARTUP_TIMEOUT_MS = 5_000L
         const val STOP_DRAIN_TIMEOUT_MS = 2_500L
+        const val PYTHON_FIRST_GRACE_MS = 100L
+        const val PYTHON_REINTERRUPT_INTERVAL_MS = 150L
         const val PYTHON_CANCEL_GRACE_MS = 800L
+        const val PROJECTION_STOP_GRACE_MS = 500L
+        const val DETECTOR_CLEANUP_GRACE_MS = 400L
+        const val ORPHAN_REINTERRUPT_ATTEMPTS = 6
         const val MAX_LOG_LINES = 200
     }
 }

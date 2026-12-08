@@ -13,6 +13,42 @@ import traceback
 from .errors import GroupCancelled, MacroStopped
 from .geometry import finite_number
 
+_SET_ASYNC_EXC_LOCK = threading.Lock()
+_SET_ASYNC_EXC = None
+
+
+def _get_set_async_exc():
+    global _SET_ASYNC_EXC
+    with _SET_ASYNC_EXC_LOCK:
+        if _SET_ASYNC_EXC is None:
+            fn = ctypes.pythonapi.PyThreadState_SetAsyncExc
+            fn.argtypes = [ctypes.c_ulong, ctypes.py_object]
+            fn.restype = ctypes.c_int
+            _SET_ASYNC_EXC = fn
+        return _SET_ASYNC_EXC
+
+
+def _inject_async_stop(thread: threading.Thread):
+    if thread is threading.current_thread() or not thread.is_alive() or thread.ident is None:
+        return
+    try:
+        fn = _get_set_async_exc()
+        count = fn(ctypes.c_ulong(thread.ident), ctypes.py_object(MacroStopped))
+        if count > 1:
+            fn(ctypes.c_ulong(thread.ident), ctypes.py_object(None))
+    except Exception:
+        pass
+
+
+def _run_uninterruptible_cleanup(fn):
+    """Ensure cleanup completes even if an async MacroStopped lands at a finally boundary."""
+    while True:
+        try:
+            fn()
+            return
+        except MacroStopped:
+            pass
+
 
 def _validate_condition(predicate):
     if not callable(predicate):
@@ -145,25 +181,37 @@ class ExecutionGroup(AbstractContextManager):
         return False
 
     def _join_children(self):
+        stop_deadline = None
         while True:
             with self.children_lock:
                 children = tuple(self.children)
-            for child in children:
-                child.done.wait(0.02)
-            with self.children_lock:
-                if all(child.done.is_set() for child in self.children):
+            if all(child.done.is_set() for child in children):
+                return
+            if self.runtime.is_stopping:
+                if stop_deadline is None:
+                    stop_deadline = time.monotonic() + 0.25
+                elif time.monotonic() >= stop_deadline:
                     return
+            for child in children:
+                if not child.done.is_set():
+                    child.done.wait(0.02)
 
 
 class Runtime:
     """Owns cooperative cancellation, sleep, peer routines, and structured turns."""
 
-    def __init__(self, on_log=None):
+    def __init__(self, on_log=None, *, on_routine_started=None, on_routine_finished=None, on_quiescent=None):
         self._on_log = on_log
+        self._on_routine_started = on_routine_started
+        self._on_routine_finished = on_routine_finished
+        self._on_quiescent = on_quiescent
         self._local = threading.local()
         self._macro_token = _CancellationToken(is_macro=True)
         self._condition = threading.Condition()
         self._routines: list[WorkHandle] = []
+        self._live_routine_count = 0
+        self._entrypoint_active = False
+        self._quiescent_fired = False
         self._active_groups: list[ExecutionGroup] = []
         self._group_queue: list[ExecutionGroup] = []
         self._active_threads: set[threading.Thread] = set()
@@ -236,17 +284,8 @@ class Runtime:
         """Best-effort CPython async exception injection for pure-Python CPU loops."""
         with self._threads_lock:
             threads = [t for t in self._active_threads if t.is_alive() and t.ident is not None]
-        current = threading.current_thread()
         for thread in threads:
-            if thread is current:
-                continue
-            try:
-                ctypes.pythonapi.PyThreadState_SetAsyncExc(
-                    ctypes.c_ulong(thread.ident),
-                    ctypes.py_object(MacroStopped),
-                )
-            except Exception:
-                pass
+            _inject_async_stop(thread)
 
     def execution_group(self, name: str, policy: str = "wait", entry_check=None) -> ExecutionGroup:
         if not isinstance(name, str) or not name.strip():
@@ -263,16 +302,25 @@ class Runtime:
         parent_token = self._current_token()
         with self._condition:
             self._routines.append(handle)
+            self._live_routine_count += 1
+        if self._on_routine_started is not None:
+            try:
+                self._on_routine_started()
+            except BaseException:
+                with self._condition:
+                    self._live_routine_count = max(0, self._live_routine_count - 1)
+                raise
         group = self._current_group()
         if group is not None:
             with group.children_lock:
                 group.children.append(handle)
 
         def target():
+            current_thread = threading.current_thread()
             self._init_thread_local(parent_token)
-            with self._threads_lock:
-                self._active_threads.add(threading.current_thread())
             try:
+                with self._threads_lock:
+                    self._active_threads.add(current_thread)
                 self.checkpoint()
                 _require_synchronous_result(fn(*args, **kwargs), f"Routine {name}")
                 handle.status = "completed"
@@ -284,20 +332,57 @@ class Runtime:
                 self._record_error(exc)
                 self.stop_macro("error")
             finally:
-                with self._threads_lock:
-                    self._active_threads.discard(threading.current_thread())
-                handle.done.set()
+                def _finish():
+                    with self._threads_lock:
+                        self._active_threads.discard(current_thread)
+                    handle.done.set()
+                    if self._on_routine_finished is not None:
+                        try:
+                            self._on_routine_finished()
+                        except Exception:
+                            pass
+                    fire_quiescent = False
+                    with self._condition:
+                        self._live_routine_count = max(0, self._live_routine_count - 1)
+                        if not self._entrypoint_active and self._live_routine_count == 0 and not self._quiescent_fired:
+                            self._quiescent_fired = True
+                            fire_quiescent = True
+                        self._condition.notify_all()
+                    if fire_quiescent and self._on_quiescent is not None:
+                        try:
+                            self._on_quiescent()
+                        except Exception:
+                            pass
+
+                _run_uninterruptible_cleanup(_finish)
 
         thread = threading.Thread(target=target, name=f"MacrionPython-{name}", daemon=True)
         handle.thread = thread
-        thread.start()
+        try:
+            thread.start()
+        except BaseException:
+            if self._on_routine_finished is not None:
+                try:
+                    self._on_routine_finished()
+                except Exception:
+                    pass
+            with self._condition:
+                self._live_routine_count = max(0, self._live_routine_count - 1)
+            raise
         return handle
 
+    def has_live_routines(self) -> bool:
+        with self._condition:
+            return self._live_routine_count > 0
+
     def run_entrypoint(self, fn) -> dict:
+        current_thread = threading.current_thread()
+        with self._condition:
+            self._entrypoint_active = True
         self._init_thread_local(self._macro_token)
-        with self._threads_lock:
-            self._active_threads.add(threading.current_thread())
         try:
+            with self._threads_lock:
+                self._active_threads.add(current_thread)
             self.checkpoint()
             _require_synchronous_result(fn(), "Script entrypoint")
             self.join_routines()
@@ -309,22 +394,37 @@ class Runtime:
             return self._result("completed")
         except MacroStopped as stopped:
             self.stop_macro(stopped.reason)
-            self.join_routines(timeout=0.5)
+            self.join_routines(timeout=0.35)
             reason = self._stop_reason if self._stop_requested else stopped.reason
             return self._result("stopped", reason=reason)
         except GroupCancelled:
             self.stop_macro("cancelled")
-            self.join_routines(timeout=0.5)
+            self.join_routines(timeout=0.35)
             return self._result("stopped", reason=self._stop_reason)
         except BaseException as exc:
             self._record_error(exc)
             self.stop_macro("error")
-            self.join_routines(timeout=0.5)
+            self.join_routines(timeout=0.35)
             err_type, err_msg, err_tb, err_line = self._error
             return self._result("error", error_type=err_type, error_message=err_msg, traceback_text=err_tb, error_line=err_line)
         finally:
-            with self._threads_lock:
-                self._active_threads.discard(threading.current_thread())
+            def _finish_entry():
+                with self._threads_lock:
+                    self._active_threads.discard(current_thread)
+                fire_quiescent = False
+                with self._condition:
+                    self._entrypoint_active = False
+                    if self._live_routine_count == 0 and not self._quiescent_fired:
+                        self._quiescent_fired = True
+                        fire_quiescent = True
+                    self._condition.notify_all()
+                if fire_quiescent and self._on_quiescent is not None:
+                    try:
+                        self._on_quiescent()
+                    except Exception:
+                        pass
+
+            _run_uninterruptible_cleanup(_finish_entry)
 
     def join_routines(self, timeout: float | None = None):
         deadline = None if timeout is None else time.monotonic() + timeout

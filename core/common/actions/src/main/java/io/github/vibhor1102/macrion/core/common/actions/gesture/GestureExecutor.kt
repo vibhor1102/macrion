@@ -116,6 +116,9 @@ internal class GestureExecutor @Inject constructor(
             if (generation != connectionGeneration) return GestureDispatchResult.ERROR
             // A toolbar touch can start while the readiness check is suspended.
         } while (!interactionGuard.isIdle(quietPeriodMs))
+        if (generation != connectionGeneration) return GestureDispatchResult.ERROR
+        if (!canDispatch()) return GestureDispatchResult.SKIPPED
+        currentCoroutineContext().ensureActive()
 
         if (isRetry) retriedGestures++
         val pending = InFlightGesture(gesture.timeoutDurationMs())

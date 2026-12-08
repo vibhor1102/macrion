@@ -21,6 +21,7 @@ _MAX_SOURCE_LENGTH = 256_000
 _MAX_PENDING_STOPS = 128
 _ACTIVE_RUNTIMES_LOCK = threading.Lock()
 _ACTIVE_RUNTIMES: dict[str, Runtime] = {}
+_ORPHAN_RUNTIMES: dict[str, Runtime] = {}
 _PENDING_STOPS: dict[str, str] = {}
 _CURRENT_MACRO = threading.local()
 
@@ -141,10 +142,16 @@ def current() -> MacroSession:
     return session
 
 
-def stop_run(run_id: str, reason: str = "stopped", interrupt: bool = True) -> bool:
-    """Signal an active run to stop immediately; safe to call from any Kotlin or Python thread."""
+def has_active_workers() -> bool:
+    """Return True while any prior script child routine thread is still winding down."""
     with _ACTIVE_RUNTIMES_LOCK:
-        runtime = _ACTIVE_RUNTIMES.get(run_id)
+        return bool(_ACTIVE_RUNTIMES or _ORPHAN_RUNTIMES)
+
+
+def stop_run(run_id: str, reason: str = "stopped", interrupt: bool = True) -> bool:
+    """Signal a specific run (or its surviving routines) to stop immediately; never touches other runs."""
+    with _ACTIVE_RUNTIMES_LOCK:
+        runtime = _ACTIVE_RUNTIMES.get(run_id) or _ORPHAN_RUNTIMES.get(run_id)
         if runtime is None:
             _PENDING_STOPS[run_id] = reason
             if len(_PENDING_STOPS) > _MAX_PENDING_STOPS:
@@ -207,7 +214,22 @@ def run_source(
             "logs": [],
         })
 
-    runtime = Runtime(on_log=on_log)
+    on_routine_started = getattr(bridge, "notifyRoutineStarted", None)
+    on_routine_finished = getattr(bridge, "notifyRoutineFinished", None)
+    cleanup_env_fn = None
+
+    def _on_runtime_quiescent():
+        with _ACTIVE_RUNTIMES_LOCK:
+            _ORPHAN_RUNTIMES.pop(run_id, None)
+        if cleanup_env_fn is not None:
+            cleanup_env_fn()
+
+    runtime = Runtime(
+        on_log=on_log,
+        on_routine_started=on_routine_started,
+        on_routine_finished=on_routine_finished,
+        on_quiescent=_on_runtime_quiescent,
+    )
     data_path = Path(data_dir) if data_dir else None
     log_path = Path(log_dir) if log_dir else None
 
@@ -241,6 +263,43 @@ def run_source(
     resolved_project_dir = None
     registered = False
     log_writer = _LogWriter(runtime)
+    cleanup_lock = threading.Lock()
+    env_cleaned = False
+
+    def cleanup_environment():
+        nonlocal env_cleaned
+        with cleanup_lock:
+            if env_cleaned:
+                return
+            env_cleaned = True
+        linecache.cache.pop(cache_key, None)
+        if added_sys_path is not None:
+            try:
+                sys.path.remove(added_sys_path)
+            except ValueError:
+                pass
+        if resolved_project_dir is not None:
+            for loaded_name in list(sys.modules.keys()):
+                if loaded_name in preexisting_modules or loaded_name == module_name:
+                    continue
+                loaded_mod = sys.modules.get(loaded_name)
+                mod_file = getattr(loaded_mod, "__file__", None)
+                if mod_file:
+                    try:
+                        if resolved_project_dir in Path(mod_file).resolve().parents or Path(mod_file).resolve() == resolved_project_dir:
+                            sys.modules.pop(loaded_name, None)
+                    except Exception:
+                        pass
+        if previous_macro is missing:
+            builtins.__dict__.pop("macro", None)
+        else:
+            builtins.macro = previous_macro
+        if previous_module is missing:
+            sys.modules.pop(module_name, None)
+        else:
+            sys.modules[module_name] = previous_module
+
+    cleanup_env_fn = cleanup_environment
 
     try:
         if data_path is not None:
@@ -284,38 +343,19 @@ def run_source(
         result["logs"] = runtime.logs
         return json.dumps(result)
     finally:
-        linecache.cache.pop(cache_key, None)
-        if registered:
-            with _ACTIVE_RUNTIMES_LOCK:
-                if _ACTIVE_RUNTIMES.get(run_id) is runtime:
-                    del _ACTIVE_RUNTIMES[run_id]
-        if added_sys_path is not None:
-            try:
-                sys.path.remove(added_sys_path)
-            except ValueError:
-                pass
-        if resolved_project_dir is not None:
-            for loaded_name in list(sys.modules.keys()):
-                if loaded_name in preexisting_modules or loaded_name == module_name:
-                    continue
-                loaded_mod = sys.modules.get(loaded_name)
-                mod_file = getattr(loaded_mod, "__file__", None)
-                if mod_file:
-                    try:
-                        if resolved_project_dir in Path(mod_file).resolve().parents or Path(mod_file).resolve() == resolved_project_dir:
-                            sys.modules.pop(loaded_name, None)
-                    except Exception:
-                        pass
         if previous_session is missing:
             if hasattr(_CURRENT_MACRO, "session"):
                 delattr(_CURRENT_MACRO, "session")
         else:
             _CURRENT_MACRO.session = previous_session
-        if previous_macro is missing:
-            builtins.__dict__.pop("macro", None)
-        else:
-            builtins.macro = previous_macro
-        if previous_module is missing:
-            sys.modules.pop(module_name, None)
-        else:
-            sys.modules[module_name] = previous_module
+
+        orphaned = False
+        if registered:
+            with _ACTIVE_RUNTIMES_LOCK:
+                if _ACTIVE_RUNTIMES.get(run_id) is runtime:
+                    del _ACTIVE_RUNTIMES[run_id]
+                if runtime.has_live_routines():
+                    _ORPHAN_RUNTIMES[run_id] = runtime
+                    orphaned = True
+        if not orphaned:
+            cleanup_environment()

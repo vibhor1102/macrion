@@ -303,6 +303,170 @@ assert seen == ["ran"]
             self.assertEqual(result["status"], "completed")
             self.assertEqual((data_dir / "state.txt").read_text(), "ok")
             self.assertEqual(len(bridge.taps), 1)
+            self.assertFalse(macrion.program.has_active_workers())
+
+    def test_stop_bounds_execution_group_exit_when_child_ignores_interrupts_and_tracks_live_workers(self):
+        bridge = FakeBridge()
+        child_entered = threading.Event()
+        child_release = threading.Event()
+        child_done = threading.Event()
+
+        def on_log(msg):
+            if msg == "child_entered":
+                child_entered.set()
+
+        source = """
+import threading, time
+_release = macro.setting("release_ref")
+def stubborn_child():
+    macro.log("child_entered")
+    while not macro.setting("done_flag"):
+        try:
+            time.sleep(0.05)
+        except BaseException:
+            if macro.setting("allow_exit_check")():
+                break
+
+with macro.execution_group("g_stubborn"):
+    macro.start_routine("child", stubborn_child)
+    macro.sleep(10.0)
+"""
+        # Pass coordination cleanly through module globals using a tiny helper script importing a test module.
+        import types
+        sync_mod = types.ModuleType("_qa_sync_test")
+        sync_mod.entered = child_entered
+        sync_mod.release = child_release
+        sync_mod.done = child_done
+        sys.modules["_qa_sync_test"] = sync_mod
+        try:
+            bounded_source = """
+import _qa_sync_test
+def stubborn_child():
+    _qa_sync_test.entered.set()
+    while not _qa_sync_test.release.is_set():
+        try:
+            _qa_sync_test.release.wait(0.05)
+        except BaseException:
+            pass
+    _qa_sync_test.done.set()
+
+with macro.execution_group("g_stubborn"):
+    macro.start_routine("child", stubborn_child)
+    macro.sleep(10.0)
+"""
+            holder = {}
+            runner_thread = threading.Thread(
+                target=lambda: holder.__setitem__(
+                    "result",
+                    json.loads(macrion.run_source(bounded_source, bridge, run_id="group-stubborn", on_log=on_log)),
+                )
+            )
+            runner_thread.start()
+            self.assertTrue(child_entered.wait(1.0))
+            deadline = time.monotonic() + 1.0
+            while not macrion.stop_run("group-stubborn", "user_stop"):
+                if time.monotonic() > deadline:
+                    self.fail("Run did not register in time")
+                time.sleep(0.005)
+            # ExecutionGroup.__exit__ must unstick and return quickly even while child catches BaseException.
+            runner_thread.join(timeout=1.5)
+            self.assertFalse(runner_thread.is_alive())
+            self.assertEqual(holder["result"]["status"], "stopped")
+            self.assertTrue(macrion.program.has_active_workers())
+        finally:
+            child_release.set()
+            child_done.wait(1.0)
+            deadline = time.monotonic() + 1.0
+            while macrion.program.has_active_workers() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            sys.modules.pop("_qa_sync_test", None)
+        self.assertFalse(macrion.program.has_active_workers())
+
+    def test_repeated_stop_reinterrupts_script_after_swallowed_first_interrupt(self):
+        bridge = FakeBridge()
+        import types
+        sync_mod = types.ModuleType("_qa_reint_test")
+        sync_mod.entered_second_wait = threading.Event()
+        sync_mod.swallowed_first = threading.Event()
+        sys.modules["_qa_reint_test"] = sync_mod
+        try:
+            source = """
+import _qa_reint_test, time
+try:
+    macro.log("armed")
+    while True:
+        time.sleep(0.05)
+except BaseException:
+    _qa_reint_test.swallowed_first.set()
+_qa_reint_test.entered_second_wait.set()
+while True:
+    time.sleep(0.05)
+"""
+            armed = threading.Event()
+            holder = {}
+
+            def on_log(line):
+                if line == "armed":
+                    armed.set()
+
+            t = threading.Thread(
+                target=lambda: holder.__setitem__(
+                    "result",
+                    json.loads(macrion.run_source(source, bridge, run_id="reint-1", on_log=on_log)),
+                )
+            )
+            t.start()
+            self.assertTrue(armed.wait(1.0))
+            macrion.stop_run("reint-1", "user_stop", True)
+            self.assertTrue(sync_mod.entered_second_wait.wait(1.0))
+            self.assertTrue(sync_mod.swallowed_first.is_set())
+            # Repeated interrupt call cleanly breaks the second wait.
+            deadline = time.monotonic() + 1.5
+            while t.is_alive() and time.monotonic() < deadline:
+                macrion.stop_run("reint-1", "user_stop", True)
+                t.join(timeout=0.05)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(holder["result"]["status"], "stopped")
+        finally:
+            sys.modules.pop("_qa_reint_test", None)
+
+    def test_delayed_stop_for_old_run_never_interrupts_subsequent_run(self):
+        bridge = FakeBridge()
+        import types
+        sync_mod = types.ModuleType("_qa_isolation_test")
+        sync_mod.entered = threading.Event()
+        sync_mod.allow_exit = threading.Event()
+        sys.modules["_qa_isolation_test"] = sync_mod
+        try:
+            # First run exits while leaving no lingering run-2 interference.
+            res1 = json.loads(macrion.run_source("macro.log('run1')\n", bridge, run_id="old-run-1"))
+            self.assertEqual(res1["status"], "completed")
+
+            holder = {}
+            source2 = """
+import _qa_isolation_test
+_qa_isolation_test.entered.set()
+_qa_isolation_test.allow_exit.wait(2.0)
+macro.sleep(0.02)
+macro.log('run2_ok')
+"""
+            t2 = threading.Thread(
+                target=lambda: holder.__setitem__(
+                    "result",
+                    json.loads(macrion.run_source(source2, bridge, run_id="new-run-2")),
+                )
+            )
+            t2.start()
+            self.assertTrue(sync_mod.entered.wait(1.0))
+            # Delayed stop for old-run-1 must never affect new-run-2.
+            self.assertFalse(macrion.stop_run("old-run-1", "user_stop", True))
+            sync_mod.allow_exit.set()
+            t2.join(timeout=1.5)
+            self.assertFalse(t2.is_alive())
+            self.assertEqual(holder["result"]["status"], "completed")
+            self.assertEqual(holder["result"]["logs"], ["run2_ok"])
+        finally:
+            sys.modules.pop("_qa_isolation_test", None)
 
 
 if __name__ == "__main__":
