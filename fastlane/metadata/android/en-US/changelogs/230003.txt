@@ -1,1 +1,1 @@
-Improve Smart OCR accuracy and Try Condition bounding-box inspection, keep playback and capture geometry stable across display rotation, harden backup validation and draft recovery, and complete translations across all 11 supported languages.
+Show live text and number readouts with optional boxes in condition testing and improve reading reliability. Keep scenarios, recording, and controls stable across rotation, improve Quick Settings, screenshots, backups, and draft recovery, and complete translations.
