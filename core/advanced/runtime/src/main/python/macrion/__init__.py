@@ -6,7 +6,7 @@ from .errors import CapabilityError, GroupCancelled, MacroStopped
 from .geometry import Bounds, Insets, Layout, PixelColor, Point, ScreenInfo, SwipePoint
 from .program import MacroSession, current, run_source, stop_run
 from .runtime import ExecutionGroup, WorkHandle
-from .screen import Frame, Match, Screen, Template
+from .screen import Frame, Match, NumberMatch, OcrCandidate, OcrReadResult, Screen, Template
 from .touch import Touch
 
 __all__ = [
@@ -20,6 +20,9 @@ __all__ = [
     "MacroSession",
     "MacroStopped",
     "Match",
+    "NumberMatch",
+    "OcrCandidate",
+    "OcrReadResult",
     "PixelColor",
     "Point",
     "Screen",

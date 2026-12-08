@@ -16,7 +16,7 @@ if str(PYTHON_SRC) not in sys.path:
     sys.path.insert(0, str(PYTHON_SRC))
 
 import macrion  # noqa: E402
-from macrion.examples import CAPTURE_MATCH_TAP_EXAMPLE, MULTI_CHECK_REGION_EXAMPLE  # noqa: E402
+from macrion.examples import CAPTURE_MATCH_TAP_EXAMPLE, MIXED_FRAME_PARITY_EXAMPLE, MULTI_CHECK_REGION_EXAMPLE  # noqa: E402
 
 
 class FakeBridge:
@@ -27,6 +27,9 @@ class FakeBridge:
         self.swipes = []
         self.global_actions = []
         self.find_handler = None
+        self.color_handler = None
+        self.text_handler = None
+        self.number_handler = None
         self.capture_handler = None
         self.tap_handler = None
         self._frame_seq = 0
@@ -91,6 +94,90 @@ class FakeBridge:
         req = json.loads(request_json)
         self.calls.append(("read_pixel", req))
         return json.dumps({"ok": True, "data": {"r": 12, "g": 34, "b": 56}})
+
+    def findColorJson(self, request_json):
+        req = json.loads(request_json)
+        self.calls.append(("find_color", req))
+        if self.color_handler is not None:
+            return self.color_handler(req)
+        r = req["region"]
+        return json.dumps({
+            "ok": True,
+            "data": {
+                "found": True,
+                "score": 0.98,
+                "left": r["left"],
+                "top": r["top"],
+                "right": r["right"],
+                "bottom": r["bottom"],
+                "clickX": (r["left"] + r["right"]) // 2,
+                "clickY": (r["top"] + r["bottom"]) // 2,
+            },
+        })
+
+    def findTextJson(self, request_json):
+        req = json.loads(request_json)
+        self.calls.append(("find_text", req))
+        if self.text_handler is not None:
+            return self.text_handler(req)
+        r = req["region"]
+        cx, cy = (r["left"] + r["right"]) // 2, (r["top"] + r["bottom"]) // 2
+        return json.dumps({
+            "ok": True,
+            "data": {
+                "found": True,
+                "score": 0.96,
+                "text": "HEAL",
+                "left": r["left"],
+                "top": r["top"],
+                "right": r["right"],
+                "bottom": r["bottom"],
+                "clickX": cx,
+                "clickY": cy,
+                "candidates": [{
+                    "text": "HEAL",
+                    "confidence": 0.96,
+                    "score": 1.0,
+                    "left": r["left"],
+                    "top": r["top"],
+                    "right": r["right"],
+                    "bottom": r["bottom"],
+                    "clickX": cx,
+                    "clickY": cy,
+                }],
+            },
+        })
+
+    def findNumberJson(self, request_json):
+        req = json.loads(request_json)
+        self.calls.append(("find_number", req))
+        if self.number_handler is not None:
+            return self.number_handler(req)
+        r = req["region"]
+        return json.dumps({
+            "ok": True,
+            "data": {
+                "found": True,
+                "value": 35.0,
+                "text": "35",
+                "confidence": 0.95,
+                "left": r["left"],
+                "top": r["top"],
+                "right": r["right"],
+                "bottom": r["bottom"],
+                "clickX": (r["left"] + r["right"]) // 2,
+                "clickY": (r["top"] + r["bottom"]) // 2,
+                "candidates": [{
+                    "text": "35",
+                    "confidence": 0.95,
+                    "score": 0.95,
+                    "left": r["left"],
+                    "top": r["top"],
+                    "right": r["right"],
+                    "bottom": r["bottom"],
+                }],
+            },
+        })
 
     def tapJson(self, request_json):
         req = json.loads(request_json)
@@ -698,6 +785,73 @@ waited.tap()
         self.assertEqual(revoked["status"], "stopped")
         self.assertEqual(revoked["reason"], "MediaProjection revoked")
         self.assertEqual(bridge.taps, [])
+
+    def test_mixed_frame_parity_example_and_color_ocr_validation(self):
+        bridge = FakeBridge()
+        res = json.loads(macrion.run_source(MIXED_FRAME_PARITY_EXAMPLE, bridge, run_id="mixed-parity-1"))
+        self.assertEqual(res["status"], "completed", msg=res)
+        self.assertEqual(sum(1 for name, _ in bridge.calls if name == "capture_frame"), 1)
+        self.assertEqual(bridge.released_frames, ["frame-1"])
+        self.assertEqual(res["logs"], ["HP=35 (35); tapping HEAL"])
+        self.assertEqual(len(bridge.taps), 1)
+        self.assertEqual((bridge.taps[0]["x"], bridge.taps[0]["y"]), (800, 1850))
+        color_req = next(payload for name, payload in bridge.calls if name == "find_color")
+        self.assertEqual(color_req["color"], 0x2EAF50)
+        self.assertEqual(color_req["frameId"], "frame-1")
+
+        # Validate color formats, read_text, candidate tap, number formats, and closed-frame checks.
+        bridge2 = FakeBridge()
+        source = """
+import macrion
+roi = macrion.Bounds(100, 200, 400, 300)
+
+# Color accepts PixelColor, hex, and (r, g, b); rejects malformed values.
+assert macro.screen.find_color(macrion.PixelColor(46, 175, 80), region=roi, tolerance=0) is not None
+assert macro.screen.find_color((1, 2, 3), region=roi) is not None
+for bad_color in ("#GGG000", (256, 0, 0), True, 123):
+    try:
+        macro.screen.find_color(bad_color, region=roi)
+        raise AssertionError(f"Expected ValueError for {bad_color!r}")
+    except ValueError:
+        pass
+
+for bad_fmt in ("scientific", ""):
+    try:
+        macro.screen.find_number(region=roi, format=bad_fmt)
+        raise AssertionError("Expected ValueError for format")
+    except ValueError:
+        pass
+
+with macro.screen.capture() as frame:
+    read_res = frame.read_text(region=roi, alphabet="latin")
+    assert read_res.found and read_res.text == "HEAL"
+    assert len(read_res.candidates) == 1
+    assert read_res.candidates[0].bounds == roi
+    macro.touch.tap(read_res.candidates[0])
+    num_hit = frame.find_number(region=roi, format="comma")
+    assert num_hit is not None and num_hit.value == 35.0
+
+try:
+    frame.find_color("#00FF00", region=roi)
+    raise AssertionError("Expected closed Frame error")
+except RuntimeError:
+    pass
+"""
+        res2 = json.loads(macrion.run_source(source, bridge2, run_id="parity-val-1"))
+        self.assertEqual(res2["status"], "completed", msg=res2)
+        self.assertEqual(len(bridge2.taps), 1)
+        self.assertEqual(bridge2.released_frames, ["frame-1"])
+
+        # Stopped host signal rejects subsequent OCR/color action cleanly with no late taps.
+        bridge2.taps.clear()
+        bridge2.text_handler = lambda _req: json.dumps({"ok": False, "status": "stopped", "message": "user_stop"})
+        stopped = json.loads(macrion.run_source(
+            "import macrion\nm = macro.screen.find_text('GO', region=macrion.Bounds(0,0,100,100))\nif m:\n    m.tap()\n",
+            bridge2,
+            run_id="parity-stop",
+        ))
+        self.assertEqual(stopped["status"], "stopped")
+        self.assertEqual(bridge2.taps, [])
 
 
 if __name__ == "__main__":

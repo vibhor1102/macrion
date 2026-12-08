@@ -64,6 +64,27 @@ class Template:
             raise ValueError("Template offset must be an (x, y) tuple of integers")
 
 
+def _tap_match(
+    match,
+    *,
+    duration: float = 0.05,
+    repeat: int = 1,
+    delay_before: float = 0.0,
+    delay_after: float = 0.0,
+    jitter: float = 0.0,
+) -> bool:
+    if match._tap_fn is None:
+        raise RuntimeError(f"This {type(match).__name__} is not bound to an active Touch controller")
+    return match._tap_fn(
+        match,
+        duration=duration,
+        repeat=repeat,
+        delay_before=delay_before,
+        delay_after=delay_after,
+        jitter=jitter,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Match:
     """One detected screen occurrence with immutable geometry and ergonomic tap()."""
@@ -88,9 +109,125 @@ class Match:
         delay_after: float = 0.0,
         jitter: float = 0.0,
     ) -> bool:
-        if self._tap_fn is None:
-            raise RuntimeError("This Match is not bound to an active Touch controller")
-        return self._tap_fn(
+        return _tap_match(
+            self,
+            duration=duration,
+            repeat=repeat,
+            delay_before=delay_before,
+            delay_after=delay_after,
+            jitter=jitter,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OcrCandidate:
+    """One OCR-recognized text block in screen-absolute pixel coordinates."""
+
+    text: str
+    confidence: float
+    score: float
+    bounds: Bounds
+    click_point: Point
+    _tap_fn: object = None
+    _geometry_gen: int | None = None
+
+    @property
+    def center(self) -> Point:
+        return self.bounds.center
+
+    def tap(
+        self,
+        *,
+        duration: float = 0.05,
+        repeat: int = 1,
+        delay_before: float = 0.0,
+        delay_after: float = 0.0,
+        jitter: float = 0.0,
+    ) -> bool:
+        return _tap_match(
+            self,
+            duration=duration,
+            repeat=repeat,
+            delay_before=delay_before,
+            delay_after=delay_after,
+            jitter=jitter,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TextMatch:
+    """Matched OCR text hit with screen-absolute bounds, candidates, and ergonomic tap()."""
+
+    text: str
+    score: float
+    bounds: Bounds
+    click_point: Point
+    candidates: tuple[OcrCandidate, ...] = ()
+    _tap_fn: object = None
+    _geometry_gen: int | None = None
+
+    @property
+    def center(self) -> Point:
+        return self.bounds.center
+
+    def tap(
+        self,
+        *,
+        duration: float = 0.05,
+        repeat: int = 1,
+        delay_before: float = 0.0,
+        delay_after: float = 0.0,
+        jitter: float = 0.0,
+    ) -> bool:
+        return _tap_match(
+            self,
+            duration=duration,
+            repeat=repeat,
+            delay_before=delay_before,
+            delay_after=delay_after,
+            jitter=jitter,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OcrReadResult:
+    """Structured OCR text recognition output for a bounded screen region."""
+
+    text: str
+    candidates: tuple[OcrCandidate, ...] = ()
+
+    @property
+    def found(self) -> bool:
+        return bool(self.text or self.candidates)
+
+
+@dataclass(frozen=True, slots=True)
+class NumberMatch:
+    """Detected numeric value from OCR with raw text, confidence, and screen bounds."""
+
+    value: float
+    text: str
+    confidence: float
+    bounds: Bounds
+    click_point: Point
+    candidates: tuple[OcrCandidate, ...] = ()
+    _tap_fn: object = None
+    _geometry_gen: int | None = None
+
+    @property
+    def center(self) -> Point:
+        return self.bounds.center
+
+    def tap(
+        self,
+        *,
+        duration: float = 0.05,
+        repeat: int = 1,
+        delay_before: float = 0.0,
+        delay_after: float = 0.0,
+        jitter: float = 0.0,
+    ) -> bool:
+        return _tap_match(
             self,
             duration=duration,
             repeat=repeat,
@@ -133,6 +270,15 @@ def _resolve_template(
     )
 
 
+def _geometry_from_data(data: dict) -> tuple[Bounds, Point, int | None]:
+    bounds = Bounds(int(data["left"]), int(data["top"]), int(data["right"]), int(data["bottom"]))
+    click_point = Point(float(data.get("clickX", bounds.center.x)), float(data.get("clickY", bounds.center.y)))
+    geometry_gen = data.get("geometryGen")
+    if geometry_gen is not None:
+        geometry_gen = int(geometry_gen)
+    return bounds, click_point, geometry_gen
+
+
 def _match_from_data(data, tap_fn, *, template: str = "") -> Match | None:
     if not isinstance(data, dict):
         raise CapabilityError("Host image search returned invalid payload")
@@ -140,15 +286,11 @@ def _match_from_data(data, tap_fn, *, template: str = "") -> Match | None:
         return None
     try:
         score = float(data["score"])
-        bounds = Bounds(int(data["left"]), int(data["top"]), int(data["right"]), int(data["bottom"]))
-        click_point = Point(float(data.get("clickX", bounds.center.x)), float(data.get("clickY", bounds.center.y)))
+        bounds, click_point, geometry_gen = _geometry_from_data(data)
     except (KeyError, TypeError, ValueError) as error:
         raise CapabilityError(f"Host image search returned invalid match fields: {error}") from error
     if not math.isfinite(score):
         raise CapabilityError("Host image search returned non-finite score")
-    geometry_gen = data.get("geometryGen")
-    if geometry_gen is not None:
-        geometry_gen = int(geometry_gen)
     resolved_template = str(data.get("template") or template or "")
     return Match(
         score=score,
@@ -158,6 +300,70 @@ def _match_from_data(data, tap_fn, *, template: str = "") -> Match | None:
         _tap_fn=tap_fn,
         _geometry_gen=geometry_gen,
     )
+
+
+def _candidates_from_data(raw_candidates, tap_fn) -> tuple[OcrCandidate, ...]:
+    if raw_candidates is None:
+        return ()
+    if not isinstance(raw_candidates, list):
+        raise CapabilityError("Host OCR returned malformed candidates")
+    parsed: list[OcrCandidate] = []
+    for item in raw_candidates:
+        if not isinstance(item, dict):
+            raise CapabilityError("Host OCR candidate entry must be an object")
+        try:
+            bounds, click_point, geometry_gen = _geometry_from_data(item)
+            confidence = float(item.get("confidence", 0.0))
+            score = float(item.get("score", 0.0))
+            text = str(item.get("text") or "")
+        except (KeyError, TypeError, ValueError) as error:
+            raise CapabilityError(f"Host OCR candidate returned invalid fields: {error}") from error
+        if not (math.isfinite(confidence) and math.isfinite(score)):
+            raise CapabilityError("Host OCR candidate returned non-finite score")
+        parsed.append(
+            OcrCandidate(
+                text=text,
+                confidence=confidence,
+                score=score,
+                bounds=bounds,
+                click_point=click_point,
+                _tap_fn=tap_fn,
+                _geometry_gen=geometry_gen,
+            )
+        )
+    return tuple(parsed)
+
+
+def _coerce_color_rgb(color) -> int:
+    if isinstance(color, PixelColor):
+        return color.rgb
+    if isinstance(color, tuple) and len(color) == 3 and all(type(v) is int and 0 <= v <= 255 for v in color):
+        return (color[0] << 16) | (color[1] << 8) | color[2]
+    if isinstance(color, str):
+        hex_str = color.strip()
+        if hex_str.startswith("#"):
+            hex_str = hex_str[1:]
+        if len(hex_str) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in hex_str):
+            raise ValueError(f"Color hex string must be '#RRGGBB': {color!r}")
+        return int(hex_str, 16)
+    raise ValueError("Color must be a PixelColor, '#RRGGBB' hex string, or (r, g, b) tuple")
+
+
+def _validate_offset(offset) -> tuple[int, int]:
+    if not isinstance(offset, tuple) or len(offset) != 2 or any(type(v) is not int for v in offset):
+        raise ValueError("offset must be an (x, y) tuple of integers")
+    return offset
+
+
+def _region_payload(region: Bounds) -> dict:
+    if not isinstance(region, Bounds):
+        raise ValueError("region must be a Bounds rectangle")
+    return {
+        "left": region.left,
+        "top": region.top,
+        "right": region.right,
+        "bottom": region.bottom,
+    }
 
 
 def _resolve_targets(
@@ -311,6 +517,72 @@ class Frame:
     def pixel(self, point_or_x, y: int | None = None) -> PixelColor:
         self._require_open()
         return self._screen._read_pixel(point_or_x, y, frame_id=self._frame_id)
+
+    def find_color(
+        self,
+        color,
+        *,
+        region: Bounds,
+        tolerance: int = 10,
+        offset: tuple[int, int] = (0, 0),
+    ) -> Match | None:
+        self._require_open()
+        return self._screen._find_color(
+            color,
+            region=region,
+            tolerance=tolerance,
+            offset=offset,
+            frame_id=self._frame_id,
+        )
+
+    def find_text(
+        self,
+        text: str,
+        *,
+        region: Bounds,
+        similarity: float = 0.85,
+        alphabet: str = "LATIN",
+        offset: tuple[int, int] = (0, 0),
+    ) -> TextMatch | None:
+        self._require_open()
+        return self._screen._find_text(
+            text,
+            region=region,
+            similarity=similarity,
+            alphabet=alphabet,
+            offset=offset,
+            frame_id=self._frame_id,
+        )
+
+    def read_text(
+        self,
+        *,
+        region: Bounds,
+        alphabet: str = "LATIN",
+    ) -> OcrReadResult:
+        self._require_open()
+        return self._screen._read_text(
+            region=region,
+            alphabet=alphabet,
+            frame_id=self._frame_id,
+        )
+
+    def find_number(
+        self,
+        *,
+        region: Bounds,
+        min_confidence: float = 0.80,
+        format: str = "auto",
+        offset: tuple[int, int] = (0, 0),
+    ) -> NumberMatch | None:
+        self._require_open()
+        return self._screen._find_number(
+            region=region,
+            min_confidence=min_confidence,
+            format=format,
+            offset=offset,
+            frame_id=self._frame_id,
+        )
 
     def close(self):
         if self._closed:
@@ -585,3 +857,232 @@ class Screen:
 
     def pixel(self, point_or_x, y: int | None = None) -> PixelColor:
         return self._read_pixel(point_or_x, y, frame_id=None)
+
+    def _find_color(
+        self,
+        color,
+        *,
+        region: Bounds,
+        tolerance: int,
+        offset: tuple[int, int],
+        frame_id: str | None,
+    ) -> Match | None:
+        rgb = _coerce_color_rgb(color)
+        region_dict = _region_payload(region)
+        if type(tolerance) is not int or not 0 <= tolerance <= 100:
+            raise ValueError("Color tolerance must be an integer in 0..100")
+        ox, oy = _validate_offset(offset)
+        payload: dict = {
+            "color": rgb,
+            "region": region_dict,
+            "threshold": tolerance,
+            "offsetX": ox,
+            "offsetY": oy,
+        }
+        if frame_id is not None:
+            payload["frameId"] = frame_id
+        data = _call_bridge(self._runtime, self._bridge.findColorJson, json.dumps(payload))
+        return _match_from_data(data, self._tap_fn)
+
+    def find_color(
+        self,
+        color,
+        *,
+        region: Bounds,
+        tolerance: int = 10,
+        offset: tuple[int, int] = (0, 0),
+    ) -> Match | None:
+        return self._find_color(
+            color,
+            region=region,
+            tolerance=tolerance,
+            offset=offset,
+            frame_id=None,
+        )
+
+    def _query_ocr_text(
+        self,
+        *,
+        text: str | None,
+        read_only: bool,
+        region: Bounds,
+        similarity: float,
+        alphabet: str,
+        offset: tuple[int, int],
+        frame_id: str | None,
+    ) -> dict:
+        region_dict = _region_payload(region)
+        finite_number(similarity, "Text similarity", 0.01, 1.0)
+        if not isinstance(alphabet, str) or not alphabet.strip():
+            raise ValueError("OCR alphabet must be a non-empty string")
+        ox, oy = _validate_offset(offset)
+        payload: dict = {
+            "region": region_dict,
+            "readOnly": bool(read_only),
+            "similarity": float(similarity),
+            "alphabet": alphabet.strip(),
+            "offsetX": ox,
+            "offsetY": oy,
+        }
+        if not read_only:
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("text query must be a non-empty string")
+            payload["text"] = text
+        if frame_id is not None:
+            payload["frameId"] = frame_id
+        data = _call_bridge(self._runtime, self._bridge.findTextJson, json.dumps(payload))
+        if not isinstance(data, dict):
+            raise CapabilityError("Host text OCR returned invalid payload")
+        return data
+
+    def _find_text(
+        self,
+        text: str,
+        *,
+        region: Bounds,
+        similarity: float,
+        alphabet: str,
+        offset: tuple[int, int],
+        frame_id: str | None,
+    ) -> TextMatch | None:
+        data = self._query_ocr_text(
+            text=text,
+            read_only=False,
+            region=region,
+            similarity=similarity,
+            alphabet=alphabet,
+            offset=offset,
+            frame_id=frame_id,
+        )
+        if data.get("found") is not True:
+            return None
+        try:
+            score = float(data["score"])
+            bounds, click_point, geometry_gen = _geometry_from_data(data)
+        except (KeyError, TypeError, ValueError) as error:
+            raise CapabilityError(f"Host text OCR returned invalid match fields: {error}") from error
+        if not math.isfinite(score):
+            raise CapabilityError("Host text OCR returned non-finite score")
+        return TextMatch(
+            text=str(data.get("text") or text),
+            score=score,
+            bounds=bounds,
+            click_point=click_point,
+            candidates=_candidates_from_data(data.get("candidates"), self._tap_fn),
+            _tap_fn=self._tap_fn,
+            _geometry_gen=geometry_gen,
+        )
+
+    def find_text(
+        self,
+        text: str,
+        *,
+        region: Bounds,
+        similarity: float = 0.85,
+        alphabet: str = "LATIN",
+        offset: tuple[int, int] = (0, 0),
+    ) -> TextMatch | None:
+        return self._find_text(
+            text,
+            region=region,
+            similarity=similarity,
+            alphabet=alphabet,
+            offset=offset,
+            frame_id=None,
+        )
+
+    def _read_text(
+        self,
+        *,
+        region: Bounds,
+        alphabet: str,
+        frame_id: str | None,
+    ) -> OcrReadResult:
+        data = self._query_ocr_text(
+            text=None,
+            read_only=True,
+            region=region,
+            similarity=0.01,
+            alphabet=alphabet,
+            offset=(0, 0),
+            frame_id=frame_id,
+        )
+        return OcrReadResult(
+            text=str(data.get("text") or ""),
+            candidates=_candidates_from_data(data.get("candidates"), self._tap_fn),
+        )
+
+    def read_text(
+        self,
+        *,
+        region: Bounds,
+        alphabet: str = "LATIN",
+    ) -> OcrReadResult:
+        return self._read_text(
+            region=region,
+            alphabet=alphabet,
+            frame_id=None,
+        )
+
+    def _find_number(
+        self,
+        *,
+        region: Bounds,
+        min_confidence: float,
+        format: str,
+        offset: tuple[int, int],
+        frame_id: str | None,
+    ) -> NumberMatch | None:
+        region_dict = _region_payload(region)
+        finite_number(min_confidence, "min_confidence", 0.0, 1.0)
+        if not isinstance(format, str) or format.strip().lower() not in ("auto", "dot", "comma", "dot_decimal", "comma_decimal"):
+            raise ValueError("format must be 'auto', 'dot', or 'comma'")
+        ox, oy = _validate_offset(offset)
+        payload: dict = {
+            "region": region_dict,
+            "minConfidence": float(min_confidence),
+            "format": format.strip().lower(),
+            "offsetX": ox,
+            "offsetY": oy,
+        }
+        if frame_id is not None:
+            payload["frameId"] = frame_id
+        data = _call_bridge(self._runtime, self._bridge.findNumberJson, json.dumps(payload))
+        if not isinstance(data, dict):
+            raise CapabilityError("Host number OCR returned invalid payload")
+        if data.get("found") is not True:
+            return None
+        try:
+            value = float(data["value"])
+            confidence = float(data["confidence"])
+            bounds, click_point, geometry_gen = _geometry_from_data(data)
+        except (KeyError, TypeError, ValueError) as error:
+            raise CapabilityError(f"Host number OCR returned invalid fields: {error}") from error
+        if not (math.isfinite(value) and math.isfinite(confidence)):
+            raise CapabilityError("Host number OCR returned non-finite value")
+        return NumberMatch(
+            value=value,
+            text=str(data.get("text") or ""),
+            confidence=confidence,
+            bounds=bounds,
+            click_point=click_point,
+            candidates=_candidates_from_data(data.get("candidates"), self._tap_fn),
+            _tap_fn=self._tap_fn,
+            _geometry_gen=geometry_gen,
+        )
+
+    def find_number(
+        self,
+        *,
+        region: Bounds,
+        min_confidence: float = 0.80,
+        format: str = "auto",
+        offset: tuple[int, int] = (0, 0),
+    ) -> NumberMatch | None:
+        return self._find_number(
+            region=region,
+            min_confidence=min_confidence,
+            format=format,
+            offset=offset,
+            frame_id=None,
+        )

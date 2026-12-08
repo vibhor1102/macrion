@@ -35,6 +35,7 @@ import io.github.vibhor1102.macrion.core.detection.ImageDetector
 import io.github.vibhor1102.macrion.core.detection.NativeDetector
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -76,6 +77,7 @@ class AdvancedEngine internal constructor(
     private val screenSource: ScreenFrameSource,
     private val actionExecutor: AndroidActionExecutor,
     private val pythonRuntime: PythonRuntime,
+    private val ocrModelsRepository: OCRModelsRepository? = null,
 ) : Dumpable {
 
     @Inject
@@ -85,11 +87,27 @@ class AdvancedEngine internal constructor(
         displayRecorder: DisplayRecorder,
         actionExecutor: AndroidActionExecutor,
         pythonRuntime: PythonRuntime,
+        ocrModelsRepository: OCRModelsRepository,
     ) : this(
         ioDispatcher = ioDispatcher,
         screenSource = DisplayRecorderFrameSource(displayConfigManager, displayRecorder),
         actionExecutor = actionExecutor,
         pythonRuntime = pythonRuntime,
+        ocrModelsRepository = ocrModelsRepository,
+    )
+
+    internal constructor(
+        ioDispatcher: CoroutineDispatcher,
+        displayConfigManager: DisplayConfigManager,
+        displayRecorder: DisplayRecorder,
+        actionExecutor: AndroidActionExecutor,
+        pythonRuntime: PythonRuntime,
+    ) : this(
+        ioDispatcher = ioDispatcher,
+        screenSource = DisplayRecorderFrameSource(displayConfigManager, displayRecorder),
+        actionExecutor = actionExecutor,
+        pythonRuntime = pythonRuntime,
+        ocrModelsRepository = null,
     )
 
     // ImageDetector requires all calls (init, setScreenBitmap, detectImage, close) on one pinned OS thread.
@@ -339,6 +357,7 @@ class AdvancedEngine internal constructor(
                 actionExecutor = actionExecutor,
                 imageDetector = setupOutcome.detector,
                 templateProvider = templateProvider,
+                ocrModelsRepository = ocrModelsRepository,
                 isStopped = run.stopped,
                 stopReasonProvider = { run.stopReason },
                 geometryGeneration = run.geometryGeneration,

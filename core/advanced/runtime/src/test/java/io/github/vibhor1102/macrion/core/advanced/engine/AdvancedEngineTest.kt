@@ -34,6 +34,10 @@ import io.github.vibhor1102.macrion.core.advanced.runtime.PythonRuntime
 import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.NumberFormatType
+import io.github.vibhor1102.macrion.core.detection.OcrCandidateBox
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfigManager
 import io.github.vibhor1102.macrion.core.display.recorder.DisplayRecorder
@@ -1158,6 +1162,192 @@ class AdvancedEngineTest {
         }
         assertEquals(1, detectCount.get())
         assertEquals(1, releaseBitmapCount.get())
+        coVerify(exactly = 0) { actionExecutor.dispatchGesture(any(), any()) }
+    }
+
+    @Test
+    fun `color and lazy OCR reuse retained frame reject missing models and enforce rotation safety`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val listenerSlot = slot<(android.content.Context) -> Unit>()
+        every { displayConfigManager.addDisplayGeometryListener(capture(listenerSlot)) } returns Unit
+        val displayRecorder = createDisplayRecorder()
+        val ocrRepo = mockk<OCRModelsRepository> {
+            coEvery { getDetectionModelPath() } returns "/models/detect"
+            coEvery { getRecognitionModelPath(OCRAlphabet.LATIN) } returns "/models/latin"
+            coEvery { getRecognitionModelPath(OCRAlphabet.JAPANESE) } returns null
+        }
+
+        val ocrLoadThreads = mutableSetOf<Long>()
+        val detector = mockk<ImageDetector>(relaxed = true) {
+            every { loadTextDetectionModels(any(), any()) } answers {
+                ocrLoadThreads.add(Thread.currentThread().id)
+                true
+            }
+            every { detectColor(any(), any(), any()) } returns DetectionResult(
+                isDetected = true,
+                confidenceRate = 0.97,
+                position = Point(200, 300),
+                size = Point(80, 60),
+            )
+            every { detectText(any(), any(), any(), any()) } answers {
+                val query = firstArg<String>()
+                DetectionResult(
+                    isDetected = query == "PLAY",
+                    confidenceRate = if (query == "PLAY") 92.0 else 0.0,
+                    position = Point(700, 1850),
+                    size = Point(160, 50),
+                    recognizedText = "PLAY NOW",
+                    ocrCandidates = listOf(
+                        OcrCandidateBox(
+                            bounds = Rect(620, 1825, 780, 1875),
+                            text = "PLAY NOW",
+                            recognitionConfidence = 0.94,
+                            matchScore = 100.0,
+                        ),
+                    ),
+                )
+            }
+            every { detectNumber(any(), any(), any()) } returns DetectionResult(
+                isDetected = true,
+                confidenceRate = 91.0,
+                position = Point(300, 1830),
+                size = Point(90, 40),
+                numberDetected = 42.5,
+                recognizedText = "42.5",
+                ocrCandidates = listOf(
+                    OcrCandidateBox(
+                        bounds = Rect(255, 1810, 345, 1850),
+                        text = "42.5",
+                        recognitionConfidence = 0.91,
+                        matchScore = 91.0,
+                    ),
+                ),
+            )
+        }
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                // Before any OCR call, native models are not initialized yet (lazy load).
+                verify(exactly = 0) { detector.loadTextDetectionModels(any(), any()) }
+
+                val frameId = JSONObject(bridge.captureFrameJson()).getJSONObject("data").getString("frameId")
+                val roi = JSONObject().put("left", 100).put("top", 200).put("right", 900).put("bottom", 1950)
+
+                val colorRes = JSONObject(
+                    bridge.findColorJson(
+                        JSONObject().put("frameId", frameId).put("color", 0x2EAF50).put("region", roi).put("threshold", 8).toString(),
+                    ),
+                )
+                assertTrue(colorRes.getBoolean("ok"))
+                assertEquals(0.97, colorRes.getJSONObject("data").getDouble("score"), 0.001)
+
+                val numRes = JSONObject(
+                    bridge.findNumberJson(
+                        JSONObject().put("frameId", frameId).put("region", roi).put("format", "dot").toString(),
+                    ),
+                )
+                assertTrue(numRes.getBoolean("ok"))
+                val numData = numRes.getJSONObject("data")
+                assertEquals(42.5, numData.getDouble("value"), 0.001)
+                assertEquals(0.91, numData.getJSONArray("candidates").getJSONObject(0).getDouble("score"), 0.001)
+
+                val textRes = JSONObject(
+                    bridge.findTextJson(
+                        JSONObject().put("frameId", frameId).put("region", roi).put("text", "PLAY").toString(),
+                    ),
+                )
+                assertTrue(textRes.getBoolean("ok"))
+                val textData = textRes.getJSONObject("data")
+                assertTrue(textData.getBoolean("found"))
+                assertEquals("PLAY NOW", textData.getString("text"))
+                assertEquals(1.0, textData.getJSONArray("candidates").getJSONObject(0).getDouble("score"), 0.001)
+
+                // Read-only OCR captures candidate text without requiring a target match string.
+                val readRes = JSONObject(
+                    bridge.findTextJson(
+                        JSONObject().put("frameId", frameId).put("region", roi).put("readOnly", true).toString(),
+                    ),
+                )
+                assertTrue(readRes.getBoolean("ok"))
+                assertEquals("PLAY NOW", readRes.getJSONObject("data").getString("text"))
+
+                // Uninstalled non-Latin model reports capability error cleanly instead of downloading.
+                val missingAlphabetRes = JSONObject(
+                    bridge.findTextJson(
+                        JSONObject()
+                            .put("frameId", frameId)
+                            .put("region", roi)
+                            .put("text", "開始")
+                            .put("alphabet", "JAPANESE")
+                            .toString(),
+                    ),
+                )
+                assertFalse(missingAlphabetRes.getBoolean("ok"))
+                assertEquals("error", missingAlphabetRes.getString("status"))
+                assertEquals("capability_error", missingAlphabetRes.getString("code"))
+
+                assertTrue(bridge.releaseFrame(frameId))
+
+                // Rotation invalidates the text match's geometryGen before tapJson dispatches.
+                listenerSlot.captured.invoke(mockk(relaxed = true))
+                val tapRes = JSONObject(
+                    bridge.tapJson(
+                        JSONObject()
+                            .put("x", textData.getInt("clickX"))
+                            .put("y", textData.getInt("clickY"))
+                            .put("geometryGen", textData.getLong("geometryGen"))
+                            .toString(),
+                    ),
+                )
+                assertFalse(tapRes.getBoolean("ok"))
+                return PythonRunOutcome(status = "completed")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+            ocrModelsRepository = ocrRepo,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s-parity", name = "color_ocr_parity", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { null },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        withTimeout(5_000L) {
+            engine.state.first { it is AdvancedExecutionState.Completed }
+        }
+
+        // Single retained Frame capture reused across color + number + text + readOnly queries.
+        assertEquals(1L, engine.getLastMetrics()?.totalCaptures)
+        // Bundled LATIN model initialized lazily once on the pinned detector thread.
+        verify(exactly = 1) { detector.loadTextDetectionModels("/models/detect", mapOf("LATIN" to "/models/latin")) }
+        assertEquals(1, ocrLoadThreads.size)
+        verify(exactly = 1) { detector.detectNumber(Rect(100, 200, 900, 1950), 80, NumberFormatType.DOT_DECIMAL) }
+        verify(exactly = 1) { detector.detectText("PLAY", "LATIN", Rect(100, 200, 900, 1950), 85) }
+        verify(exactly = 1) { detector.detectText("", "LATIN", Rect(100, 200, 900, 1950), 85) }
         coVerify(exactly = 0) { actionExecutor.dispatchGesture(any(), any()) }
     }
 }

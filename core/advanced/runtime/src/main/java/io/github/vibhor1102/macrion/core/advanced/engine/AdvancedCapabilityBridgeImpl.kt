@@ -33,8 +33,13 @@ import io.github.vibhor1102.macrion.core.common.actions.AndroidActionExecutor
 import io.github.vibhor1102.macrion.core.common.actions.gesture.CombinedGestureBuilder
 import io.github.vibhor1102.macrion.core.common.actions.gesture.buildClickGesture
 import io.github.vibhor1102.macrion.core.common.actions.gesture.buildSwipeGesture
+import io.github.vibhor1102.macrion.core.detection.DetectionResult
 import io.github.vibhor1102.macrion.core.detection.ImageDetector
+import io.github.vibhor1102.macrion.core.detection.NumberFormatType
+import io.github.vibhor1102.macrion.core.detection.OcrCandidateBox
 import io.github.vibhor1102.macrion.core.display.config.DisplayConfig
+import io.github.vibhor1102.macrion.core.domain.model.condition.OCRAlphabet
+import io.github.vibhor1102.macrion.core.smart.detectionmodels.text.OCRModelsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -67,6 +72,7 @@ internal class AdvancedCapabilityBridgeImpl(
     private val actionExecutor: AndroidActionExecutor,
     private val imageDetector: ImageDetector,
     private val templateProvider: AdvancedTemplateProvider,
+    private val ocrModelsRepository: OCRModelsRepository? = null,
     private val isStopped: AtomicBoolean,
     private val stopReasonProvider: () -> AdvancedStopReason?,
     private val geometryGeneration: AtomicLong = AtomicLong(0),
@@ -89,6 +95,8 @@ internal class AdvancedCapabilityBridgeImpl(
     private val templateCache = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
     private val pendingCapabilitiesLock = Any()
     private val pendingCapabilities = HashSet<CompletableDeferred<*>>()
+    private val ocrLock = Any()
+    private val loadedOcrAlphabets = HashSet<OCRAlphabet>()
 
     @Volatile var peakRetainedFrames: Int = 0
         private set
@@ -372,11 +380,253 @@ internal class AdvancedCapabilityBridgeImpl(
         )
     }
 
-    private fun executeImageQueries(
+    @Keep
+    override fun findColorJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
+        val regionObj = request.optJSONObject("region")
+            ?: throw InvalidArgumentException("Color detection requires an explicit detection region")
+        if (!request.has("color") || request.isNull("color")) {
+            throw InvalidArgumentException("Color value is required")
+        }
+        val color = request.getInt("color")
+        val threshold = request.optInt("threshold", 10)
+        if (threshold !in 0..100) {
+            throw InvalidArgumentException("Color tolerance must be in 0..100")
+        }
+        val offsetX = request.optInt("offsetX", 0)
+        val offsetY = request.optInt("offsetY", 0)
+
+        withLockedScreenBitmap(
+            frameId = frameId,
+            timeoutMs = CAPTURE_TIMEOUT_MS,
+            prepareOnBitmap = { screenBitmap ->
+                parseDetectionArea(regionObj, screenBitmap.width, screenBitmap.height)
+            },
+        ) { screenBitmap, area, matchGeoGen, _ ->
+            ensureSessionActiveInCoroutine()
+            val result = imageDetector.detectColor(
+                conditionColor = color,
+                detectionArea = area,
+                threshold = threshold,
+            )
+            if (!result.isDetected) {
+                JSONObject().put("found", false)
+            } else {
+                buildAreaMatchJson(
+                    result = result,
+                    screenWidth = screenBitmap.width,
+                    screenHeight = screenBitmap.height,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    matchGeoGen = matchGeoGen,
+                ).put("score", result.confidenceRate.coerceIn(0.0, 1.0))
+            }
+        }
+    }
+
+    @Keep
+    override fun findTextJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
+        val regionObj = request.optJSONObject("region")
+            ?: throw InvalidArgumentException("Text OCR requires an explicit detection region")
+        val readOnly = request.optBoolean("readOnly", false)
+        val queryText = request.optString("text", "")
+        if (!readOnly && (queryText.isBlank() || queryText.length > MAX_OCR_QUERY_LENGTH)) {
+            throw InvalidArgumentException("Text query must be 1..$MAX_OCR_QUERY_LENGTH non-blank characters")
+        }
+        val similarity = request.optDouble("similarity", 0.85)
+        if (!similarity.isFinite() || similarity <= 0.0 || similarity > 1.0) {
+            throw InvalidArgumentException("Similarity must be in (0.0, 1.0]")
+        }
+        val alphabet = parseOcrAlphabet(request.optString("alphabet", OCRAlphabet.LATIN.name))
+        val offsetX = request.optInt("offsetX", 0)
+        val offsetY = request.optInt("offsetY", 0)
+        val threshold = (similarity * 100.0).roundToInt().coerceIn(1, 100)
+
+        var pendingModels: Pair<String, Map<String, String>>? = null
+        withLockedScreenBitmap(
+            frameId = frameId,
+            timeoutMs = OCR_CAPABILITY_TIMEOUT_MS,
+            prepareBeforeLock = { pendingModels = resolvePendingOcrModels(alphabet) },
+            prepareOnBitmap = { screenBitmap ->
+                val area = parseDetectionArea(regionObj, screenBitmap.width, screenBitmap.height)
+                pendingModels?.let { (detectPath, recPaths) ->
+                    ensureOcrLoadedOnDetectorThread(detectPath, recPaths)
+                }
+                area
+            },
+        ) { screenBitmap, area, matchGeoGen, _ ->
+            val screenWidth = screenBitmap.width
+            val screenHeight = screenBitmap.height
+            ensureSessionActiveInCoroutine()
+            val result = imageDetector.detectText(
+                conditionText = if (readOnly) "" else queryText,
+                recognitionModelId = alphabet.name,
+                detectionArea = area,
+                threshold = threshold,
+            )
+            val candidatesJson = buildOcrCandidatesJson(
+                candidates = result.ocrCandidates,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                matchGeoGen = matchGeoGen,
+            )
+            val recognizedText = result.recognizedText.orEmpty()
+            val bestCandidate = result.ocrCandidates.maxByOrNull { it.recognitionConfidence }
+            val matched = if (readOnly) {
+                result.ocrCandidates.isNotEmpty() || recognizedText.isNotEmpty()
+            } else {
+                result.isDetected
+            }
+            JSONObject().apply {
+                put("found", matched)
+                put("text", recognizedText)
+                put("candidates", candidatesJson)
+                if (matched) {
+                    val rawScore = if (readOnly) {
+                        bestCandidate?.recognitionConfidence ?: 0.0
+                    } else {
+                        result.confidenceRate
+                    }
+                    put("score", rawScore.coerceIn(0.0, 1.0))
+                    val box = if (readOnly && bestCandidate != null) {
+                        bestCandidate.bounds
+                    } else if (result.size.x > 0 && result.size.y > 0) {
+                        rectFromCenter(result.position, result.size, screenWidth, screenHeight)
+                    } else {
+                        area
+                    }
+                    putRectAndTapPayload(this, box, screenWidth, screenHeight, offsetX, offsetY, matchGeoGen)
+                }
+            }
+        }
+    }
+
+    @Keep
+    override fun findNumberJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
+        val regionObj = request.optJSONObject("region")
+            ?: throw InvalidArgumentException("Number OCR requires an explicit detection region")
+        val minConfidence = request.optDouble("minConfidence", 0.80)
+        if (!minConfidence.isFinite() || minConfidence < 0.0 || minConfidence > 1.0) {
+            throw InvalidArgumentException("minConfidence must be in [0.0, 1.0]")
+        }
+        val format = parseNumberFormat(request.optString("format", "auto"))
+        val offsetX = request.optInt("offsetX", 0)
+        val offsetY = request.optInt("offsetY", 0)
+        val threshold = (minConfidence * 100.0).roundToInt().coerceIn(0, 100)
+
+        var pendingModels: Pair<String, Map<String, String>>? = null
+        withLockedScreenBitmap(
+            frameId = frameId,
+            timeoutMs = OCR_CAPABILITY_TIMEOUT_MS,
+            prepareBeforeLock = { pendingModels = resolvePendingOcrModels(OCRAlphabet.LATIN) },
+            prepareOnBitmap = { screenBitmap ->
+                val area = parseDetectionArea(regionObj, screenBitmap.width, screenBitmap.height)
+                pendingModels?.let { (detectPath, recPaths) ->
+                    ensureOcrLoadedOnDetectorThread(detectPath, recPaths)
+                }
+                area
+            },
+        ) { screenBitmap, area, matchGeoGen, _ ->
+            val screenWidth = screenBitmap.width
+            val screenHeight = screenBitmap.height
+            ensureSessionActiveInCoroutine()
+            val result = imageDetector.detectNumber(
+                detectionArea = area,
+                threshold = threshold,
+                numberFormatType = format,
+            )
+            val candidatesJson = buildOcrCandidatesJson(
+                candidates = result.ocrCandidates,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                matchGeoGen = matchGeoGen,
+            )
+            val detectedValue = result.numberDetected
+            if (!result.isDetected || detectedValue == null || !detectedValue.isFinite()) {
+                JSONObject()
+                    .put("found", false)
+                    .put("text", result.recognizedText.orEmpty())
+                    .put("candidates", candidatesJson)
+            } else {
+                buildAreaMatchJson(
+                    result = result,
+                    screenWidth = screenWidth,
+                    screenHeight = screenHeight,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    matchGeoGen = matchGeoGen,
+                ).apply {
+                    put("value", detectedValue)
+                    put("text", result.recognizedText.orEmpty())
+                    put("confidence", result.confidenceRate.coerceIn(0.0, 1.0))
+                    put("candidates", candidatesJson)
+                }
+            }
+        }
+    }
+
+    private suspend fun resolvePendingOcrModels(alphabet: OCRAlphabet): Pair<String, Map<String, String>>? {
+        val repository = ocrModelsRepository ?: return null
+        val alreadyLoaded = synchronized(ocrLock) { alphabet in loadedOcrAlphabets }
+        if (alreadyLoaded) return null
+
+        val detectionPath = repository.getDetectionModelPath()
+        if (detectionPath.isNullOrEmpty()) {
+            throw IllegalStateException("OCR detection model is unavailable")
+        }
+        val requestedPath = repository.getRecognitionModelPath(alphabet)
+            ?: throw IllegalStateException("OCR model for '${alphabet.name}' is not installed")
+
+        val targets = synchronized(ocrLock) { (loadedOcrAlphabets + alphabet + OCRAlphabet.LATIN).toSet() }
+        val recognitionPaths = buildMap {
+            put(alphabet.name, requestedPath)
+            for (item in targets) {
+                if (item != alphabet) {
+                    repository.getRecognitionModelPath(item)?.let { put(item.name, it) }
+                }
+            }
+        }
+        return detectionPath to recognitionPaths
+    }
+
+    private fun ensureOcrLoadedOnDetectorThread(
+        detectionPath: String,
+        recognitionPaths: Map<String, String>,
+    ) {
+        val missing = synchronized(ocrLock) {
+            recognitionPaths.keys.any { name ->
+                OCRAlphabet.entries.firstOrNull { it.name == name }?.let { it !in loadedOcrAlphabets } ?: false
+            }
+        }
+        if (!missing) return
+        val ok = imageDetector.loadTextDetectionModels(detectionPath, recognitionPaths)
+        if (!ok) {
+            throw IllegalStateException("Failed to initialize native OCR models")
+        }
+        synchronized(ocrLock) {
+            for (name in recognitionPaths.keys) {
+                OCRAlphabet.entries.firstOrNull { it.name == name }?.let { loadedOcrAlphabets += it }
+            }
+        }
+    }
+
+    private inline fun <S, T> withLockedScreenBitmap(
         frameId: String?,
-        stopOnFirst: Boolean,
-        requests: List<ParsedImageRequest>,
-    ): JSONArray = awaitCapability(CAPTURE_TIMEOUT_MS) {
+        timeoutMs: Long,
+        noinline prepareBeforeLock: (suspend () -> Unit)? = null,
+        crossinline prepareOnBitmap: (screenBitmap: Bitmap) -> S,
+        crossinline block: (screenBitmap: Bitmap, prepared: S, matchGeoGen: Long, retained: Boolean) -> T,
+    ): T = awaitCapability(timeoutMs) {
+        prepareBeforeLock?.invoke()
         withContext(detectorDispatcher) {
             ensureSessionActiveInCoroutine()
             val retainedEntry = if (frameId != null) {
@@ -388,40 +638,149 @@ internal class AdvancedCapabilityBridgeImpl(
             try {
                 val matchGeoGen = retainedEntry?.geometryGen ?: geometryGeneration.get()
                 val screenBitmap = retainedEntry?.bitmap ?: acquireLiveFrameOrThrow()
-                val screenWidth = screenBitmap.width
-                val screenHeight = screenBitmap.height
-                val areas = requests.map { parseDetectionArea(it.regionObj, screenWidth, screenHeight) }
-                val results = JSONArray()
-
+                ensureSessionActiveInCoroutine()
+                val prepared = prepareOnBitmap(screenBitmap)
                 ensureSessionActiveInCoroutine()
                 imageDetector.setScreenBitmap(screenBitmap, METRICS_TAG)
                 try {
-                    for (index in requests.indices) {
-                        ensureSessionActiveInCoroutine()
-                        if (retainedEntry == null && geometryGeneration.get() != matchGeoGen) {
-                            throw IllegalStateException("Screen geometry changed during query; retry with current frame")
-                        }
-                        val req = requests[index]
-                        val matchJson = detectSinglePrepared(
-                            request = req,
-                            area = areas[index],
-                            screenWidth = screenWidth,
-                            screenHeight = screenHeight,
-                            matchGeoGen = matchGeoGen,
-                        )
-                        matchJson.put("index", index)
-                        results.put(matchJson)
-                        if (stopOnFirst && matchJson.optBoolean("found")) break
+                    val result = block(screenBitmap, prepared, matchGeoGen, retainedEntry != null)
+                    if (retainedEntry == null && geometryGeneration.get() != matchGeoGen) {
+                        throw IllegalStateException("Screen geometry changed during query; retry with current frame")
                     }
+                    onActivityRecorded()
+                    result
                 } finally {
                     imageDetector.releaseScreenBitmap(screenBitmap)
                 }
-                onActivityRecorded()
-                results
             } finally {
                 if (retainedEntry != null) releaseRetainedFrameUse(retainedEntry)
             }
         }
+    }
+
+    private fun parseOcrAlphabet(raw: String): OCRAlphabet {
+        val normalized = raw.trim().uppercase()
+        return OCRAlphabet.entries.firstOrNull { it.name == normalized }
+            ?: throw InvalidArgumentException("Unsupported OCR alphabet: '$raw'")
+    }
+
+    private fun parseNumberFormat(raw: String): NumberFormatType = when (raw.trim().lowercase()) {
+        "auto" -> NumberFormatType.AUTO
+        "dot", "dot_decimal" -> NumberFormatType.DOT_DECIMAL
+        "comma", "comma_decimal" -> NumberFormatType.COMMA_DECIMAL
+        else -> throw InvalidArgumentException("Unsupported number format: '$raw'")
+    }
+
+    private fun buildAreaMatchJson(
+        result: DetectionResult,
+        screenWidth: Int,
+        screenHeight: Int,
+        offsetX: Int,
+        offsetY: Int,
+        matchGeoGen: Long,
+    ): JSONObject {
+        val box = rectFromCenter(result.position, result.size, screenWidth, screenHeight)
+        return JSONObject().apply {
+            put("found", true)
+            putRectAndTapPayload(this, box, screenWidth, screenHeight, offsetX, offsetY, matchGeoGen)
+        }
+    }
+
+    private fun rectFromCenter(center: Point, size: Point, screenWidth: Int, screenHeight: Int): Rect {
+        val width = size.x.coerceAtLeast(1)
+        val height = size.y.coerceAtLeast(1)
+        val left = (center.x - width / 2).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
+        val top = (center.y - height / 2).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
+        val right = (left + width).coerceAtMost(screenWidth)
+        val bottom = (top + height).coerceAtMost(screenHeight)
+        return Rect(left, top, right, bottom)
+    }
+
+    private fun putRectAndTapPayload(
+        target: JSONObject,
+        box: Rect,
+        screenWidth: Int,
+        screenHeight: Int,
+        offsetX: Int,
+        offsetY: Int,
+        matchGeoGen: Long,
+    ) {
+        val left = box.left.coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
+        val top = box.top.coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
+        val right = box.right.coerceIn(left + 1, screenWidth.coerceAtLeast(left + 1))
+        val bottom = box.bottom.coerceIn(top + 1, screenHeight.coerceAtLeast(top + 1))
+        val clickX = (left + (right - left) / 2 + offsetX).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
+        val clickY = (top + (bottom - top) / 2 + offsetY).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
+        target.put("left", left)
+        target.put("top", top)
+        target.put("right", right)
+        target.put("bottom", bottom)
+        target.put("clickX", clickX)
+        target.put("clickY", clickY)
+        target.put("geometryGen", matchGeoGen)
+    }
+
+    private fun buildOcrCandidatesJson(
+        candidates: List<OcrCandidateBox>,
+        screenWidth: Int,
+        screenHeight: Int,
+        offsetX: Int,
+        offsetY: Int,
+        matchGeoGen: Long,
+    ): JSONArray = JSONArray().apply {
+        for (candidate in candidates) {
+            if (candidate.bounds.width() <= 0 || candidate.bounds.height() <= 0) continue
+            put(
+                JSONObject().apply {
+                    put("text", candidate.text)
+                    put("confidence", candidate.recognitionConfidence.coerceIn(0.0, 1.0))
+                    put("score", (candidate.matchScore / 100.0).coerceIn(0.0, 1.0))
+                    putRectAndTapPayload(
+                        target = this,
+                        box = candidate.bounds,
+                        screenWidth = screenWidth,
+                        screenHeight = screenHeight,
+                        offsetX = offsetX,
+                        offsetY = offsetY,
+                        matchGeoGen = matchGeoGen,
+                    )
+                },
+            )
+        }
+    }
+
+    private fun executeImageQueries(
+        frameId: String?,
+        stopOnFirst: Boolean,
+        requests: List<ParsedImageRequest>,
+    ): JSONArray = withLockedScreenBitmap(
+        frameId = frameId,
+        timeoutMs = CAPTURE_TIMEOUT_MS,
+        prepareOnBitmap = { screenBitmap ->
+            requests.map { parseDetectionArea(it.regionObj, screenBitmap.width, screenBitmap.height) }
+        },
+    ) { screenBitmap, areas, matchGeoGen, retained ->
+        val screenWidth = screenBitmap.width
+        val screenHeight = screenBitmap.height
+        val results = JSONArray()
+        for (index in requests.indices) {
+            ensureSessionActiveInCoroutine()
+            if (!retained && geometryGeneration.get() != matchGeoGen) {
+                throw IllegalStateException("Screen geometry changed during query; retry with current frame")
+            }
+            val req = requests[index]
+            val matchJson = detectSinglePrepared(
+                request = req,
+                area = areas[index],
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                matchGeoGen = matchGeoGen,
+            )
+            matchJson.put("index", index)
+            results.put(matchJson)
+            if (stopOnFirst && matchJson.optBoolean("found")) break
+        }
+        results
     }
 
     private fun detectSinglePrepared(
@@ -724,6 +1083,8 @@ internal class AdvancedCapabilityBridgeImpl(
         const val MAX_CACHED_TEMPLATES = 32
         const val MAX_BATCH_QUERIES = 32
         const val CAPTURE_TIMEOUT_MS = 5_000L
+        const val OCR_CAPABILITY_TIMEOUT_MS = 10_000L
+        const val MAX_OCR_QUERY_LENGTH = 256
         const val GLOBAL_ACTION_TIMEOUT_MS = 2_000L
         const val MIN_GESTURE_BRIDGE_TIMEOUT_MS = 5_000L
         const val DEFAULT_TAP_DURATION_MS = 50L

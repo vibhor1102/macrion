@@ -8,16 +8,18 @@ import random
 
 from .errors import CapabilityError
 from .geometry import Bounds, Point, SwipePoint, finite_number
-from .screen import Match, _call_bridge
+from .screen import Match, NumberMatch, OcrCandidate, TextMatch, _call_bridge
+
+_TAPPABLE_MATCH_TYPES = (Match, TextMatch, OcrCandidate, NumberMatch)
 
 _MAX_GESTURE_DURATION_S = 60.0
 _MAX_COORD = 2_147_483_647
 
 
 def _coerce_point(target_or_x, y=None) -> Point:
-    if isinstance(target_or_x, Match):
+    if isinstance(target_or_x, _TAPPABLE_MATCH_TYPES):
         if y is not None:
-            raise ValueError("Do not pass y when tapping a Match")
+            raise ValueError(f"Do not pass y when tapping a {type(target_or_x).__name__}")
         return target_or_x.click_point
     if isinstance(target_or_x, Bounds):
         if y is not None:
@@ -60,7 +62,7 @@ class Touch:
         jitter: float = 0.0,
     ) -> bool:
         base = _coerce_point(target_or_x, y)
-        geometry_gen = target_or_x._geometry_gen if isinstance(target_or_x, Match) else None
+        geometry_gen = target_or_x._geometry_gen if isinstance(target_or_x, _TAPPABLE_MATCH_TYPES) else None
         duration_ms = max(1, int(round(finite_number(duration, "Tap duration", 0.001, _MAX_GESTURE_DURATION_S) * 1000.0)))
         if type(repeat) is not int or repeat < 0:
             raise ValueError("repeat must be a nonnegative integer")

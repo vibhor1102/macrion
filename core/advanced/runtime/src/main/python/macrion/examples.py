@@ -28,3 +28,19 @@ with macro.screen.capture() as frame:
             macro.log(f"Handled fallback {fallback.template}")
             fallback.tap()
 '''
+
+MIXED_FRAME_PARITY_EXAMPLE = '''"""Compose number OCR, color-area matching, and text OCR over a single retained Frame."""
+
+hud = macro.screen.layout(1080, 2400)
+hp_roi = hud.bounds(140, 1800, 360, 1860)
+ready_roi = hud.bounds(40, 1800, 120, 1880)
+btn_roi = hud.bounds(600, 1780, 1000, 1920)
+
+with macro.screen.capture() as frame:
+    hp = frame.find_number(region=hp_roi, min_confidence=0.80)
+    ready_color = frame.find_color("#2EAF50", region=ready_roi, tolerance=8)
+    heal_btn = frame.find_text("HEAL", region=btn_roi, similarity=0.85)
+    if hp is not None and hp.value < 50 and ready_color is not None and heal_btn is not None:
+        macro.log(f"HP={hp.value:.0f} ({hp.text}); tapping {heal_btn.text}")
+        heal_btn.tap()
+'''
