@@ -1,0 +1,1 @@
+Improve Smart OCR accuracy and Try Condition bounding-box inspection, keep playback and capture geometry stable across display rotation, harden backup validation and draft recovery, and complete translations across all 11 supported languages.
