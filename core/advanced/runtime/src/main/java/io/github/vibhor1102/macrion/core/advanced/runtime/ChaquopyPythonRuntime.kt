@@ -18,7 +18,10 @@ package io.github.vibhor1102.macrion.core.advanced.runtime
 
 import android.content.Context
 import android.os.Build
+import android.os.Debug
 import android.os.Process
+import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.Keep
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -49,9 +52,19 @@ internal class ChaquopyPythonRuntime @Inject constructor(
         if (!Python.isStarted()) {
             synchronized(initLock) {
                 if (!Python.isStarted()) {
+                    val heapBefore = Debug.getNativeHeapAllocatedSize()
+                    val startMs = SystemClock.elapsedRealtime()
                     val platform = AndroidPlatform(context)
                     alignPlatformAbiToProcess(context, platform)
                     Python.start(platform)
+                    val coldPythonStartMs = SystemClock.elapsedRealtime() - startMs
+                    val nativeHeapDeltaKb = (Debug.getNativeHeapAllocatedSize() - heapBefore) / 1024L
+                    Log.i(
+                        TAG,
+                        "Cold Python init complete: coldPythonStartMs=$coldPythonStartMs " +
+                            "nativeHeapDeltaKb=$nativeHeapDeltaKb abi=${AndroidPlatform.ABI} " +
+                            "is64Bit=${Process.is64Bit()}",
+                    )
                 }
             }
         }
@@ -138,6 +151,7 @@ internal class ChaquopyPythonRuntime @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "ChaquopyPythonRuntime"
         const val PROGRAM_MODULE = "macrion.program"
         const val MAX_PENDING_STOPS = 128
     }

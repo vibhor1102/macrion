@@ -4,5 +4,11 @@
     <application>
         <!-- Preserve shell profiling in the non-debuggable local performance mode. -->
         <profileable android:shell="true" tools:targetApi="29" />
+
+        <!-- Debug-only QA harness for verifying the real service, OS consent, and arbitration paths. -->
+        <activity
+            android:name=".debug.AdvancedModeQaActivity"
+            android:exported="true"
+            android:launchMode="singleTop" />
     </application>
 </manifest>
