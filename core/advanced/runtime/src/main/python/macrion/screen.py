@@ -71,6 +71,7 @@ class Match:
     score: float
     bounds: Bounds
     click_point: Point
+    template: str = ""
     _tap_fn: object = None
     _geometry_gen: int | None = None
 
@@ -132,7 +133,7 @@ def _resolve_template(
     )
 
 
-def _match_from_data(data, tap_fn) -> Match | None:
+def _match_from_data(data, tap_fn, *, template: str = "") -> Match | None:
     if not isinstance(data, dict):
         raise CapabilityError("Host image search returned invalid payload")
     if data.get("found") is not True:
@@ -148,7 +149,45 @@ def _match_from_data(data, tap_fn) -> Match | None:
     geometry_gen = data.get("geometryGen")
     if geometry_gen is not None:
         geometry_gen = int(geometry_gen)
-    return Match(score=score, bounds=bounds, click_point=click_point, _tap_fn=tap_fn, _geometry_gen=geometry_gen)
+    resolved_template = str(data.get("template") or template or "")
+    return Match(
+        score=score,
+        bounds=bounds,
+        click_point=click_point,
+        template=resolved_template,
+        _tap_fn=tap_fn,
+        _geometry_gen=geometry_gen,
+    )
+
+
+def _resolve_targets(
+    targets,
+    *,
+    similarity: float | None = None,
+    scale: float | None = None,
+    color_tolerance: int | None = None,
+    region: Bounds | None = None,
+    layout: Layout | None = None,
+) -> list[Template]:
+    if isinstance(targets, (str, bytes)):
+        raise ValueError("Pass a sequence of template names or Template objects, not a single string")
+    try:
+        items = list(targets)
+    except TypeError as error:
+        raise ValueError("targets must be an iterable of template names or Template objects") from error
+    if not 1 <= len(items) <= 32:
+        raise ValueError("Pass between 1 and 32 templates per query")
+    return [
+        _resolve_template(
+            item,
+            similarity=similarity,
+            scale=scale,
+            color_tolerance=color_tolerance,
+            region=region,
+            layout=layout,
+        )
+        for item in items
+    ]
 
 
 def _template_request(template: Template, *, frame_id: str | None = None) -> dict:
@@ -226,6 +265,49 @@ class Frame:
     def exists(self, template: str | Template, **kwargs) -> bool:
         return self.find(template, **kwargs) is not None
 
+    def find_any(
+        self,
+        targets,
+        *,
+        similarity: float | None = None,
+        scale: float | None = None,
+        color_tolerance: int | None = None,
+        region: Bounds | None = None,
+        layout: Layout | None = None,
+    ) -> Match | None:
+        self._require_open()
+        resolved = _resolve_targets(
+            targets,
+            similarity=similarity,
+            scale=scale,
+            color_tolerance=color_tolerance,
+            region=region,
+            layout=layout,
+        )
+        results = self._screen._find_batch(resolved, frame_id=self._frame_id, stop_on_first=True)
+        return next((match for match in results if match is not None), None)
+
+    def find_all(
+        self,
+        targets,
+        *,
+        similarity: float | None = None,
+        scale: float | None = None,
+        color_tolerance: int | None = None,
+        region: Bounds | None = None,
+        layout: Layout | None = None,
+    ) -> list[Match | None]:
+        self._require_open()
+        resolved = _resolve_targets(
+            targets,
+            similarity=similarity,
+            scale=scale,
+            color_tolerance=color_tolerance,
+            region=region,
+            layout=layout,
+        )
+        return self._screen._find_batch(resolved, frame_id=self._frame_id, stop_on_first=False)
+
     def pixel(self, point_or_x, y: int | None = None) -> PixelColor:
         self._require_open()
         return self._screen._read_pixel(point_or_x, y, frame_id=self._frame_id)
@@ -302,7 +384,33 @@ class Screen:
     def _find_with_template(self, resolved: Template, *, frame_id: str | None) -> Match | None:
         payload = _template_request(resolved, frame_id=frame_id)
         data = _call_bridge(self._runtime, self._bridge.findImageJson, json.dumps(payload))
-        return _match_from_data(data, self._tap_fn)
+        return _match_from_data(data, self._tap_fn, template=resolved.source)
+
+    def _find_batch(
+        self,
+        resolved: list[Template],
+        *,
+        frame_id: str | None,
+        stop_on_first: bool,
+    ) -> list[Match | None]:
+        payload: dict = {
+            "stopOnFirst": bool(stop_on_first),
+            "requests": [_template_request(item) for item in resolved],
+        }
+        if frame_id is not None:
+            payload["frameId"] = frame_id
+        data = _call_bridge(self._runtime, self._bridge.findImagesJson, json.dumps(payload))
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise CapabilityError("Host batch search returned invalid payload")
+        outputs: list[Match | None] = [None] * len(resolved)
+        for fallback_idx, item in enumerate(data["results"]):
+            if not isinstance(item, dict):
+                raise CapabilityError("Host batch search returned malformed item")
+            idx = item.get("index", fallback_idx)
+            if type(idx) is not int or not 0 <= idx < len(resolved):
+                raise CapabilityError(f"Host batch search returned out-of-range index: {idx!r}")
+            outputs[idx] = _match_from_data(item, self._tap_fn, template=resolved[idx].source)
+        return outputs
 
     def find(
         self,
@@ -327,6 +435,61 @@ class Screen:
     def exists(self, template: str | Template, **kwargs) -> bool:
         return self.find(template, **kwargs) is not None
 
+    def find_any(
+        self,
+        targets,
+        *,
+        similarity: float | None = None,
+        scale: float | None = None,
+        color_tolerance: int | None = None,
+        region: Bounds | None = None,
+        layout: Layout | None = None,
+    ) -> Match | None:
+        resolved = _resolve_targets(
+            targets,
+            similarity=similarity,
+            scale=scale,
+            color_tolerance=color_tolerance,
+            region=region,
+            layout=layout,
+        )
+        results = self._find_batch(resolved, frame_id=None, stop_on_first=True)
+        return next((match for match in results if match is not None), None)
+
+    def find_all(
+        self,
+        targets,
+        *,
+        similarity: float | None = None,
+        scale: float | None = None,
+        color_tolerance: int | None = None,
+        region: Bounds | None = None,
+        layout: Layout | None = None,
+    ) -> list[Match | None]:
+        resolved = _resolve_targets(
+            targets,
+            similarity=similarity,
+            scale=scale,
+            color_tolerance=color_tolerance,
+            region=region,
+            layout=layout,
+        )
+        return self._find_batch(resolved, frame_id=None, stop_on_first=False)
+
+    def _wait_until(self, timeout: float, interval: float, probe):
+        timeout_s = finite_number(timeout, "Wait timeout", 0.0, 86_400.0)
+        interval_s = finite_number(interval, "Wait interval", 0.01, 60.0)
+        deadline = time.monotonic() + timeout_s
+        while True:
+            self._runtime.checkpoint()
+            found = probe()
+            if found is not None:
+                return found
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return None
+            self._runtime.sleep(min(interval_s, remaining))
+
     def wait(
         self,
         template: str | Template,
@@ -339,8 +502,6 @@ class Screen:
         region: Bounds | None = None,
         layout: Layout | None = None,
     ) -> Match | None:
-        timeout_s = finite_number(timeout, "Wait timeout", 0.0, 86_400.0)
-        interval_s = finite_number(interval, "Wait interval", 0.01, 60.0)
         resolved = _resolve_template(
             template,
             similarity=similarity,
@@ -349,16 +510,34 @@ class Screen:
             region=region,
             layout=layout,
         )
-        deadline = time.monotonic() + timeout_s
-        while True:
-            self._runtime.checkpoint()
-            match = self._find_with_template(resolved, frame_id=None)
-            if match is not None:
-                return match
-            remaining = deadline - time.monotonic()
-            if remaining <= 0.0:
-                return None
-            self._runtime.sleep(min(interval_s, remaining))
+        return self._wait_until(timeout, interval, lambda: self._find_with_template(resolved, frame_id=None))
+
+    def wait_any(
+        self,
+        targets,
+        *,
+        timeout: float = 10.0,
+        interval: float = 0.1,
+        similarity: float | None = None,
+        scale: float | None = None,
+        color_tolerance: int | None = None,
+        region: Bounds | None = None,
+        layout: Layout | None = None,
+    ) -> Match | None:
+        resolved = _resolve_targets(
+            targets,
+            similarity=similarity,
+            scale=scale,
+            color_tolerance=color_tolerance,
+            region=region,
+            layout=layout,
+        )
+
+        def probe():
+            results = self._find_batch(resolved, frame_id=None, stop_on_first=True)
+            return next((match for match in results if match is not None), None)
+
+        return self._wait_until(timeout, interval, probe)
 
     def wait_gone(
         self,
@@ -372,8 +551,6 @@ class Screen:
         region: Bounds | None = None,
         layout: Layout | None = None,
     ) -> bool:
-        timeout_s = finite_number(timeout, "Wait timeout", 0.0, 86_400.0)
-        interval_s = finite_number(interval, "Wait interval", 0.01, 60.0)
         resolved = _resolve_template(
             template,
             similarity=similarity,
@@ -382,15 +559,11 @@ class Screen:
             region=region,
             layout=layout,
         )
-        deadline = time.monotonic() + timeout_s
-        while True:
-            self._runtime.checkpoint()
-            if self._find_with_template(resolved, frame_id=None) is None:
-                return True
-            remaining = deadline - time.monotonic()
-            if remaining <= 0.0:
-                return False
-            self._runtime.sleep(min(interval_s, remaining))
+        return self._wait_until(
+            timeout,
+            interval,
+            lambda: True if self._find_with_template(resolved, frame_id=None) is None else None,
+        ) is True
 
     def _read_pixel(self, point_or_x, y: int | None, *, frame_id: str | None) -> PixelColor:
         if isinstance(point_or_x, Point):

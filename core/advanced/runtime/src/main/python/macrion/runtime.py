@@ -303,17 +303,27 @@ class Runtime:
         with self._condition:
             self._routines.append(handle)
             self._live_routine_count += 1
-        if self._on_routine_started is not None:
-            try:
-                self._on_routine_started()
-            except BaseException:
-                with self._condition:
-                    self._live_routine_count = max(0, self._live_routine_count - 1)
-                raise
+
         group = self._current_group()
-        if group is not None:
-            with group.children_lock:
-                group.children.append(handle)
+        added_to_group = False
+        thread: threading.Thread | None = None
+
+        def _rollback_unstarted():
+            if self._on_routine_finished is not None and added_to_group:
+                try:
+                    self._on_routine_finished()
+                except Exception:
+                    pass
+            with self._condition:
+                if handle in self._routines:
+                    self._routines.remove(handle)
+                self._live_routine_count = max(0, self._live_routine_count - 1)
+                handle.done.set()
+                self._condition.notify_all()
+            if group is not None and added_to_group:
+                with group.children_lock:
+                    if handle in group.children:
+                        group.children.remove(handle)
 
         def target():
             current_thread = threading.current_thread()
@@ -356,18 +366,21 @@ class Runtime:
 
                 _run_uninterruptible_cleanup(_finish)
 
-        thread = threading.Thread(target=target, name=f"MacrionPython-{name}", daemon=True)
-        handle.thread = thread
         try:
+            if self._on_routine_started is not None:
+                self._on_routine_started()
+            added_to_group = True
+            if group is not None:
+                with group.children_lock:
+                    group.children.append(handle)
+            thread = threading.Thread(target=target, name=f"MacrionPython-{name}", daemon=True)
+            handle.thread = thread
             thread.start()
         except BaseException:
-            if self._on_routine_finished is not None:
-                try:
-                    self._on_routine_finished()
-                except Exception:
-                    pass
-            with self._condition:
-                self._live_routine_count = max(0, self._live_routine_count - 1)
+            # Only roll back if the OS thread never started; once ident is assigned,
+            # target()'s finally handler owns decrementing _live_routine_count.
+            if thread is None or (thread.ident is None and not handle.done.is_set()):
+                _run_uninterruptible_cleanup(_rollback_unstarted)
             raise
         return handle
 

@@ -12,3 +12,19 @@ with macro.screen.capture() as frame:
     else:
         macro.log("Target not found on screen")
 '''
+
+MULTI_CHECK_REGION_EXAMPLE = '''"""Check multiple conditions against one captured frame within a bounded region."""
+
+hud = macro.screen.layout(1080, 2400).bounds(60, 1700, 1020, 2260)
+
+with macro.screen.capture() as frame:
+    ready, confirm = frame.find_all(["ready_badge", "confirm_btn"], region=hud)
+    if ready and confirm:
+        macro.log(f"Confirmed via {confirm.template} (score={confirm.score:.2f})")
+        confirm.tap()
+    else:
+        fallback = frame.find_any(["claim_btn", "skip_btn"], region=hud)
+        if fallback is not None:
+            macro.log(f"Handled fallback {fallback.template}")
+            fallback.tap()
+'''

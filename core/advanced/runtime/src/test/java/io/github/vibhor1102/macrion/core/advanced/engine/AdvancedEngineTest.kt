@@ -948,4 +948,216 @@ class AdvancedEngineTest {
         assertEquals(1, detectorThreads.size)
         coVerify(exactly = 0) { actionExecutor.dispatchGesture(any(), any()) }
     }
+
+    @Test
+    fun `batch findImagesJson reuses single bitmap lock reduces captures and enforces bounds and stop`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val setBitmapCalls = AtomicInteger(0)
+        val releaseBitmapCalls = AtomicInteger(0)
+        val detectCalls = AtomicInteger(0)
+        val recordedAreas = mutableListOf<Rect>()
+        val detector = mockk<ImageDetector>(relaxed = true) {
+            every { setScreenBitmap(any(), any()) } answers { setBitmapCalls.incrementAndGet(); Unit }
+            every { releaseScreenBitmap(any()) } answers { releaseBitmapCalls.incrementAndGet(); Unit }
+            every { detectImage(any(), any(), any(), any(), any()) } answers {
+                val n = detectCalls.incrementAndGet()
+                recordedAreas.add(Rect(arg<Rect>(3)))
+                // Simulate hits on t3 (index 2 in batch or 3rd call in baseline) cleanly.
+                if (n % 3 == 0) {
+                    DetectionResult(isDetected = true, confidenceRate = 0.93, position = Point(500, 1050), size = Point(80, 40))
+                } else {
+                    DetectionResult(isDetected = false)
+                }
+            }
+        }
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val templateBitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val metricsLines = mutableListOf<String>()
+
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val roi = JSONObject().put("left", 100).put("top", 200).put("right", 900).put("bottom", 1200)
+                val targets = listOf("t1", "t2", "t3", "t4")
+
+                // Baseline: 4 sequential live queries (early exit after t3 hits).
+                val baselineStartNs = System.nanoTime()
+                for (tpl in targets) {
+                    val res = JSONObject(
+                        bridge.findImageJson(JSONObject().put("template", tpl).put("region", roi).toString()),
+                    )
+                    if (res.getJSONObject("data").getBoolean("found")) break
+                }
+                val baselineNs = System.nanoTime() - baselineStartNs
+                val baselineSets = setBitmapCalls.get()
+                val baselineReleases = releaseBitmapCalls.get()
+                val baselineDetects = detectCalls.get()
+
+                // Batch workload: single live capture, single setScreenBitmap/releaseScreenBitmap, short-circuit OR.
+                setBitmapCalls.set(0)
+                releaseBitmapCalls.set(0)
+                detectCalls.set(0)
+                recordedAreas.clear()
+
+                val batchStartNs = System.nanoTime()
+                val reqArray = org.json.JSONArray().apply {
+                    for (tpl in targets) {
+                        put(JSONObject().put("template", tpl).put("region", roi))
+                    }
+                }
+                val batchEnv = JSONObject(
+                    bridge.findImagesJson(
+                        JSONObject()
+                            .put("stopOnFirst", true)
+                            .put("requests", reqArray)
+                            .toString(),
+                    ),
+                )
+                val batchNs = System.nanoTime() - batchStartNs
+
+                assertTrue(batchEnv.getBoolean("ok"))
+                val results = batchEnv.getJSONObject("data").getJSONArray("results")
+                assertEquals(3, results.length())
+                assertEquals("t3", results.getJSONObject(2).getString("template"))
+                assertTrue(results.getJSONObject(2).getBoolean("found"))
+
+                // Out-of-bounds region on a retained frame must fail cleanly without leaking frame lock or slot.
+                val frameEnv = JSONObject(bridge.captureFrameJson())
+                val frameId = frameEnv.getJSONObject("data").getString("frameId")
+                val oobArray = org.json.JSONArray().put(
+                    JSONObject()
+                        .put("template", "t1")
+                        .put("region", JSONObject().put("left", 0).put("top", 0).put("right", 2000).put("bottom", 500)),
+                )
+                val oobRes = JSONObject(
+                    bridge.findImagesJson(
+                        JSONObject().put("frameId", frameId).put("requests", oobArray).toString(),
+                    ),
+                )
+                assertFalse(oobRes.getBoolean("ok"))
+                assertEquals("invalid_argument", oobRes.getString("code"))
+                assertTrue(bridge.releaseFrame(frameId))
+
+                val line = "baseline(sets=$baselineSets,rel=$baselineReleases,det=$baselineDetects,us=${baselineNs / 1000}) " +
+                    "batch(sets=${setBitmapCalls.get()},rel=${releaseBitmapCalls.get()},det=${detectCalls.get()},us=${batchNs / 1000})"
+                metricsLines += line
+                onLog(line)
+                return PythonRunOutcome(status = "completed", logs = listOf(line))
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        val engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s-batch", name = "batch_metrics", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { templateBitmap },
+                imageDetectorFactory = { detector },
+            ),
+        )
+
+        withTimeout(5_000L) {
+            engine.state.first { it is AdvancedExecutionState.Completed }
+        }
+
+        assertEquals(listOf(Rect(100, 200, 900, 1200), Rect(100, 200, 900, 1200), Rect(100, 200, 900, 1200)), recordedAreas)
+        // Baseline: 3 captures; Batch live query: 1 capture; plus 1 retained frame capture = 5 total captures.
+        assertEquals(5L, engine.getLastMetrics()?.totalCaptures)
+        assertTrue(metricsLines.single().contains("sets=3,rel=3,det=3"))
+        assertTrue(metricsLines.single().contains("batch(sets=1,rel=1,det=3"))
+    }
+
+    @Test
+    fun `explicit stop mid-batch halts remaining detections releases bitmap and prevents tap`() = runBlocking {
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder()
+        val detectCount = AtomicInteger(0)
+        val releaseBitmapCount = AtomicInteger(0)
+        lateinit var engine: AdvancedEngine
+
+        val detector = mockk<ImageDetector>(relaxed = true) {
+            every { releaseScreenBitmap(any()) } answers { releaseBitmapCount.incrementAndGet(); Unit }
+            every { detectImage(any(), any(), any(), any(), any()) } answers {
+                if (detectCount.incrementAndGet() == 1) {
+                    engine.stop(AdvancedStopReason.USER_STOP)
+                }
+                DetectionResult(isDetected = false)
+            }
+        }
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val templateBitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+
+        val fakeRuntime = object : PythonRuntime {
+            override fun runScript(
+                runId: String,
+                scriptName: String,
+                source: String,
+                bridge: AdvancedCapabilityBridge,
+                settingsJson: String?,
+                dataDirPath: String?,
+                logDirPath: String?,
+                projectDirPath: String?,
+                onLog: (String) -> Unit,
+            ): PythonRunOutcome {
+                val reqArray = org.json.JSONArray()
+                    .put(JSONObject().put("template", "a"))
+                    .put(JSONObject().put("template", "b"))
+                val res = JSONObject(bridge.findImagesJson(JSONObject().put("requests", reqArray).toString()))
+                assertFalse(res.getBoolean("ok"))
+                assertEquals("stopped", res.getString("status"))
+                val tapRes = JSONObject(bridge.tapJson(JSONObject().put("x", 10).put("y", 10).toString()))
+                assertFalse(tapRes.getBoolean("ok"))
+                assertEquals("stopped", tapRes.getString("status"))
+                return PythonRunOutcome(status = "stopped", reason = "user_stop")
+            }
+
+            override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+            override fun isInitialized(): Boolean = true
+        }
+
+        engine = AdvancedEngine(
+            ioDispatcher = Dispatchers.IO,
+            displayConfigManager = displayConfigManager,
+            displayRecorder = displayRecorder,
+            actionExecutor = actionExecutor,
+            pythonRuntime = fakeRuntime,
+        )
+
+        assertTrue(
+            engine.start(
+                resultCode = Activity.RESULT_OK,
+                data = Intent(),
+                script = AdvancedScript(id = "s-batch-stop", name = "batch_stop", source = "pass"),
+                templateProvider = AdvancedTemplateProvider { templateBitmap },
+                imageDetectorFactory = { detector },
+            ),
+        )
+        withTimeout(5_000L) {
+            engine.state.first { it is AdvancedExecutionState.Stopped }
+        }
+        assertEquals(1, detectCount.get())
+        assertEquals(1, releaseBitmapCount.get())
+        coVerify(exactly = 0) { actionExecutor.dispatchGesture(any(), any()) }
+    }
 }

@@ -29,6 +29,7 @@ interface AdvancedCapabilityBridge {
     @Keep fun captureFrameJson(): String
     @Keep fun releaseFrame(frameId: String): Boolean
     @Keep fun findImageJson(requestJson: String): String
+    @Keep fun findImagesJson(requestJson: String): String
     @Keep fun readPixelJson(requestJson: String): String
     @Keep fun tapJson(requestJson: String): String
     @Keep fun swipeJson(requestJson: String): String

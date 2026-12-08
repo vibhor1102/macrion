@@ -16,7 +16,7 @@ if str(PYTHON_SRC) not in sys.path:
     sys.path.insert(0, str(PYTHON_SRC))
 
 import macrion  # noqa: E402
-from macrion.examples import CAPTURE_MATCH_TAP_EXAMPLE  # noqa: E402
+from macrion.examples import CAPTURE_MATCH_TAP_EXAMPLE, MULTI_CHECK_REGION_EXAMPLE  # noqa: E402
 
 
 class FakeBridge:
@@ -56,6 +56,7 @@ class FakeBridge:
             "ok": True,
             "data": {
                 "found": True,
+                "template": req.get("template", ""),
                 "score": 0.94,
                 "left": 400,
                 "top": 1000,
@@ -65,6 +66,26 @@ class FakeBridge:
                 "clickY": 1050,
             },
         })
+
+    def findImagesJson(self, request_json):
+        req = json.loads(request_json)
+        self.calls.append(("find_images", req))
+        results = []
+        stop_on_first = bool(req.get("stopOnFirst", False))
+        for idx, sub_req in enumerate(req.get("requests", [])):
+            sub_payload = dict(sub_req)
+            if "frameId" in req:
+                sub_payload["frameId"] = req["frameId"]
+            env = json.loads(self.find_handler(sub_payload) if self.find_handler is not None else self.findImageJson(json.dumps(sub_payload)))
+            if not env.get("ok"):
+                return json.dumps(env)
+            data = dict(env["data"])
+            data["index"] = idx
+            data.setdefault("template", sub_req.get("template", ""))
+            results.append(data)
+            if stop_on_first and data.get("found") is True:
+                break
+        return json.dumps({"ok": True, "data": {"results": results}})
 
     def readPixelJson(self, request_json):
         req = json.loads(request_json)
@@ -567,6 +588,116 @@ macro.log(f"{helpers.LABEL}:{mod.VAL}:{n}")
                     pass
                 sys.modules.pop("shared_ns.helper", None)
                 sys.modules.pop("shared_ns", None)
+
+    def test_multi_check_region_example_and_batch_query_semantics(self):
+        bridge = FakeBridge()
+
+        def handler(req):
+            tpl = req.get("template")
+            if tpl in ("claim_btn",):
+                return json.dumps({
+                    "ok": True,
+                    "data": {
+                        "found": True,
+                        "template": tpl,
+                        "score": 0.91,
+                        "left": 200,
+                        "top": 1800,
+                        "right": 400,
+                        "bottom": 1950,
+                        "clickX": 300,
+                        "clickY": 1875,
+                    },
+                })
+            return json.dumps({"ok": True, "data": {"found": False, "template": tpl}})
+
+        bridge.find_handler = handler
+        res = json.loads(macrion.run_source(MULTI_CHECK_REGION_EXAMPLE, bridge, run_id="multi-example-1"))
+        self.assertEqual(res["status"], "completed")
+        self.assertEqual(bridge.released_frames, ["frame-1"])
+        self.assertEqual(sum(1 for name, _ in bridge.calls if name == "capture_frame"), 1)
+        batch_calls = [payload for name, payload in bridge.calls if name == "find_images"]
+        self.assertEqual(len(batch_calls), 2)
+        self.assertTrue(all(c.get("frameId") == "frame-1" for c in batch_calls))
+        # First batch is AND check (`find_all`), second batch is OR check (`find_any`) on same region.
+        self.assertFalse(batch_calls[0]["stopOnFirst"])
+        self.assertTrue(batch_calls[1]["stopOnFirst"])
+        expected_region = {"left": 60, "top": 1700, "right": 1020, "bottom": 2260}
+        self.assertEqual(batch_calls[0]["requests"][0]["region"], expected_region)
+        self.assertEqual(batch_calls[1]["requests"][0]["region"], expected_region)
+        self.assertEqual(len(bridge.taps), 1)
+        self.assertEqual((bridge.taps[0]["x"], bridge.taps[0]["y"]), (300, 1875))
+        self.assertEqual(res["logs"], ["Handled fallback claim_btn"])
+
+    def test_batch_query_edge_cases_and_wait_any(self):
+        bridge = FakeBridge()
+        attempt = {"n": 0}
+
+        def handler(req):
+            attempt["n"] += 1
+            tpl = req.get("template")
+            region = req.get("region")
+            # Duplicate template distinction via index & region.
+            if tpl == "dup_btn" and region and region["left"] == 500:
+                return json.dumps({
+                    "ok": True,
+                    "data": {"found": True, "score": 0.96, "left": 510, "top": 100, "right": 610, "bottom": 160, "clickX": 560, "clickY": 130},
+                })
+            if tpl == "late_btn" and attempt["n"] >= 3:
+                return json.dumps({
+                    "ok": True,
+                    "data": {"found": True, "score": 0.89, "left": 50, "top": 50, "right": 150, "bottom": 120, "clickX": 100, "clickY": 85},
+                })
+            return json.dumps({"ok": True, "data": {"found": False}})
+
+        bridge.find_handler = handler
+        source = """
+import macrion
+# Single string targets must be rejected rather than iterated character by character.
+try:
+    macro.screen.find_any("ok")
+    raise AssertionError("expected ValueError")
+except ValueError:
+    pass
+
+r1 = macrion.Bounds(0, 0, 400, 400)
+r2 = macrion.Bounds(500, 0, 900, 400)
+with macro.screen.capture() as frame:
+    h1, h2 = frame.find_all([
+        macrion.Template("dup_btn", region=r1),
+        macrion.Template("dup_btn", region=r2),
+    ])
+    assert h1 is None
+    assert h2 is not None and h2.template == "dup_btn"
+    assert h2.click_point == macrion.Point(560, 130)
+
+try:
+    frame.find_any(["dup_btn"])
+    raise AssertionError("expected closed Frame error")
+except RuntimeError:
+    pass
+
+waited = macro.screen.wait_any(["never_btn", "late_btn"], timeout=1.0, interval=0.01)
+assert waited is not None and waited.template == "late_btn"
+waited.tap()
+"""
+        res = json.loads(macrion.run_source(source, bridge, run_id="batch-edge-1"))
+        self.assertEqual(res["status"], "completed", msg=res)
+        self.assertEqual(len(bridge.taps), 1)
+        self.assertEqual((bridge.taps[0]["x"], bridge.taps[0]["y"]), (100, 85))
+        self.assertEqual(bridge.released_frames, ["frame-1"])
+
+        # Host stop/revocation inside wait_any stops cleanly without tapping.
+        bridge.taps.clear()
+        bridge.find_handler = lambda _req: json.dumps({"ok": False, "status": "stopped", "message": "MediaProjection revoked"})
+        revoked = json.loads(macrion.run_source(
+            "m = macro.screen.wait_any(['a', 'b'], timeout=1.0)\nif m:\n    m.tap()\n",
+            bridge,
+            run_id="batch-revoke",
+        ))
+        self.assertEqual(revoked["status"], "stopped")
+        self.assertEqual(revoked["reason"], "MediaProjection revoked")
+        self.assertEqual(bridge.taps, [])
 
 
 if __name__ == "__main__":

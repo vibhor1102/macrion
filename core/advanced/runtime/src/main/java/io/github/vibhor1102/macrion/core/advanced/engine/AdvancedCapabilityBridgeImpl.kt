@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -307,6 +308,44 @@ internal class AdvancedCapabilityBridgeImpl(
     @Keep
     override fun findImageJson(requestJson: String): String = envelope {
         val request = JSONObject(requestJson)
+        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
+        val parsed = parseImageRequest(request)
+        val results = executeImageQueries(frameId, stopOnFirst = true, requests = listOf(parsed))
+        results.getJSONObject(0)
+    }
+
+    @Keep
+    override fun findImagesJson(requestJson: String): String = envelope {
+        val request = JSONObject(requestJson)
+        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
+        val stopOnFirst = request.optBoolean("stopOnFirst", false)
+        val requestsArray = request.optJSONArray("requests")
+            ?: throw InvalidArgumentException("Batch query requires a 'requests' array")
+        val count = requestsArray.length()
+        if (count !in 1..MAX_BATCH_QUERIES) {
+            throw InvalidArgumentException("Batch query requires 1 to $MAX_BATCH_QUERIES template checks")
+        }
+        val parsed = ArrayList<ParsedImageRequest>(count)
+        for (i in 0 until count) {
+            val item = requestsArray.optJSONObject(i)
+                ?: throw InvalidArgumentException("Batch query item at index $i must be an object")
+            parsed.add(parseImageRequest(item))
+        }
+        val results = executeImageQueries(frameId, stopOnFirst = stopOnFirst, requests = parsed)
+        JSONObject().put("results", results)
+    }
+
+    private data class ParsedImageRequest(
+        val templateName: String,
+        val templateBitmap: Bitmap,
+        val similarity: Double,
+        val scale: Double,
+        val offsetX: Int,
+        val offsetY: Int,
+        val regionObj: JSONObject?,
+    )
+
+    private fun parseImageRequest(request: JSONObject): ParsedImageRequest {
         val templateName = request.optString("template")
         if (templateName.isBlank()) throw InvalidArgumentException("Template name is required")
         val similarity = request.optDouble("similarity", 0.85)
@@ -319,74 +358,115 @@ internal class AdvancedCapabilityBridgeImpl(
         }
         val offsetX = request.optInt("offsetX", 0)
         val offsetY = request.optInt("offsetY", 0)
-        val frameId = request.optString("frameId").takeIf { !request.isNull("frameId") && it.isNotEmpty() }
         val regionObj = request.optJSONObject("region")
-
         val templateBitmap = loadTemplateBitmap(templateName)
             ?: throw InvalidArgumentException("Unknown template: $templateName")
+        return ParsedImageRequest(
+            templateName = templateName,
+            templateBitmap = templateBitmap,
+            similarity = similarity,
+            scale = scale,
+            offsetX = offsetX,
+            offsetY = offsetY,
+            regionObj = regionObj,
+        )
+    }
 
-        awaitCapability(CAPTURE_TIMEOUT_MS) {
-            withContext(detectorDispatcher) {
+    private fun executeImageQueries(
+        frameId: String?,
+        stopOnFirst: Boolean,
+        requests: List<ParsedImageRequest>,
+    ): JSONArray = awaitCapability(CAPTURE_TIMEOUT_MS) {
+        withContext(detectorDispatcher) {
+            ensureSessionActiveInCoroutine()
+            val retainedEntry = if (frameId != null) {
+                acquireRetainedFrame(frameId)
+                    ?: throw InvalidArgumentException("Frame $frameId is closed or unknown")
+            } else {
+                null
+            }
+            try {
+                val matchGeoGen = retainedEntry?.geometryGen ?: geometryGeneration.get()
+                val screenBitmap = retainedEntry?.bitmap ?: acquireLiveFrameOrThrow()
+                val screenWidth = screenBitmap.width
+                val screenHeight = screenBitmap.height
+                val areas = requests.map { parseDetectionArea(it.regionObj, screenWidth, screenHeight) }
+                val results = JSONArray()
+
                 ensureSessionActiveInCoroutine()
-                val retainedEntry = if (frameId != null) {
-                    acquireRetainedFrame(frameId)
-                        ?: throw InvalidArgumentException("Frame $frameId is closed or unknown")
-                } else {
-                    null
-                }
+                imageDetector.setScreenBitmap(screenBitmap, METRICS_TAG)
                 try {
-                    val matchGeoGen = retainedEntry?.geometryGen ?: geometryGeneration.get()
-                    val screenBitmap = retainedEntry?.bitmap ?: acquireLiveFrameOrThrow()
-                    val screenWidth = screenBitmap.width
-                    val screenHeight = screenBitmap.height
-                    val area = parseDetectionArea(regionObj, screenWidth, screenHeight)
-                    val scaledWidth = (templateBitmap.width * scale).roundToInt().coerceAtLeast(1)
-                    val scaledHeight = (templateBitmap.height * scale).roundToInt().coerceAtLeast(1)
-                    val threshold = ((1.0 - similarity) * 100.0).roundToInt().coerceIn(1, 99)
-
-                    ensureSessionActiveInCoroutine()
-                    imageDetector.setScreenBitmap(screenBitmap, METRICS_TAG)
-                    val detectionResult = try {
+                    for (index in requests.indices) {
                         ensureSessionActiveInCoroutine()
-                        imageDetector.detectImage(
-                            conditionBitmap = templateBitmap,
-                            conditionWidth = scaledWidth,
-                            conditionHeight = scaledHeight,
-                            detectionArea = area,
-                            threshold = threshold,
-                        )
-                    } finally {
-                        imageDetector.releaseScreenBitmap(screenBitmap)
-                    }
-                    onActivityRecorded()
-
-                    if (!detectionResult.isDetected) {
-                        JSONObject().put("found", false)
-                    } else {
-                        val width = detectionResult.size.x.coerceAtLeast(1)
-                        val height = detectionResult.size.y.coerceAtLeast(1)
-                        val left = (detectionResult.position.x - width / 2).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
-                        val top = (detectionResult.position.y - height / 2).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
-                        val right = (left + width).coerceAtMost(screenWidth)
-                        val bottom = (top + height).coerceAtMost(screenHeight)
-                        val clickX = (detectionResult.position.x + offsetX).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
-                        val clickY = (detectionResult.position.y + offsetY).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
-                        JSONObject().apply {
-                            put("found", true)
-                            put("score", detectionResult.confidenceRate)
-                            put("left", left)
-                            put("top", top)
-                            put("right", right)
-                            put("bottom", bottom)
-                            put("clickX", clickX)
-                            put("clickY", clickY)
-                            put("geometryGen", matchGeoGen)
+                        if (retainedEntry == null && geometryGeneration.get() != matchGeoGen) {
+                            throw IllegalStateException("Screen geometry changed during query; retry with current frame")
                         }
+                        val req = requests[index]
+                        val matchJson = detectSinglePrepared(
+                            request = req,
+                            area = areas[index],
+                            screenWidth = screenWidth,
+                            screenHeight = screenHeight,
+                            matchGeoGen = matchGeoGen,
+                        )
+                        matchJson.put("index", index)
+                        results.put(matchJson)
+                        if (stopOnFirst && matchJson.optBoolean("found")) break
                     }
                 } finally {
-                    if (retainedEntry != null) releaseRetainedFrameUse(retainedEntry)
+                    imageDetector.releaseScreenBitmap(screenBitmap)
                 }
+                onActivityRecorded()
+                results
+            } finally {
+                if (retainedEntry != null) releaseRetainedFrameUse(retainedEntry)
             }
+        }
+    }
+
+    private fun detectSinglePrepared(
+        request: ParsedImageRequest,
+        area: Rect,
+        screenWidth: Int,
+        screenHeight: Int,
+        matchGeoGen: Long,
+    ): JSONObject {
+        val scaledWidth = (request.templateBitmap.width * request.scale).roundToInt().coerceAtLeast(1)
+        val scaledHeight = (request.templateBitmap.height * request.scale).roundToInt().coerceAtLeast(1)
+        val threshold = ((1.0 - request.similarity) * 100.0).roundToInt().coerceIn(1, 99)
+
+        val detectionResult = imageDetector.detectImage(
+            conditionBitmap = request.templateBitmap,
+            conditionWidth = scaledWidth,
+            conditionHeight = scaledHeight,
+            detectionArea = area,
+            threshold = threshold,
+        )
+
+        if (!detectionResult.isDetected) {
+            return JSONObject()
+                .put("found", false)
+                .put("template", request.templateName)
+        }
+        val width = detectionResult.size.x.coerceAtLeast(1)
+        val height = detectionResult.size.y.coerceAtLeast(1)
+        val left = (detectionResult.position.x - width / 2).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
+        val top = (detectionResult.position.y - height / 2).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
+        val right = (left + width).coerceAtMost(screenWidth)
+        val bottom = (top + height).coerceAtMost(screenHeight)
+        val clickX = (detectionResult.position.x + request.offsetX).coerceIn(0, (screenWidth - 1).coerceAtLeast(0))
+        val clickY = (detectionResult.position.y + request.offsetY).coerceIn(0, (screenHeight - 1).coerceAtLeast(0))
+        return JSONObject().apply {
+            put("found", true)
+            put("template", request.templateName)
+            put("score", detectionResult.confidenceRate)
+            put("left", left)
+            put("top", top)
+            put("right", right)
+            put("bottom", bottom)
+            put("clickX", clickX)
+            put("clickY", clickY)
+            put("geometryGen", matchGeoGen)
         }
     }
 
@@ -642,6 +722,7 @@ internal class AdvancedCapabilityBridgeImpl(
     private companion object {
         const val MAX_RETAINED_FRAMES = 4
         const val MAX_CACHED_TEMPLATES = 32
+        const val MAX_BATCH_QUERIES = 32
         const val CAPTURE_TIMEOUT_MS = 5_000L
         const val GLOBAL_ACTION_TIMEOUT_MS = 2_000L
         const val MIN_GESTURE_BRIDGE_TIMEOUT_MS = 5_000L
