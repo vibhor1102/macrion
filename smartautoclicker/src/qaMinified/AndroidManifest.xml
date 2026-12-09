@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Internal non-exported QA harness only built into the test-only qaMinified variant. -->
+        <activity
+            android:name=".qa.MinifiedAdvancedQaActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+    </application>
+</manifest>
