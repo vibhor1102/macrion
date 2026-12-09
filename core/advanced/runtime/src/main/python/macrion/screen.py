@@ -1059,6 +1059,35 @@ class Screen:
             frame_id=None,
         )
 
+    def wait_text(
+        self,
+        text: str,
+        *,
+        region: Bounds,
+        timeout: float = 10.0,
+        interval: float = 0.1,
+        similarity: float = 0.85,
+        alphabet: str = "LATIN",
+        offset: tuple[int, int] = (0, 0),
+        consecutive: int = 1,
+    ) -> TextMatch | None:
+        """Poll OCR and return the latest match, or None when the wait expires.
+
+        A miss resets the count of consecutive successful reads. The timeout
+        controls polling, and an in-progress OCR read may finish after it.
+        """
+        if type(consecutive) is not int or consecutive < 1:
+            raise ValueError("consecutive must be a positive integer")
+        matches = 0
+
+        def probe():
+            nonlocal matches
+            match = self.find_text(text, region=region, similarity=similarity, alphabet=alphabet, offset=offset)
+            matches = matches + 1 if match is not None else 0
+            return match if matches >= consecutive else None
+
+        return self._wait_until(timeout, interval, probe)
+
     def _read_text(
         self,
         *,

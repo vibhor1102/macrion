@@ -47,30 +47,13 @@ with macro.screen.capture() as frame:
 
 MACRION_SETTINGS_SELF_CHECK = '''"""Run from Macrion's Advanced tab on the English 1080×1920 portrait QA emulator."""
 
-from time import monotonic
-
 ui = macro.screen.layout(1080, 1920)
 top_bar = ui.bounds(0, 40, 1080, 260)
 settings_button = ui.bounds(944, 85, 1070, 211)
 
 
-def wait_for_header(text, timeout, consecutive=2):
-    deadline = monotonic() + timeout
-    matches = 0
-    while True:
-        with macro.screen.capture() as frame:
-            match = frame.find_text(text, region=top_bar, similarity=0.85)
-        matches = matches + 1 if match is not None else 0
-        if matches >= consecutive:
-            return match
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            return None
-        macro.sleep(min(0.2, remaining))
-
-
 def require_header(text, snapshot_name):
-    match = wait_for_header(text, timeout=4.0)
+    match = macro.screen.wait_text(text, region=top_bar, timeout=4.0, interval=0.2, consecutive=2)
     if match is None:
         snapshot = macro.screen.save_frame(snapshot_name)
         raise TimeoutError(f"Expected {text!r}. Screenshot saved in log/frames/{snapshot.name}")
@@ -82,7 +65,7 @@ macro.tap(settings_button)
 settings = require_header("Settings", "missing_settings.png")
 
 # Deliberately look for an absent label to exercise diagnostic capture.
-if wait_for_header("NONEXISTENT_QA_BADGE", timeout=0.35, consecutive=1) is None:
+if macro.screen.wait_text("NONEXISTENT_QA_BADGE", region=top_bar, timeout=0.35, interval=0.2) is None:
     snapshot = macro.screen.save_frame("verify_timeout.png")
     macro.log(f"Expected timeout. Screenshot saved in log/frames/{snapshot.name}")
 else:

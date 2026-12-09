@@ -279,7 +279,7 @@ class MacrionSdkTests(unittest.TestCase):
         self.assertTrue(any("Found target" in line for line in result["logs"]))
         self.assertFalse(hasattr(builtins, "macro"))
 
-    def test_macrion_settings_self_check_saves_timeout_frame_and_resumes_capture(self):
+    def test_macrion_settings_self_check_saves_timeout_frame_and_resumes_ocr(self):
         bridge = FakeBridge()
 
         def find_header(req):
@@ -305,11 +305,67 @@ class MacrionSdkTests(unittest.TestCase):
         self.assertEqual(bridge.saved_frames[0]["location"], "log")
         self.assertEqual(bridge.saved_frames[0]["path"], "verify_timeout.png")
         self.assertNotIn("frameId", bridge.saved_frames[0])
-        self.assertEqual(bridge.released_frames, [f"frame-{i}" for i in range(1, bridge._frame_seq + 1)])
+        self.assertNotIn("capture_frame", [name for name, _ in bridge.calls])
+        back_index = bridge.calls.index(("global_action", "back"))
+        self.assertEqual(
+            [req["text"] for name, req in bridge.calls[back_index + 1:] if name == "find_text"],
+            ["Advanced scripts", "Advanced scripts"],
+        )
         self.assertEqual(result["logs"], [
             "Expected timeout. Screenshot saved in log/frames/verify_timeout.png",
             "Self-check completed: opened=Settings restored=Advanced scripts",
         ])
+
+    def test_wait_text_resets_match_streak_and_returns_latest_match(self):
+        bridge = FakeBridge()
+        replies = iter([10, None, 30, 40, None])
+
+        def find_text(_req):
+            left = next(replies)
+            match = {"found": False} if left is None else {
+                "found": True, "text": "Ready", "score": 0.9,
+                "left": left, "top": 10, "right": left + 10, "bottom": 20,
+            }
+            return json.dumps({"ok": True, "data": match})
+
+        bridge.text_handler = find_text
+        result = json.loads(macrion.run_source("""
+from macrion import Bounds
+
+region = Bounds(0, 0, 100, 100)
+match = macro.screen.wait_text(
+    "Ready", region=region, similarity=0.8, offset=(1, 2),
+    interval=0.01, consecutive=2,
+)
+assert match is not None and match.text == "Ready" and match.bounds.left == 40
+assert macro.screen.wait_text("Missing", region=region, timeout=0) is None
+""", bridge, run_id="wait-text-streak"))
+
+        self.assertEqual(result["status"], "completed", msg=result)
+        requests = [req for name, req in bridge.calls if name == "find_text"]
+        self.assertEqual([req["text"] for req in requests], ["Ready"] * 4 + ["Missing"])
+        self.assertEqual(requests[0]["similarity"], 0.8)
+        self.assertEqual((requests[0]["offsetX"], requests[0]["offsetY"]), (1, 2))
+        self.assertNotIn("frameId", requests[0])
+
+    def test_wait_text_propagates_host_stop_without_follow_up_action(self):
+        bridge = FakeBridge()
+        replies = iter([
+            {"ok": True, "data": {"found": False}},
+            {"ok": False, "status": "stopped", "message": "projection_revoked"},
+        ])
+        bridge.text_handler = lambda _req: json.dumps(next(replies))
+
+        result = json.loads(macrion.run_source("""
+from macrion import Bounds
+
+macro.screen.wait_text("Ready", region=Bounds(0, 0, 100, 100), interval=0.01)
+macro.tap(10, 10)
+""", bridge, run_id="wait-text-stop"))
+
+        self.assertEqual(result["status"], "stopped", msg=result)
+        self.assertEqual(result["reason"], "projection_revoked")
+        self.assertEqual(bridge.taps, [])
 
     def test_frame_is_released_even_if_script_raises(self):
         bridge = FakeBridge()
