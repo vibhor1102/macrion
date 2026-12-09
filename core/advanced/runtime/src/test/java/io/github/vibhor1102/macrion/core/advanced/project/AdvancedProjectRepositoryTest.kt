@@ -19,7 +19,11 @@ package io.github.vibhor1102.macrion.core.advanced.project
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectLoadResult
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectRunStatus
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedRunError
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -235,5 +239,88 @@ class AdvancedProjectRepositoryTest {
 
         val neighborLoaded = repo.loadForRun("neighbor_proj") as AdvancedProjectLoadResult.Success
         assertEquals("print('neighbor')", neighborLoaded.script.source)
+    }
+
+    @Test
+    fun `nextAvailableProjectId generates non-colliding IDs from archive names`() {
+        val repo = createRepo()
+
+        val firstId = repo.nextAvailableProjectId("My Bot (v1).zip")
+        assertEquals("My-Bot-v1", firstId)
+
+        repo.saveProject(
+            id = firstId,
+            name = "My Bot",
+            files = mapOf("main.py" to "print('first')".toByteArray()),
+        )
+
+        val secondId = repo.nextAvailableProjectId("My Bot (v1).zip")
+        assertEquals("My-Bot-v1-2", secondId)
+        assertEquals("project", repo.nextAvailableProjectId("..zip"))
+    }
+
+    @Test
+    fun `trust acknowledgement persists in app-private projects root without listing as project`() {
+        val repo = createRepo()
+
+        assertFalse(repo.hasAcknowledgedTrust())
+        repo.acknowledgeTrust()
+        assertTrue(repo.hasAcknowledgedTrust())
+        assertTrue(repo.listProjects().isEmpty())
+    }
+
+    @Test
+    fun `getLastRunSummary distinguishes completed, stopped, and failed runs with file and line`() {
+        val repo = createRepo()
+        val project = repo.saveProject(
+            id = "summary_proj",
+            name = "Summary",
+            entryPoint = "flows/entry.py",
+            files = mapOf("flows/entry.py" to "print('ok')".toByteArray()),
+        )
+        assertNull(repo.getLastRunSummary(project.id))
+
+        val loaded = repo.loadForRun(project.id) as AdvancedProjectLoadResult.Success
+
+        AdvancedProjectRunLogWriter.write(
+            loaded.script,
+            AdvancedExecutionState.Stopped(
+                runId = "run-stop",
+                scriptId = project.id,
+                scriptName = project.name,
+                reason = AdvancedStopReason.USER_STOP,
+                durationMs = 42L,
+                logs = listOf("stopped cleanly"),
+            ),
+        )
+        val stopped = repo.getLastRunSummary(project.id)
+        assertNotNull(stopped)
+        assertEquals(AdvancedProjectRunStatus.STOPPED, stopped?.status)
+        assertEquals("user_stop", stopped?.stopReason)
+        assertEquals("run-stop", stopped?.runId)
+
+        AdvancedProjectRunLogWriter.write(
+            loaded.script,
+            AdvancedExecutionState.Failed(
+                runId = "run-fail",
+                scriptId = project.id,
+                scriptName = project.name,
+                error = AdvancedRunError.PythonRuntimeError(
+                    errorType = "ValueError",
+                    message = "bad threshold",
+                    file = "helpers/broken.py",
+                    line = 12,
+                ),
+                durationMs = 15L,
+                logs = emptyList(),
+            ),
+        )
+        val failed = repo.getLastRunSummary(project.id)
+        assertNotNull(failed)
+        assertEquals(AdvancedProjectRunStatus.FAILED, failed?.status)
+        assertEquals("ValueError", failed?.errorType)
+        assertEquals("helpers/broken.py", failed?.errorFile)
+        assertEquals(12, failed?.errorLine)
+        assertTrue(failed?.logText?.contains("helpers/broken.py:12") == true)
     }
 }

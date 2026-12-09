@@ -15,13 +15,18 @@
  */
 package io.github.vibhor1102.macrion.scenarios.list
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
@@ -41,6 +46,9 @@ import io.github.vibhor1102.macrion.crash.CrashReportFlow
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupDialog
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupRequest
 import io.github.vibhor1102.macrion.feature.backup.ui.BackupViewModel
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsTab
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsUiState
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsViewModel
 import io.github.vibhor1102.macrion.scenarios.creation.ScenarioCreationSheet
 import io.github.vibhor1102.macrion.scenarios.creation.ScenarioCreationViewModel
 import io.github.vibhor1102.macrion.scenarios.list.copy.ScenarioCopyDialog
@@ -51,6 +59,7 @@ import io.github.vibhor1102.macrion.scenarios.migration.ConditionsMigrationDialo
 import io.github.vibhor1102.macrion.scenarios.migration.ConditionsMigrationViewModel
 import io.github.vibhor1102.macrion.settings.SettingsActivity
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 private sealed interface ActiveScenarioDialog {
@@ -78,6 +87,9 @@ class ScenarioListHost(
     private val conditionsMigrationViewModel: ConditionsMigrationViewModel,
     private val permissionsController: PermissionsController,
     private val onLaunchScenario: (ScenarioListUiState.Item.ScenarioItem) -> Unit,
+    private val advancedProjectsViewModel: AdvancedProjectsViewModel? = null,
+    private val onLaunchAdvancedProject: (String) -> Unit = {},
+    private val onStopAdvancedProject: () -> Unit = {},
     private val onDialogDismissed: () -> Unit = {},
 ) {
 
@@ -134,7 +146,26 @@ class ScenarioListHost(
     fun Content() {
         val uiState by scenarioListViewModel.uiState.collectAsStateWithLifecycle()
         val searchQuery by scenarioListViewModel.searchQuery.collectAsStateWithLifecycle()
+        val advancedUiStateFlow = remember(advancedProjectsViewModel) {
+            advancedProjectsViewModel?.uiState ?: MutableStateFlow(AdvancedProjectsUiState())
+        }
+        val advancedUiState by advancedUiStateFlow.collectAsStateWithLifecycle()
         var selectedTab by rememberSaveable { mutableStateOf(ScenarioHomeTab.SCENARIOS) }
+
+        val advancedZipPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                advancedProjectsViewModel?.importZip(uri)
+            }
+        }
+        val launchAdvancedZipPicker: () -> Unit = {
+            try {
+                advancedZipPicker.launch(ADVANCED_ZIP_MIME_TYPES)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(activity, "No file picker found on this device", Toast.LENGTH_LONG).show()
+            }
+        }
 
         MacrionTheme {
             ComposeScenarioList(
@@ -166,6 +197,30 @@ class ScenarioListHost(
                 onSmartChipClicked = scenarioListViewModel::updateSmartVisible,
                 onDumbChipClicked = scenarioListViewModel::updateDumbVisible,
                 onSortOrderClicked = scenarioListViewModel::updateSortOrder,
+                advancedImportEnabled = advancedProjectsViewModel != null && !advancedUiState.isImporting,
+                onAdvancedImportClick = launchAdvancedZipPicker,
+                advancedContent = { modifier ->
+                    AdvancedProjectsTab(
+                        uiState = advancedUiState,
+                        onImportZipClick = launchAdvancedZipPicker,
+                        onSelectProject = { projectId -> advancedProjectsViewModel?.selectProject(projectId) },
+                        onRunSelectedClick = { projectId ->
+                            advancedProjectsViewModel?.requestRun(projectId, onLaunchAdvancedProject)
+                        },
+                        onStopClick = onStopAdvancedProject,
+                        onRequestDelete = { item -> advancedProjectsViewModel?.requestDelete(item) },
+                        onConfirmDelete = { advancedProjectsViewModel?.confirmDelete() },
+                        onDismissDelete = { advancedProjectsViewModel?.dismissDeleteDialog() },
+                        onConfirmTrust = {
+                            advancedProjectsViewModel?.confirmTrustAndRun(onLaunchAdvancedProject)
+                        },
+                        onDismissTrust = { advancedProjectsViewModel?.dismissTrustDialog() },
+                        onInspectLog = { item -> advancedProjectsViewModel?.inspectLog(item) },
+                        onDismissLog = { advancedProjectsViewModel?.dismissLogDialog() },
+                        onDismissBanner = { advancedProjectsViewModel?.dismissBanner() },
+                        modifier = modifier,
+                    )
+                },
             )
             ShowActiveDialog()
             BackupDialog(
@@ -334,4 +389,9 @@ class ScenarioListHost(
     }
 }
 
+private val ADVANCED_ZIP_MIME_TYPES = arrayOf(
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/octet-stream",
+)
 private const val DONT_KILL_MY_APP_URL = "https://dontkillmyapp.com/?app=Macrion"

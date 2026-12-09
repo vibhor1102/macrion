@@ -71,15 +71,15 @@ class ComposeScenarioListTabTest {
 
         val scenariosLabel = activity.getString(R.string.activity_scenario_title)
         val advancedTabLabel = activity.getString(R.string.advanced_mode_tab_title)
-        val wipMessage = activity.getString(R.string.advanced_mode_wip_message)
-        val wipBadge = activity.getString(R.string.advanced_mode_wip_badge)
+        val emptyTitle = activity.getString(R.string.advanced_mode_empty_title)
+        val trustBadge = activity.getString(R.string.advanced_mode_trust_badge)
         val createDesc = activity.getString(R.string.content_desc_add_scenario)
 
         composeRule.onNodeWithContentDescription(createDesc).assertIsDisplayed()
 
         composeRule.onNodeWithText(advancedTabLabel).performClick()
-        composeRule.onNodeWithText(wipBadge).assertIsDisplayed()
-        composeRule.onNodeWithText(wipMessage).assertIsDisplayed()
+        composeRule.onNodeWithText(trustBadge).assertIsDisplayed()
+        composeRule.onNodeWithText(emptyTitle).assertIsDisplayed()
         composeRule.onNodeWithContentDescription(createDesc).assertDoesNotExist()
 
         composeRule.onNodeWithText(scenariosLabel).performClick()

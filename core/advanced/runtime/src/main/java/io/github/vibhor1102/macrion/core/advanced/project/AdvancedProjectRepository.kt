@@ -22,6 +22,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProject
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectLoadResult
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectOverview
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectRunStatus
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectRunSummary
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import org.json.JSONException
 import org.json.JSONObject
@@ -278,6 +280,65 @@ class AdvancedProjectRepository @VisibleForTesting constructor(
             val baseDeleted = projectBaseDir(cleanId).let { deleteIfPresentSafely(it) }
             val logsDeleted = File(logsRoot, cleanId).let { deleteIfPresentSafely(it) }
             baseDeleted || logsDeleted
+        }
+    }
+
+    /**
+     * Generates a non-colliding valid project ID from a user-visible name or filename so
+     * importing a ZIP with the same name as an existing project never silently overwrites it.
+     */
+    fun nextAvailableProjectId(baseHint: String): String {
+        val slug = sanitizeIdSlug(baseHint)
+        return synchronized(storageLock) {
+            if (isProjectIdFree(slug)) return@synchronized slug
+            for (suffix in 2..999) {
+                val candidate = "$slug-$suffix"
+                if (isProjectIdFree(candidate)) return@synchronized candidate
+            }
+            val unique = "$slug-${UUID.randomUUID().toString().take(8)}"
+            AdvancedProjectPaths.validateProjectId(unique)
+        }
+    }
+
+    fun hasAcknowledgedTrust(): Boolean = synchronized(storageLock) {
+        if (!projectsRoot.isDirectory) return@synchronized false
+        val marker = File(projectsRoot, TRUST_ACK_FILE_NAME)
+        val rootCanonical = runCatching { projectsRoot.canonicalFile }.getOrNull()
+        marker.isFile && !isSymlinkEntry(marker, rootCanonical)
+    }
+
+    fun acknowledgeTrust() {
+        synchronized(storageLock) {
+            if (!projectsRoot.exists() && !projectsRoot.mkdirs() && !projectsRoot.isDirectory) {
+                throw IOException("Could not create advanced projects directory '$projectsRoot'")
+            }
+            val rootCanonical = runCatching { projectsRoot.canonicalFile }.getOrNull()
+            val marker = File(projectsRoot, TRUST_ACK_FILE_NAME)
+            if (isSymlinkEntry(marker, rootCanonical)) {
+                marker.delete()
+            }
+            writeTextAtomically(marker, "acknowledged\n")
+        }
+    }
+
+    fun getLastRunSummary(
+        projectId: String,
+        maxLogChars: Int = DEFAULT_UI_LOG_CHARS,
+    ): AdvancedProjectRunSummary? {
+        val cleanId = runCatching { AdvancedProjectPaths.validateProjectId(projectId) }.getOrNull() ?: return null
+        return synchronized(storageLock) {
+            val logDir = File(logsRoot, cleanId)
+            val logsRootCanonical = runCatching { logsRoot.canonicalFile }.getOrNull()
+            if (!logDir.isDirectory || isSymlinkEntry(logDir, logsRootCanonical)) return@synchronized null
+            val logDirCanonical = runCatching { logDir.canonicalFile }.getOrNull() ?: return@synchronized null
+
+            val statusFile = File(logDir, AdvancedProjectRunLogWriter.STATUS_FILE_NAME)
+            val logFile = File(logDir, AdvancedProjectRunLogWriter.LOG_FILE_NAME)
+            val hasStatus = statusFile.isFile && !isSymlinkEntry(statusFile, logDirCanonical)
+            val logText = readBoundedLogText(logFile, logDirCanonical, maxLogChars)
+            if (!hasStatus) return@synchronized null
+
+            parseRunSummary(statusFile, logText)
         }
     }
 
@@ -538,6 +599,63 @@ class AdvancedProjectRepository @VisibleForTesting constructor(
         }
     }
 
+    private fun isProjectIdFree(candidate: String): Boolean {
+        val clean = runCatching { AdvancedProjectPaths.validateProjectId(candidate) }.getOrNull() ?: return false
+        return !projectBaseDir(clean).exists() && !File(logsRoot, clean).exists()
+    }
+
+    private fun sanitizeIdSlug(baseHint: String): String {
+        val withoutExtension = baseHint.trim().replace(Regex("(?i)\\.zip$"), "")
+        val replaced = withoutExtension
+            .replace(Regex("[^A-Za-z0-9._-]+"), "-")
+            .replace(Regex("\\.{2,}"), "-")
+            .replace(Regex("-{2,}"), "-")
+            .replace(Regex("^[^A-Za-z0-9]+"), "")
+            .replace(Regex("[._-]+$"), "")
+        val base = replaced.ifEmpty { DEFAULT_ID_SLUG }.take(MAX_ID_SLUG_LENGTH)
+            .replace(Regex("[._-]+$"), "")
+            .ifEmpty { DEFAULT_ID_SLUG }
+        return AdvancedProjectPaths.validateProjectId(base)
+    }
+
+    private fun parseRunSummary(statusFile: File, logText: String?): AdvancedProjectRunSummary {
+        val raw = runCatching { statusFile.readText(Charsets.UTF_8) }.getOrNull()
+            ?: return AdvancedProjectRunSummary(status = AdvancedProjectRunStatus.UNKNOWN, logText = logText)
+        return try {
+            val json = JSONObject(raw)
+            val status = when (json.optString("status")) {
+                "completed" -> AdvancedProjectRunStatus.COMPLETED
+                "stopped" -> AdvancedProjectRunStatus.STOPPED
+                "failed" -> AdvancedProjectRunStatus.FAILED
+                else -> AdvancedProjectRunStatus.UNKNOWN
+            }
+            val parsedLine = if (json.has("errorLine")) json.optInt("errorLine", -1).takeIf { it > 0 } else null
+            AdvancedProjectRunSummary(
+                status = status,
+                runId = json.optString("runId").takeIf { it.isNotBlank() },
+                durationMs = if (json.has("durationMs")) json.optLong("durationMs").takeIf { it >= 0L } else null,
+                stopReason = json.optString("stopReason").takeIf { it.isNotBlank() },
+                errorType = json.optString("errorType").takeIf { it.isNotBlank() },
+                errorMessage = json.optString("errorMessage").takeIf { it.isNotBlank() },
+                errorFile = json.optString("errorFile").takeIf { it.isNotBlank() },
+                errorLine = parsedLine,
+                errorSummary = json.optString("errorSummary").takeIf { it.isNotBlank() },
+                logLineCount = json.optInt("logLineCount", 0).coerceAtLeast(0),
+                logText = logText,
+            )
+        } catch (_: Exception) {
+            AdvancedProjectRunSummary(status = AdvancedProjectRunStatus.UNKNOWN, logText = logText)
+        }
+    }
+
+    private fun readBoundedLogText(logFile: File, logDirCanonical: File, maxLogChars: Int): String? {
+        if (!logFile.isFile || isSymlinkEntry(logFile, logDirCanonical)) return null
+        val text = runCatching { logFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+        if (maxLogChars <= 0 || text.length <= maxLogChars) return text
+        val suffix = "\n... [truncated]"
+        return text.take((maxLogChars - suffix.length).coerceAtLeast(0)) + suffix
+    }
+
     private companion object {
         const val PROJECTS_DIR_NAME = "advanced_projects"
         const val LOGS_DIR_NAME = "advanced_logs"
@@ -545,7 +663,11 @@ class AdvancedProjectRepository @VisibleForTesting constructor(
         const val DATA_DIR_NAME = "data"
         const val DESCRIPTOR_FILE_NAME = "project.json"
         const val SETTINGS_FILE_NAME = "settings.json"
+        const val TRUST_ACK_FILE_NAME = ".trust-acknowledged"
         const val DEFAULT_ENTRY_POINT = "main.py"
+        const val DEFAULT_ID_SLUG = "project"
+        const val MAX_ID_SLUG_LENGTH = 48
+        const val DEFAULT_UI_LOG_CHARS = 32_768
         const val MAX_SOURCE_CHARS = 256_000
     }
 }

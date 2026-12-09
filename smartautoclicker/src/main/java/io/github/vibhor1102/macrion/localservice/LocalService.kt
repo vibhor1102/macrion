@@ -169,6 +169,9 @@ class LocalService(
             smartProcessingRepository.isDetectionActive() ||
             advancedEngine?.isActive() == true
 
+    override fun isAdvancedScenarioRunning(): Boolean =
+        state.isAdvancedLoaded || advancedEngine?.isActive() == true
+
     init {
         combine(
             dumbEngine.isRunning,
@@ -283,6 +286,17 @@ class LocalService(
      * Launch an explicit saved [AdvancedProject] by [projectId] under the shared service arbitration
      * and foreground MediaProjection lifecycle. Only user-initiated runs execute project scripts.
      */
+    override suspend fun launchAdvancedProject(
+        resultCode: Int,
+        data: Intent,
+        projectId: String,
+    ): Boolean = launchAdvancedProject(
+        resultCode = resultCode,
+        data = data,
+        projectId = projectId,
+        maxDurationMs = null,
+    )
+
     internal suspend fun launchAdvancedProject(
         resultCode: Int,
         data: Intent,

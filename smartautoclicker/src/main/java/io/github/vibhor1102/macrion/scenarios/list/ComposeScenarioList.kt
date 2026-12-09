@@ -21,19 +21,14 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -42,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
@@ -56,6 +50,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsTab
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsUiState
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
 
 internal enum class ScenarioHomeTab {
@@ -88,6 +84,26 @@ internal fun ComposeScenarioList(
     onSmartChipClicked: (Boolean) -> Unit,
     onDumbChipClicked: (Boolean) -> Unit,
     onSortOrderClicked: (Boolean) -> Unit,
+    advancedImportEnabled: Boolean = true,
+    onAdvancedImportClick: () -> Unit = {},
+    advancedContent: @Composable (Modifier) -> Unit = { modifier ->
+        AdvancedProjectsTab(
+            uiState = AdvancedProjectsUiState(),
+            onImportZipClick = onAdvancedImportClick,
+            onSelectProject = {},
+            onRunSelectedClick = {},
+            onStopClick = {},
+            onRequestDelete = {},
+            onConfirmDelete = {},
+            onDismissDelete = {},
+            onConfirmTrust = {},
+            onDismissTrust = {},
+            onInspectLog = {},
+            onDismissLog = {},
+            onDismissBanner = {},
+            modifier = modifier,
+        )
+    },
 ) {
     val content = uiState?.listContent.orEmpty()
     val isSelection = uiState?.type == ScenarioListUiState.Type.SELECTION
@@ -125,6 +141,7 @@ internal fun ComposeScenarioList(
                 },
                 actions = {
                     if (isAdvancedTab) {
+                        ScenarioToolbarButton(R.drawable.ic_load, R.string.advanced_mode_import_zip, advancedImportEnabled, onAdvancedImportClick)
                         ScenarioToolbarButton(R.drawable.ic_settings, R.string.menu_item_title_settings, true, onSettings)
                         return@TopAppBar
                     }
@@ -155,7 +172,7 @@ internal fun ComposeScenarioList(
         },
     ) { padding ->
         when {
-            isAdvancedTab -> AdvancedModePlaceholder(Modifier.fillMaxSize().padding(padding))
+            isAdvancedTab -> advancedContent(Modifier.fillMaxSize().padding(padding))
             uiState == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
             uiState.listUnavailable -> Box(
                 Modifier.fillMaxSize().padding(padding).padding(24.dp),
@@ -215,58 +232,6 @@ private fun ScenarioHomeNavigationBar(
             },
             label = { Text(stringResource(R.string.advanced_mode_tab_title)) },
         )
-    }
-}
-
-@Composable
-private fun AdvancedModePlaceholder(modifier: Modifier) {
-    Box(
-        modifier = modifier.padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        ElevatedCard(
-            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
-            colors = CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_advanced_code),
-                    contentDescription = null,
-                    modifier = Modifier.size(40.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.height(12.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ) {
-                    Text(
-                        text = stringResource(R.string.advanced_mode_wip_badge),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = stringResource(R.string.advanced_mode_screen_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.advanced_mode_wip_message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
     }
 }
 

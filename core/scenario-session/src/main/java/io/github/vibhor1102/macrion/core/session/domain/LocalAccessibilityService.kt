@@ -22,11 +22,13 @@ import kotlinx.coroutines.Job
 interface LocalAccessibilityService {
 
     fun isScenarioRunning(): Boolean
+    fun isAdvancedScenarioRunning(): Boolean
     fun isSmartScreenRecordActive(): Boolean
     fun getSmartScenarioId(): Long?
     fun getDumbScenarioId(): Long?
     fun launchDumbScenario(scenarioId: Long): Boolean
     fun launchSmartScenario(resultCode: Int, data: Intent, scenario: Scenario, autoStart: Boolean = false): Boolean
+    suspend fun launchAdvancedProject(resultCode: Int, data: Intent, projectId: String): Boolean
     fun replaceDumbScenario(scenarioId: Long)
     fun replaceSmartScenario(resultCode: Int, data: Intent, scenarioId: Long, autoStart: Boolean = false): Job?
 

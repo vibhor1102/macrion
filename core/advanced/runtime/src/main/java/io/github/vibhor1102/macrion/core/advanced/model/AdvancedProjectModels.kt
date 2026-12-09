@@ -79,3 +79,24 @@ sealed interface AdvancedProjectImportResult {
 
     data class Failed(val projectId: String, val message: String) : AdvancedProjectImportResult
 }
+
+enum class AdvancedProjectRunStatus {
+    COMPLETED,
+    STOPPED,
+    FAILED,
+    UNKNOWN,
+}
+
+data class AdvancedProjectRunSummary(
+    val status: AdvancedProjectRunStatus,
+    val runId: String? = null,
+    val durationMs: Long? = null,
+    val stopReason: String? = null,
+    val errorType: String? = null,
+    val errorMessage: String? = null,
+    val errorFile: String? = null,
+    val errorLine: Int? = null,
+    val errorSummary: String? = null,
+    val logLineCount: Int = 0,
+    val logText: String? = null,
+)
