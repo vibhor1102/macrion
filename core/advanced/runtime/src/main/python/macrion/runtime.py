@@ -200,11 +200,20 @@ class ExecutionGroup(AbstractContextManager):
 class Runtime:
     """Owns cooperative cancellation, sleep, peer routines, and structured turns."""
 
-    def __init__(self, on_log=None, *, on_routine_started=None, on_routine_finished=None, on_quiescent=None):
+    def __init__(
+        self,
+        on_log=None,
+        *,
+        on_routine_started=None,
+        on_routine_finished=None,
+        on_quiescent=None,
+        error_formatter=None,
+    ):
         self._on_log = on_log
         self._on_routine_started = on_routine_started
         self._on_routine_finished = on_routine_finished
         self._on_quiescent = on_quiescent
+        self._error_formatter = error_formatter
         self._local = threading.local()
         self._macro_token = _CancellationToken(is_macro=True)
         self._condition = threading.Condition()
@@ -218,7 +227,7 @@ class Runtime:
         self._threads_lock = threading.Lock()
         self._stop_requested = False
         self._stop_reason = "stopped"
-        self._error: tuple[str, str, str, int | None] | None = None
+        self._error: tuple[str, str, str, str | None, int | None] | None = None
         self._logs: list[str] = []
         self._logs_lock = threading.Lock()
         self._max_logs = 200
@@ -400,8 +409,15 @@ class Runtime:
             _require_synchronous_result(fn(), "Script entrypoint")
             self.join_routines()
             if self._error is not None:
-                err_type, err_msg, err_tb, err_line = self._error
-                return self._result("error", error_type=err_type, error_message=err_msg, traceback_text=err_tb, error_line=err_line)
+                err_type, err_msg, err_tb, err_file, err_line = self._error
+                return self._result(
+                    "error",
+                    error_type=err_type,
+                    error_message=err_msg,
+                    traceback_text=err_tb,
+                    error_file=err_file,
+                    error_line=err_line,
+                )
             if self.is_stopping:
                 return self._result("stopped", reason=self._stop_reason)
             return self._result("completed")
@@ -418,8 +434,15 @@ class Runtime:
             self._record_error(exc)
             self.stop_macro("error")
             self.join_routines(timeout=0.35)
-            err_type, err_msg, err_tb, err_line = self._error
-            return self._result("error", error_type=err_type, error_message=err_msg, traceback_text=err_tb, error_line=err_line)
+            err_type, err_msg, err_tb, err_file, err_line = self._error
+            return self._result(
+                "error",
+                error_type=err_type,
+                error_message=err_msg,
+                traceback_text=err_tb,
+                error_file=err_file,
+                error_line=err_line,
+            )
         finally:
             def _finish_entry():
                 with self._threads_lock:
@@ -456,15 +479,24 @@ class Runtime:
     def _record_error(self, exc: BaseException):
         if self._error is not None:
             return
+        if self._error_formatter is not None:
+            try:
+                self._error = self._error_formatter(exc)
+                return
+            except Exception:
+                pass
         tb_text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        err_file = None
         line = None
-        if isinstance(exc, SyntaxError) and exc.lineno is not None:
+        if isinstance(exc, SyntaxError):
+            err_file = exc.filename
             line = exc.lineno
         elif exc.__traceback__ is not None:
             frames = traceback.extract_tb(exc.__traceback__)
             if frames:
+                err_file = frames[-1].filename
                 line = frames[-1].lineno
-        self._error = (type(exc).__name__, str(exc), tb_text, line)
+        self._error = (type(exc).__name__, str(exc), tb_text, err_file, line)
 
     def _result(
         self,
@@ -474,6 +506,7 @@ class Runtime:
         error_type: str | None = None,
         error_message: str | None = None,
         traceback_text: str | None = None,
+        error_file: str | None = None,
         error_line: int | None = None,
     ) -> dict:
         return {
@@ -482,6 +515,7 @@ class Runtime:
             "error_type": error_type,
             "error_message": error_message,
             "traceback": traceback_text,
+            "error_file": error_file,
             "error_line": error_line,
             "logs": self.logs,
         }

@@ -31,6 +31,7 @@ data class AdvancedScript(
     val dataDir: File? = null,
     val logDir: File? = null,
     val projectDir: File? = null,
+    val entryPoint: String? = null,
 )
 
 /** Supplies immutable template bitmaps by template identifier or file key. */
@@ -58,6 +59,7 @@ sealed class AdvancedRunError(open val message: String) {
         override val message: String,
         val line: Int? = null,
         val traceback: String? = null,
+        val file: String? = null,
     ) : AdvancedRunError(message)
     data class StartupTimeout(override val message: String) : AdvancedRunError(message)
     data class InternalError(override val message: String) : AdvancedRunError(message)

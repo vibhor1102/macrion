@@ -1017,6 +1017,121 @@ for bad_pkg in ("", "not_a_package", "com.example/Main", "http://example.com", 4
         self.assertEqual(res_stop["status"], "stopped")
         self.assertEqual(bridge_stop.taps, [])
 
+    def test_author_diagnostics_sanitize_paths_and_report_module_file_and_stop(self):
+        bridge = FakeBridge()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = root / "secret_host_root" / "project"
+            (proj / "flows").mkdir(parents=True)
+            (proj / "sub").mkdir(parents=True)
+            data_dir = root / "secret_host_root" / "data"
+            log_dir = root / "secret_host_root" / "logs"
+
+            # 1. Syntax error in entry point reports relative file + line and no host wrapper noise.
+            syntax_res = json.loads(
+                macrion.run_source(
+                    "x = 1\nif True print('broken')\n",
+                    bridge,
+                    run_id="diag-syntax-entry",
+                    script_name="flows/main.py",
+                    project_dir=str(proj),
+                    data_dir=str(data_dir),
+                    log_dir=str(log_dir),
+                )
+            )
+            self.assertEqual(syntax_res["status"], "error")
+            self.assertEqual(syntax_res["error_type"], "SyntaxError")
+            self.assertEqual(syntax_res["error_file"], "flows/main.py")
+            self.assertEqual(syntax_res["error_line"], 2)
+            self.assertIn('File "flows/main.py", line 2', syntax_res["traceback"])
+            self.assertNotIn("<macrion:", syntax_res["traceback"])
+            self.assertNotIn("secret_host_root", syntax_res["traceback"])
+            self.assertNotIn("runtime.py", syntax_res["traceback"])
+
+            # 2. Syntax error in an imported submodule reports relative module path without host paths.
+            (proj / "sub" / "broken.py").write_text("a = 1\ndef oops(:\n    pass\n", encoding="utf-8")
+            mod_syntax_res = json.loads(
+                macrion.run_source(
+                    "import sub.broken\n",
+                    bridge,
+                    run_id="diag-syntax-sub",
+                    script_name="flows/main.py",
+                    project_dir=str(proj),
+                    data_dir=str(data_dir),
+                    log_dir=str(log_dir),
+                )
+            )
+            self.assertEqual(mod_syntax_res["status"], "error")
+            self.assertEqual(mod_syntax_res["error_type"], "SyntaxError")
+            self.assertEqual(mod_syntax_res["error_file"], "sub/broken.py")
+            self.assertEqual(mod_syntax_res["error_line"], 2)
+            self.assertIn("sub/broken.py", mod_syntax_res["error_message"])
+            self.assertNotIn("secret_host_root", mod_syntax_res["error_message"])
+            self.assertNotIn("secret_host_root", mod_syntax_res["traceback"])
+            self.assertIn('File "sub/broken.py", line 2', mod_syntax_res["traceback"])
+
+            # 3. Runtime exception in another module surfaces relative path/line, redacts data_dir, and hides text payloads.
+            (proj / "sub" / "worker.py").write_text(
+                "def run_step(macro):\n"
+                "    macro.touch.set_text('SENSITIVE_PIN_9876')\n"
+                "    return (macro.data_dir / 'missing_state.txt').read_text()\n",
+                encoding="utf-8",
+            )
+            mod_err_res = json.loads(
+                macrion.run_source(
+                    "from sub import worker\nworker.run_step(macro)\n",
+                    bridge,
+                    run_id="diag-runtime-sub",
+                    script_name="flows/main.py",
+                    project_dir=str(proj),
+                    data_dir=str(data_dir),
+                    log_dir=str(log_dir),
+                )
+            )
+            self.assertEqual(mod_err_res["status"], "error")
+            self.assertEqual(mod_err_res["error_type"], "FileNotFoundError")
+            self.assertEqual(mod_err_res["error_file"], "sub/worker.py")
+            self.assertEqual(mod_err_res["error_line"], 3)
+            self.assertNotIn("secret_host_root", mod_err_res["error_message"])
+            self.assertNotIn("secret_host_root", mod_err_res["traceback"])
+            self.assertIn("<data_dir>/missing_state.txt", mod_err_res["error_message"])
+            self.assertIn('File "flows/main.py", line 2', mod_err_res["traceback"])
+            self.assertIn('File "sub/worker.py", line 3, in run_step', mod_err_res["traceback"])
+            self.assertEqual(bridge.set_texts, [{"text": "SENSITIVE_PIN_9876", "submit": False}])
+            self.assertNotIn("SENSITIVE_PIN_9876", json.dumps(mod_err_res))
+
+            # 4. Cancellation while waiting stops cleanly without error metadata or traceback.
+            started = threading.Event()
+            holder = {}
+
+            def run_waiting():
+                holder["result"] = json.loads(
+                    macrion.run_source(
+                        "macro.log('waiting')\nmacro.sleep(10.0)\n",
+                        bridge,
+                        run_id="diag-stop-wait",
+                        script_name="flows/main.py",
+                        project_dir=str(proj),
+                        data_dir=str(data_dir),
+                        log_dir=str(log_dir),
+                        on_log=lambda line: started.set() if line == "waiting" else None,
+                    )
+                )
+
+            t = threading.Thread(target=run_waiting)
+            t.start()
+            self.assertTrue(started.wait(timeout=2.0))
+            self.assertTrue(macrion.stop_run("diag-stop-wait", reason="user_stop", interrupt=True))
+            t.join(timeout=2.0)
+            stop_res = holder["result"]
+            self.assertEqual(stop_res["status"], "stopped")
+            self.assertEqual(stop_res["reason"], "user_stop")
+            self.assertIsNone(stop_res["error_type"])
+            self.assertIsNone(stop_res["error_message"])
+            self.assertIsNone(stop_res["error_file"])
+            self.assertIsNone(stop_res["error_line"])
+            self.assertIsNone(stop_res["traceback"])
+
 
 if __name__ == "__main__":
     unittest.main()

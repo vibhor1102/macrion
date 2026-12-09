@@ -26,6 +26,7 @@ import io.github.vibhor1102.macrion.core.advanced.model.AdvancedRunError
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRunLogWriter
 import io.github.vibhor1102.macrion.core.advanced.runtime.PythonRunOutcome
 import io.github.vibhor1102.macrion.core.advanced.runtime.PythonRuntime
 import io.github.vibhor1102.macrion.core.base.Dumpable
@@ -414,7 +415,7 @@ class AdvancedEngine internal constructor(
                     try {
                         outcome = pythonRuntime.runScript(
                             runId = run.runId,
-                            scriptName = "${run.script.name}.py",
+                            scriptName = run.script.entryPoint ?: "${run.script.name}.py",
                             source = run.script.source,
                             bridge = bridge,
                             settingsJson = run.script.settingsJson,
@@ -559,6 +560,7 @@ class AdvancedEngine internal constructor(
                     message = outcome?.errorMessage ?: "Script failed",
                     line = outcome?.errorLine,
                     traceback = outcome?.traceback,
+                    file = outcome?.errorFile,
                 ),
                 durationMs = durationMs,
                 logs = logs,
@@ -689,6 +691,12 @@ class AdvancedEngine internal constructor(
             totalDurationMs = (nowMs - run.startedAtMs).coerceAtLeast(0L),
             stopDurationMs = run.stopRequestedAtMs?.let { (nowMs - it).coerceAtLeast(0L) },
         )
+
+        withContext(ioDispatcher) {
+            runCleanup("persist project run log") {
+                AdvancedProjectRunLogWriter.write(run.script, terminalState)
+            }
+        }
 
         synchronized(lifecycleLock) {
             if (activeRun === run) {

@@ -262,6 +262,7 @@ class AdvancedProjectRepository @VisibleForTesting constructor(
                 dataDir = project.dataDir,
                 logDir = project.logDir,
                 projectDir = project.projectDir,
+                entryPoint = project.entryPoint,
             )
             AdvancedProjectLoadResult.Success(
                 project = project,

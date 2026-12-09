@@ -52,6 +52,7 @@ data class PythonRunOutcome(
     val errorMessage: String? = null,
     val traceback: String? = null,
     val errorLine: Int? = null,
+    val errorFile: String? = null,
     val logs: List<String> = emptyList(),
 ) {
     companion object {
@@ -72,6 +73,7 @@ data class PythonRunOutcome(
                 errorMessage = json.optString("error_message").takeIf { !json.isNull("error_message") && it.isNotEmpty() },
                 traceback = json.optString("traceback").takeIf { !json.isNull("traceback") && it.isNotEmpty() },
                 errorLine = if (json.has("error_line") && !json.isNull("error_line")) json.optInt("error_line") else null,
+                errorFile = json.optString("error_file").takeIf { !json.isNull("error_file") && it.isNotEmpty() },
                 logs = logs,
             )
         }
