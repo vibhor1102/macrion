@@ -2,6 +2,12 @@ name: Verify Reproducibility
 
 on:
   workflow_dispatch:
+    inputs:
+      abi:
+        description: macrionAbi property (for example arm64-v8a or all)
+        required: false
+        default: arm64-v8a
+        type: string
 
 permissions:
   contents: read
@@ -55,13 +61,18 @@ jobs:
           GRADLE_USER_HOME: ${{ runner.temp }}/cold-gradle
           JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
         run: |
-          ./gradlew --no-daemon --no-build-cache --max-workers=2 :smartautoclicker:assembleFDroidRelease
+          ./gradlew --no-daemon --no-build-cache --max-workers=2 \
+            -PmacrionAbi="${{ inputs.abi || 'arm64-v8a' }}" \
+            :smartautoclicker:assembleFDroidRelease
           python3 - <<'PY' > "$RUNNER_TEMP/cold-hashes.txt"
-          import glob, hashlib, zipfile
+          import glob, hashlib, json, zipfile
           for apk in sorted(glob.glob("smartautoclicker/build/outputs/apk/fDroid/release/*.apk")):
               with open(apk, "rb") as f:
                   print(f"APK {apk} {hashlib.sha256(f.read()).hexdigest()}")
               with zipfile.ZipFile(apk) as zf:
+                  build_json = json.loads(zf.read("assets/chaquopy/build.json"))
+                  assert list(build_json.keys()) == sorted(build_json.keys()), "Unsorted top-level keys in build.json"
+                  assert list(build_json["assets"].keys()) == sorted(build_json["assets"].keys()), "Unsorted asset keys in build.json"
                   for info in sorted(zf.infolist(), key=lambda i: i.filename):
                       print(f"ENTRY {apk} {info.filename} {hashlib.sha256(zf.read(info.filename)).hexdigest()}")
           PY
@@ -73,7 +84,9 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
         run: |
-          ./gradlew --no-daemon --no-build-cache --max-workers=4 :smartautoclicker:assembleFDroidRelease
+          ./gradlew --no-daemon --no-build-cache --max-workers=4 \
+            -PmacrionAbi="${{ inputs.abi || 'arm64-v8a' }}" \
+            :smartautoclicker:assembleFDroidRelease
           python3 - <<'PY' > "$RUNNER_TEMP/cached-hashes.txt"
           import glob, hashlib, zipfile
           for apk in sorted(glob.glob("smartautoclicker/build/outputs/apk/fDroid/release/*.apk")):

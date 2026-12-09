@@ -97,13 +97,28 @@ jobs:
           -alias "${{ secrets.SIGNING_KEY_ALIAS }}" \
           >/dev/null
 
-    - name: Build with Gradle
+    - name: Build universal APK and compiler diagnostics with Gradle
       run: |
         ./gradlew --no-daemon --no-build-cache --max-workers=4 \
           -PsigningStorePassword="${{ secrets.SIGNING_STORE_PASSWORD }}" \
           -PsigningKeyAlias="${{ secrets.SIGNING_KEY_ALIAS }}" \
           -PsigningKeyPassword="${{ secrets.SIGNING_KEY_PASSWORD }}" \
+          -PmacrionAbi=all \
           :smartautoclicker:assembleFDroidRelease
+        mkdir -p release-artifacts
+        universal_count=0
+        for apk in smartautoclicker/build/outputs/apk/fDroid/release/*.apk; do
+          filename="${apk##*/}"
+          case "$filename" in
+            *-arm64-v8a-release.apk|*-armeabi-v7a-release.apk|*-x86_64-release.apk|*-x86-release.apk) ;;
+            *-release.apk)
+              cp "$apk" "release-artifacts/macrion-${{ steps.release.outputs.version }}-universal.apk"
+              universal_count=$((universal_count + 1))
+              ;;
+            *) echo "Unexpected APK filename: $filename" >&2; exit 1 ;;
+          esac
+        done
+        test "$universal_count" -eq 1
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
 
@@ -129,24 +144,22 @@ jobs:
         GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
       run: python3 scripts/diagnostics/archive.py publish compiler-diagnostics/diagnostics.zip
 
-    - name: Prepare Macrion APKs
+    - name: Build per-ABI Macrion APKs matching F-Droid gradleprops
       shell: bash
+      env:
+        JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
       run: |
-        mkdir release-artifacts
-
-        for apk in smartautoclicker/build/outputs/apk/fDroid/release/*.apk; do
-          filename="${apk##*/}"
-
-          case "$filename" in
-            *-arm64-v8a-release.apk) artifact="macrion-${{ steps.release.outputs.version }}-arm64-v8a.apk" ;;
-            *-armeabi-v7a-release.apk) artifact="macrion-${{ steps.release.outputs.version }}-armeabi-v7a.apk" ;;
-            *-x86_64-release.apk) artifact="macrion-${{ steps.release.outputs.version }}-x86_64.apk" ;;
-            *-x86-release.apk) artifact="macrion-${{ steps.release.outputs.version }}-x86.apk" ;;
-            *-release.apk) artifact="macrion-${{ steps.release.outputs.version }}-universal.apk" ;;
-            *) echo "Unexpected APK filename: $filename" >&2; exit 1 ;;
-          esac
-
-          cp "$apk" "release-artifacts/$artifact"
+        # Build each ABI separately with -PmacrionAbi=<abi> so Chaquopy packages only that
+        # ABI's Python assets, matching F-Droid's per-ABI recipe builds.
+        for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+          ./gradlew --no-daemon --no-build-cache --max-workers=4 \
+            -PsigningStorePassword="${{ secrets.SIGNING_STORE_PASSWORD }}" \
+            -PsigningKeyAlias="${{ secrets.SIGNING_KEY_ALIAS }}" \
+            -PsigningKeyPassword="${{ secrets.SIGNING_KEY_PASSWORD }}" \
+            -PmacrionAbi="$abi" \
+            :smartautoclicker:assembleFDroidRelease
+          cp "smartautoclicker/build/outputs/apk/fDroid/release/"*"-${abi}-release.apk" \
+            "release-artifacts/macrion-${{ steps.release.outputs.version }}-${abi}.apk"
         done
 
     - name: Verify release APKs
