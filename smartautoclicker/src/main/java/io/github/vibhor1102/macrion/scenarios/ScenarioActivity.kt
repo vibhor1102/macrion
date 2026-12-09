@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 
 import io.github.vibhor1102.macrion.R
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsViewModel
 import io.github.vibhor1102.macrion.scenarios.list.ScenarioListHost
 import io.github.vibhor1102.macrion.scenarios.list.ScenarioListViewModel
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
@@ -73,6 +74,7 @@ class ScenarioActivity : ComponentActivity() {
     private val scenarioCopyViewModel: ScenarioCopyViewModel by viewModels()
     private val backupViewModel: BackupViewModel by viewModels()
     private val conditionsMigrationViewModel: ConditionsMigrationViewModel by viewModels()
+    private val advancedProjectsViewModel: AdvancedProjectsViewModel by viewModels()
     private lateinit var scenarioListHost: ScenarioListHost
     @Inject lateinit var localePluginLaunchFailureStore: LocalePluginLaunchFailureStore
     @Inject lateinit var localePluginNotifications: LocalePluginNotificationController
@@ -81,8 +83,9 @@ class ScenarioActivity : ComponentActivity() {
     /** The result launcher for the projection permission dialog. */
     private val mediaProjectionRequest: MediaProjectionRequest = MediaProjectionRequest()
 
-    /** Scenario clicked by the user. */
+    /** Scenario or Advanced project awaiting capture permission. */
     private var pendingProjectionScenarioId: Long? = null
+    private var pendingProjectionAdvancedProjectId: String? = null
     private var startupHelpChecked = false
     private var startupCheckJob: Job? = null
     private var checkingCrashReport = false
@@ -100,8 +103,11 @@ class ScenarioActivity : ComponentActivity() {
             scenarioCopyViewModel = scenarioCopyViewModel,
             backupViewModel = backupViewModel,
             conditionsMigrationViewModel = conditionsMigrationViewModel,
+            advancedProjectsViewModel = advancedProjectsViewModel,
             permissionsController = scenarioViewModel.permissionController,
             onLaunchScenario = ::launchScenario,
+            onLaunchAdvancedProject = ::launchAdvancedProject,
+            onStopAdvancedProject = scenarioViewModel::stopScenario,
             onDialogDismissed = {
                 window.decorView.post {
                     if (startupHelpChecked) offerLocalCrashReport() else checkStartupHelp()
@@ -116,12 +122,17 @@ class ScenarioActivity : ComponentActivity() {
 
         pendingProjectionScenarioId = savedInstanceState?.takeIf { it.containsKey(STATE_PROJECTION_SCENARIO_ID) }
             ?.getLong(STATE_PROJECTION_SCENARIO_ID) ?: scenarioViewModel.projectionGrant.value?.target
-        if (pendingProjectionScenarioId == null && scenarioViewModel.launchRequest.value == null) {
-            scenarioViewModel.stopScenario()
+        pendingProjectionAdvancedProjectId = savedInstanceState?.getString(STATE_PROJECTION_ADVANCED_PROJECT_ID)
+            ?: scenarioViewModel.advancedProjectionGrant.value?.target
+        if (!hasPendingProjection() && scenarioViewModel.launchRequest.value == null) {
+            scenarioViewModel.stopNonAdvancedScenario()
         }
 
         if (scenarioViewModel.projectionGrant.value == null) {
             pendingProjectionScenarioId?.let { requestSmartProjection(it, launchRequest = false) }
+        }
+        if (scenarioViewModel.advancedProjectionGrant.value == null) {
+            pendingProjectionAdvancedProjectId?.let { requestAdvancedProjection(it, launchRequest = false) }
         }
         scenarioViewModel.launchRequest.value
             ?.takeIf { it.step == ScenarioLaunchRequest.Step.Permissions }
@@ -152,10 +163,32 @@ class ScenarioActivity : ComponentActivity() {
                 }
             }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                scenarioViewModel.advancedProjectionGrant.filterNotNull().collect { grant ->
+                    if (!scenarioViewModel.consumeAdvancedProjectionGrant(grant)) return@collect
+
+                    clearProjectionRequest()
+                    val result = scenarioViewModel.launchAdvancedProject(
+                        context = this@ScenarioActivity,
+                        resultCode = grant.resultCode,
+                        data = grant.data,
+                        projectId = grant.target,
+                    )
+                    handleScenarioStartResult(result, finishOnAccepted = false)
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        advancedProjectsViewModel.refreshProjects()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         pendingProjectionScenarioId?.let { outState.putLong(STATE_PROJECTION_SCENARIO_ID, it) }
+        pendingProjectionAdvancedProjectId?.let { outState.putString(STATE_PROJECTION_ADVANCED_PROJECT_ID, it) }
         super.onSaveInstanceState(outState)
     }
 
@@ -200,7 +233,10 @@ class ScenarioActivity : ComponentActivity() {
 
     private fun canShowStartupDialog(): Boolean =
         !isFinishing && !scenarioListHost.hasActiveDialog() &&
-            scenarioViewModel.launchRequest.value == null && pendingProjectionScenarioId == null
+            scenarioViewModel.launchRequest.value == null && !hasPendingProjection()
+
+    private fun hasPendingProjection(): Boolean =
+        pendingProjectionScenarioId != null || pendingProjectionAdvancedProjectId != null
 
     private fun canOfferCrashReport(): Boolean =
         startupHelpChecked && !crashPromptOffered && canShowStartupDialog() && hasWindowFocus() &&
@@ -224,7 +260,12 @@ class ScenarioActivity : ComponentActivity() {
     }
 
     private fun launchScenario(item: ScenarioListUiState.Item.ScenarioItem) {
-        if (pendingProjectionScenarioId != null || !scenarioViewModel.beginLaunch(item.scenarioId, item.isSmart)) return
+        if (hasPendingProjection() || !scenarioViewModel.beginLaunch(item.scenarioId, item.isSmart)) return
+        scenarioViewModel.launchRequest.value?.let { startLaunchPermissions(it) }
+    }
+
+    private fun launchAdvancedProject(projectId: String) {
+        if (hasPendingProjection() || !scenarioViewModel.beginAdvancedLaunch(projectId)) return
         scenarioViewModel.launchRequest.value?.let { startLaunchPermissions(it) }
     }
 
@@ -246,10 +287,17 @@ class ScenarioActivity : ComponentActivity() {
                     scenarioViewModel.onTroubleshootingDismissed(request)
                 }
             ScenarioLaunchRequest.Step.Ready -> {
-                if (request.isSmart) {
-                    if (scenarioViewModel.consumeLaunch(request)) requestSmartProjection(request.scenarioId)
-                } else {
-                    scenarioViewModel.launchSimpleScenario(this, request)?.let(::handleScenarioStartResult)
+                val advancedProjectId = request.advancedProjectId
+                when {
+                    advancedProjectId != null -> {
+                        if (scenarioViewModel.consumeLaunch(request)) requestAdvancedProjection(advancedProjectId)
+                    }
+                    request.isSmart -> {
+                        if (scenarioViewModel.consumeLaunch(request)) requestSmartProjection(request.scenarioId)
+                    }
+                    else -> {
+                        scenarioViewModel.launchSimpleScenario(this, request)?.let(::handleScenarioStartResult)
+                    }
                 }
             }
         }
@@ -257,12 +305,28 @@ class ScenarioActivity : ComponentActivity() {
 
     private fun requestSmartProjection(scenarioId: Long, launchRequest: Boolean = true) {
         pendingProjectionScenarioId = scenarioId
+        pendingProjectionAdvancedProjectId = null
+        requestProjection(launchRequest) { resultCode, data ->
+            scenarioViewModel.storeProjectionGrant(scenarioId, resultCode, data)
+        }
+    }
+
+    private fun requestAdvancedProjection(projectId: String, launchRequest: Boolean = true) {
+        pendingProjectionAdvancedProjectId = projectId
+        pendingProjectionScenarioId = null
+        requestProjection(launchRequest) { resultCode, data ->
+            scenarioViewModel.storeAdvancedProjectionGrant(projectId, resultCode, data)
+        }
+    }
+
+    private fun requestProjection(
+        launchRequest: Boolean,
+        onSuccess: (resultCode: Int, data: Intent) -> Unit,
+    ) {
         mediaProjectionRequest.showMediaProjectionWarning(
             context = this,
             forceEntireScreen = scenarioViewModel.isEntireScreenCaptureForced(),
-            onSuccess = { resultCode, data ->
-                scenarioViewModel.storeProjectionGrant(scenarioId, resultCode, data)
-            },
+            onSuccess = onSuccess,
             onFailure = {
                 clearProjectionRequest()
                 showScreenSharingNotStartedToast()
@@ -277,6 +341,7 @@ class ScenarioActivity : ComponentActivity() {
 
     private fun clearProjectionRequest() {
         pendingProjectionScenarioId = null
+        pendingProjectionAdvancedProjectId = null
     }
 
     /**
@@ -296,11 +361,14 @@ class ScenarioActivity : ComponentActivity() {
         ))
     }
 
-    private fun handleScenarioStartResult(result: ScenarioStartResult) {
+    private fun handleScenarioStartResult(
+        result: ScenarioStartResult,
+        finishOnAccepted: Boolean = true,
+    ) {
         val message = when (result) {
             ScenarioStartResult.Accepted -> {
                 localePluginNotifications.cancelLaunchFallback()
-                finish()
+                if (finishOnAccepted) finish()
                 return
             }
             ScenarioStartResult.ForegroundPermissionDenied -> R.string.toast_denied_foreground_permission
@@ -315,4 +383,5 @@ class ScenarioActivity : ComponentActivity() {
 }
 
 private const val STATE_PROJECTION_SCENARIO_ID = "pendingProjectionScenarioId"
+private const val STATE_PROJECTION_ADVANCED_PROJECT_ID = "pendingProjectionAdvancedProjectId"
 private const val DONT_KILL_MY_APP_URL = "https://dontkillmyapp.com/?app=Macrion"

@@ -28,6 +28,7 @@ rootProject.name = "Macrion"
 
 includeBuild("build-logic")
 
+include(":core:advanced:runtime")
 include(":core:common:actions")
 include(":core:common:base")
 include(":core:common:bitmaps")

@@ -34,6 +34,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -48,12 +50,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.domain.model.condition.ScreenCondition
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsTab
+import io.github.vibhor1102.macrion.scenarios.advanced.AdvancedProjectsUiState
 import io.github.vibhor1102.macrion.scenarios.list.model.ScenarioListUiState
+
+internal enum class ScenarioHomeTab {
+    SCENARIOS,
+    ADVANCED,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComposeScenarioList(
     uiState: ScenarioListUiState?,
+    selectedTab: ScenarioHomeTab = ScenarioHomeTab.SCENARIOS,
+    onTabSelected: (ScenarioHomeTab) -> Unit = {},
     searchQuery: String,
     bitmapProvider: suspend (ScreenCondition.Image) -> Bitmap?,
     onSearchQueryChanged: (String) -> Unit,
@@ -73,9 +84,30 @@ internal fun ComposeScenarioList(
     onSmartChipClicked: (Boolean) -> Unit,
     onDumbChipClicked: (Boolean) -> Unit,
     onSortOrderClicked: (Boolean) -> Unit,
+    advancedImportEnabled: Boolean = true,
+    onAdvancedImportClick: () -> Unit = {},
+    advancedContent: @Composable (Modifier) -> Unit = { modifier ->
+        AdvancedProjectsTab(
+            uiState = AdvancedProjectsUiState(),
+            onImportZipClick = onAdvancedImportClick,
+            onSelectProject = {},
+            onRunSelectedClick = {},
+            onStopClick = {},
+            onRequestDelete = {},
+            onConfirmDelete = {},
+            onDismissDelete = {},
+            onConfirmTrust = {},
+            onDismissTrust = {},
+            onInspectLog = {},
+            onDismissLog = {},
+            onDismissBanner = {},
+            modifier = modifier,
+        )
+    },
 ) {
     val content = uiState?.listContent.orEmpty()
     val isSelection = uiState?.type == ScenarioListUiState.Type.SELECTION
+    val isAdvancedTab = selectedTab == ScenarioHomeTab.ADVANCED && (uiState == null || isSelection)
     val configuration = LocalConfiguration.current
     val useGrid = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
         configuration.screenWidthDp / configuration.fontScale >= 600
@@ -83,18 +115,22 @@ internal fun ComposeScenarioList(
         topBar = {
             TopAppBar(
                 title = {
-                    if (uiState?.type == ScenarioListUiState.Type.SEARCH) {
-                        TextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChanged,
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text(stringResource(R.string.menu_item_title_search)) },
-                            singleLine = true,
-                        )
-                    } else Text(stringResource(R.string.activity_scenario_title))
+                    when {
+                        isAdvancedTab -> Text(stringResource(R.string.advanced_mode_screen_title))
+                        uiState?.type == ScenarioListUiState.Type.SEARCH -> {
+                            TextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChanged,
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text(stringResource(R.string.menu_item_title_search)) },
+                                singleLine = true,
+                            )
+                        }
+                        else -> Text(stringResource(R.string.activity_scenario_title))
+                    }
                 },
                 navigationIcon = {
-                    if (uiState?.type == ScenarioListUiState.Type.SEARCH) {
+                    if (!isAdvancedTab && uiState?.type == ScenarioListUiState.Type.SEARCH) {
                         IconButton(onClick = onCancel) {
                             Icon(
                                 painterResource(R.drawable.ic_cancel),
@@ -104,6 +140,11 @@ internal fun ComposeScenarioList(
                     }
                 },
                 actions = {
+                    if (isAdvancedTab) {
+                        ScenarioToolbarButton(R.drawable.ic_load, R.string.advanced_mode_import_zip, advancedImportEnabled, onAdvancedImportClick)
+                        ScenarioToolbarButton(R.drawable.ic_settings, R.string.menu_item_title_settings, true, onSettings)
+                        return@TopAppBar
+                    }
                     val menu = uiState?.menuUiState ?: return@TopAppBar
                     if (menu.cancelItemState.visible) ScenarioToolbarButton(R.drawable.ic_cancel, R.string.menu_item_title_cancel, menu.cancelItemState.enabled, onCancel)
                     if (menu.selectAllItemState.visible) ScenarioToolbarButton(R.drawable.ic_select_all, R.string.menu_item_title_select_all, menu.selectAllItemState.enabled, onSelectAll)
@@ -114,8 +155,16 @@ internal fun ComposeScenarioList(
                 },
             )
         },
+        bottomBar = {
+            if (uiState == null || isSelection) {
+                ScenarioHomeNavigationBar(
+                    selectedTab = selectedTab,
+                    onTabSelected = onTabSelected,
+                )
+            }
+        },
         floatingActionButton = {
-            if (isSelection && content.isNotEmpty()) {
+            if (!isAdvancedTab && isSelection && content.isNotEmpty()) {
                 FloatingActionButton(
                     onClick = onCreate,
                 ) { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.content_desc_add_scenario)) }
@@ -123,6 +172,7 @@ internal fun ComposeScenarioList(
         },
     ) { padding ->
         when {
+            isAdvancedTab -> advancedContent(Modifier.fillMaxSize().padding(padding))
             uiState == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
             uiState.listUnavailable -> Box(
                 Modifier.fillMaxSize().padding(padding).padding(24.dp),
@@ -149,6 +199,39 @@ internal fun ComposeScenarioList(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ScenarioHomeNavigationBar(
+    selectedTab: ScenarioHomeTab,
+    onTabSelected: (ScenarioHomeTab) -> Unit,
+) {
+    NavigationBar {
+        NavigationBarItem(
+            selected = selectedTab == ScenarioHomeTab.SCENARIOS,
+            onClick = { onTabSelected(ScenarioHomeTab.SCENARIOS) },
+            icon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_smart),
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+            },
+            label = { Text(stringResource(R.string.activity_scenario_title)) },
+        )
+        NavigationBarItem(
+            selected = selectedTab == ScenarioHomeTab.ADVANCED,
+            onClick = { onTabSelected(ScenarioHomeTab.ADVANCED) },
+            icon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_advanced_code),
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+            },
+            label = { Text(stringResource(R.string.advanced_mode_tab_title)) },
+        )
     }
 }
 

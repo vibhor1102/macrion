@@ -15,6 +15,13 @@
  */
 package io.github.vibhor1102.macrion.localservice
 
+import io.github.vibhor1102.macrion.core.advanced.engine.AdvancedEngine
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectLoadResult
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedTemplateProvider
+import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository
 import io.github.vibhor1102.macrion.core.base.crash.CrashDiagnostics
 import io.github.vibhor1102.macrion.core.base.identifier.Identifier
 
@@ -46,8 +53,10 @@ import io.github.vibhor1102.macrion.core.domain.IRepository
 import io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.switcher.ScenarioSwitchDialog
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -56,8 +65,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -81,6 +92,9 @@ class LocalService(
     private val onScenarioStateChanged: () -> Unit,
     private val onStop: () -> Unit,
     private val onAccessibilityLoss: () -> Unit,
+    private val advancedEngine: AdvancedEngine? = null,
+    private val advancedProjectRepository: AdvancedProjectRepository? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : LocalAccessibilityService {
 
     /** Scope for this LocalService. */
@@ -151,17 +165,23 @@ class LocalService(
         (state.loadedScenario as? LoadedScenario.Simple)?.scenarioId
 
     override fun isScenarioRunning(): Boolean =
-        dumbEngine.isRunning.value || smartProcessingRepository.isDetectionActive()
+        dumbEngine.isRunning.value ||
+            smartProcessingRepository.isDetectionActive() ||
+            advancedEngine?.isActive() == true
+
+    override fun isAdvancedScenarioRunning(): Boolean =
+        state.isAdvancedLoaded || advancedEngine?.isActive() == true
 
     init {
         combine(
             dumbEngine.isRunning,
             smartProcessingRepository.detectionState,
             overlayManager.isStackHidden,
-        ) { dumbIsRunning, smartState, isStackHidden ->
+            advancedEngine?.state ?: flowOf(AdvancedExecutionState.Idle),
+        ) { dumbIsRunning, smartState, isStackHidden, advancedState ->
             notificationController.updateNotification(
                 context,
-                isRunning = dumbIsRunning || smartState == DetectionState.DETECTING,
+                isRunning = dumbIsRunning || smartState == DetectionState.DETECTING || advancedState.isActive,
                 isMenuVisible = !isStackHidden,
             )
             onScenarioStateChanged()
@@ -173,7 +193,11 @@ class LocalService(
     }
 
     override fun launchDumbScenario(scenarioId: Long): Boolean =
-        startScenarioSession(scenarioId, isSmart = false, notification = { null }) { sessionId ->
+        startScenarioSession(
+            scenarioId = scenarioId,
+            loadedScenario = LoadedScenario.Simple(scenarioId),
+            notification = { null },
+        ) { sessionId ->
             delay(500)
             if (!simpleScenarioExists(scenarioId)) {
                 stopFailedStartup(sessionId)
@@ -223,7 +247,7 @@ class LocalService(
         autoStart: Boolean,
     ): Boolean = startScenarioSession(
         scenarioId = scenario.id.databaseId,
-        isSmart = true,
+        loadedScenario = LoadedScenario.Smart(scenario.id.databaseId),
         notification = {
             notificationController.createNotification(
                 context = context,
@@ -258,22 +282,106 @@ class LocalService(
         if (autoStart) smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.AFTER_CAPTURE_GRANT)
     }
 
+    /**
+     * Launch an explicit saved [AdvancedProject] by [projectId] under the shared service arbitration
+     * and foreground MediaProjection lifecycle. Only user-initiated runs execute project scripts.
+     */
+    override suspend fun launchAdvancedProject(
+        resultCode: Int,
+        data: Intent,
+        projectId: String,
+    ): Boolean = launchAdvancedProject(
+        resultCode = resultCode,
+        data = data,
+        projectId = projectId,
+        maxDurationMs = null,
+    )
+
+    internal suspend fun launchAdvancedProject(
+        resultCode: Int,
+        data: Intent,
+        projectId: String,
+        maxDurationMs: Long? = null,
+    ): Boolean {
+        val engine = advancedEngine ?: return false
+        val repository = advancedProjectRepository ?: return false
+        if (!serviceScope.isActive || isStopping || !engine.isQuiescent() || !isCleanForFreshLaunch()) return false
+
+        val loaded = withContext(ioDispatcher) { repository.loadForRun(projectId) }
+        if (!serviceScope.isActive) return false
+        val success = when (loaded) {
+            is AdvancedProjectLoadResult.Success -> loaded
+            is AdvancedProjectLoadResult.NotFound -> {
+                Log.w(TAG, "Advanced project '${loaded.projectId}' not found")
+                return false
+            }
+            is AdvancedProjectLoadResult.Invalid -> {
+                Log.w(TAG, "Advanced project '${loaded.projectId}' is invalid: ${loaded.message}")
+                return false
+            }
+        }
+        return launchAdvancedScript(
+            resultCode = resultCode,
+            data = data,
+            script = success.script,
+            templateProvider = success.templateProvider,
+            maxDurationMs = maxDurationMs,
+        )
+    }
+
+    /**
+     * Launch an Advanced Python automation run under the shared service arbitration and foreground
+     * MediaProjection lifecycle. Mutually exclusive with Smart and Simple scenarios.
+     */
+    internal fun launchAdvancedScript(
+        resultCode: Int,
+        data: Intent,
+        script: AdvancedScript,
+        templateProvider: AdvancedTemplateProvider,
+        maxDurationMs: Long? = null,
+    ): Boolean {
+        val engine = advancedEngine ?: return false
+        if (!serviceScope.isActive || !engine.isQuiescent()) return false
+        return startScenarioSession(
+            scenarioId = 0L,
+            loadedScenario = LoadedScenario.Advanced(script.id),
+            notification = {
+                notificationController.createNotification(
+                    context = context,
+                    scenarioName = script.name,
+                    isRunning = true,
+                    isMenuVisible = false,
+                )
+            },
+        ) { sessionId ->
+            val started = engine.start(
+                resultCode = resultCode,
+                data = data,
+                script = script,
+                templateProvider = templateProvider,
+                maxDurationMs = maxDurationMs,
+                onSessionEnded = { stopScenario(sessionId) },
+            )
+            if (!started) stopFailedStartup(sessionId)
+        }
+    }
+
     private fun startScenarioSession(
         scenarioId: Long,
-        isSmart: Boolean,
+        loadedScenario: LoadedScenario,
         notification: () -> Notification?,
         start: suspend (sessionId: Long) -> Unit,
     ): Boolean {
-        if (isStopping || !isCleanForFreshLaunch()) return false
+        if (!serviceScope.isActive || isStopping || !isCleanForFreshLaunch()) return false
 
         val sessionId = ++nextServiceSessionId
         // Publish the selection before either engine starts, including during delayed Simple setup.
         state = LocalServiceState(
             sessionId = sessionId,
-            loadedScenario = if (isSmart) LoadedScenario.Smart(scenarioId) else LoadedScenario.Simple(scenarioId),
+            loadedScenario = loadedScenario,
         )
         try {
-            onStart(scenarioId, isSmart, notification())
+            onStart(scenarioId, loadedScenario is LoadedScenario.Smart, notification())
         } catch (cancelled: CancellationException) {
             stopFailedStartup(sessionId)
             throw cancelled
@@ -303,6 +411,7 @@ class LocalService(
             isScreenRecordActive = !smartProcessingRepository.isFullyStopped(),
             hasSmartScenario = smartProcessingRepository.scenarioId.value != null,
             hasDumbScenario = dumbEngine.isInitialized(),
+            hasAdvancedSession = advancedEngine?.isActive() == true,
         )
 
     override fun stopScenario() = stopScenario(state.sessionId)
@@ -418,6 +527,7 @@ class LocalService(
             startJob?.cancelAndJoin()
             startJob = null
 
+            advancedEngine?.stopAndAwait(AdvancedStopReason.HOST_TEARDOWN)
             releaseScenarioEnginesAndOverlay()
             if (closedScenario is LoadedScenario.Smart) notifySmartScenarioClosed(closedScenario.scenarioId)
             cleanupStep("release service resources", onStop)
@@ -427,8 +537,9 @@ class LocalService(
                 combine(
                     smartProcessingRepository.detectionState,
                     overlayManager.backStackTopFlow,
-                ) { detectionState, topOverlay ->
-                    detectionState == DetectionState.INACTIVE && topOverlay == null
+                    advancedEngine?.state ?: flowOf(AdvancedExecutionState.Idle),
+                ) { detectionState, topOverlay, advancedState ->
+                    detectionState == DetectionState.INACTIVE && topOverlay == null && !advancedState.isActive
                 }.first { it }
             } == true && isCleanForFreshLaunch()
         } finally {
@@ -448,7 +559,8 @@ class LocalService(
     override fun shutdownForAccessibilityLoss() {
         val hadSession = state.isStarted || !overlayManager.isEmpty() ||
             smartProcessingRepository.scenarioId.value != null ||
-            smartProcessingRepository.isScreenRecordActive() || dumbEngine.isInitialized()
+            smartProcessingRepository.isScreenRecordActive() || dumbEngine.isInitialized() ||
+            advancedEngine?.isActive() == true
 
         state = LocalServiceState(sessionId = ++nextServiceSessionId)
         startJob?.cancel()
@@ -456,6 +568,7 @@ class LocalService(
         smartPlayback.cancelPendingRequests()
 
         try {
+            cleanupStep("stop Advanced processing") { advancedEngine?.stopNowForAccessibilityLoss() }
             releaseScenarioEnginesAndOverlay()
             cleanupStep("release foreground notification") { notificationController.destroyNotification() }
             if (hadSession) cleanupStep("release service resources", onAccessibilityLoss)
@@ -466,6 +579,7 @@ class LocalService(
     }
 
     private fun releaseScenarioEnginesAndOverlay() {
+        cleanupStep("stop Advanced processing") { advancedEngine?.stop(AdvancedStopReason.HOST_TEARDOWN) }
         cleanupStep("release Simple processing", dumbEngine::release)
         cleanupStep("close scenario overlays") { overlayManager.closeAll(context) }
         cleanupStep("stop screen capture", smartProcessingRepository::stopScreenRecord)
@@ -490,10 +604,11 @@ class LocalService(
         val sessionId = state.sessionId
         serviceScope.launch {
             if (state.sessionId != sessionId || !state.isStarted) return@launch
-            if (state.isSmartLoaded && !smartProcessingRepository.isDetectionActive()) {
-                smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.NOTIFICATION)
-            } else if (!state.isSmartLoaded && !dumbEngine.isRunning.value) {
-                dumbEngine.startDumbScenario()
+            when {
+                state.isSmartLoaded && !smartProcessingRepository.isDetectionActive() ->
+                    smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.NOTIFICATION)
+                state.isSimpleLoaded && !dumbEngine.isRunning.value ->
+                    dumbEngine.startDumbScenario()
             }
         }
     }
@@ -515,10 +630,9 @@ class LocalService(
                 )
             ) return@launch
 
-            if (state.isSmartLoaded) {
-                smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.VISIBLE_ROOT)
-            } else {
-                dumbEngine.startDumbScenario()
+            when {
+                state.isSmartLoaded -> smartPlayback.requestStart(SmartPlaybackCoordinator.StartMode.VISIBLE_ROOT)
+                state.isSimpleLoaded -> dumbEngine.startDumbScenario()
             }
         }
     }
@@ -529,6 +643,7 @@ class LocalService(
             if (state.sessionId != sessionId) return@launch
             smartPlayback.cancelPendingStart()
             when {
+                state.isAdvancedLoaded -> stopScenario(sessionId)
                 dumbEngine.isRunning.value -> dumbEngine.stopDumbScenario()
                 smartProcessingRepository.isDetectionActive() -> smartProcessingRepository.stopDetection()
             }
@@ -638,8 +753,9 @@ internal fun canLaunchFreshScenario(
     isScreenRecordActive: Boolean,
     hasSmartScenario: Boolean,
     hasDumbScenario: Boolean,
+    hasAdvancedSession: Boolean = false,
 ): Boolean = !isServiceStarted && isOverlayStackEmpty && !isScreenRecordActive &&
-    !hasSmartScenario && !hasDumbScenario
+    !hasSmartScenario && !hasDumbScenario && !hasAdvancedSession
 
 private data class LocalServiceState(
     val sessionId: Long,
@@ -647,9 +763,12 @@ private data class LocalServiceState(
 ) {
     val isStarted: Boolean get() = loadedScenario != null
     val isSmartLoaded: Boolean get() = loadedScenario is LoadedScenario.Smart
+    val isSimpleLoaded: Boolean get() = loadedScenario is LoadedScenario.Simple
+    val isAdvancedLoaded: Boolean get() = loadedScenario is LoadedScenario.Advanced
 }
 
 private sealed interface LoadedScenario {
     data class Smart(val scenarioId: Long) : LoadedScenario
     data class Simple(val scenarioId: Long) : LoadedScenario
+    data class Advanced(val scriptId: String) : LoadedScenario
 }

@@ -5,12 +5,14 @@ import android.Manifest
 import android.app.AppOpsManager
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import io.github.vibhor1102.macrion.core.common.quality.domain.QualityRepository
 import io.github.vibhor1102.macrion.core.dumb.domain.IDumbRepository
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityService
 import io.github.vibhor1102.macrion.core.session.domain.LocalAccessibilityServiceConnection
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -111,6 +113,33 @@ class ScenarioStartResultTest {
             assertEquals(ScenarioStartResult.Accepted, model.launchSimpleScenario(context, ready))
             assertNull(model.launchSimpleScenario(context, ready))
             verify(exactly = 1) { service.launchDumbScenario(42L) }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun advancedProjectLaunchRoutesThroughServiceAndStopNonAdvancedPreservesActiveAdvancedRun() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val service = mockk<LocalAccessibilityService>(relaxed = true) {
+                every { isAdvancedScenarioRunning() } returns true
+                coEvery { launchAdvancedProject(42, any(), "proj_a") } returns true
+            }
+            every { serviceConnection.getLocalService() } returns service
+            every { context.checkPermission(Manifest.permission.FOREGROUND_SERVICE, any(), any()) } returns
+                PackageManager.PERMISSION_GRANTED
+
+            model.stopNonAdvancedScenario()
+            verify(exactly = 0) { service.stopScenario() }
+
+            every { service.isAdvancedScenarioRunning() } returns false
+            model.stopNonAdvancedScenario()
+            verify(exactly = 1) { service.stopScenario() }
+
+            val result = model.launchAdvancedProject(context, 42, Intent(), "proj_a")
+            assertEquals(ScenarioStartResult.Accepted, result)
+            coVerify(exactly = 1) { service.launchAdvancedProject(42, any(), "proj_a") }
         } finally {
             Dispatchers.resetMain()
         }

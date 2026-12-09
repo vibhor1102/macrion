@@ -49,7 +49,10 @@ internal data class ScenarioLaunchRequest(
     val scenarioId: Long,
     val isSmart: Boolean,
     val step: Step,
+    val advancedProjectId: String? = null,
 ) {
+    val isAdvanced: Boolean get() = advancedProjectId != null
+
     enum class Step { Permissions, CheckingTroubleshooting, Troubleshooting, Ready }
 }
 
@@ -72,6 +75,17 @@ class ScenarioViewModel @Inject constructor(
 
     internal fun beginLaunch(scenarioId: Long, isSmart: Boolean): Boolean =
         pendingLaunch.compareAndSet(null, ScenarioLaunchRequest(scenarioId, isSmart, ScenarioLaunchRequest.Step.Permissions))
+
+    internal fun beginAdvancedLaunch(projectId: String): Boolean =
+        pendingLaunch.compareAndSet(
+            null,
+            ScenarioLaunchRequest(
+                scenarioId = 0L,
+                isSmart = false,
+                step = ScenarioLaunchRequest.Step.Permissions,
+                advancedProjectId = projectId,
+            ),
+        )
 
     internal fun onPermissionsDenied(request: ScenarioLaunchRequest) {
         if (pendingLaunch.value === request) pendingLaunch.value = null
@@ -111,12 +125,22 @@ class ScenarioViewModel @Inject constructor(
     private val pendingProjection = PendingProjectionGrant<Long>()
     internal val projectionGrant = pendingProjection.grant
 
+    private val pendingAdvancedProjection = PendingProjectionGrant<String>()
+    internal val advancedProjectionGrant = pendingAdvancedProjection.grant
+
     internal fun storeProjectionGrant(scenarioId: Long, resultCode: Int, data: Intent) {
         pendingProjection.record(scenarioId, resultCode, data)
     }
 
+    internal fun storeAdvancedProjectionGrant(projectId: String, resultCode: Int, data: Intent) {
+        pendingAdvancedProjection.record(projectId, resultCode, data)
+    }
+
     internal suspend fun resolveProjectionGrant(grant: PendingProjectionGrant.Grant<Long>) =
         pendingProjection.resolveAndConsume(grant, scenarioRepository::getScenario)
+
+    internal fun consumeAdvancedProjectionGrant(grant: PendingProjectionGrant.Grant<String>): Boolean =
+        pendingAdvancedProjection.consume(grant)
 
     fun isEntireScreenCaptureForced(): Boolean =
         settingsRepository.isEntireScreenCaptureForced()
@@ -168,7 +192,9 @@ class ScenarioViewModel @Inject constructor(
         context: Context,
         request: ScenarioLaunchRequest,
     ): ScenarioStartResult? {
-        if (request.isSmart || request.step != ScenarioLaunchRequest.Step.Ready || pendingLaunch.value !== request) return null
+        if (request.isSmart || request.isAdvanced || request.step != ScenarioLaunchRequest.Step.Ready || pendingLaunch.value !== request) {
+            return null
+        }
 
         val exists = try {
             simpleRepository.getScenarioName(request.scenarioId) != null
@@ -185,13 +211,34 @@ class ScenarioViewModel @Inject constructor(
         return startScenario(context) { serviceConnection.getLocalService()?.launchDumbScenario(request.scenarioId) == true }
     }
 
-    private inline fun startScenario(context: Context, requestStart: () -> Boolean): ScenarioStartResult {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val permission = PermissionChecker.checkSelfPermission(context, Manifest.permission.FOREGROUND_SERVICE)
-            if (permission != PermissionChecker.PERMISSION_GRANTED) return ScenarioStartResult.ForegroundPermissionDenied
-        }
+    internal suspend fun launchAdvancedProject(
+        context: Context,
+        resultCode: Int,
+        data: Intent,
+        projectId: String,
+    ): ScenarioStartResult {
+        if (!hasForegroundServicePermission(context)) return ScenarioStartResult.ForegroundPermissionDenied
+        val launched = serviceConnection.getLocalService()?.launchAdvancedProject(resultCode, data, projectId) == true
+        return if (launched) ScenarioStartResult.Accepted else ScenarioStartResult.Failed
+    }
 
+    private inline fun startScenario(context: Context, requestStart: () -> Boolean): ScenarioStartResult {
+        if (!hasForegroundServicePermission(context)) return ScenarioStartResult.ForegroundPermissionDenied
         return if (requestStart()) ScenarioStartResult.Accepted else ScenarioStartResult.Failed
+    }
+
+    private fun hasForegroundServicePermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return true
+        return PermissionChecker.checkSelfPermission(context, Manifest.permission.FOREGROUND_SERVICE) ==
+            PermissionChecker.PERMISSION_GRANTED
+    }
+
+    /** Stop only Smart or Simple overlay scenarios when returning to Home so background Advanced runs stay stoppable. */
+    fun stopNonAdvancedScenario() {
+        val service = serviceConnection.getLocalService() ?: return
+        if (!service.isAdvancedScenarioRunning()) {
+            service.stopScenario()
+        }
     }
 
     /** Stop the overlay UI and release all associated resources. */

@@ -105,6 +105,10 @@ android {
     // AGP builds the Compose Preview resource APK from the unit-test resources.
     testOptions.unitTests.isIncludeAndroidResources = true
 
+    if (providers.gradleProperty("macrionTestBuildType").orNull == "qaMinified") {
+        testBuildType = "qaMinified"
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -115,10 +119,22 @@ android {
         release {
             buildConfigField("boolean", "LOCAL_DIAGNOSTICS", "false")
         }
+        // Test-only minified release-equivalent variant; never shipped or exported.
+        create("qaMinified") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".qaminified"
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("debug")
+            buildConfigField("boolean", "LOCAL_DIAGNOSTICS", "false")
+            proguardFile("src/qaMinified/proguard-qa-rules.pro")
+            testProguardFiles("src/androidTestQaMinified/proguard-test-rules.pro")
+        }
     }
 
     defaultConfig {
         applicationId = getExtraActualApplicationId()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         versionCode = 23
         versionName = "0.7.6"
@@ -197,6 +213,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.common.java8)
 
+    implementation(project(":core:advanced:runtime"))
     implementation(project(":core:scenario-session"))
     implementation(project(":core:common:actions"))
     implementation(project(":core:common:base"))
@@ -221,4 +238,11 @@ dependencies {
     implementation(project(":feature:smart-debugging"))
     implementation(project(":feature:dumb-config"))
     implementation(project(":feature:tutorial"))
+
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

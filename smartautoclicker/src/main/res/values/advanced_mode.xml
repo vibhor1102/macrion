@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="advanced_mode_tab_title" translatable="false">Advanced</string>
+    <string name="advanced_mode_screen_title" translatable="false">Advanced scripts</string>
+    <string name="advanced_mode_import_zip" translatable="false">Import ZIP</string>
+    <string name="advanced_mode_importing" translatable="false">Importing…</string>
+    <string name="advanced_mode_empty_title" translatable="false">No script projects imported</string>
+    <string name="advanced_mode_empty_message" translatable="false">Import a trusted Python project ZIP archive to add it here. Importing stores files safely without executing any code.</string>
+    <string name="advanced_mode_run" translatable="false">Run</string>
+    <string name="advanced_mode_stop" translatable="false">Stop</string>
+    <string name="advanced_mode_stopping" translatable="false">Stopping…</string>
+    <string name="advanced_mode_starting" translatable="false">Starting…</string>
+    <string name="advanced_mode_running" translatable="false">Running</string>
+    <string name="advanced_mode_view_log" translatable="false">View log</string>
+    <string name="advanced_mode_delete" translatable="false">Delete project</string>
+    <string name="advanced_mode_not_run_yet" translatable="false">Not run yet</string>
+    <string name="advanced_mode_status_completed" translatable="false">Completed</string>
+    <string name="advanced_mode_status_stopped" translatable="false">Stopped</string>
+    <string name="advanced_mode_status_failed" translatable="false">Failed</string>
+    <string name="advanced_mode_status_unknown" translatable="false">Unknown status</string>
+    <string name="advanced_mode_entry_point_format" translatable="false">Entry: %1$s</string>
+    <string name="advanced_mode_imported_format" translatable="false">Imported %1$s (%2$d files)</string>
+    <string name="advanced_mode_trust_badge" translatable="false">Trusted local scripts</string>
+    <string name="advanced_mode_trust_title" translatable="false">Run trusted local scripts only</string>
+    <string name="advanced_mode_trust_message" translatable="false">Python scripts are not sandboxed from Macrion and can access Macrion\'s app-private data and automation actions. Only run scripts you authored or trust.</string>
+    <string name="advanced_mode_trust_confirm" translatable="false">Trust and run</string>
+    <string name="advanced_mode_delete_title" translatable="false">Delete script project?</string>
+    <string name="advanced_mode_delete_message" translatable="false">Remove %1$s and its saved data and logs from this device?</string>
+    <string name="advanced_mode_log_title" translatable="false">Last run details</string>
+    <string name="advanced_mode_no_log_details" translatable="false">No log lines recorded for the last run.</string>
+    <string name="advanced_mode_close" translatable="false">Close</string>
+    <string name="advanced_mode_cancel" translatable="false">Cancel</string>
+    <string name="advanced_mode_confirm_delete" translatable="false">Delete</string>
+    <string name="advanced_mode_dismiss" translatable="false">Dismiss</string>
+</resources>
