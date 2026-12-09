@@ -24,6 +24,7 @@ import android.os.Build
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedExecutionState
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectLoadResult
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedRunError
+import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository
 import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRunLogWriter
@@ -221,6 +222,98 @@ class AdvancedDiagnosticsAcceptanceTest {
             assertTrue(stopLogText.contains("stop_reason: user_stop"))
             assertFalse(stopLogText.contains("--- traceback ---"))
             assertEquals(listOf("flows/main.py", "flows/main.py", "flows/main.py"), recordedScriptNames)
+        }
+
+    @Test
+    fun `log persistence failure does not obscure original error or strand subsequent relaunch`() =
+        runBlocking {
+            val badLogDir = tempFolder.newFolder("blocked_logs")
+            // Replace target log file with a directory so AdvancedProjectRunLogWriter hits IOException.
+            assertTrue(File(badLogDir, AdvancedProjectRunLogWriter.LOG_FILE_NAME).mkdirs())
+            val healthyLogDir = tempFolder.newFolder("healthy_logs")
+
+            val outcomes = ArrayDeque(
+                listOf(
+                    PythonRunOutcome(
+                        status = "error",
+                        errorType = "ValueError",
+                        errorMessage = "original script error",
+                        errorFile = "main.py",
+                        errorLine = 4,
+                    ),
+                    PythonRunOutcome(status = "completed", logs = listOf("second run ok")),
+                ),
+            )
+            val runtime = object : PythonRuntime {
+                override fun runScript(
+                    runId: String,
+                    scriptName: String,
+                    source: String,
+                    bridge: AdvancedCapabilityBridge,
+                    settingsJson: String?,
+                    dataDirPath: String?,
+                    logDirPath: String?,
+                    projectDirPath: String?,
+                    onLog: (String) -> Unit,
+                ): PythonRunOutcome = outcomes.removeFirst()
+
+                override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+                override fun isInitialized(): Boolean = true
+            }
+
+            val engine = createEngine(runtime)
+            val detector = mockk<ImageDetector>(relaxed = true)
+
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(
+                        id = "io-fail",
+                        name = "io_fail",
+                        entryPoint = "main.py",
+                        source = "pass",
+                        logDir = badLogDir,
+                    ),
+                    templateProvider = { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            val failed = withTimeout(3_000L) {
+                engine.state.first { it is AdvancedExecutionState.Failed }
+            } as AdvancedExecutionState.Failed
+            withTimeout(3_000L) { while (!engine.isQuiescent()) delay(10L) }
+            val err = failed.error as AdvancedRunError.PythonRuntimeError
+            assertEquals("ValueError", err.errorType)
+            assertEquals("original script error", err.message)
+            assertEquals("main.py", err.file)
+            assertEquals(4, err.line)
+            assertTrue(engine.isQuiescent())
+
+            // Relaunch succeeds cleanly and does not mix prior failure state into healthy logs.
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(
+                        id = "io-fail",
+                        name = "io_fail",
+                        entryPoint = "main.py",
+                        source = "pass",
+                        logDir = healthyLogDir,
+                    ),
+                    templateProvider = { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            val completed = withTimeout(3_000L) {
+                engine.state.first { it is AdvancedExecutionState.Completed }
+            } as AdvancedExecutionState.Completed
+            withTimeout(3_000L) { while (!engine.isQuiescent()) delay(10L) }
+            assertEquals(listOf("second run ok"), completed.logs)
+            val statusJson = JSONObject(File(healthyLogDir, AdvancedProjectRunLogWriter.STATUS_FILE_NAME).readText())
+            assertEquals("completed", statusJson.getString("status"))
+            assertFalse(statusJson.has("errorType"))
         }
 
     private fun createEngine(pythonRuntime: PythonRuntime): AdvancedEngine {
