@@ -65,8 +65,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.FilterOutputStream
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -1299,14 +1297,14 @@ internal class AdvancedCapabilityBridgeImpl(
     }
 
     private fun prepareFramesRoot(locationRoot: File): File {
-        if (Files.isSymbolicLink(locationRoot.toPath())) {
+        if (AdvancedProjectPaths.isSymbolicLink(locationRoot)) {
             throw IOException("Diagnostic root directory must not be a symlink")
         }
         if (!locationRoot.exists() && !locationRoot.mkdirs() && !locationRoot.isDirectory) {
             throw IOException("Could not create script diagnostic directory")
         }
         val framesRoot = File(locationRoot, DIAGNOSTIC_FRAMES_DIR)
-        if (Files.isSymbolicLink(framesRoot.toPath())) {
+        if (AdvancedProjectPaths.isSymbolicLink(framesRoot)) {
             throw IOException("Diagnostic frames directory must not be a symlink")
         }
         if (!framesRoot.exists() && !framesRoot.mkdirs() && !framesRoot.isDirectory) {
@@ -1337,7 +1335,7 @@ internal class AdvancedCapabilityBridgeImpl(
     private fun ensureNoSymlinkChain(canonicalRoot: File, descendent: File) {
         var current: File? = descendent
         while (current != null && current != canonicalRoot) {
-            if (Files.isSymbolicLink(current.toPath())) {
+            if (AdvancedProjectPaths.isSymbolicLink(current)) {
                 throw InvalidArgumentException("Symlinks are not permitted inside diagnostic frames storage")
             }
             current = current.parentFile
@@ -1389,16 +1387,12 @@ internal class AdvancedCapabilityBridgeImpl(
     }
 
     private fun moveReplacing(source: File, target: File) {
-        try {
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: IOException) {
-            if (target.exists() && !target.delete()) {
-                throw IOException("Could not replace existing diagnostic frame")
-            }
-            if (!source.renameTo(target)) {
-                throw IOException("Could not move diagnostic frame into place")
-            }
-        }
+        AdvancedProjectPaths.moveReplacing(
+            source = source,
+            target = target,
+            replaceErrorMessage = "Could not replace existing diagnostic frame",
+            renameErrorMessage = "Could not move diagnostic frame into place",
+        )
     }
 
     private fun enforceSavedFrameRetention(canonicalFramesRoot: File, keep: File) {

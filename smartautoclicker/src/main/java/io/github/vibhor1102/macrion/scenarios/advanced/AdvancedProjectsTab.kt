@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import io.github.vibhor1102.macrion.R
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectRunStatus
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedProjectRunSummary
+import java.util.Locale
 
 @Composable
 internal fun AdvancedProjectsTab(
@@ -666,4 +667,4 @@ private fun formatStopReason(wireName: String?): String? = when (wireName) {
 }
 
 private fun formatDuration(durationMs: Long): String =
-    if (durationMs < 1000L) "$durationMs ms" else String.format("%.1f s", durationMs / 1000.0)
+    if (durationMs < 1000L) "$durationMs ms" else String.format(Locale.getDefault(), "%.1f s", durationMs / 1000.0)

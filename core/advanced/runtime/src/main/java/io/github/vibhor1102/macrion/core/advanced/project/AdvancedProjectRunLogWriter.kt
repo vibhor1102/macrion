@@ -22,8 +22,6 @@ import io.github.vibhor1102.macrion.core.advanced.model.AdvancedScript
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
@@ -39,7 +37,7 @@ internal object AdvancedProjectRunLogWriter {
 
     fun write(script: AdvancedScript, terminalState: AdvancedExecutionState) {
         val logDir = script.logDir ?: return
-        if (Files.isSymbolicLink(logDir.toPath())) return
+        if (AdvancedProjectPaths.isSymbolicLink(logDir)) return
         if (!logDir.exists() && !logDir.mkdirs() && !logDir.isDirectory) return
         if (!logDir.isDirectory) return
 
@@ -164,22 +162,18 @@ internal object AdvancedProjectRunLogWriter {
     }
 
     private fun writeAtomically(target: File, content: String) {
-        if (Files.isSymbolicLink(target.toPath())) {
+        if (AdvancedProjectPaths.isSymbolicLink(target)) {
             throw IOException("Refusing to write diagnostic log through symlink: ${target.name}")
         }
         val tmp = File(target.parentFile, ".tmp-${target.name}-${UUID.randomUUID()}")
         try {
             tmp.writeText(content, Charsets.UTF_8)
-            try {
-                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: IOException) {
-                if (target.exists() && !target.delete()) {
-                    throw IOException("Could not replace ${target.name}")
-                }
-                if (!tmp.renameTo(target)) {
-                    throw IOException("Could not move ${target.name} into place")
-                }
-            }
+            AdvancedProjectPaths.moveReplacing(
+                source = tmp,
+                target = target,
+                replaceErrorMessage = "Could not replace ${target.name}",
+                renameErrorMessage = "Could not move ${target.name} into place",
+            )
         } finally {
             if (tmp.exists()) {
                 tmp.delete()

@@ -16,7 +16,14 @@
  */
 package io.github.vibhor1102.macrion.core.advanced.project
 
+import android.os.Build
+import android.system.Os
+import android.system.OsConstants
+import androidx.annotation.RequiresApi
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Project-identity and project-relative path validation helpers for app-private script storage.
@@ -65,5 +72,55 @@ internal object AdvancedProjectPaths {
             require(canonicalTarget.isFile) { "Project file does not exist: '$cleanRelative'" }
         }
         return canonicalTarget
+    }
+
+    fun isSymbolicLink(file: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return Api26FileOps.isSymbolicLink(file)
+        }
+        val lstatSymlink = runCatching {
+            val mode = Os.lstat(file.path).st_mode
+            mode != 0 && OsConstants.S_ISLNK(mode)
+        }.getOrDefault(false)
+        if (lstatSymlink) return true
+        val parentCanonical = runCatching { file.parentFile?.canonicalFile }.getOrNull() ?: return false
+        return runCatching { file.canonicalFile != File(parentCanonical, file.name) }.getOrDefault(false)
+    }
+
+    fun moveReplacing(
+        source: File,
+        target: File,
+        replaceErrorMessage: String = "Could not replace ${target.name}",
+        renameErrorMessage: String = "Could not move ${target.name} into place",
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                Api26FileOps.moveReplacing(source, target)
+                return
+            } catch (_: IOException) {
+                // Fall back to delete-and-rename below on filesystems that reject atomic replace.
+            }
+        } else {
+            val renamed = runCatching {
+                Os.rename(source.path, target.path)
+                !source.exists() && target.exists()
+            }.getOrDefault(false)
+            if (renamed) return
+        }
+        if (target.exists() && !target.delete()) {
+            throw IOException(replaceErrorMessage)
+        }
+        if (!source.renameTo(target)) {
+            throw IOException(renameErrorMessage)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private object Api26FileOps {
+        fun isSymbolicLink(file: File): Boolean = Files.isSymbolicLink(file.toPath())
+
+        fun moveReplacing(source: File, target: File) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 }
