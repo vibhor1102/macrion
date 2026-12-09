@@ -1,0 +1,1 @@
+Show live text and number readouts with optional boxes in condition testing and improve reading reliability. Keep scenarios, recording, and controls stable across rotation, improve Quick Settings, screenshots, backups, and draft recovery, and complete translations.

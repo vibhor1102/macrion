@@ -269,4 +269,5 @@
     <string name="settings_lock_screen_overlays_desc">Mantener el menú flotante visible cuando el dispositivo está bloqueado.</string>
     <string name="scenario_creation_error">No se pudo crear el escenario. Inténtalo de nuevo.</string>
     <string name="scenario_copy_error">No se pudo copiar el escenario. Inténtalo de nuevo.</string>
+    <string name="content_desc_reverse_scenario_sort">Invertir el orden de clasificación de escenarios</string>
 </resources>

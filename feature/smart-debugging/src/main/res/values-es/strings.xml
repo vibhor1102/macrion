@@ -164,4 +164,10 @@
         <item quantity="many">%1$d eventos</item>
         <item quantity="other">%1$d eventos</item>
     </plurals>
+    <string name="item_event_occurrence_interrupted">Interrumpido · Acciones completadas: %1$d</string>
+    <string name="item_event_occurrence_failed_actions">Acciones fallidas: %1$d</string>
+    <string name="overlay_ocr_read_number_label">%1$s (\"%2$s\")</string>
+    <string name="overlay_ocr_raw_unparsed_label">\"%1$s\" (no es un número)</string>
+    <string name="overlay_ocr_none_detected">Sin texto</string>
+    <string name="content_desc_overlay_ocr_boxes">Alternar recuadros candidatos de OCR</string>
 </resources>

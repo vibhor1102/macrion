@@ -136,8 +136,8 @@ android {
         applicationId = getExtraActualApplicationId()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        versionCode = 22
-        versionName = "0.7.5"
+        versionCode = 23
+        versionName = "0.7.6"
     }
 
     // Generate per-ABI APKs for fDroid (reduces download size; full APK also produced)

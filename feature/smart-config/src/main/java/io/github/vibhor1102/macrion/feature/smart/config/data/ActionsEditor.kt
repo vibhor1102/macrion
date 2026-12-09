@@ -65,15 +65,36 @@ internal class ActionsEditor<Parent>(
 
     override fun startItemEdition(item: Action) {
         // The UI opens the parent after creating a pending combination.
-        if (pendingCombination != null && editedItem.value?.id == item.id) return
-        startTopLevelEdition(item)
+        val currentDraft = editedItem.value
+        val currentReference = referenceEditedItem.value
+        val preservedPending =
+            if (pendingCombination != null && currentDraft?.id == item.id && currentReference != null) {
+                currentReference to currentDraft
+            } else {
+                prepareTopLevelEdition(combination = null)
+                null
+            }
+        super.startItemEdition(preservedPending?.second ?: item)
+        if (preservedPending != null) {
+            restoreItemEdition(preservedPending.first, preservedPending.second)
+            return
+        }
+        startIntentExtrasIfNeeded()
     }
 
-    private fun startTopLevelEdition(item: Action, combination: PendingCombination? = null) {
+    private fun startTopLevelEdition(item: Action, combination: PendingCombination) {
+        prepareTopLevelEdition(combination)
+        super.startItemEdition(item)
+        startIntentExtrasIfNeeded()
+    }
+
+    private fun prepareTopLevelEdition(combination: PendingCombination?) {
         pendingCombination = combination
         subActionEdition = null
         intentExtraEditor.stopEdition()
-        super.startItemEdition(item)
+    }
+
+    private fun startIntentExtrasIfNeeded() {
         (editedItem.value as? Intent)?.let { intent ->
             intentExtraEditor.startEdition(intent.extras.orEmpty())
         }

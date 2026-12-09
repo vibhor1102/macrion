@@ -92,6 +92,24 @@ class CombinedActionEditingTest {
         assertEquals(1, editor.editedList.value!!.size)
     }
 
+    @Test fun reopeningPendingCombinationKeepsUnsavedDraftAndTransaction() = runBlocking {
+        val original = listOf(swipe(10), swipe(11))
+        val editor = editor(original)
+        val combined = editor.combineActions(original[0], original[1], newId(), ::newId)!!
+        val renamed = combined.copy(name = "Edited combination")
+        editor.updateEditedItem(renamed)
+
+        editor.startItemEdition(combined)
+
+        assertEquals(renamed, editor.editedItem.value)
+        assertTrue(editor.editedItemState.first().hasChanged)
+        assertEquals(listOf(renamed), editor.getAllEditedItems())
+
+        editor.stopItemEdition()
+        assertEquals(original, editor.editedList.value)
+        assertNull(editor.editedItem.value)
+    }
+
     @Test fun combineCanBeCancelledAndAllocatesFreshChildIds() {
         val original = listOf(swipe(10), swipe(11))
         val editor = editor(original)

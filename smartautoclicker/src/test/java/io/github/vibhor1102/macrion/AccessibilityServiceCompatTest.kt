@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
 import android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+import io.github.vibhor1102.macrion.compat.requestFilterKeyEvents
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith

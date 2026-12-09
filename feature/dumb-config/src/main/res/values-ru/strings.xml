@@ -147,4 +147,5 @@
     <string name="split_discard_confirm">Отменить</string>
     <string name="split_keep_editing">Продолжить редактирование</string>
 
+    <string name="content_desc_toggle_overlay_preview">Показать или скрыть предпросмотр действия</string>
 </resources>

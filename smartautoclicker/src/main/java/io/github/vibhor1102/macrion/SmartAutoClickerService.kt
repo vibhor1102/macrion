@@ -23,6 +23,8 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 
+import io.github.vibhor1102.macrion.compat.requestFilterKeyEvents
+import io.github.vibhor1102.macrion.compat.startForegroundMediaProjectionServiceCompat
 import io.github.vibhor1102.macrion.core.advanced.engine.AdvancedEngine
 import io.github.vibhor1102.macrion.core.advanced.model.AdvancedStopReason
 import io.github.vibhor1102.macrion.core.advanced.project.AdvancedProjectRepository

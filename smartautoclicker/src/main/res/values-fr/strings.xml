@@ -271,4 +271,5 @@
     <string name="settings_lock_screen_overlays_desc">Garder le menu flottant visible lorsque l\'appareil est verrouillé.</string>
     <string name="scenario_creation_error">Impossible de créer le scénario. Réessayez.</string>
     <string name="scenario_copy_error">Impossible de copier le scénario. Réessayez.</string>
+    <string name="content_desc_reverse_scenario_sort">Inverser l’ordre de tri des scénarios</string>
 </resources>
