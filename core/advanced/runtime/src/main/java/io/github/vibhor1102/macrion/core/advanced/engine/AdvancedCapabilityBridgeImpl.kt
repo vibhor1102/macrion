@@ -1107,8 +1107,9 @@ internal class AdvancedCapabilityBridgeImpl(
                     retainedEntry.bitmap
                 } else {
                     withContext(detectorDispatcher) {
-                        acquireLiveFrameOrThrow()
-                    }.also { liveBitmap = it }
+                        // Claim the copy before cancellation can discard the dispatcher result.
+                        acquireBitmapOrThrow(screenSource::takeScreenshot).also { liveBitmap = it }
+                    }
                 }
 
                 withContext(ioDispatcher) {
@@ -1181,12 +1182,15 @@ internal class AdvancedCapabilityBridgeImpl(
         }
     }
 
-    private suspend fun acquireLiveFrameOrThrow(): Bitmap {
+    private suspend fun acquireLiveFrameOrThrow(): Bitmap =
+        acquireBitmapOrThrow(screenSource::acquireLatestBitmap)
+
+    private suspend fun acquireBitmapOrThrow(acquire: suspend () -> Bitmap?): Bitmap {
         var attempts = 0
         while (attempts < LIVE_FRAME_RETRY_COUNT) {
             ensureSessionActiveInCoroutine()
             if (screenSource.isCaptureGeometryReady()) {
-                screenSource.acquireLatestBitmap()?.let { bitmap ->
+                acquire()?.let { bitmap ->
                     recordCaptureTimestamp()
                     return bitmap
                 }

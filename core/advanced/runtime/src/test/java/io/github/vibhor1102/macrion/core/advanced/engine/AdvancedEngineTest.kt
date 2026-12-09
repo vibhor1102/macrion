@@ -1631,6 +1631,110 @@ class AdvancedEngineTest {
     }
 
     @Test
+    fun `live saveFrameJson recycles owned copies across capture and stop`() = runBlocking {
+        val sharedRecorderBitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val displayConfigManager = createDisplayConfigManager()
+        val displayRecorder = createDisplayRecorder(screenBitmap = sharedRecorderBitmap)
+        val actionExecutor = mockk<AndroidActionExecutor>(relaxed = true)
+        val detector = createImageDetector(found = true)
+        val savedCopy = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val retainedCopy = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val cancelledCopy = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val cancellingCapture = CountDownLatch(1)
+        val releaseCapture = CountDownLatch(1)
+        val screenshotCount = AtomicInteger()
+        coEvery { displayRecorder.takeScreenshot() } answers {
+            when (screenshotCount.incrementAndGet()) {
+                1 -> savedCopy
+                2 -> retainedCopy
+                else -> {
+                    cancellingCapture.countDown()
+                    check(releaseCapture.await(5, TimeUnit.SECONDS))
+                    cancelledCopy
+                }
+            }
+        }
+        val tempRoot = java.nio.file.Files.createTempDirectory("adv_live_save_no_recycle").toFile()
+        val logDir = java.io.File(tempRoot, "log")
+
+        try {
+            val fakeRuntime = object : PythonRuntime {
+                override fun runScript(
+                    runId: String,
+                    scriptName: String,
+                    source: String,
+                    bridge: AdvancedCapabilityBridge,
+                    settingsJson: String?,
+                    dataDirPath: String?,
+                    logDirPath: String?,
+                    projectDirPath: String?,
+                    onLog: (String) -> Unit,
+                ): PythonRunOutcome {
+                    val saved = JSONObject(
+                        bridge.saveFrameJson(JSONObject().put("path", "timeout_diag.png").toString()),
+                    )
+                    assertTrue(saved.getBoolean("ok"))
+                    assertTrue(savedCopy.isRecycled)
+                    assertFalse(sharedRecorderBitmap.isRecycled)
+
+                    val cap = JSONObject(bridge.captureFrameJson())
+                    assertTrue(cap.getBoolean("ok"))
+                    val frameId = cap.getJSONObject("data").getString("frameId")
+                    assertTrue(bridge.releaseFrame(frameId))
+                    assertTrue(retainedCopy.isRecycled)
+
+                    val cancelled = JSONObject(bridge.saveFrameJson("""{"path":"cancelled.png"}"""))
+                    return PythonRunOutcome(status = cancelled.getString("status"))
+                }
+
+                override fun stopScript(runId: String, reason: String, interrupt: Boolean) = Unit
+                override fun isInitialized(): Boolean = true
+            }
+
+            val engine = AdvancedEngine(
+                ioDispatcher = Dispatchers.IO,
+                displayConfigManager = displayConfigManager,
+                displayRecorder = displayRecorder,
+                actionExecutor = actionExecutor,
+                pythonRuntime = fakeRuntime,
+            )
+
+            assertTrue(
+                engine.start(
+                    resultCode = Activity.RESULT_OK,
+                    data = Intent(),
+                    script = AdvancedScript(
+                        id = "s-live-save",
+                        name = "live_save",
+                        source = "pass",
+                        logDir = logDir,
+                    ),
+                    templateProvider = AdvancedTemplateProvider { null },
+                    imageDetectorFactory = { detector },
+                ),
+            )
+            assertTrue(cancellingCapture.await(5, TimeUnit.SECONDS))
+            engine.stop()
+            releaseCapture.countDown()
+            assertTrue(engine.stopAndAwait(timeoutMs = 5_000))
+            withTimeout(5_000L) {
+                while (!engine.isQuiescent()) delay(10L)
+            }
+            assertTrue(engine.state.value is AdvancedExecutionState.Stopped)
+            assertTrue(java.io.File(logDir, "frames/timeout_diag.png").isFile)
+            assertFalse(java.io.File(logDir, "frames/cancelled.png").exists())
+            assertTrue(cancelledCopy.isRecycled)
+            assertFalse(sharedRecorderBitmap.isRecycled)
+        } finally {
+            releaseCapture.countDown()
+            listOf(sharedRecorderBitmap, savedCopy, retainedCopy, cancelledCopy).forEach { bitmap ->
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `launchAppJson launches exported launcher activity on main and blocks late launch after stop`() = runBlocking {
         val displayConfigManager = createDisplayConfigManager()
         val displayRecorder = createDisplayRecorder()

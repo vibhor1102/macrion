@@ -16,7 +16,12 @@ if str(PYTHON_SRC) not in sys.path:
     sys.path.insert(0, str(PYTHON_SRC))
 
 import macrion  # noqa: E402
-from macrion.examples import CAPTURE_MATCH_TAP_EXAMPLE, MIXED_FRAME_PARITY_EXAMPLE, MULTI_CHECK_REGION_EXAMPLE  # noqa: E402
+from macrion.examples import (  # noqa: E402
+    CAPTURE_MATCH_TAP_EXAMPLE,
+    MACRION_SETTINGS_SELF_CHECK,
+    MIXED_FRAME_PARITY_EXAMPLE,
+    MULTI_CHECK_REGION_EXAMPLE,
+)
 
 
 class FakeBridge:
@@ -273,6 +278,38 @@ class MacrionSdkTests(unittest.TestCase):
         self.assertEqual(bridge.taps[0]["y"], 1050)
         self.assertTrue(any("Found target" in line for line in result["logs"]))
         self.assertFalse(hasattr(builtins, "macro"))
+
+    def test_macrion_settings_self_check_saves_timeout_frame_and_resumes_capture(self):
+        bridge = FakeBridge()
+
+        def find_header(req):
+            on_settings = bool(bridge.taps) and not bridge.global_actions
+            visible_header = "Settings" if on_settings else "Advanced scripts"
+            if req["text"] != visible_header:
+                return json.dumps({"ok": True, "data": {"found": False}})
+            return json.dumps({
+                "ok": True,
+                "data": {
+                    "found": True, "text": visible_header, "score": 1.0,
+                    "left": 35, "top": 75, "right": 250, "bottom": 120,
+                },
+            })
+
+        bridge.text_handler = find_header
+        result = json.loads(macrion.run_source(MACRION_SETTINGS_SELF_CHECK, bridge, run_id="settings-self-check"))
+
+        self.assertEqual(result["status"], "completed", msg=result)
+        self.assertEqual(len(bridge.taps), 1)
+        self.assertEqual(bridge.global_actions, ["back"])
+        self.assertEqual(len(bridge.saved_frames), 1)
+        self.assertEqual(bridge.saved_frames[0]["location"], "log")
+        self.assertEqual(bridge.saved_frames[0]["path"], "verify_timeout.png")
+        self.assertNotIn("frameId", bridge.saved_frames[0])
+        self.assertEqual(bridge.released_frames, [f"frame-{i}" for i in range(1, bridge._frame_seq + 1)])
+        self.assertEqual(result["logs"], [
+            "Expected timeout. Screenshot saved in log/frames/verify_timeout.png",
+            "Self-check completed: opened=Settings restored=Advanced scripts",
+        ])
 
     def test_frame_is_released_even_if_script_raises(self):
         bridge = FakeBridge()
