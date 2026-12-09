@@ -26,7 +26,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.RectF
+import android.os.Build
 import android.os.Debug
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
@@ -105,20 +107,34 @@ class ChaquopyAdvancedRuntimeAndroidTest {
             val startMs = SystemClock.elapsedRealtime()
 
             val exampleSource = """
+                import platform, struct
                 from macrion.examples import CAPTURE_MATCH_TAP_EXAMPLE
+                macro.log(f"abi_probe:bits={struct.calcsize('P') * 8},machine={platform.machine()}")
                 exec(compile(CAPTURE_MATCH_TAP_EXAMPLE, "capture_match_tap.py", "exec"), globals())
             """.trimIndent()
 
+            var abiProbeLog: String? = null
             val outcome = runtime.runScript(
                 runId = "android-example-1",
                 scriptName = "capture_match_tap.py",
                 source = exampleSource,
                 bridge = bridge,
+                onLog = { line ->
+                    if (line.startsWith("abi_probe:")) {
+                        abiProbeLog = line
+                    }
+                },
             )
 
             val coldTotalMs = SystemClock.elapsedRealtime() - startMs
             val nativeHeapDeltaKb = (Debug.getNativeHeapAllocatedSize() - nativeHeapBefore) / 1024L
 
+            val expectedBits = if (Process.is64Bit()) 64 else 32
+            assertNotNull("Expected ABI probe log from Chaquopy", abiProbeLog)
+            assertTrue(
+                "Expected Python pointer size $expectedBits-bit, got $abiProbeLog",
+                abiProbeLog!!.contains("bits=$expectedBits,"),
+            )
             assertEquals("completed", outcome.status)
             assertEquals(1, tapCoords.size)
             assertTrue("Expected tap X near 180, got ${tapCoords[0].x}", abs(tapCoords[0].x - 180) <= 2)
@@ -142,7 +158,8 @@ class ChaquopyAdvancedRuntimeAndroidTest {
 
             Log.i(
                 TAG,
-                "METRICS coldPlusFirstCaptureMatchTapMs=$coldTotalMs nativeHeapDeltaKb=$nativeHeapDeltaKb " +
+                "METRICS processIs64Bit=${Process.is64Bit()} supportedAbis=${Build.SUPPORTED_ABIS.joinToString(",")} " +
+                    "$abiProbeLog coldPlusFirstCaptureMatchTapMs=$coldTotalMs nativeHeapDeltaKb=$nativeHeapDeltaKb " +
                     "warm20CaptureMatchMs=$loopMs totalCaptures=${bridge.totalCaptures()}",
             )
         } finally {
@@ -200,7 +217,7 @@ class ChaquopyAdvancedRuntimeAndroidTest {
                 done.countDown()
             }
 
-            assertTrue(enteredSleep.await(5, TimeUnit.SECONDS))
+            assertTrue("Script did not enter sleep within 20s (cold runtime init)", enteredSleep.await(20, TimeUnit.SECONDS))
             stopped.set(true)
             runtime.stopScript("android-stop-1", AdvancedStopReason.USER_STOP.wireName, interrupt = true)
             assertTrue("Python did not unwind promptly after Stop", done.await(2, TimeUnit.SECONDS))

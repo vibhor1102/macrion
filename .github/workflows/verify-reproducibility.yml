@@ -4,10 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       abi:
-        description: macrionAbi property (for example arm64-v8a or all)
+        description: macrionAbi property
         required: false
         default: arm64-v8a
-        type: string
+        type: choice
+        options:
+          - arm64-v8a
+          - armeabi-v7a
+          - x86
+          - x86_64
+          - all
 
 permissions:
   contents: read
@@ -60,9 +66,14 @@ jobs:
         env:
           GRADLE_USER_HOME: ${{ runner.temp }}/cold-gradle
           JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+          TARGET_ABI: ${{ inputs.abi || 'arm64-v8a' }}
         run: |
+          case "$TARGET_ABI" in
+            armeabi-v7a|arm64-v8a|x86|x86_64|all) ;;
+            *) echo "Unsupported abi: $TARGET_ABI" >&2; exit 1 ;;
+          esac
           ./gradlew --no-daemon --no-build-cache --max-workers=2 \
-            -PmacrionAbi="${{ inputs.abi || 'arm64-v8a' }}" \
+            -PmacrionAbi="$TARGET_ABI" \
             :smartautoclicker:assembleFDroidRelease
           python3 - <<'PY' > "$RUNNER_TEMP/cold-hashes.txt"
           import glob, hashlib, json, zipfile
@@ -83,9 +94,14 @@ jobs:
       - name: Cached release build (--max-workers=4)
         env:
           JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+          TARGET_ABI: ${{ inputs.abi || 'arm64-v8a' }}
         run: |
+          case "$TARGET_ABI" in
+            armeabi-v7a|arm64-v8a|x86|x86_64|all) ;;
+            *) echo "Unsupported abi: $TARGET_ABI" >&2; exit 1 ;;
+          esac
           ./gradlew --no-daemon --no-build-cache --max-workers=4 \
-            -PmacrionAbi="${{ inputs.abi || 'arm64-v8a' }}" \
+            -PmacrionAbi="$TARGET_ABI" \
             :smartautoclicker:assembleFDroidRelease
           python3 - <<'PY' > "$RUNNER_TEMP/cached-hashes.txt"
           import glob, hashlib, zipfile

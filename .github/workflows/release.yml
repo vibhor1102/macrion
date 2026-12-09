@@ -122,32 +122,22 @@ jobs:
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
 
-    - name: Package compiler diagnostics
+    - name: Package universal compiler diagnostics
       env:
         RELEASE_VERSION: ${{ steps.release.outputs.version }}
       run: |
         python3 scripts/diagnostics/archive.py package \
           --mapping-dir smartautoclicker/build/outputs/mapping/fDroidRelease \
           --native-root core/smart/detection/build/intermediates/cxx/Release \
-          --output compiler-diagnostics --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
-
-    - name: Back up compiler diagnostics
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      with:
-        name: compiler-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-        path: compiler-diagnostics/*.zip
-        retention-days: 90
-        if-no-files-found: error
-
-    - name: Archive and verify compiler diagnostics before publishing
-      env:
-        GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
-      run: python3 scripts/diagnostics/archive.py publish compiler-diagnostics/diagnostics.zip
+          --output compiler-diagnostics/universal --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
+        mkdir -p compiler-diagnostics
+        sed -n 's/^# pg_map_id: \([0-9a-f]\{7,64\}\)$/\1/p' smartautoclicker/build/outputs/mapping/fDroidRelease/mapping.txt | head -n 1 > compiler-diagnostics/seen-mapping-ids.txt
 
     - name: Build per-ABI Macrion APKs matching F-Droid gradleprops
       shell: bash
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+        RELEASE_VERSION: ${{ steps.release.outputs.version }}
       run: |
         # Build each ABI separately with -PmacrionAbi=<abi> so Chaquopy packages only that
         # ABI's Python assets, matching F-Droid's per-ABI recipe builds.
@@ -159,7 +149,32 @@ jobs:
             -PmacrionAbi="$abi" \
             :smartautoclicker:assembleFDroidRelease
           cp "smartautoclicker/build/outputs/apk/fDroid/release/"*"-${abi}-release.apk" \
-            "release-artifacts/macrion-${{ steps.release.outputs.version }}-${abi}.apk"
+            "release-artifacts/macrion-${RELEASE_VERSION}-${abi}.apk"
+          map_id="$(sed -n 's/^# pg_map_id: \([0-9a-f]\{7,64\}\)$/\1/p' smartautoclicker/build/outputs/mapping/fDroidRelease/mapping.txt | head -n 1)"
+          test -n "$map_id"
+          if ! grep -qFx "$map_id" compiler-diagnostics/seen-mapping-ids.txt; then
+            python3 scripts/diagnostics/archive.py package \
+              --mapping-dir smartautoclicker/build/outputs/mapping/fDroidRelease \
+              --native-root core/smart/detection/build/intermediates/cxx/Release \
+              --output "compiler-diagnostics/abi-${abi}" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
+            echo "$map_id" >> compiler-diagnostics/seen-mapping-ids.txt
+          fi
+        done
+
+    - name: Back up compiler diagnostics
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: compiler-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: compiler-diagnostics/**/*.zip
+        retention-days: 90
+        if-no-files-found: error
+
+    - name: Archive and verify compiler diagnostics before publishing
+      env:
+        GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
+      run: |
+        for archive in compiler-diagnostics/*/diagnostics.zip; do
+          python3 scripts/diagnostics/archive.py publish "$archive"
         done
 
     - name: Verify release APKs
