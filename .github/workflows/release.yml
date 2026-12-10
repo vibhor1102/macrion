@@ -99,11 +99,18 @@ jobs:
 
     - name: Build with Gradle
       run: |
+        build_config=smartautoclicker/build/generated/source/buildConfig/fDroid/release/io/github/vibhor1102/macrion/BuildConfig.java
+        # F-Droid builds one ABI at a time. Generate its BuildConfig without assembling another APK.
+        ./gradlew --no-daemon --max-workers=4 -PmacrionAbi=armeabi-v7a \
+          :smartautoclicker:generateFDroidReleaseBuildConfig
+        cp "$build_config" "$RUNNER_TEMP/BuildConfig-armv7.java"
+
         ./gradlew --no-daemon --no-build-cache --max-workers=4 \
           -PsigningStorePassword="${{ secrets.SIGNING_STORE_PASSWORD }}" \
           -PsigningKeyAlias="${{ secrets.SIGNING_KEY_ALIAS }}" \
           -PsigningKeyPassword="${{ secrets.SIGNING_KEY_PASSWORD }}" \
           :smartautoclicker:assembleFDroidRelease
+        diff -u "$RUNNER_TEMP/BuildConfig-armv7.java" "$build_config"
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
 

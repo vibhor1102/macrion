@@ -31,6 +31,7 @@ plugins {
 }
 
 val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+val versionCodeMultiplier = 10_000
 val isRelease = project.isBuildForVariant(MacrionFlavour.F_DROID, MacrionBuildType.RELEASE)
 val macrionDebugMode = providers.gradleProperty("macrionDebugMode").orElse("debug").get()
 require(macrionDebugMode in setOf("debug", "performance")) {
@@ -105,6 +106,13 @@ android {
     // AGP builds the Compose Preview resource APK from the unit-test resources.
     testOptions.unitTests.isIncludeAndroidResources = true
 
+    defaultConfig {
+        applicationId = getExtraActualApplicationId()
+
+        versionCode = 23
+        versionName = "0.7.6"
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -114,14 +122,10 @@ android {
         }
         release {
             buildConfigField("boolean", "LOCAL_DIAGNOSTICS", "false")
+            // Match the universal output's code even when F-Droid builds only one ABI.
+            val universalVersionCode = requireNotNull(defaultConfig.versionCode) * versionCodeMultiplier
+            buildConfigField("int", "VERSION_CODE", universalVersionCode.toString())
         }
-    }
-
-    defaultConfig {
-        applicationId = getExtraActualApplicationId()
-
-        versionCode = 23
-        versionName = "0.7.6"
     }
 
     // Generate per-ABI APKs for fDroid (reduces download size; full APK also produced)
@@ -164,7 +168,7 @@ if (project.isBuildForVariant(MacrionFlavour.F_DROID)) {
                 else          -> 0  // universal
             }
             val baseVersionCode = output.versionCode.get()
-            output.versionCode.set(baseVersionCode * 10_000 + abiVersionCode)
+            output.versionCode.set(baseVersionCode * versionCodeMultiplier + abiVersionCode)
         }
     }
 }
