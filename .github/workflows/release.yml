@@ -92,10 +92,12 @@ jobs:
       if: inputs.verify_fdroid_rebuild
       shell: bash
       run: |
-        git worktree add --detach "$RUNNER_TEMP/fdroid-rebuild" HEAD
-        cd "$RUNNER_TEMP/fdroid-rebuild"
         ./gradlew --no-daemon --no-build-cache --max-workers=4 -PmacrionAbi=armeabi-v7a \
           :smartautoclicker:assembleFDroidRelease
+        cp smartautoclicker/build/outputs/apk/fDroid/release/smartautoclicker-fDroid-armeabi-v7a-release-unsigned.apk \
+          "$RUNNER_TEMP/fdroid-armv7-unsigned.apk"
+        # Rebuild from the same source path with a clean workspace before loading signing keys.
+        git clean -fdX
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
 
@@ -135,10 +137,26 @@ jobs:
       run: |
         build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
         export PATH="$build_tools:$PATH"
-        apk_dir=smartautoclicker/build/outputs/apk/fDroid/release
-        pipx run --spec apksigcopier==1.1.1 apksigcopier compare --unsigned \
-          "$apk_dir/smartautoclicker-fDroid-armeabi-v7a-release.apk" \
-          "$RUNNER_TEMP/fdroid-rebuild/$apk_dir/smartautoclicker-fDroid-armeabi-v7a-release-unsigned.apk"
+        signed_apk=smartautoclicker/build/outputs/apk/fDroid/release/smartautoclicker-fDroid-armeabi-v7a-release.apk
+        rebuilt_apk="$RUNNER_TEMP/fdroid-armv7-unsigned.apk"
+        if ! pipx run --spec apksigcopier==1.1.1 apksigcopier compare --unsigned "$signed_apk" "$rebuilt_apk"; then
+          python3 - "$signed_apk" "$rebuilt_apk" <<'PY'
+        import sys
+        from zipfile import ZipFile
+
+        with ZipFile(sys.argv[1]) as signed, ZipFile(sys.argv[2]) as rebuilt:
+            signed_entries = set(signed.namelist())
+            rebuilt_entries = set(rebuilt.namelist())
+            print("Only in signed APK:", sorted(signed_entries - rebuilt_entries))
+            print("Only in rebuilt APK:", sorted(rebuilt_entries - signed_entries))
+            changed_entries = [
+                name for name in sorted(signed_entries & rebuilt_entries)
+                if signed.read(name) != rebuilt.read(name)
+            ]
+            print("APK entries whose contents changed:", changed_entries)
+        PY
+          exit 1
+        fi
 
     - name: Package compiler diagnostics
       env:
