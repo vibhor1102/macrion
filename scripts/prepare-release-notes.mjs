@@ -9,7 +9,7 @@
  * Filtering rules:
  * - Omits `<!-- changelog-only -->...<!-- /changelog-only -->` blocks.
  * - Retains and unwraps `<!-- release-only -->...<!-- /release-only -->` blocks (e.g. Installation guides).
- * - Ensures an Installation guidance suffix exists; if missing, appends the standard Macrion build selection guide.
+ * - Appends standard Installation guidance when absent, except for a standalone one-line release note.
  *
  * CLI Usage:
  *   node scripts/prepare-release-notes.mjs <input-file> [output-file]
@@ -49,8 +49,9 @@ function prepareReleaseNotes(inputFile, outputFile) {
 
   content = content.trim();
 
-  // 3. Check if an Installation section exists; append standard fallback if absent
-  if (!/^##\s+Installation/m.test(content)) {
+  // 3. Add the installation guide unless the release body is a standalone line.
+  const isOneLineNote = content.length > 0 && !content.includes('\n') && !content.startsWith('# ');
+  if (!isOneLineNote && !/^##\s+Installation/m.test(content)) {
     content += '\n\n' + DEFAULT_INSTALLATION_SUFFIX + '\n';
   }
 

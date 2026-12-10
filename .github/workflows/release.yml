@@ -7,6 +7,10 @@ on:
         description: Release tag to create (for example, vX.Y.Z)
         required: true
         type: string
+      verify_fdroid_rebuild:
+        description: Verify an unsigned ARMv7 rebuild before publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +24,7 @@ jobs:
     name: Build and publish application
     environment: github-release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: ${{ inputs.verify_fdroid_rebuild && 55 || 35 }}
     permissions:
       contents: write
       discussions: write
@@ -84,6 +88,17 @@ jobs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "notes_path=$processed_notes" >> "$GITHUB_OUTPUT"
 
+    - name: Rebuild only ARMv7 without signing
+      if: inputs.verify_fdroid_rebuild
+      shell: bash
+      run: |
+        git worktree add --detach "$RUNNER_TEMP/fdroid-rebuild" HEAD
+        cd "$RUNNER_TEMP/fdroid-rebuild"
+        ./gradlew --no-daemon --no-build-cache --max-workers=4 -PmacrionAbi=armeabi-v7a \
+          :smartautoclicker:assembleFDroidRelease
+      env:
+        JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+
     - name: Restore and validate release keystore
       shell: bash
       run: |
@@ -113,6 +128,17 @@ jobs:
         diff -u "$RUNNER_TEMP/BuildConfig-armv7.java" "$build_config"
       env:
         JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+
+    - name: Verify the ARMv7 rebuild against the release APK
+      if: inputs.verify_fdroid_rebuild
+      shell: bash
+      run: |
+        build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+        export PATH="$build_tools:$PATH"
+        apk_dir=smartautoclicker/build/outputs/apk/fDroid/release
+        pipx run --spec apksigcopier==1.1.1 apksigcopier compare --unsigned \
+          "$apk_dir/smartautoclicker-fDroid-armeabi-v7a-release.apk" \
+          "$RUNNER_TEMP/fdroid-rebuild/$apk_dir/smartautoclicker-fDroid-armeabi-v7a-release-unsigned.apk"
 
     - name: Package compiler diagnostics
       env:
