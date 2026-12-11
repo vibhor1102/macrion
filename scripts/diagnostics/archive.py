@@ -89,9 +89,40 @@ def inspect(path):
 def gh(*args, check=True):
     return subprocess.run(['gh', *args], check=check, capture_output=True, text=True)
 
+def versioned_archive_name(version):
+    if not isinstance(version, str) or not re.fullmatch(
+            r'[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.-]+)?', version):
+        raise ValueError('Missing or invalid diagnostics version')
+    return f'diagnostics-v{version}.zip'
+
+def download_for_build(identity, version, directory):
+    versioned_name = versioned_archive_name(version)
+    tag = 'r8-' + identity
+    for name in ('diagnostics.zip', versioned_name):
+        gh('release', 'download', tag, '--repo', REPOSITORY,
+           '--pattern', name, '--dir', str(directory))
+        path = directory / name
+        manifest = inspect(path)
+        if manifest['mappingId'] != identity:
+            raise ValueError('Downloaded the wrong mapping ID')
+        if manifest['version'] == version:
+            return path
+    raise ValueError('Downloaded the wrong diagnostics version')
+
+def publish_companion(path, tag):
+    with tempfile.TemporaryDirectory() as directory:
+        download = ('release', 'download', tag, '--repo', REPOSITORY,
+                    '--pattern', path.name, '--dir', directory)
+        if gh(*download, check=False).returncode != 0:
+            gh('release', 'upload', tag, str(path), '--repo', REPOSITORY)
+            gh(*download)
+        if sha((Path(directory) / path.name).read_bytes()) != sha(path.read_bytes()):
+            raise ValueError(f'Archive verification failed for {path.name}')
+
 def publish(path):
     manifest = inspect(path)
     tag = 'r8-' + manifest['mappingId']
+    versioned_name = versioned_archive_name(manifest['version'])
     existing = gh('release', 'view', tag, '--repo', REPOSITORY, check=False)
     if existing.returncode != 0:
         # A create failure (including authentication/network errors) is fatal, never overwritten.
@@ -102,19 +133,18 @@ def publish(path):
     with tempfile.TemporaryDirectory() as directory:
         gh('release', 'download', tag, '--repo', REPOSITORY, '--pattern', 'diagnostics.zip', '--dir', directory)
         remote = inspect(Path(directory) / 'diagnostics.zip')
-        if remote['files'] != manifest['files'] or remote['mappingId'] != manifest['mappingId']:
+        if remote['mappingId'] != manifest['mappingId']:
+            raise ValueError('Published archive has the wrong mapping ID')
+        if remote['version'] == manifest['version'] and remote['files'] != manifest['files']:
             raise ValueError('Existing archive differs; refusing to replace compiler diagnostics')
+        if remote['version'] != manifest['version']:
+            # AGP can merge different Compose mappings under the same R8 mapping ID.
+            versioned_path = Path(directory) / versioned_name
+            versioned_path.write_bytes(path.read_bytes())
+            publish_companion(versioned_path, tag)
     for companion in sorted(path.parent.glob('native-*.zip')):
         inspect(companion)
-        with tempfile.TemporaryDirectory() as directory:
-            result = gh('release', 'download', tag, '--repo', REPOSITORY,
-                        '--pattern', companion.name, '--dir', directory, check=False)
-            if result.returncode != 0:
-                gh('release', 'upload', tag, str(companion), '--repo', REPOSITORY)
-                gh('release', 'download', tag, '--repo', REPOSITORY,
-                   '--pattern', companion.name, '--dir', directory)
-            if sha((Path(directory) / companion.name).read_bytes()) != sha(companion.read_bytes()):
-                raise ValueError('Native archive verification failed')
+        publish_companion(companion, tag)
     print(f'Archive verified: https://github.com/{REPOSITORY}/releases/tag/{tag}')
 
 if __name__ == '__main__':

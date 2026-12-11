@@ -2,7 +2,7 @@
 
 ## Release archives
 
-The release job creates `compiler-diagnostics/diagnostics.zip`, uploads a 90-day Actions backup, then publishes and downloads it from `vibhor1102/macrion-assets` to verify checksums before publishing APKs. The archive contains R8 mapping/configuration/seeds/usage and a manifest with source commit, version, compiler version and file checksums. Its release tag is `r8-<mapping-id>`; conflicting files are never overwritten.
+The release job creates `compiler-diagnostics/diagnostics.zip`, uploads a 90-day Actions backup, then publishes and downloads it from `vibhor1102/macrion-assets` to verify checksums before publishing APKs. The archive contains R8 mapping/configuration/seeds/usage and a manifest with source commit, version, compiler version and file checksums. Its release tag is `r8-<mapping-id>`. When another app version shares that mapping ID, its archive is published alongside the original as `diagnostics-v<version>.zip`. Published archives are immutable.
 
 Native libraries from the release CMake output are archived in separate content-addressed ZIPs. A native-only code change can share a Java mapping ID without overwriting another native build. These libraries retain whatever symbols the release compiler emitted; the existing release configuration does not generate full source-level native debug information.
 
@@ -16,7 +16,7 @@ From `backend/crash-reports`:
 RETRACE=/path/to/android-sdk/cmdline-tools/latest/bin/retrace npm run reports -- decode <report-id>
 ```
 
-This reads D1 privately, downloads the archive identified by the report, verifies it, and invokes Retrace. A missing/ambiguous mapping is an error, never a guessed version. Neither the report nor decoded trace is uploaded to GitHub. Native frames provide library/build ID/relative PC for symbolication; automatic native symbolication is not performed by this command.
+This reads D1 privately, downloads the archive matching the report's mapping ID and app version, verifies it, and invokes Retrace. Missing or ambiguous diagnostics are an error. The report and decoded trace stay private. Native frames include the library, build ID, and relative PC for manual symbolication.
 
 ## Capture format v2
 

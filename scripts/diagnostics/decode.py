@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from archive import inspect, mapping_id, REPOSITORY
+from archive import download_for_build
 
 
 def exception_lines(error, prefix=''):
@@ -46,11 +46,7 @@ def decode(report):
         raise ValueError('Set RETRACE to the Android SDK cmdline-tools/.../bin/retrace executable')
     with tempfile.TemporaryDirectory(prefix='macrion-retrace-') as directory:
         root = Path(directory)
-        subprocess.run(['gh', 'release', 'download', 'r8-' + identity, '--repo', REPOSITORY,
-            '--pattern', 'diagnostics.zip', '--dir', directory], check=True, capture_output=True)
-        archive = root / 'diagnostics.zip'
-        manifest = inspect(archive)
-        if manifest['mappingId'] != identity: raise ValueError('Downloaded the wrong mapping')
+        archive = download_for_build(identity, report.get('build', {}).get('versionName'), root)
         with zipfile.ZipFile(archive) as z:
             data = z.read('mapping.txt')
         (root / 'mapping.txt').write_bytes(data)
