@@ -644,6 +644,13 @@
     <string name="folder_delete_all_events">حذف الأحداث</string>
     <string name="folder_name_hint">اسم المجلد</string>
     <string name="folder_collapse_all">طي الكل</string>
+    <string name="event_menu_options">خيارات الحدث</string>
+    <string name="event_duplicate">تكرار</string>
+    <string name="event_enable_start">تفعيل عند البدء</string>
+    <string name="event_disable_start">تعطيل عند البدء</string>
+    <string name="event_delete">حذف</string>
+    <string name="event_delete_confirm">هل تريد حذف «%1$s» من هذا السيناريو؟</string>
+    <string name="event_delete_references">ستُزال أيضًا الإشارات إلى هذا الحدث من الأحداث الأخرى.</string>
     <string name="folder_move_event">نقل إلى مجلد</string>
     <string name="folder_move_up">نقل المجلد لأعلى</string>
     <string name="folder_move_down">نقل المجلد لأسفل</string>

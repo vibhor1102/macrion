@@ -437,6 +437,13 @@
     <string name="folder_delete_all_events">Xóa sự kiện</string>
     <string name="folder_name_hint">Tên thư mục</string>
     <string name="folder_collapse_all">Thu gọn tất cả</string>
+    <string name="event_menu_options">Tùy chọn sự kiện</string>
+    <string name="event_duplicate">Nhân đôi</string>
+    <string name="event_enable_start">Bật khi bắt đầu</string>
+    <string name="event_disable_start">Tắt khi bắt đầu</string>
+    <string name="event_delete">Xóa</string>
+    <string name="event_delete_confirm">Xóa “%1$s” khỏi kịch bản này?</string>
+    <string name="event_delete_references">Các tham chiếu đến sự kiện này trong những sự kiện khác cũng sẽ bị xóa.</string>
     <string name="folder_move_event">Chuyển vào thư mục</string>
     <string name="folder_move_up">Di chuyển thư mục lên</string>
     <string name="folder_move_down">Di chuyển thư mục xuống</string>

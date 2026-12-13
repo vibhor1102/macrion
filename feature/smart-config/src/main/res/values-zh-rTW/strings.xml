@@ -574,6 +574,13 @@
     <string name="folder_delete_all_events">刪除事件</string>
     <string name="folder_name_hint">資料夾名稱</string>
     <string name="folder_collapse_all">全部收合</string>
+    <string name="event_menu_options">事件選項</string>
+    <string name="event_duplicate">建立副本</string>
+    <string name="event_enable_start">啟動時啟用</string>
+    <string name="event_disable_start">啟動時停用</string>
+    <string name="event_delete">刪除</string>
+    <string name="event_delete_confirm">要從此情境中刪除「%1$s」嗎？</string>
+    <string name="event_delete_references">其他事件中對此事件的參照也會移除。</string>
     <string name="folder_move_event">移動到資料夾</string>
     <string name="folder_move_up">上移資料夾</string>
     <string name="folder_move_down">下移資料夾</string>

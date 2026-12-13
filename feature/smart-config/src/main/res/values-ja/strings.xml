@@ -438,6 +438,13 @@
     <string name="folder_delete_all_events">イベントを削除</string>
     <string name="folder_name_hint">フォルダー名</string>
     <string name="folder_collapse_all">すべてのフォルダーを折りたたむ</string>
+    <string name="event_menu_options">イベントのオプション</string>
+    <string name="event_duplicate">複製</string>
+    <string name="event_enable_start">開始時に有効にする</string>
+    <string name="event_disable_start">開始時に無効にする</string>
+    <string name="event_delete">削除</string>
+    <string name="event_delete_confirm">このシナリオから「%1$s」を削除しますか？</string>
+    <string name="event_delete_references">他のイベントからこのイベントへの参照も削除されます。</string>
     <string name="folder_move_event">フォルダーに移動</string>
     <string name="folder_move_up">フォルダーを上に移動</string>
     <string name="folder_move_down">フォルダーを下に移動</string>

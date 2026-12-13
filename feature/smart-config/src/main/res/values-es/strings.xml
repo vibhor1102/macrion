@@ -567,6 +567,13 @@
     <string name="folder_delete_all_events">Eliminar eventos</string>
     <string name="folder_name_hint">Nombre de la carpeta</string>
     <string name="folder_collapse_all">Contraer todo</string>
+    <string name="event_menu_options">Opciones del evento</string>
+    <string name="event_duplicate">Duplicar</string>
+    <string name="event_enable_start">Activar al iniciar</string>
+    <string name="event_disable_start">Desactivar al iniciar</string>
+    <string name="event_delete">Eliminar</string>
+    <string name="event_delete_confirm">¿Eliminar «%1$s» de este escenario?</string>
+    <string name="event_delete_references">También se eliminarán las referencias a este evento en otros eventos.</string>
     <string name="folder_move_event">Mover a carpeta</string>
     <string name="folder_move_up">Subir carpeta</string>
     <string name="folder_move_down">Bajar carpeta</string>

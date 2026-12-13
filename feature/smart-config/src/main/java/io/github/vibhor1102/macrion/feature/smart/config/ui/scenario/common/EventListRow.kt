@@ -19,7 +19,6 @@ package io.github.vibhor1102.macrion.feature.smart.config.ui.scenario.common
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -41,6 +40,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import io.github.vibhor1102.macrion.core.domain.model.event.Event
+import io.github.vibhor1102.macrion.feature.smart.config.domain.EventListActions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,7 +64,8 @@ import androidx.compose.animation.core.tween
 
 @Composable
 internal fun EventListRow(
-    name: String,
+    event: Event,
+    actionsFor: (Event) -> EventListActions,
     conditionsCount: String,
     actionsCount: String,
     @StringRes enabledTextRes: Int,
@@ -78,6 +83,7 @@ internal fun EventListRow(
     isInFolder: Boolean = false,
     onMoveToFolder: (() -> Unit)? = null,
 ) {
+    var menu by remember(event) { mutableStateOf<EventListActions?>(null) }
     val rowBackground by animateColorAsState(
         if (isBeingDragged) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         else if (isInFolder) MaterialTheme.colorScheme.surfaceContainerLow
@@ -94,16 +100,21 @@ internal fun EventListRow(
                 if (accessibilityActions.isEmpty()) Modifier
                 else Modifier.semantics { customActions = accessibilityActions },
             )
-            .then(
-                if (onMoveToFolder == null) Modifier.clickable(onClick = onClick)
-                else Modifier.combinedClickable(
-                    onClick = onClick,
-                    onLongClickLabel = androidx.compose.ui.res.stringResource(R.string.folder_move_event),
-                    onLongClick = onMoveToFolder,
-                ),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClickLabel = stringResource(R.string.event_menu_options),
+                onLongClick = { menu = actionsFor(event) },
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        menu?.let { actions ->
+            EventActionsMenu(
+                actions = actions,
+                onEdit = onClick,
+                onMoveToFolder = onMoveToFolder,
+                onDismiss = { menu = null },
+            )
+        }
         if (showReorderHandle) {
             DragHandle(
                 modifier = reorderHandleModifier,
@@ -122,7 +133,7 @@ internal fun EventListRow(
                 .padding(top = 4.dp),
         ) {
             Text(
-                text = name,
+                text = event.name,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,

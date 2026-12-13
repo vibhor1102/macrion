@@ -697,6 +697,13 @@
     <string name="folder_delete_all_events">Delete events</string>
     <string name="folder_name_hint">Folder name</string>
     <string name="folder_collapse_all">Collapse all</string>
+    <string name="event_menu_options">Event options</string>
+    <string name="event_duplicate">Duplicate</string>
+    <string name="event_enable_start">Enable on start</string>
+    <string name="event_disable_start">Disable on start</string>
+    <string name="event_delete">Delete</string>
+    <string name="event_delete_confirm">Delete “%1$s” from this scenario?</string>
+    <string name="event_delete_references">This will also remove references to this event from other events.</string>
     <string name="folder_move_event">Move to folder</string>
     <string name="folder_move_up">Move folder up</string>
     <string name="folder_move_down">Move folder down</string>

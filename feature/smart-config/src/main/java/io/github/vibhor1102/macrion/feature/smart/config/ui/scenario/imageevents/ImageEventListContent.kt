@@ -405,7 +405,8 @@ class ImageEventListContent(appContext: Context) : NavBarDialogContent(appContex
 
             Column(modifier = anchorModifier) {
                 EventListRow(
-                    name = item.name,
+                    event = item.event,
+                    actionsFor = viewModel.actionsFor,
                     conditionsCount = item.conditionsCountText,
                     actionsCount = item.actionsCountText,
                     enabledTextRes = item.enabledOnStartTextRes,

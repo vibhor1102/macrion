@@ -82,6 +82,8 @@ class ImageEventListViewModel @Inject constructor(
     fun createNewEvent(context: Context): ScreenEvent =
         editionRepository.editedItemsBuilder.createNewImageEvent(context)
 
+    internal val actionsFor = editionRepository::actionsFor
+
     fun startEventEdition(event: ScreenEvent): Boolean = editionRepository.startEventEdition(event)
 
     /** Add or update an event. If the event id is unset, it will be added. If not, updated. */

@@ -111,7 +111,8 @@ class TriggerEventListContent(appContext: Context) : NavBarDialogContent(appCont
                         contentType = { "trigger_event_item" },
                     ) { item ->
                         EventListRow(
-                            name = item.name,
+                            event = item.event,
+                            actionsFor = viewModel.actionsFor,
                             conditionsCount = item.conditionsCountText,
                             actionsCount = item.actionsCountText,
                             enabledTextRes = item.enabledOnStartTextRes,

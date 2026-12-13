@@ -558,6 +558,13 @@
     <string name="folder_delete_keep_events">Залишити події (розгрупувати)</string>
     <string name="folder_menu_options">Параметри теки</string>
     <string name="folder_name_hint">Назва теки</string>
+    <string name="event_menu_options">Параметри події</string>
+    <string name="event_duplicate">Дублювати</string>
+    <string name="event_enable_start">Увімкнути під час запуску</string>
+    <string name="event_disable_start">Вимкнути під час запуску</string>
+    <string name="event_delete">Видалити</string>
+    <string name="event_delete_confirm">Видалити «%1$s» із цього сценарію?</string>
+    <string name="event_delete_references">Посилання на цю подію в інших подіях також буде видалено.</string>
     <string name="folder_move_event">Перемістити до теки</string>
     <string name="folder_move_up">Перемістити теку вгору</string>
     <string name="folder_move_down">Перемістити теку вниз</string>
